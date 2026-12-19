@@ -26,7 +26,10 @@ import {
 } from "../account/unoAccount";
 import { isWebApp } from "../webMode";
 import { botReplyEventOf, isEventStream, readBotReplyStream } from "./botReplyStream";
-import type { FluidBotsClient } from "./fluidBotsApi";
+import {
+  type FluidBotsClient,
+  OnboardingJournalVersionConflictError,
+} from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
 import type {
   AccountSharedBoard,
@@ -44,6 +47,8 @@ import type {
   DistillMemoryResponse,
   KnowledgeProjectsResponse,
   MemoryFact,
+  OnboardingApplyJournal,
+  OnboardingJournalRecord,
   RecordBotMessageItem,
   RecordBotMessagesResponse,
   RunBotScheduleResponse,
@@ -60,8 +65,10 @@ import type {
 export {
   type ClientTransportMode,
   type FluidBotsClient,
+  OnboardingJournalVersionConflictError,
   inboxItemIdFor,
   isActiveBotTask,
+  isOnboardingJournalVersionConflictError,
 } from "./fluidBotsApi";
 export { createDemoFluidBotsStore } from "./fluidBotsDemo";
 
@@ -133,6 +140,67 @@ export class FluidBotsConnectingError extends Error {
 
 export function isFluidBotsConnectingError(error: unknown): error is FluidBotsConnectingError {
   return error instanceof FluidBotsConnectingError;
+}
+
+function parseVersionConflictDetails(error: unknown): {
+  readonly isConflict: boolean;
+  readonly version: number | null;
+  readonly journal: OnboardingApplyJournal | null;
+} {
+  const extract = (payload: unknown): { version: number | null; journal: OnboardingApplyJournal | null } => {
+    if (!payload || typeof payload !== "object") return { version: null, journal: null };
+    const rec = payload as Record<string, unknown>;
+    const version =
+      typeof rec["version"] === "number" && Number.isInteger(rec["version"]) && rec["version"] >= 0
+        ? rec["version"]
+        : null;
+    const journal =
+      rec["journal"] && typeof rec["journal"] === "object"
+        ? (rec["journal"] as OnboardingApplyJournal)
+        : null;
+    return { version, journal };
+  };
+
+  if (error instanceof AccountHttpError && error.status === 409) {
+    let body: unknown = error.body;
+    if (typeof body === "string") {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        // plain text body
+      }
+    }
+    return { isConflict: true, ...extract(body) };
+  }
+  if (error instanceof Error && /^HTTP 409\b/.test(error.message)) {
+    const colonIdx = error.message.indexOf(":");
+    if (colonIdx !== -1) {
+      const rawJson = error.message.slice(colonIdx + 1).trim();
+      try {
+        return { isConflict: true, ...extract(JSON.parse(rawJson)) };
+      } catch {
+        // plain text detail
+      }
+    }
+    return { isConflict: true, version: null, journal: null };
+  }
+  return { isConflict: false, version: null, journal: null };
+}
+
+function parseJournalRecordEnvelope(raw: unknown): OnboardingJournalRecord {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Bot service returned an invalid onboarding journal response");
+  }
+  const obj = raw as Record<string, unknown>;
+  const version = obj["version"];
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0) {
+    throw new Error("Bot service returned an onboarding journal response without a valid version");
+  }
+  const journal =
+    obj["journal"] === undefined || obj["journal"] === null
+      ? null
+      : (obj["journal"] as OnboardingApplyJournal);
+  return { version, journal };
 }
 
 /** True when desktop routes Fluid Bots through the console with the signed-in desktop token. */
@@ -1061,6 +1129,47 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         () => demo.resetWorkspaceUI(),
       );
       return unwrap(data, "ui");
+    },
+    async getOnboardingJournal() {
+      const data = await requestJson<OnboardingJournalRecord>(
+        "/v1/workspace/onboarding-journal",
+        { method: "GET" },
+        async () => {
+          if (typeof demo.getOnboardingJournal === "function") {
+            return demo.getOnboardingJournal();
+          }
+          return { version: 0, journal: null };
+        },
+      );
+      return parseJournalRecordEnvelope(data);
+    },
+    async saveOnboardingJournal(journal, expectedVersion) {
+      // PATCH, never PUT: the `/_bots` proxy forwards GET / POST / PATCH / DELETE only.
+      try {
+        const data = await requestJson<OnboardingJournalRecord>(
+          "/v1/workspace/onboarding-journal",
+          {
+            method: "PATCH",
+            body: JSON.stringify({ expected_version: expectedVersion, journal }),
+          },
+          async () => {
+            if (typeof demo.saveOnboardingJournal === "function") {
+              return demo.saveOnboardingJournal(journal, expectedVersion);
+            }
+            return { version: expectedVersion + 1, journal };
+          },
+        );
+        return parseJournalRecordEnvelope(data);
+      } catch (error) {
+        if (error instanceof OnboardingJournalVersionConflictError) {
+          throw error;
+        }
+        const conflict = parseVersionConflictDetails(error);
+        if (conflict.isConflict) {
+          throw new OnboardingJournalVersionConflictError(conflict.version, conflict.journal);
+        }
+        throw error;
+      }
     },
     async getKnowledgeProjects() {
       const data = await requestJson<Partial<KnowledgeProjectsResponse>>(

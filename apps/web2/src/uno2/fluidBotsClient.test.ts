@@ -15,6 +15,7 @@ import {
   isFluidBotsApiKeyRemembered,
   isDemoModeRequested,
   isFluidBotsAuthRequiredError,
+  isOnboardingJournalVersionConflictError,
   resetSharedFluidBotsClient,
   resolveFluidBotsApiKey,
   resolveFluidBotsBaseUrl,
@@ -984,5 +985,79 @@ describe("fluidBotsClient (workspace UI)", () => {
 
     const bursts = await client.listBursts?.("cooper");
     expect(bursts?.map((b) => b.id)).toEqual(["burst_1"]);
+  });
+
+  it("reads and patches /v1/workspace/onboarding-journal with versioned optimistic concurrency (409 conflict & no 404 fallback)", async () => {
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    const sampleJournal = {
+      schema_version: 1 as const,
+      run_id: "run-1",
+      bots: {},
+      projects_done: false,
+      workspace_ui_done: false,
+      completed_at: null,
+      updated_at: "2026-12-19T20:00:00Z",
+    };
+    let mode: "ok" | "conflict" | "not_found" = "ok";
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({
+        method,
+        url,
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+      });
+      if (mode === "not_found") {
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      }
+      if (method === "GET") {
+        return jsonResponse({ version: 2, journal: sampleJournal });
+      }
+      if (mode === "conflict") {
+        return new Response(
+          JSON.stringify({
+            error: "version_conflict",
+            version: 5,
+            journal: sampleJournal,
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return jsonResponse({ version: 3, journal: sampleJournal });
+    }) as unknown as typeof fetch;
+
+    const client = createFluidBotsClient({
+      baseUrl: "/_bots",
+      fetchImpl,
+      fallbackToDemo: false,
+    });
+
+    const loaded = await client.getOnboardingJournal!();
+    expect(loaded).toEqual({ version: 2, journal: sampleJournal });
+
+    const saved = await client.saveOnboardingJournal!(sampleJournal, 2);
+    expect(saved).toEqual({ version: 3, journal: sampleJournal });
+    expect(JSON.parse(calls[1]!.body!)).toEqual({
+      expected_version: 2,
+      journal: sampleJournal,
+    });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET /_bots/v1/workspace/onboarding-journal",
+      "PATCH /_bots/v1/workspace/onboarding-journal",
+    ]);
+
+    // 409 version_conflict → typed OnboardingJournalVersionConflictError with current version
+    mode = "conflict";
+    await expect(client.saveOnboardingJournal!(sampleJournal, 2)).rejects.toSatisfy(
+      (err: unknown) =>
+        isOnboardingJournalVersionConflictError(err) &&
+        err.status === 409 &&
+        err.currentVersion === 5,
+    );
+
+    // 404 propagates directly — NEVER falls back to localStorage or demo
+    mode = "not_found";
+    await expect(client.getOnboardingJournal!()).rejects.toThrow("HTTP 404");
   });
 });

@@ -267,7 +267,10 @@ export function BotMemoryList(props: {
     [memoryQuery.data],
   );
   const scopeChoices = useMemo(() => {
-    const all = new Set<string>(["bot", ...props.projects.map((slug) => `project:${slug}`)]);
+    const all = new Set<string>([
+      "bot",
+      ...props.projects.filter((slug) => slug !== "*").map((slug) => `project:${slug}`),
+    ]);
     for (const [scope] of scopes) all.add(scope);
     return [...all];
   }, [props.projects, scopes]);

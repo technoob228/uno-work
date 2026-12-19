@@ -202,7 +202,7 @@ export function NewScheduleDialog(props: {
             </p>
           </div>
 
-          {props.bot.projects.length > 0 ? (
+          {props.bot.projects.some((slug) => slug !== "*") ? (
             <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
               Project
               <select
@@ -211,11 +211,13 @@ export function NewScheduleDialog(props: {
                 className={SELECT_CLASS}
               >
                 <option value="">Any project</option>
-                {props.bot.projects.map((slug) => (
-                  <option key={slug} value={slug}>
-                    {slug}
-                  </option>
-                ))}
+                {props.bot.projects
+                  .filter((slug) => slug !== "*")
+                  .map((slug) => (
+                    <option key={slug} value={slug}>
+                      {slug}
+                    </option>
+                  ))}
               </select>
             </label>
           ) : null}

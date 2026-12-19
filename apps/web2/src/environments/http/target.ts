@@ -131,6 +131,7 @@ export interface EnvironmentRequest {
   readonly searchParams?: Record<string, string>;
   readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   readonly body?: unknown;
+  readonly signal?: AbortSignal | undefined;
 }
 
 /**
@@ -181,6 +182,7 @@ async function sendRequest(
     method,
     headers,
     ...(request.body !== undefined ? { body: JSON.stringify(request.body) } : {}),
+    ...(request.signal ? { signal: request.signal } : {}),
   };
 
   if (target.kind === "primary") {

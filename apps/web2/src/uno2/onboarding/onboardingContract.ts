@@ -9,6 +9,11 @@
  * @module uno2/onboarding/onboardingContract
  */
 
+import {
+  normalizeOnboardingProjectPath,
+  onboardingProjectComparisonPath,
+} from "./onboardingPaths";
+
 // ── Scanner wire schema (POST /api/manager/onboarding/scan) ──────────────────
 
 export type OnboardingCliProvider = "claude" | "codex" | "antigravity";
@@ -64,6 +69,7 @@ export interface OnboardingScanManifestV1 {
   readonly environment_id: string;
   readonly environment_label: string;
   readonly environment_kind: OnboardingEnvironmentKind;
+  readonly home_dir?: string | undefined;
   readonly scanned_at: string;
   readonly duration_ms: number;
   readonly provider_usage: readonly OnboardingProviderUsageEntry[];
@@ -75,6 +81,15 @@ export interface OnboardingScanManifestV1 {
 export interface OnboardingScanConsent {
   readonly read_cli_history: boolean;
   readonly scan_projects: boolean;
+}
+
+export interface OnboardingScanRequestV1 {
+  readonly consent: true;
+  readonly include_cli_history: boolean;
+  readonly include_projects: boolean;
+  readonly environment_id: string;
+  readonly environment_label: string;
+  readonly environment_kind: OnboardingEnvironmentKind;
 }
 
 // ── Parallel Interactive Quiz (Step 4) ───────────────────────────────────────
@@ -155,6 +170,8 @@ export interface OnboardingConnectedEnvRef {
   readonly label: string;
   readonly kind: OnboardingEnvironmentKind;
   readonly box_id?: number | undefined;
+  /** Bot-compatible hand id (`computer:<boxId>` or `computer:<helperId>`), or `null` when unreachable by cloud bots. */
+  readonly bot_hand_id?: string | null | undefined;
 }
 
 export interface OnboardingSynthesizeRequestV1 {
@@ -461,6 +478,71 @@ function pickUniqueBotTempId(base: string, existingIds: ReadonlySet<string>): st
   return `${base}-${Date.now().toString(36)}`;
 }
 
+/** Stable selection key distinguishing same-slug projects across computers by `(computer, path)`. */
+export function onboardingProjectSelectionKey(
+  project: Pick<OnboardingProposedProject, "environment_id" | "path">,
+  homeDir?: string | null,
+  environmentKind?: string | null,
+): string {
+  const envId = typeof project.environment_id === "string" ? project.environment_id.trim() : "";
+  const dir =
+    typeof project.path === "string"
+      ? onboardingProjectComparisonPath(project.path, { homeDir, environmentKind }) ||
+        project.path.trim()
+      : "";
+  return `${envId}::${dir}`;
+}
+
+/**
+ * Stable selection key for pinned items in Review & Apply.
+ * Folder pins are keyed by `(computer, path)` so two computers with the same
+ * folder path never share a single checkbox toggle.
+ */
+export function onboardingPinSelectionKey(
+  pin: Pick<OnboardingProposedPinnedItem, "kind" | "doc_key" | "path" | "env_id">,
+  idx: number,
+  homeDir?: string | null,
+  environmentKind?: string | null,
+): string {
+  if (pin.kind === "folder" && typeof pin.path === "string" && pin.path.trim()) {
+    const envId = typeof pin.env_id === "string" ? pin.env_id.trim() : "";
+    const dir =
+      onboardingProjectComparisonPath(pin.path, { homeDir, environmentKind }) || pin.path.trim();
+    return `folder:${envId}::${dir}`;
+  }
+  if (typeof pin.doc_key === "string" && pin.doc_key.trim()) {
+    return pin.doc_key.trim();
+  }
+  if (typeof pin.path === "string" && pin.path.trim()) {
+    const envId = typeof pin.env_id === "string" ? pin.env_id.trim() : "";
+    return `${pin.kind}:${envId}::${pin.path.trim()}`;
+  }
+  return `${pin.kind}:${idx}`;
+}
+
+const LOCAL_ENV_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Resolves the `allowed_computers` hand id for an environment using the same
+ * rule as the rest of Uno Work (`computer:<boxId>` for cloud boxes,
+ * `computer:<helperId>` for helper-connected Macs, and `null` for local
+ * computers without a connected helper).
+ */
+export function resolveConnectedEnvBotHandId(env: OnboardingConnectedEnvRef): string | null {
+  if (env.bot_hand_id === null) return null;
+  if (typeof env.bot_hand_id === "string") {
+    const trimmed = env.bot_hand_id.trim();
+    if (!trimmed) return null;
+    const rawId = trimmed.startsWith("computer:") ? trimmed.slice("computer:".length) : trimmed;
+    if (!rawId || LOCAL_ENV_UUID_RE.test(rawId)) return null;
+    return `computer:${rawId}`;
+  }
+  if (typeof env.box_id === "number" && Number.isFinite(env.box_id)) {
+    return `computer:${env.box_id}`;
+  }
+  return null;
+}
+
 /**
  * Deterministic local/fallback proposal generator used when the backend
  * `/api/v1/work/onboarding/synthesize` endpoint isn't deployed yet or fails.
@@ -470,19 +552,26 @@ export function buildFallbackOnboardingProposal(
   req: OnboardingSynthesizeRequestV1,
 ): OnboardingProposalV1 {
   const existingSet = new Set(req.existing_bot_ids.map((id) => id.trim().toLowerCase()));
-  const seenSlugs = new Set<string>();
+  const seenProjectKeys = new Set<string>();
   const proposedProjects: OnboardingProposedProject[] = [];
 
   for (const manifest of req.manifests) {
     for (const proj of manifest.projects) {
-      if (seenSlugs.has(proj.slug) || proposedProjects.length >= 6) continue;
-      seenSlugs.add(proj.slug);
+      const normalizedPath = normalizeOnboardingProjectPath(proj.path, manifest.home_dir);
+      if (!normalizedPath) continue;
+      const projKey = onboardingProjectSelectionKey(
+        { environment_id: manifest.environment_id, path: normalizedPath },
+        manifest.home_dir,
+        manifest.environment_kind,
+      );
+      if (seenProjectKeys.has(projKey) || proposedProjects.length >= 6) continue;
+      seenProjectKeys.add(projKey);
       proposedProjects.push({
         slug: proj.slug,
         name: proj.name,
         environment_id: manifest.environment_id,
-        path: proj.path,
-        auto_unigit: proj.auto_sync_eligible,
+        path: normalizedPath,
+        auto_unigit: proj.auto_sync_eligible === true,
         secrets_deferred: true,
         reason:
           proj.session_count_30d > 0
@@ -494,7 +583,10 @@ export function buildFallbackOnboardingProposal(
     }
   }
 
-  const allHands = ["ephemeral", ...req.connected_environments.map((env) => `computer:${env.id}`)];
+  const computerHands = req.connected_environments
+    .map((env) => resolveConnectedEnvBotHandId(env))
+    .filter((hand): hand is string => hand !== null);
+  const allHands = Array.from(new Set(["ephemeral", ...computerHands]));
   const primarySource = req.connected_ai_sources[0];
   const defaultModelRec: OnboardingProposedModelRecommendation = {
     ...(primarySource
@@ -525,7 +617,7 @@ export function buildFallbackOnboardingProposal(
       : "Active pairing: ping right away when you need an answer or are blocked.";
 
   const mainTempId = pickUniqueBotTempId("uno-main", existingSet);
-  const projectSlugs = proposedProjects.map((p) => p.slug);
+  const projectSlugs = Array.from(new Set(proposedProjects.map((p) => p.slug)));
 
   const mainSchedules: OnboardingProposedSchedule[] =
     req.quiz.enable_morning_brief && req.quiz.morning_brief_time !== "off"
@@ -603,7 +695,10 @@ export function buildFallbackOnboardingProposal(
   }> = [];
 
   if (req.quiz.team_split === "by_project" && proposedProjects.length > 0) {
-    for (const proj of proposedProjects.slice(0, 4)) {
+    const seenBotSlugs = new Set<string>();
+    for (const proj of proposedProjects) {
+      if (seenBotSlugs.has(proj.slug) || specialistBlueprints.length >= 4) continue;
+      seenBotSlugs.add(proj.slug);
       specialistBlueprints.push({
         baseId: `bot-${proj.slug}`,
         name: proj.name,

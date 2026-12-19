@@ -19,14 +19,21 @@ import { useShallow } from "zustand/react/shallow";
 import { aiHoursSummary } from "../../../account/aiHours";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUpdateSettings } from "../../../hooks/useSettings";
-import { cn } from "../../../lib/utils";
+import { cn, newCommandId, newProjectId } from "../../../lib/utils";
 import { readEnvironmentApi } from "../../../environmentApi";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
+import type { ConnectedComputer } from "../../../uno2/types";
+import { botHandIdForComputer } from "../../../uno2/useUno2Computers";
 import {
   applyOnboardingProposal,
+  collectOccupiedSummonShortcuts,
   type OnboardingApplyProgress,
 } from "../../../uno2/onboarding/onboardingApply";
+import {
+  buildComputerEnvironmentMap,
+  createOnboardingProjectSyncDeps,
+} from "../../../uno2/onboarding/onboardingProjectSync";
 import type { ScanEnvironmentTarget } from "../../../uno2/onboarding/onboardingClient";
 import type {
   OnboardingConnectedAiSourceRef,
@@ -40,10 +47,10 @@ import {
 } from "../../../uno2/onboarding/useOnboardingWizard";
 import { getSharedProactiveClient } from "../../../uno2/proactive/proactiveClient";
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
+import { SUMMON_STATE_QUERY_KEY, useSummonShortcuts } from "../../../uno2/useSummonShortcuts";
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
 import { UnoIcon } from "../../Icons";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
-import { toastManager } from "../../ui/toast";
 import { PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
 import { StepAutoSetup } from "./StepAutoSetup";
 import { StepConnectAi } from "./StepConnectAi";
@@ -55,6 +62,21 @@ function mapComputerKind(kind: string): OnboardingEnvironmentKind {
   if (kind === "mac") return "mac";
   if (kind === "vps") return "vps";
   return "cloud_vm";
+}
+
+export function buildConnectedOnboardingEnvironments(
+  computers: readonly Pick<
+    ConnectedComputer,
+    "id" | "name" | "kind" | "boxId" | "source" | "connectedViaHelper" | "helperComputerId" | "aliasIds"
+  >[],
+): readonly OnboardingConnectedEnvRef[] {
+  return computers.map((c) => ({
+    id: c.id,
+    label: c.name,
+    kind: mapComputerKind(c.kind),
+    ...(typeof c.boxId === "number" ? { box_id: c.boxId } : {}),
+    bot_hand_id: botHandIdForComputer(c),
+  }));
 }
 
 export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
@@ -71,6 +93,11 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   const computers = useVisibleComputers();
   const { connectors } = useWorkConnectors();
   const { data: existingBots } = useFluidBots();
+  const summon = useSummonShortcuts();
+  const occupiedShortcuts = useMemo(
+    () => collectOccupiedSummonShortcuts(summon.state?.shortcuts),
+    [summon.state?.shortcuts],
+  );
   const storeProjects = useStore(useShallow(selectProjectsAcrossEnvironments));
 
   const hours = aiHoursSummary({ subscription, balance });
@@ -102,9 +129,11 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     return set;
   }, [aiAccount.yourAi.plans]);
 
-  const wizard = useOnboardingWizard({ connectedFamilies });
+  const wizard = useOnboardingWizard({ connectedFamilies, occupiedShortcuts });
   const [launching, setLaunching] = useState(false);
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [skippedBotNames, setSkippedBotNames] = useState<readonly string[]>([]);
 
   const selectedScanEnvIds = useMemo(
     () =>
@@ -150,13 +179,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   }, [aiAccount.yourAi.plans, unoAiReady]);
 
   const connectedEnvironments = useMemo<readonly OnboardingConnectedEnvRef[]>(
-    () =>
-      computers.map((c) => ({
-        id: c.id,
-        label: c.name,
-        kind: mapComputerKind(c.kind),
-        ...(typeof c.boxId === "number" ? { box_id: c.boxId } : {}),
-      })),
+    () => buildConnectedOnboardingEnvironments(computers),
     [computers],
   );
 
@@ -188,32 +211,57 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     ],
   );
 
+  const availableComputerEnvMap = useMemo(
+    () => buildComputerEnvironmentMap(computers),
+    [computers],
+  );
+
+  const computerLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const c of computers) {
+      labels[c.id] = c.name;
+      if (c.environmentId) labels[c.environmentId] = c.name;
+    }
+    return labels;
+  }, [computers]);
+
+  const unavailableSyncProjects = useMemo(() => {
+    if (!wizard.proposal) return [];
+    const missing: string[] = [];
+    const seen = new Set<string>();
+    for (const proj of wizard.proposal.projects) {
+      if (availableComputerEnvMap.has(proj.environment_id)) continue;
+      if (seen.has(proj.name)) continue;
+      seen.add(proj.name);
+      missing.push(proj.name);
+    }
+    return missing;
+  }, [availableComputerEnvMap, wizard.proposal]);
+
   const handleLaunch = useCallback(async () => {
     if (!wizard.proposal || !wizard.selections || launching) return;
     setLaunching(true);
+    setApplyError(null);
     try {
-      const projectEnvById = new Map(storeProjects.map((p) => [p.id, p.environmentId] as const));
+      const projectSyncDeps = createOnboardingProjectSyncDeps({
+        storeProjects,
+        computers,
+        manifests: wizard.manifests,
+        readEnvApi: readEnvironmentApi,
+        createProjectId: newProjectId,
+        createCommandId: newCommandId,
+      });
       const result = await applyOnboardingProposal({
         proposal: wizard.proposal,
         selections: wizard.selections,
         quiz: wizard.quiz,
+        manifests: wizard.manifests,
         rerun,
         onProgress: setApplyProgress,
         deps: {
           accountAiSetup: aiAccount.setup,
           aiPlans: aiAccount.plans,
-          findLocalProjectIdByPath: (projectPath) => {
-            const normalized = projectPath.replace(/\/+$/, "");
-            const match = storeProjects.find((p) => p.cwd.replace(/\/+$/, "") === normalized);
-            return match ? match.id : null;
-          },
-          enableProjectSync: async (projectId) => {
-            const envId = projectEnvById.get(projectId);
-            if (!envId) return;
-            const envApi = readEnvironmentApi(envId);
-            if (!envApi) return;
-            await envApi.projectSync.setEnabled({ projectId, enabled: true });
-          },
+          ...projectSyncDeps,
           syncProactivePreferences: async ({ primaryBotId, quiz }) => {
             // The proactive service is not live yet: nothing would read these.
             if (!proactivityEnabled) return;
@@ -239,7 +287,14 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
         },
       });
 
+      setSkippedBotNames(result.skippedBots);
       await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
+      await queryClient.invalidateQueries({ queryKey: SUMMON_STATE_QUERY_KEY });
+
+      if (!result.completed) {
+        setApplyError("Some setup steps didn't finish. Retry to complete setup.");
+        return;
+      }
 
       void navigate({
         to: "/bots/$botId",
@@ -248,17 +303,18 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
         replace: true,
       });
     } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn't launch the workspace",
-        description: error instanceof Error ? error.message : String(error),
-      });
+      setApplyError(
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : "Couldn't launch your workspace. Try again.",
+      );
     } finally {
       setLaunching(false);
     }
   }, [
     aiAccount.plans,
     aiAccount.setup,
+    computers,
     launching,
     navigate,
     proactivityEnabled,
@@ -266,6 +322,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     rerun,
     storeProjects,
     updateSettings,
+    wizard.manifests,
     wizard.proposal,
     wizard.quiz,
     wizard.selections,
@@ -399,11 +456,15 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
               proposal={wizard.proposal}
               selections={wizard.selections}
               manifests={wizard.manifests}
+              computerLabels={computerLabels}
+              unavailableSyncProjects={unavailableSyncProjects}
+              skippedBotNames={skippedBotNames}
               accountSetup={aiAccount.setup}
               aiPlans={aiAccount.plans}
               shortcutConflicts={wizard.shortcutConflicts}
               launching={launching}
               applyProgress={applyProgress}
+              applyError={applyError}
               onUpdateBot={wizard.updateBotOverride}
               onPickBotModel={wizard.setBotModelPick}
               onToggleProject={wizard.toggleProjectAutoUnigit}

@@ -475,7 +475,7 @@ export function SummonMorePanel(props: {
                     onClick={() => {
                       if (!summonState?.shortcuts) return;
                       setPendingVoiceId(preset.id);
-                      void saveShortcuts({ ...summonState.shortcuts, ttsVoiceId: preset.id }).catch(
+                      void saveShortcuts({ ttsVoiceId: preset.id }).catch(
                         () => setPendingVoiceId(null),
                       );
                     }}

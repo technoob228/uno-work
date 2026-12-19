@@ -781,12 +781,19 @@ export interface CreateBotInput {
   readonly name: string;
   readonly emoji?: string;
   readonly role: string;
+  readonly instruction?: string;
+  readonly idempotency_key?: string;
   readonly projects?: readonly string[];
   readonly allowed_computers?: readonly string[];
+  readonly allowed_secrets?: Readonly<Record<string, readonly string[]>>;
+  readonly workspace_paths?: Readonly<Record<string, string>>;
+  readonly default_hand?: string;
+  readonly connectors?: readonly string[];
   readonly worker_tier?: "coder" | "deep";
   readonly character?: string;
   readonly duties?: readonly string[];
   readonly routing_rules?: readonly BotRoutingRule[];
+  readonly initial_memory_facts?: readonly CreateMemoryFactInput[];
   /** Start the 3–4 question onboarding dialogue immediately in the bot's stream. */
   readonly start_onboarding?: boolean;
   readonly lang?: "ru" | "en";
@@ -1238,4 +1245,47 @@ export interface WorkspaceUIPatch {
 export interface WorkspaceUIUndoResponse {
   readonly ui: WorkspaceUISettings;
   readonly undone: boolean;
+}
+
+// ── Onboarding apply journal (`onboarding:apply:v1`, `/v1/workspace/onboarding-journal`) ─
+
+export type OnboardingBotStepKey =
+  | "profile"
+  | "projects"
+  | "memory"
+  | "schedules"
+  | "docs"
+  | "welcome"
+  | "shortcut";
+
+export type OnboardingBotJournalStatus =
+  | "in_progress"
+  | "applied"
+  | "skipped_existing_name"
+  | "skipped_by_user";
+
+export interface OnboardingBotJournalEntry {
+  readonly proposal_key: string;
+  readonly bot_id: string | null;
+  readonly bot_name: string;
+  readonly status: OnboardingBotJournalStatus;
+  readonly completed_steps: readonly OnboardingBotStepKey[];
+  readonly starter_doc_id?: string | null | undefined;
+  readonly widget_doc_id?: string | null | undefined;
+  readonly updated_at: string;
+}
+
+export interface OnboardingApplyJournal {
+  readonly schema_version: 1;
+  readonly run_id: string;
+  readonly bots: Readonly<Record<string, OnboardingBotJournalEntry>>;
+  readonly projects_done: boolean;
+  readonly workspace_ui_done: boolean;
+  readonly completed_at: string | null;
+  readonly updated_at: string;
+}
+
+export interface OnboardingJournalRecord {
+  readonly version: number;
+  readonly journal: OnboardingApplyJournal | null;
 }

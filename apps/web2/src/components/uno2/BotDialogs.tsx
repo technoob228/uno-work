@@ -78,7 +78,7 @@ export function NewBotForm(props: {
         name: finalName,
         emoji: newBotAvatar(Math.random, bots),
         ...botRolePatch(DEFAULT_BOT_ROLE),
-        projects: [],
+        projects: ["*"],
         allowed_computers: ["*"],
         worker_tier: "coder",
         start_onboarding: true,

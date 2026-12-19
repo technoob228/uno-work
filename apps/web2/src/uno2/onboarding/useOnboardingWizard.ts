@@ -7,16 +7,19 @@
  *
  * @module uno2/onboarding/useOnboardingWizard
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { AiPick } from "../aiSetup.logic";
 import {
   buildInitialReviewSelections,
+  normalizeOnboardingShortcutForPlatform,
   type OnboardingBotReviewOverride,
   type OnboardingReviewSelections,
 } from "./onboardingApply";
 import {
+  clearUnsupportedScanCache,
   scanAuthorizedEnvironments,
+  type ScanEnvironmentOutcome,
   type ScanEnvironmentTarget,
   synthesizeOnboardingProposal,
 } from "./onboardingClient";
@@ -63,6 +66,7 @@ export interface AutoSetupStatus {
   readonly message: string;
   readonly pct: number;
   readonly scanSkipped: boolean;
+  readonly scanOutcomes?: readonly ScanEnvironmentOutcome[];
   readonly source: "live" | "fallback" | null;
   readonly error: string | null;
 }
@@ -73,6 +77,7 @@ const INITIAL_AUTO_SETUP_STATUS: AutoSetupStatus = {
   message: "",
   pct: 0,
   scanSkipped: false,
+  scanOutcomes: [],
   source: null,
   error: null,
 };
@@ -88,24 +93,38 @@ export function canContinueFromAiStep(input: {
   return input.unoAiReady || input.readyPlansCount >= 1 || input.readyKeysCount >= 1;
 }
 
-/** Detects duplicate shortcut assignments across included bots on the Review Screen. */
+/**
+ * Detects duplicate shortcut assignments across included bots on the Review
+ * Screen as well as conflicts with already-occupied desktop summon shortcuts.
+ */
 export function detectShortcutConflicts(
   bots: Readonly<Record<string, OnboardingBotReviewOverride>>,
+  occupiedShortcuts?: ReadonlySet<string>,
+  platform?: string,
 ): Readonly<Record<string, readonly string[]>> {
+  const occupiedNormalized = new Set<string>();
+  for (const raw of occupiedShortcuts ?? []) {
+    const clean = normalizeOnboardingShortcutForPlatform(raw, platform);
+    if (clean) occupiedNormalized.add(clean);
+  }
   const byShortcut = new Map<string, string[]>();
+  const conflicts: Record<string, string[]> = {};
   for (const [tempId, bot] of Object.entries(bots)) {
     if (!bot.included) continue;
-    const key = bot.shortcut?.trim().toLowerCase();
+    const key = normalizeOnboardingShortcutForPlatform(bot.shortcut, platform);
     if (!key) continue;
+    if (occupiedNormalized.has(key)) {
+      conflicts[tempId] = ["existing"];
+    }
     const list = byShortcut.get(key) ?? [];
     list.push(tempId);
     byShortcut.set(key, list);
   }
-  const conflicts: Record<string, string[]> = {};
   for (const ids of byShortcut.values()) {
     if (ids.length <= 1) continue;
     for (const id of ids) {
-      conflicts[id] = ids.filter((other) => other !== id);
+      const peerConflicts = ids.filter((other) => other !== id);
+      conflicts[id] = [...(conflicts[id] ?? []), ...peerConflicts];
     }
   }
   return conflicts;
@@ -140,6 +159,7 @@ export interface StartAutoSetupInput {
 export function useOnboardingWizard(options: {
   readonly initialStep?: OnboardingWizardStepId;
   readonly connectedFamilies: ReadonlySet<"claude" | "chatgpt" | "gemini">;
+  readonly occupiedShortcuts?: ReadonlySet<string>;
 }) {
   const [step, setStep] = useState<OnboardingWizardStepId>(options.initialStep ?? "ai");
   const [selectedScanEnvIds, setSelectedScanEnvIds] = useState<readonly string[] | null>(null);
@@ -157,8 +177,16 @@ export function useOnboardingWizard(options: {
 
   const quizRef = useRef(quiz);
   quizRef.current = quiz;
+  const occupiedShortcutsRef = useRef(options.occupiedShortcuts);
+  occupiedShortcutsRef.current = options.occupiedShortcuts;
   const abortRef = useRef<AbortController | null>(null);
   const lastRunInputRef = useRef<StartAutoSetupInput | null>(null);
+
+  // Reset the unsupported-scan cache whenever a fresh wizard session mounts so
+  // recently upgraded daemons are retried on the new run.
+  useEffect(() => {
+    clearUnsupportedScanCache();
+  }, []);
 
   const stepIndex = ONBOARDING_WIZARD_STEPS.findIndex((s) => s.id === step);
 
@@ -239,7 +267,14 @@ export function useOnboardingWizard(options: {
         );
         if (controller.signal.aborted) return;
         setProposal(result.proposal);
-        setSelections(buildInitialReviewSelections(result.proposal));
+        setSelections(
+          buildInitialReviewSelections(
+            result.proposal,
+            occupiedShortcutsRef.current
+              ? { occupiedShortcuts: occupiedShortcutsRef.current }
+              : undefined,
+          ),
+        );
         setAutoSetup((prev) => ({
           ...prev,
           phase: "ready",
@@ -300,7 +335,7 @@ export function useOnboardingWizard(options: {
       });
 
       const liveManifests: OnboardingScanManifestV1[] = [];
-      const { manifests: scanned } = await scanAuthorizedEnvironments(
+      const { manifests: scanned, outcomes } = await scanAuthorizedEnvironments(
         runInput.scanTargets,
         consent,
         {
@@ -317,6 +352,7 @@ export function useOnboardingWizard(options: {
         },
       );
       setManifests(scanned);
+      setAutoSetup((prev) => ({ ...prev, scanOutcomes: outcomes }));
       await runSynthesis(runInput, scanned);
     },
     [consent, runSynthesis],
@@ -392,8 +428,8 @@ export function useOnboardingWizard(options: {
   }, [dismissedNudges, manifests, options.connectedFamilies, proposal]);
 
   const shortcutConflicts = useMemo(
-    () => (selections ? detectShortcutConflicts(selections.bots) : {}),
-    [selections],
+    () => (selections ? detectShortcutConflicts(selections.bots, options.occupiedShortcuts) : {}),
+    [options.occupiedShortcuts, selections],
   );
 
   return {

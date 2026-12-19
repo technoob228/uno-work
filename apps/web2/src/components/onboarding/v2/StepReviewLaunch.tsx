@@ -44,11 +44,14 @@ import type {
   OnboardingBotReviewOverride,
   OnboardingReviewSelections,
 } from "../../../uno2/onboarding/onboardingApply";
-import type {
-  OnboardingProposalV1,
-  OnboardingProposedBot,
-  OnboardingScanManifestV1,
+import {
+  onboardingPinSelectionKey,
+  onboardingProjectSelectionKey,
+  type OnboardingProposalV1,
+  type OnboardingProposedBot,
+  type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
+import { normalizeOnboardingProjectPath } from "../../../uno2/onboarding/onboardingPaths";
 import { shortcutFromKeyboardEvent } from "../../../uno2/onboarding/useOnboardingWizard";
 import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
@@ -274,7 +277,7 @@ function ProposedBotCard(props: {
             Secrets on request · none copied
           </span>
           {bot.starter_schedules
-            .filter((s) => s.enabled)
+            .filter((s) => s.enabled === true)
             .map((sch) => (
               <span
                 key={sch.name}
@@ -327,16 +330,48 @@ function ProposedBotCard(props: {
 
 // ── Main Review & Launch Screen ──────────────────────────────────────────────
 
+export function formatScannedComputersLine(
+  manifests: readonly OnboardingScanManifestV1[],
+  skippedProjectNames: readonly string[] = [],
+  skippedBotNames: readonly string[] = [],
+): string {
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const manifest of manifests) {
+    const label =
+      typeof manifest?.environment_label === "string" ? manifest.environment_label.trim() : "";
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    labels.push(label);
+  }
+  const parts = [
+    labels.length > 0 ? `Scanned from ${labels.join(", ")}` : "Built from your answers",
+  ];
+  const skippedBots = skippedBotNames.map((n) => n.trim()).filter(Boolean);
+  if (skippedBots.length > 0) {
+    parts.push(`Kept existing ${skippedBots.join(", ")}`);
+  }
+  const skipped = skippedProjectNames.map((n) => n.trim()).filter(Boolean);
+  if (skipped.length > 0) {
+    parts.push(`Sync skipped for ${skipped.join(", ")}`);
+  }
+  return parts.join(" · ");
+}
+
 export function StepReviewLaunch(props: {
   readonly proposal: OnboardingProposalV1;
   readonly selections: OnboardingReviewSelections;
   readonly manifests: readonly OnboardingScanManifestV1[];
+  readonly computerLabels?: Readonly<Record<string, string>>;
+  readonly unavailableSyncProjects?: readonly string[];
+  readonly skippedBotNames?: readonly string[];
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
   readonly shortcutConflicts: Readonly<Record<string, readonly string[]>>;
   readonly showDesktopShortcuts?: boolean;
   readonly launching: boolean;
   readonly applyProgress: OnboardingApplyProgress | null;
+  readonly applyError?: string | null;
   readonly onUpdateBot: (tempId: string, patch: Partial<OnboardingBotReviewOverride>) => void;
   readonly onPickBotModel: (tempId: string, pick: AiPick | null) => void;
   readonly onToggleProject: (slug: string, enabled: boolean) => void;
@@ -348,46 +383,96 @@ export function StepReviewLaunch(props: {
   const [previewWidgetKey, setPreviewWidgetKey] = useState<string | null>(null);
   const showDesktopShortcuts = props.showDesktopShortcuts ?? isElectron;
 
+  const computerLabelById = new Map<string, string>();
+  for (const [id, label] of Object.entries(props.computerLabels ?? {})) {
+    if (id.trim() && label.trim()) computerLabelById.set(id.trim(), label.trim());
+  }
+  for (const manifest of props.manifests) {
+    const id = typeof manifest?.environment_id === "string" ? manifest.environment_id.trim() : "";
+    const label =
+      typeof manifest?.environment_label === "string" ? manifest.environment_label.trim() : "";
+    if (id && label && !computerLabelById.has(id)) {
+      computerLabelById.set(id, label);
+    }
+  }
+
+  const projectPathCounts = new Map<string, number>();
+  for (const project of props.proposal.projects) {
+    const pathKey = (normalizeOnboardingProjectPath(project.path) || project.path.trim()).toLowerCase();
+    projectPathCounts.set(pathKey, (projectPathCounts.get(pathKey) ?? 0) + 1);
+  }
+
+  const pinnedFolderPathCounts = new Map<string, number>();
+  for (const pin of props.proposal.workspace_ui.pinned_items) {
+    if (pin.kind !== "folder" || !pin.path) continue;
+    const pathKey = (normalizeOnboardingProjectPath(pin.path) || pin.path.trim()).toLowerCase();
+    pinnedFolderPathCounts.set(pathKey, (pinnedFolderPathCounts.get(pathKey) ?? 0) + 1);
+  }
+
   const includedBotsCount = props.proposal.bots.filter(
     (b) => b.is_main || props.selections.bots[b.temp_id]?.included !== false,
   ).length;
   const specialistCount = Math.max(0, includedBotsCount - 1);
-  const includedProjectsCount = props.proposal.projects.filter(
-    (p) => props.selections.projectAutoUnigit[p.slug],
-  ).length;
+  const includedProjectsCount = props.proposal.projects.filter((p) => {
+    const key = onboardingProjectSelectionKey(p);
+    return key in props.selections.projectAutoUnigit
+      ? props.selections.projectAutoUnigit[key] === true
+      : props.selections.projectAutoUnigit[p.slug] === true;
+  }).length;
 
   return (
     <div className="flex flex-col gap-6" data-testid="onboarding-step-review">
       {/* Sticky Top Summary Bar */}
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 backdrop-blur-sm">
-        <div className="min-w-0">
-          <div className="text-sm font-semibold text-foreground" data-testid="review-summary-title">
-            1 main + {specialistCount}{" "}
-            {specialistCount === 1 ? "specialist bot" : "specialist bots"}
-            {props.proposal.projects.length > 0
-              ? ` · ${includedProjectsCount} ${includedProjectsCount === 1 ? "project" : "projects"}`
-              : ""}
+      <div className="sticky top-0 z-10 flex flex-col gap-2.5 rounded-xl border border-border bg-card/95 px-4 py-3 backdrop-blur-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-foreground" data-testid="review-summary-title">
+              1 main + {specialistCount}{" "}
+              {specialistCount === 1 ? "specialist bot" : "specialist bots"}
+              {props.proposal.projects.length > 0
+                ? ` · ${includedProjectsCount} ${includedProjectsCount === 1 ? "project" : "projects"}`
+                : ""}
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {props.launching && props.applyProgress
+                ? `${props.applyProgress.label} (${props.applyProgress.completedSteps}/${props.applyProgress.totalSteps})`
+                : "These are normal settings. You can change any bot or widget later."}
+            </p>
+            <p className="mt-0.5 text-2xs text-muted-foreground" data-testid="review-scanned-computers">
+              {formatScannedComputersLine(
+                props.manifests,
+                props.unavailableSyncProjects,
+                props.skippedBotNames,
+              )}
+            </p>
           </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {props.launching && props.applyProgress
-              ? `${props.applyProgress.label} (${props.applyProgress.completedSteps}/${props.applyProgress.totalSteps})`
-              : "These are normal settings. You can change any bot or widget later."}
-          </p>
+          <div className="flex items-center gap-2">
+            <TextAction onClick={() => setAuditOpen(true)} data-testid="review-open-audit">
+              <EyeIcon />
+              What was read
+            </TextAction>
+            <PrimaryButton
+              disabled={props.launching}
+              onClick={props.onLaunch}
+              data-testid="onboarding-launch-workspace"
+            >
+              <RocketIcon />
+              {props.launching ? "Launching…" : "Launch workspace"}
+            </PrimaryButton>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <TextAction onClick={() => setAuditOpen(true)} data-testid="review-open-audit">
-            <EyeIcon />
-            What was read
-          </TextAction>
-          <PrimaryButton
-            disabled={props.launching}
-            onClick={props.onLaunch}
-            data-testid="onboarding-launch-workspace"
+        {props.applyError && !props.launching ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-xs text-muted-foreground"
+            role="status"
+            data-testid="review-apply-error"
           >
-            <RocketIcon />
-            {props.launching ? "Launching…" : "Launch workspace"}
-          </PrimaryButton>
-        </div>
+            <span>{props.applyError}</span>
+            <QuietButton onClick={props.onLaunch} data-testid="review-apply-retry">
+              Retry
+            </QuietButton>
+          </div>
+        ) : null}
       </div>
 
       {/* Bot Cards */}
@@ -435,22 +520,41 @@ export function StepReviewLaunch(props: {
             </p>
             <div className="flex flex-col gap-2">
               {props.proposal.projects.map((project) => {
-                const checked = Boolean(props.selections.projectAutoUnigit[project.slug]);
+                const projectKey = onboardingProjectSelectionKey(project);
+                const checked =
+                  projectKey in props.selections.projectAutoUnigit
+                    ? props.selections.projectAutoUnigit[projectKey] === true
+                    : props.selections.projectAutoUnigit[project.slug] === true;
+                const pathKey = (
+                  normalizeOnboardingProjectPath(project.path) || project.path.trim()
+                ).toLowerCase();
+                const showComputer = (projectPathCounts.get(pathKey) ?? 0) > 1;
+                const computerLabel =
+                  computerLabelById.get(project.environment_id) ?? project.environment_id;
                 return (
                   <label
-                    key={project.slug}
+                    key={projectKey}
                     className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/70 bg-background px-3 py-2"
                     data-testid={`review-project-${project.slug}`}
+                    data-project-key={projectKey}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <Checkbox
                         checked={checked}
-                        onCheckedChange={(val) => props.onToggleProject(project.slug, Boolean(val))}
+                        onCheckedChange={(val) => props.onToggleProject(projectKey, Boolean(val))}
                       />
                       <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" />
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-medium text-foreground">
-                          {project.name}
+                        <div className="flex items-center gap-1.5 truncate text-xs font-medium text-foreground">
+                          <span className="truncate">{project.name}</span>
+                          {showComputer ? (
+                            <span
+                              className="shrink-0 text-2xs font-normal text-muted-foreground"
+                              data-testid={`review-project-computer-${project.environment_id}`}
+                            >
+                              · {computerLabel}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="truncate text-2xs text-muted-foreground">
                           {project.path} · {project.reason}
@@ -477,11 +581,23 @@ export function StepReviewLaunch(props: {
               <span>Pinned</span>
             </div>
             {props.proposal.workspace_ui.pinned_items.map((pin, idx) => {
-              const key = pin.doc_key ?? pin.path ?? `${pin.kind}:${idx}`;
+              const key = onboardingPinSelectionKey(pin, idx);
               const checked = props.selections.includedPins[key] !== false;
+              const folderPathKey =
+                pin.kind === "folder" && pin.path
+                  ? (normalizeOnboardingProjectPath(pin.path) || pin.path.trim()).toLowerCase()
+                  : null;
+              const showPinComputer =
+                folderPathKey !== null &&
+                (pinnedFolderPathCounts.get(folderPathKey) ?? 0) > 1 &&
+                Boolean(pin.env_id);
+              const pinComputerLabel = pin.env_id
+                ? (computerLabelById.get(pin.env_id) ?? pin.env_id)
+                : null;
               return (
                 <label
                   key={key}
+                  data-pin-key={key}
                   className="flex cursor-pointer items-center gap-2 rounded-lg border border-border/70 bg-background px-2.5 py-2 text-xs"
                 >
                   <Checkbox
@@ -489,6 +605,11 @@ export function StepReviewLaunch(props: {
                     onCheckedChange={(val) => props.onTogglePin(key, Boolean(val))}
                   />
                   <span className="truncate font-medium text-foreground">{pin.label}</span>
+                  {showPinComputer && pinComputerLabel ? (
+                    <span className="truncate text-2xs text-muted-foreground">
+                      · {pinComputerLabel}
+                    </span>
+                  ) : null}
                   {pin.subtitle ? (
                     <span className="truncate text-2xs text-muted-foreground">
                       · {pin.subtitle}

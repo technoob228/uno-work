@@ -214,6 +214,104 @@ describe("Onboarding client & contract", () => {
     resetUnsupportedScanEnvironmentsForTests();
   });
 
+  it("sends canonical include_cli_history and include_projects consent flags to the scanner", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchEnvJson = vi.fn(async (req: { readonly body?: unknown }) => {
+      capturedBodies.push((req.body ?? {}) as Record<string, unknown>);
+      return SAMPLE_MANIFEST;
+    }) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+    const target = {
+      id: "mac-1",
+      environmentId: "env-mac" as EnvironmentId,
+      label: "Mikhail MacBook",
+      kind: "mac" as const,
+    };
+
+    await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: false, scan_projects: true },
+      fetchEnvJson ? { fetchEnvJson } : {},
+    );
+
+    expect(capturedBodies).toHaveLength(1);
+    expect(capturedBodies[0]).toMatchObject({
+      consent: true,
+      include_cli_history: false,
+      include_projects: true,
+      environment_id: "mac-1",
+      environment_label: "Mikhail MacBook",
+      environment_kind: "mac",
+    });
+    expect(capturedBodies[0]).not.toHaveProperty("read_cli_history");
+    expect(capturedBodies[0]).not.toHaveProperty("scan_projects");
+  });
+
+  it("times out slow computers independently, keeps fast manifests, and quietly skips 404 daemons", async () => {
+    resetUnsupportedScanEnvironmentsForTests();
+    const fastTarget = {
+      id: "mac-fast",
+      environmentId: "env-mac-fast" as EnvironmentId,
+      label: "Mikhail Mac",
+      kind: "mac" as const,
+    };
+    const slowTarget = {
+      id: "box-slow",
+      environmentId: "env-box-slow" as EnvironmentId,
+      label: "Slow Box",
+      kind: "cloud_vm" as const,
+    };
+    const legacyTarget = {
+      id: "box-legacy",
+      environmentId: "env-box-legacy" as EnvironmentId,
+      label: "Legacy Box",
+      kind: "cloud_vm" as const,
+    };
+
+    let slowSignalAborted = false;
+    const fetchEnvJson = vi.fn(
+      async (req: { readonly environmentId: EnvironmentId; readonly signal?: AbortSignal }) => {
+        if (req.environmentId === fastTarget.environmentId) {
+          return {
+            ...SAMPLE_MANIFEST,
+            environment_id: fastTarget.id,
+            environment_label: fastTarget.label,
+          };
+        }
+        if (req.environmentId === legacyTarget.environmentId) {
+          throw new EnvironmentHttpError(404, "Not Found", legacyTarget.environmentId);
+        }
+        req.signal?.addEventListener("abort", () => {
+          slowSignalAborted = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return {
+          ...SAMPLE_MANIFEST,
+          environment_id: slowTarget.id,
+          environment_label: slowTarget.label,
+        };
+      },
+    ) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+
+    const res = await scanAuthorizedEnvironments(
+      [fastTarget, slowTarget, legacyTarget],
+      { read_cli_history: true, scan_projects: true },
+      {
+        ...(fetchEnvJson ? { fetchEnvJson } : {}),
+        timeoutMs: 30,
+      },
+    );
+
+    expect(res.manifests.map((m) => m.environment_label)).toEqual(["Mikhail Mac"]);
+    expect(res.skippedCount).toBe(2);
+    expect(slowSignalAborted).toBe(true);
+    expect(res.outcomes.map((o) => [o.target.id, o.status])).toEqual([
+      ["mac-fast", "ok"],
+      ["box-slow", "timeout"],
+      ["box-legacy", "unsupported"],
+    ]);
+    resetUnsupportedScanEnvironmentsForTests();
+  });
+
   it("detects missing subscriptions only for providers with >= 5 sessions not connected", () => {
     const nudges = detectMissingAiSuggestions([SAMPLE_MANIFEST], new Set(["claude"]));
     // Claude is connected, Antigravity has only 3 sessions, Codex has 42 and isn't connected
@@ -288,5 +386,519 @@ describe("Onboarding client & contract", () => {
       quiz: { ...req.quiz, team_split: "by_project" },
     });
     expect(byProj.bots.some((b) => b.name === "uno-project")).toBe(true);
+  });
+
+  it("drops incomplete scan manifests (missing environment_label) and projects without path on entry", async () => {
+    const missingLabelTarget = {
+      id: "box-nolabel",
+      environmentId: "env-box-nolabel" as EnvironmentId,
+      label: "No Label Box",
+      kind: "cloud_vm" as const,
+    };
+    const partialProjectsTarget = {
+      id: "mac-partial",
+      environmentId: "env-mac-partial" as EnvironmentId,
+      label: "Mac Partial",
+      kind: "mac" as const,
+    };
+
+    const fetchEnvJson = vi.fn(async (req: { readonly environmentId: EnvironmentId }) => {
+      if (req.environmentId === missingLabelTarget.environmentId) {
+        const { environment_label: _omitted, ...withoutLabel } = SAMPLE_MANIFEST;
+        return withoutLabel;
+      }
+      return {
+        ...SAMPLE_MANIFEST,
+        environment_id: "mac-partial",
+        environment_label: "Mac Partial",
+        projects: [
+          { slug: "broken-no-path", name: "Broken", auto_sync_eligible: true },
+          { slug: "empty-path", name: "Empty", path: "   ", auto_sync_eligible: true },
+          SAMPLE_MANIFEST.projects[0],
+        ],
+      };
+    }) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+
+    const scanRes = await scanAuthorizedEnvironments(
+      [missingLabelTarget, partialProjectsTarget],
+      { read_cli_history: true, scan_projects: true },
+      fetchEnvJson ? { fetchEnvJson } : {},
+    );
+
+    expect(scanRes.manifests).toHaveLength(1);
+    expect(scanRes.manifests[0]?.environment_label).toBe("Mac Partial");
+    expect(scanRes.manifests[0]?.projects.map((p) => p.slug)).toEqual(["uno-project"]);
+    expect(scanRes.outcomes.map((o) => [o.target.id, o.status])).toEqual([
+      ["box-nolabel", "error"],
+      ["mac-partial", "ok"],
+    ]);
+
+    const baseProposal = buildFallbackOnboardingProposal({
+      manifests: [SAMPLE_MANIFEST],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "Mac", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const malformedProposal = {
+      ...baseProposal,
+      projects: [
+        { slug: "missing-path", name: "Missing", environment_id: "mac-1", auto_unigit: true },
+        baseProposal.projects[0],
+      ],
+    };
+
+    const { isValidScanManifest, sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const { environment_label: _dropped, ...manifestNoLabel } = SAMPLE_MANIFEST;
+    expect(isValidScanManifest(manifestNoLabel)).toBe(false);
+
+    const sanitized = sanitizeOnboardingProposal(malformedProposal);
+    expect(sanitized).not.toBeNull();
+    expect(sanitized?.projects.map((p) => p.slug)).toEqual(["uno-project"]);
+
+    // Proposal with no valid bots is rejected
+    expect(
+      sanitizeOnboardingProposal({
+        ...baseProposal,
+        bots: [{ temp_id: "", name: "" }],
+      }),
+    ).toBeNull();
+  });
+
+  it("expires the unsupported-scan cache after TTL and resets it when cleared", async () => {
+    const client = await import("./onboardingClient");
+    client.resetUnsupportedScanEnvironmentsForTests();
+    let clock = 1_000_000;
+    let shouldFail = true;
+    const target = {
+      id: "box-upgraded",
+      environmentId: "env-box-upgraded" as EnvironmentId,
+      label: "Upgraded Box",
+      kind: "cloud_vm" as const,
+    };
+    const fetchEnvJson = vi.fn(async () => {
+      if (shouldFail) {
+        throw new EnvironmentHttpError(404, "Not Found", target.environmentId);
+      }
+      return {
+        ...SAMPLE_MANIFEST,
+        environment_id: target.id,
+        environment_label: target.label,
+      };
+    }) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+
+    // 1. Initial 404 is cached
+    const first = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(first.skippedCount).toBe(1);
+    expect(fetchEnvJson).toHaveBeenCalledTimes(1);
+
+    // 2. Within TTL (9 minutes later) -> still skipped without HTTP call
+    shouldFail = false;
+    clock += 9 * 60 * 1000;
+    const cached = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(cached.skippedCount).toBe(1);
+    expect(fetchEnvJson).toHaveBeenCalledTimes(1);
+
+    // 3. Past TTL (10 minutes + 1 ms from initial 404) -> retries and succeeds
+    clock += 60 * 1000 + 1;
+    const afterExpiry = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(afterExpiry.manifests).toHaveLength(1);
+    expect(fetchEnvJson).toHaveBeenCalledTimes(2);
+
+    // 4. Explicit clear (called on new wizard launch) resets cache immediately
+    shouldFail = true;
+    await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(fetchEnvJson).toHaveBeenCalledTimes(3);
+    shouldFail = false;
+    client.clearUnsupportedScanCache();
+    const afterClear = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(afterClear.manifests).toHaveLength(1);
+    expect(fetchEnvJson).toHaveBeenCalledTimes(4);
+    client.resetUnsupportedScanEnvironmentsForTests();
+  });
+
+  it("uses bot hand ids (box number / helper id) in fallback proposals and excludes local computers without a helper", async () => {
+    const { buildConnectedOnboardingEnvironments } = await import(
+      "../../components/onboarding/v2/CanonicalOnboardingWizard"
+    );
+    const computers = [
+      {
+        id: "11111111-2222-4333-8444-555555555555",
+        name: "uno-work",
+        kind: "cloud_vm" as const,
+        status: "online" as const,
+        protocol: "uno-hand/v1",
+        capabilities: ["exec", "files"],
+        environmentId: "11111111-2222-4333-8444-555555555555",
+        boxId: 395,
+        source: "daemon" as const,
+      },
+      {
+        id: "22222222-3333-4444-8555-666666666666",
+        name: "Local Mac without helper",
+        kind: "mac" as const,
+        status: "online" as const,
+        protocol: "uno-hand/v1",
+        capabilities: ["exec", "files"],
+        environmentId: "22222222-3333-4444-8555-666666666666",
+        boxId: null,
+        source: "daemon" as const,
+      },
+      {
+        id: "33333333-4444-4555-8666-777777777777",
+        name: "Mikhail Mac (helper)",
+        kind: "mac" as const,
+        status: "online" as const,
+        protocol: "uno-hand/v1",
+        capabilities: ["exec", "files"],
+        environmentId: "33333333-4444-4555-8666-777777777777",
+        boxId: null,
+        source: "daemon" as const,
+        connectedViaHelper: true,
+        helperComputerId: "mac-mikhail",
+      },
+    ];
+
+    const connectedEnvironments = buildConnectedOnboardingEnvironments(computers);
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [SAMPLE_MANIFEST],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: connectedEnvironments,
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    for (const bot of proposal.bots) {
+      expect(bot.allowed_computers).toEqual([
+        "ephemeral",
+        "computer:395",
+        "computer:mac-mikhail",
+      ]);
+      expect(bot.allowed_computers).not.toContain("computer:11111111-2222-4333-8444-555555555555");
+      expect(bot.allowed_computers).not.toContain("computer:22222222-3333-4444-8555-666666666666");
+      expect(bot.allowed_computers).not.toContain("computer:33333333-4444-4555-8666-777777777777");
+    }
+
+    // Direct call without bot_hand_id also resolves box_id and drops local-only environments
+    const directProposal = buildFallbackOnboardingProposal({
+      manifests: [],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "env-box-42", label: "Cloud", kind: "cloud_vm", box_id: 42 },
+        { id: "local-only-uuid", label: "Local", kind: "mac" },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    expect(directProposal.bots[0]?.allowed_computers).toEqual(["ephemeral", "computer:42"]);
+  }, 30_000);
+
+  it("returns scanned manifests in deterministic target order regardless of response timing", async () => {
+    resetUnsupportedScanEnvironmentsForTests();
+    const targetSlow = {
+      id: "first-target",
+      environmentId: "env-first" as EnvironmentId,
+      label: "First",
+      kind: "mac" as const,
+    };
+    const targetFast = {
+      id: "second-target",
+      environmentId: "env-second" as EnvironmentId,
+      label: "Second",
+      kind: "cloud_vm" as const,
+    };
+    const fetchEnvJson = vi.fn(async (req: { readonly environmentId: EnvironmentId }) => {
+      if (req.environmentId === targetSlow.environmentId) {
+        await new Promise((r) => setTimeout(r, 25));
+        return {
+          ...SAMPLE_MANIFEST,
+          environment_id: targetSlow.id,
+          environment_label: targetSlow.label,
+        };
+      }
+      return {
+        ...SAMPLE_MANIFEST,
+        environment_id: targetFast.id,
+        environment_label: targetFast.label,
+      };
+    }) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+
+    const res = await scanAuthorizedEnvironments(
+      [targetSlow, targetFast],
+      { read_cli_history: true, scan_projects: true },
+      fetchEnvJson ? { fetchEnvJson } : {},
+    );
+    expect(res.manifests.map((m) => m.environment_id)).toEqual(["first-target", "second-target"]);
+  });
+
+  it("drops server-proposed projects whose (computer, path) pair was not in the scans (Finding 1)", async () => {
+    const { sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const manifestA: OnboardingScanManifestV1 = {
+      ...SAMPLE_MANIFEST,
+      environment_id: "comp-a",
+      environment_label: "MacBook",
+      environment_kind: "mac",
+      home_dir: "/Users/mikhail",
+      projects: [
+        {
+          ...SAMPLE_MANIFEST.projects[0]!,
+          slug: "uno-project",
+          name: "uno-project",
+          path: "/Users/mikhail/projects/uno-project",
+        },
+      ],
+    };
+    const manifestB: OnboardingScanManifestV1 = {
+      ...SAMPLE_MANIFEST,
+      environment_id: "comp-b",
+      environment_label: "uno-work",
+      environment_kind: "cloud_vm",
+      home_dir: "/home/unowork",
+      projects: [],
+    };
+    const base = buildFallbackOnboardingProposal({
+      manifests: [manifestA],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "comp-a", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
+        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    const serverProposal = {
+      ...base,
+      projects: [
+        // Valid: found on comp-a
+        {
+          slug: "uno-project",
+          name: "uno-project",
+          environment_id: "comp-a",
+          path: "/Users/mikhail/projects/uno-project",
+          auto_unigit: true,
+          secrets_deferred: true,
+          reason: "Scanned on A",
+        },
+        // Invalid: path came from comp-a, but server returned it under comp-b!
+        {
+          slug: "wrong-computer",
+          name: "uno-project",
+          environment_id: "comp-b",
+          path: "/Users/mikhail/projects/uno-project",
+          auto_unigit: true,
+          secrets_deferred: true,
+          reason: "Wrong computer",
+        },
+        // Invalid: hallucinated path not in any scan
+        {
+          slug: "hallucinated",
+          name: "ghost",
+          environment_id: "comp-a",
+          path: "/Users/mikhail/projects/ghost",
+          auto_unigit: true,
+          secrets_deferred: true,
+          reason: "Not scanned",
+        },
+      ],
+    };
+
+    const sanitized = sanitizeOnboardingProposal(serverProposal, {
+      manifests: [manifestA, manifestB],
+      connectedEnvironments: [
+        { id: "comp-a", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
+        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
+    });
+
+    expect(sanitized).not.toBeNull();
+    expect(sanitized?.projects.map((p) => [p.environment_id, p.path])).toEqual([
+      ["comp-a", "/Users/mikhail/projects/uno-project"],
+    ]);
+  });
+
+  it("translates server environment ids in allowed_computers to bot hand ids and drops untranslatable/helperless ones (Finding 2)", async () => {
+    const { sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const connectedEnvironments = [
+      {
+        id: "11111111-2222-4333-8444-555555555555",
+        label: "uno-work",
+        kind: "cloud_vm" as const,
+        box_id: 395,
+        bot_hand_id: "computer:395",
+      },
+      {
+        id: "22222222-3333-4444-8555-666666666666",
+        label: "Mikhail Mac",
+        kind: "mac" as const,
+        bot_hand_id: "computer:mac-mikhail",
+      },
+      {
+        id: "33333333-4444-4555-8666-777777777777",
+        label: "Helperless Mac",
+        kind: "mac" as const,
+        bot_hand_id: null,
+      },
+    ];
+    const base = buildFallbackOnboardingProposal({
+      manifests: [],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: connectedEnvironments,
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    // Backend returns raw environment IDs and unknown IDs
+    const serverProposal = {
+      ...base,
+      bots: base.bots.map((bot) => ({
+        ...bot,
+        allowed_computers: [
+          "ephemeral",
+          "11111111-2222-4333-8444-555555555555",
+          "22222222-3333-4444-8555-666666666666",
+          "33333333-4444-4555-8666-777777777777", // helperless local Mac -> must be dropped
+          "unknown-env-id", // not connected -> must be dropped
+        ],
+        default_hand: "33333333-4444-4555-8666-777777777777",
+      })),
+    };
+
+    const sanitized = sanitizeOnboardingProposal(serverProposal, {
+      manifests: [],
+      connectedEnvironments,
+    });
+
+    expect(sanitized).not.toBeNull();
+    for (const bot of sanitized!.bots) {
+      expect(bot.allowed_computers).toEqual([
+        "ephemeral",
+        "computer:395",
+        "computer:mac-mikhail",
+      ]);
+      expect(bot.default_hand).toBe("ephemeral");
+    }
+  });
+
+  it("enforces strict boolean true for schedule enabled and project auto_unigit (Finding 5)", async () => {
+    const { sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const base = buildFallbackOnboardingProposal({
+      manifests: [SAMPLE_MANIFEST],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "Mac", kind: "mac", bot_hand_id: "computer:mac-1" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    const malformed = {
+      ...base,
+      projects: [
+        { ...base.projects[0]!, auto_unigit: "false" },
+        { ...base.projects[1]!, auto_unigit: undefined },
+      ],
+      bots: base.bots.map((bot, idx) =>
+        idx === 0
+          ? {
+              ...bot,
+              starter_schedules: [
+                { name: "Missing enabled", cron: "0 9 * * *", timezone: "UTC", label: "9am", prompt: "hi" },
+                { name: "String false", cron: "0 10 * * *", timezone: "UTC", label: "10am", prompt: "hi", enabled: "false" },
+                { name: "True schedule", cron: "0 11 * * *", timezone: "UTC", label: "11am", prompt: "hi", enabled: true },
+              ],
+            }
+          : bot,
+      ),
+    };
+
+    const sanitized = sanitizeOnboardingProposal(malformed, {
+      manifests: [SAMPLE_MANIFEST],
+      connectedEnvironments: [{ id: "mac-1", label: "Mac", kind: "mac", bot_hand_id: "computer:mac-1" }],
+    });
+
+    expect(sanitized).not.toBeNull();
+    expect(sanitized!.projects.every((p) => p.auto_unigit === false)).toBe(true);
+    const schedules = sanitized!.bots[0]!.starter_schedules;
+    expect(schedules.find((s) => s.name === "Missing enabled")?.enabled).toBe(false);
+    expect(schedules.find((s) => s.name === "String false")?.enabled).toBe(false);
+    expect(schedules.find((s) => s.name === "True schedule")?.enabled).toBe(true);
+  });
+
+  it("requires exactly one main bot and disambiguates duplicate bot temp_ids on entry (Finding 6)", async () => {
+    const { sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const base = buildFallbackOnboardingProposal({
+      manifests: [],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    // 1. Zero main bots -> rejected
+    expect(
+      sanitizeOnboardingProposal({
+        ...base,
+        bots: base.bots.map((b) => ({ ...b, is_main: false })),
+      }),
+    ).toBeNull();
+
+    // 2. Two main bots -> rejected
+    expect(
+      sanitizeOnboardingProposal({
+        ...base,
+        bots: base.bots.map((b, i) => ({ ...b, is_main: i < 2 })),
+      }),
+    ).toBeNull();
+
+    // 3. String "false" for is_main is NOT treated as true
+    expect(
+      sanitizeOnboardingProposal({
+        ...base,
+        bots: base.bots.map((b) => ({ ...b, is_main: "false" })),
+      }),
+    ).toBeNull();
+
+    // 4. Duplicate temp_ids are disambiguated uniquely and first_dialog points to the main bot
+    const dupIds = sanitizeOnboardingProposal({
+      ...base,
+      bots: [
+        { ...base.bots[0]!, temp_id: "dup-bot", is_main: true },
+        { ...base.bots[1]!, temp_id: "dup-bot", is_main: false },
+        { ...base.bots[1]!, temp_id: "DUP-BOT", is_main: false, name: "Analyst" },
+      ],
+      first_dialog: {
+        ...base.first_dialog,
+        main_bot_temp_id: "nonexistent-id",
+      },
+    });
+    expect(dupIds).not.toBeNull();
+    expect(dupIds!.bots.map((b) => b.temp_id)).toEqual(["dup-bot", "dup-bot-2", "DUP-BOT-3"]);
+    expect(dupIds!.first_dialog.main_bot_temp_id).toBe("dup-bot");
   });
 });
