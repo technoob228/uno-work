@@ -27,7 +27,7 @@
  *   node scripts/uno2-switch-electron-e2e.mjs
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -109,6 +109,46 @@ const SWITCH_TIMEOUT_MS = 45_000;
 const activeApps = new Set();
 const tempDirsToClean = new Set();
 
+async function runAsyncProbe(command, args, { env, timeoutMs = 8_000 }) {
+  return await new Promise((resolveProbe) => {
+    let stdout = "";
+    let stderr = "";
+    let finished = false;
+    const child = spawn(command, args, {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout?.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    const finish = (timedOut) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (child.pid) {
+        forceKillProcessTree(child.pid);
+      }
+      resolveProbe({
+        timedOut,
+        status: child.exitCode,
+        signal: child.signalCode,
+        stdout,
+        stderr,
+      });
+    };
+    child.once("exit", () => finish(false));
+    child.once("error", (err) => {
+      stderr += `\n[spawn error] ${err instanceof Error ? err.message : String(err)}`;
+      finish(false);
+    });
+    const timer = setTimeout(() => finish(true), timeoutMs);
+    timer.unref?.();
+  });
+}
+
 async function dumpFailureDiagnostics(label, handles, workspace, extra = {}) {
   for (const [index, handle] of handles.entries()) {
     if (!handle) continue;
@@ -151,6 +191,20 @@ async function dumpFailureDiagnostics(label, handles, workspace, extra = {}) {
     for (const d of procs.descendants) {
       console.error(`  descendant pid=${d.pid} ppid=${d.ppid} args=${d.args.slice(0, 220)}`);
     }
+    if (process.platform === "linux") {
+      try {
+        const xtree = execFileSync("xwininfo", ["-root", "-tree"], {
+          encoding: "utf8",
+          timeout: 2_000,
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        if (xtree) {
+          console.error(`\n[${label}] X11 window tree:\n${xtree.slice(0, 2_000)}`);
+        }
+      } catch {
+        // xwininfo not installed
+      }
+    }
     const rawConsole = handle.getConsoleLogs().trim();
     if (rawConsole) {
       const tail = rawConsole.length > 4_000 ? rawConsole.slice(-4_000) : rawConsole;
@@ -169,6 +223,7 @@ async function dumpFailureDiagnostics(label, handles, workspace, extra = {}) {
     );
   }
   if (extra.rawProbeMainEntry) {
+    // 1) Raw async 6s startup probe on the exact same broken main entry to capture stdout/stderr from byte 0.
     const probePort = await pickFreePort();
     const probeEnv = {
       ...process.env,
@@ -185,23 +240,37 @@ async function dumpFailureDiagnostics(label, handles, workspace, extra = {}) {
     };
     delete probeEnv.VITE_DEV_SERVER_URL;
     delete probeEnv.VITE_DEV_SERVER_URL_2;
-    const probeRes = spawnSync(
-      electronExecutablePath,
-      [
-        extra.rawProbeMainEntry,
-        ...(process.platform === "linux"
-          ? ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]
-          : []),
-      ],
-      {
-        env: probeEnv,
-        timeout: 6_000,
-        encoding: "utf8",
-      },
-    );
+    const probeArgs = [
+      extra.rawProbeMainEntry,
+      ...(process.platform === "linux"
+        ? ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]
+        : []),
+    ];
+    const probeRes = await runAsyncProbe(electronExecutablePath, probeArgs, {
+      env: probeEnv,
+      timeoutMs: 6_000,
+    });
     console.error(
-      `\n[${label}] Raw Electron 6s startup probe: status=${probeRes.status} signal=${probeRes.signal}\n--- stdout ---\n${(probeRes.stdout ?? "").slice(-3_000)}\n--- stderr ---\n${(probeRes.stderr ?? "").slice(-3_000)}`,
+      `\n[${label}] Raw Electron 6s startup probe: timedOut=${probeRes.timedOut} status=${probeRes.status} signal=${probeRes.signal}\n--- stdout ---\n${probeRes.stdout.slice(-3_000)}\n--- stderr ---\n${probeRes.stderr.slice(-3_000)}`,
     );
+
+    // 2) Diagnostic comparison: what if server2 drains fd 3 before exiting with code 1?
+    const fd3Server2Entry = join(workspace.tempRoot, "broken-app-root/apps/server2/dist/bin.mjs");
+    if (existsSync(fd3Server2Entry)) {
+      writeFileSync(
+        fd3Server2Entry,
+        'import { readFileSync } from "node:fs";\ntry { readFileSync(3, "utf8"); } catch {}\nsetTimeout(() => { console.error("E2E delayed server2 crash after fd3"); process.exit(1); }, 300);\n',
+        "utf8",
+      );
+      const probe2Port = await pickFreePort();
+      const probe2Res = await runAsyncProbe(electronExecutablePath, probeArgs, {
+        env: { ...probeEnv, T3CODE_PORT: String(probe2Port) },
+        timeoutMs: 10_000,
+      });
+      console.error(
+        `\n[${label}] Delayed-after-fd3 probe (10s): timedOut=${probe2Res.timedOut} status=${probe2Res.status} signal=${probe2Res.signal}\n--- stdout ---\n${probe2Res.stdout.slice(-2_000)}\n--- stderr ---\n${probe2Res.stderr.slice(-2_000)}`,
+      );
+    }
   }
   const settingsPath = join(workspace.t3Home, "userdata", "desktop-settings.json");
   if (existsSync(settingsPath)) {
