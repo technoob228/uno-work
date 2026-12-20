@@ -10,7 +10,7 @@
 
 ## v0.0.216 — 2026-12-20
 
-- **Uno Work 2.0 early access only.** Choose a main chat for each project. Save text for later on this device and return open items to the draft without sending. Resources defaults to half a row alongside Tasks on wide screens. Existing layout choices are preserved.
+- **Uno Work 2.0 early access only.** Choose a main chat for each project. Save text for later on this device and return open items to the draft without sending. Resources defaults to half a row alongside Tasks on wide screens. Existing layout choices are preserved. Quick Bar → More → Live voice lets testers opt in to a single Sonnet call for replies and actions. Uses Uno AI credits. Off by default.
 
 ## v0.0.215 — 2026-12-19
 

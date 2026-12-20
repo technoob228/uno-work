@@ -139,6 +139,8 @@ export const BRAIN_APP_COMMANDS: readonly AppCommandId[] = [
   "doc.mark_version",
   // No "app.undo": the undo stack is the whole app's, so the brain would take back whatever
   // came last ("Отмени отправку письма" → the last heading). Undo is the person's: ⌘Z / "Отмени".
+  "app.stop",
+  "browser.open",
 ];
 
 export type JarvisStreamEvent =
@@ -169,8 +171,10 @@ export type JarvisStreamEvent =
  * `route`: instant fork "conversation vs doing" + one short phrase (fast model).
  * `plan`: the look → 1–3 steps → look planner (stronger model).
  * `answer`: no bot is reachable — the fast model answers itself.
+ * `live`: the one live brain (spec §5, stage 2): answers and acts itself in one
+ *         call — the registry's commands, the hands, a decision form.
  */
-export type JarvisTurnMode = "route" | "plan" | "answer";
+export type JarvisTurnMode = "route" | "plan" | "answer" | "live";
 
 // ---------------------------------------------------------------------------
 // Normalizers (shared by tool calls and the tolerant text parser)
@@ -639,6 +643,7 @@ export type JarvisToolName =
   | "show_visual"
   | "start_microthread"
   | "look_again"
+  | "form_ask"
   | "finish";
 
 const ALL_TOOLS: Record<JarvisToolName, ToolSpec> = {
@@ -755,6 +760,22 @@ const ALL_TOOLS: Record<JarvisToolName, ToolSpec> = {
     "After the steps in this reply run, look at the screen again and continue toward the goal.",
     { reason: { type: "string" } },
   ),
+  form_ask: tool(
+    "form_ask",
+    "Show a decision form in the quick bar: 2–4 options, the recommended one first, each with a short note. The person taps one; it comes back as their next message.",
+    {
+      question: { type: "string" },
+      options: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { label: { type: "string" }, note: { type: "string" } },
+          required: ["label"],
+        },
+      },
+    },
+    ["question", "options"],
+  ),
   finish: tool(
     "finish",
     "The goal is reached or blocked. One honest sentence in the person's language about what is on screen now.",
@@ -782,11 +803,45 @@ const COMPUTER_TOOLS: readonly JarvisToolName[] = [
   "run_shell",
 ];
 
+/**
+ * The live brain's tools, always in this order (the start of the request is
+ * cached): the app's own commands, the form, pictures, Uno Work, cloud work,
+ * then the hands on the Mac. No `converse`: the live brain speaks itself.
+ */
+function liveTools(options: {
+  readonly canControlMac: boolean;
+  readonly hasBots: boolean;
+}): readonly ToolSpec[] {
+  const app = appCommandToolSpecs().filter((spec) =>
+    BRAIN_APP_COMMANDS.some((id) => appCommandToolName(id) === spec.function.name),
+  );
+  const names: JarvisToolName[] = ["form_ask", "show_visual", "open_in_uno_work"];
+  if (options.hasBots) names.push("start_microthread");
+  if (options.canControlMac) names.push(...COMPUTER_TOOLS, "look_again");
+  return [...app, ...names.map((name) => ALL_TOOLS[name])];
+}
+
+/** `form_ask` from the live brain: a choice card in the quick bar. */
+export function cardFromToolCall(name: string, rawArgs: unknown): JarvisRichCard | null {
+  if (name.trim().toLowerCase() !== "form_ask") return null;
+  const args =
+    typeof rawArgs === "string" ? rec(rawArgs.trim() ? parseLenientJson(rawArgs) : {}) : rec(rawArgs);
+  if (!args) return null;
+  const options = (Array.isArray(args["options"]) ? args["options"] : []).map((item, index) => {
+    const option = rec(item);
+    const label = option ? str(option["label"], 120) : str(item, 120);
+    const note = option ? str(option["note"] ?? option["description"], 200) : "";
+    return { label, ...(note ? { description: note } : {}), ...(index === 0 ? { recommended: true } : {}) };
+  });
+  return normalizeRichCard({ kind: "choice", question: args["question"], options });
+}
+
 /** Tools offered for a turn mode (`canControlMac`/`hasBots` trim what cannot run). */
 export function jarvisToolsFor(
   mode: JarvisTurnMode,
   options: { readonly canControlMac: boolean; readonly hasBots: boolean },
 ): readonly ToolSpec[] {
+  if (mode === "live") return liveTools(options);
   const names: JarvisToolName[] = [];
   if (mode === "route" && options.hasBots) names.push("converse");
   if (options.canControlMac) {

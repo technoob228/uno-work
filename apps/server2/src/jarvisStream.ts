@@ -20,6 +20,7 @@
  */
 import type { DesktopAxNode } from "@t3tools/contracts";
 import {
+  cardFromToolCall,
   directiveFromToolCall,
   JarvisProtocolParser,
   type JarvisStreamEvent,
@@ -45,12 +46,23 @@ export const DEFAULT_JARVIS_MODEL = "anthropic/claude-haiku-5.5";
 /** The step planner: a full Flash-class model (not Lite). */
 /** Must be a live gateway model id: an unknown id fails every planner call at once. */
 export const PLANNER_JARVIS_MODEL = "google/gemini-3.8-flash";
+/**
+ * The one live brain (spec §5 stage 2; picked by the stage-0 bench 18.12:
+ * 97.9 % right, 1.6 s median, no "thinking…" lines). Thinking stays on at
+ * the low level: Sonnet 5.5 refuses `disabled` with a 400.
+ */
+export const LIVE_JARVIS_MODEL = "anthropic/claude-sonnet-5.5";
 export const JARVIS_STREAM_PATH = "/api/uno/jarvis/stream";
 
 const STREAM_TIMEOUT_MS = 32_000;
 const MAX_TEXT_CHARS = 12_000;
 const MAX_RECENT_TURNS = 8;
-const MAX_TOKENS: Record<JarvisTurnMode, number> = { route: 320, plan: 700, answer: 700 };
+const MAX_TOKENS: Record<JarvisTurnMode, number> = {
+  route: 320,
+  plan: 700,
+  answer: 700,
+  live: 1_200,
+};
 
 export interface JarvisContextBot {
   readonly id: string;
@@ -316,6 +328,87 @@ export function buildJarvisSystemPrompt(
   return lines.filter((line) => line !== "").join("\n");
 }
 
+/**
+ * The live brain's rules: the stage-0 bench's base rules with the three lines
+ * that took Sonnet from 93.8 to 97.9 % (REPORT.md, "Настройки для продукта"),
+ * tool names as this app has them. Constant text: the start of every request
+ * is the same and caches.
+ */
+const LIVE_RULES = [
+  "Ты — живой мозг бота в Uno Work: голос бота для одного человека. Человек говорит голосом или пишет в плашке; ты получаешь расшифровку речи.",
+  "",
+  "Правила:",
+  "- Отвечай коротко и по делу, на языке человека. Первое, что ты выдаёшь, — настоящее действие (вызов инструмента) или настоящий ответ. Никаких «думаю…», «секунду», «сейчас посмотрю» вместо дела.",
+  "- Что можно сделать инструментом — делай сразу, затем одна короткая фраза о сделанном.",
+  "- Обратимое (открыть, создать пустое, перейти, нарисовать) — делай без вопросов. Необратимое (отправить, оплатить, удалить, опубликовать) — инструмент сам покажет человеку подтверждение в одно касание.",
+  "- Глубокое и долгое (данные, отчёты, сметы, код, деплой, исследования) — отдавай боту в облаке: start_microthread с точным заданием (цель, границы, когда остановиться) и нужным ботом. Сам цифры не выдумывай.",
+  "- Поправка к работе, которую уже делает бот, — start_microthread тому же боту с поправкой. «Стоп» — app_app_stop.",
+  "- «На потом», «кстати, может…» — ничего не запускай, коротко ответь.",
+  "- Слова «второй», «этот», «тот» относятся к тому, что сейчас видно на экране. Если ссылка неоднозначна — коротко уточни (form_ask или вопрос), не угадывай.",
+  "- Если человек просит не действовать или просто поддакивает («ага») — ничего не запускай и не останавливай.",
+  "- Строки журнала с пометкой [мгновенно] уже выполнены приложением без тебя — не повторяй их.",
+  "- «Почта», «календарь», «диск» без уточнения — сразу основной адрес (mail.google.com, calendar.google.com, drive.google.com), если в памяти нет другого. Не спрашивай, какую: человек поправит, если нужно.",
+  "- Веб открывай во встроенном браузере Uno (app_browser_open). Разделы Uno Work — app_nav_open, документы — app_doc_new / app_doc_open, панель — app_panel_open / app_panel_close.",
+  "- Самая дешёвая рука первой: команда приложения → бот в облаке → руки на Mac (open_url, open_app, click…). Если после шагов на Mac нужно посмотреть на экран и продолжить — look_again.",
+  "- Человек выбирает между вариантами или просит решить вместе («что ставим», «какой из», «реши со мной», «семь или четырнадцать») — form_ask: 2–4 варианта, рекомендованный первым. Факт или объяснение — коротко текстом, без формы. Но если человек просит сделать — делай сам, форму не показывай.",
+  "- Если человек на ходу передумал («…нет, лучше…», «а, нет»), делай только то, на чём он остановился; ненужное не начинай. Если ненужное уже сделано (строка [мгновенно] в журнале), коротко скажи, что его можно отменить словом «Отмени».",
+  "- Всё, что ты пишешь текстом, человек слышит. Не пиши свои рассуждения и разбор просьбы («Человек хочет…», «Сначала…»): только короткий ответ ему или итог сделанного.",
+  "- Простые человеческие слова: никаких внутренних id, имён переменных, кодов ошибок.",
+].join("\n");
+
+/** Memory, then the Board: changes less often than the conversation (cache points 1 and 2). */
+function liveSystemPrompt(context: JarvisWorkspaceContextPayload | undefined): string {
+  const botName = context?.activeBotName || "бот";
+  const memory = [
+    "",
+    `Память бота (${botName}):`,
+    ...(context?.shortcutHints?.trim()
+      ? [`- Где что лежит: ${context.shortcutHints.trim().slice(0, 600)}`]
+      : ["- (пока пусто)"]),
+  ];
+  const board = workspaceLines(context);
+  return [
+    LIVE_RULES,
+    ...memory,
+    "",
+    "Доска (сейчас):",
+    ...(board.length > 0 ? board : ["- пусто"]),
+  ].join("\n");
+}
+
+/** Rules, memory and the Board; the conversation as real turns (it only grows). */
+function buildLiveMessages(
+  context: JarvisWorkspaceContextPayload | undefined,
+  _words: string,
+  _hasImage: boolean,
+): Array<Record<string, unknown>> {
+  const messages: Array<Record<string, unknown>> = [
+    { role: "system", content: liveSystemPrompt(context) },
+  ];
+  for (const turn of (context?.recentTurns ?? []).slice(-MAX_RECENT_TURNS)) {
+    const clean = trimString(turn.text, 1200);
+    if (clean) messages.push({ role: turn.role, content: redactSecrets(clean) });
+  }
+  return messages;
+}
+
+/** The last message: the screen, the action journal and the phrase — what changes every turn. */
+function liveLastMessage(
+  context: JarvisWorkspaceContextPayload | undefined,
+  words: string,
+  hasImage: boolean,
+): string {
+  const screen = [...screenLines(context, 30), ...permissionLines(context)];
+  const journal = (context?.actionJournal ?? [])
+    .slice(-20)
+    .map((l) => redactSecrets(l.slice(0, 240)));
+  return [
+    `[Экран] ${screen.length > 0 ? screen.join("\n") : "—"}${hasImage ? "\n(снимок активного окна приложен)" : ""}`,
+    `[Журнал последних действий]\n${journal.length > 0 ? journal.join("\n") : "—"}`,
+    `[Человек сказал — расшифровка, речь закончилась]\n${words || "(посмотри на экран и скажи, что важно)"}`,
+  ].join("\n\n");
+}
+
 function formatContinuationMessage(cont: JarvisLoopContinuation): string {
   const stepLines = cont.executedSteps.slice(-12).map((step, idx) => {
     const status = step.ok
@@ -358,7 +451,9 @@ interface GatewayChunk {
 export function reasoningFor(
   model: string,
   mode: JarvisTurnMode,
-): { readonly reasoning?: { readonly enabled: false } } {
+): { readonly reasoning?: { readonly enabled: false } | { readonly effort: "low" } } {
+  // The live brain's model keeps low thinking in its screen rounds too (one brain, one setting).
+  if (mode === "live" || model === LIVE_JARVIS_MODEL) return { reasoning: { effort: "low" } };
   return mode !== "plan" && model.startsWith("anthropic/") ? { reasoning: { enabled: false } } : {};
 }
 
@@ -372,7 +467,9 @@ export async function* streamJarvisGateway(input: {
   const payload = input.payload;
   const fetchImpl = input.fetchImpl ?? fetch;
   const mode: JarvisTurnMode =
-    payload.mode === "plan" || payload.mode === "answer" ? payload.mode : "route";
+    payload.mode === "plan" || payload.mode === "answer" || payload.mode === "live"
+      ? payload.mode
+      : "route";
 
   const hasAudio = Boolean(payload.audioBase64?.trim());
   const hasImage = Boolean(payload.imageBase64?.trim());
@@ -409,14 +506,21 @@ export async function* streamJarvisGateway(input: {
   const effectiveMode: JarvisTurnMode = mode === "route" && !hasBots ? "answer" : mode;
   const model =
     payload.model?.trim() ||
-    (effectiveMode === "plan" ? PLANNER_JARVIS_MODEL : DEFAULT_JARVIS_MODEL);
+    (effectiveMode === "live"
+      ? LIVE_JARVIS_MODEL
+      : effectiveMode === "plan"
+        ? PLANNER_JARVIS_MODEL
+        : DEFAULT_JARVIS_MODEL);
 
-  const messages: Array<Record<string, unknown>> = [
-    {
-      role: "system",
-      content: buildJarvisSystemPrompt(context, { mode: effectiveMode, hasImage }),
-    },
-  ];
+  const messages: Array<Record<string, unknown>> =
+    effectiveMode === "live" && !payload.continuation
+      ? buildLiveMessages(context, words, hasImage)
+      : [
+          {
+            role: "system",
+            content: buildJarvisSystemPrompt(context, { mode: effectiveMode, hasImage }),
+          },
+        ];
   // The direct answer (no bots reachable) continues the conversation; the router only reads it.
   if (effectiveMode === "answer") {
     for (const turn of (context?.recentTurns ?? []).slice(-MAX_RECENT_TURNS)) {
@@ -427,7 +531,9 @@ export async function* streamJarvisGateway(input: {
 
   const promptText = payload.continuation
     ? formatContinuationMessage(payload.continuation)
-    : words || "Look at my screen and tell me what matters.";
+    : effectiveMode === "live"
+      ? liveLastMessage(context, words, hasImage)
+      : words || "Look at my screen and tell me what matters.";
   const userContent: Array<Record<string, unknown>> = [{ type: "text", text: promptText }];
   if (hasImage && payload.imageBase64) {
     const mime = normalizeScreenMimeType(payload.imageMimeType ?? "image/jpeg");
@@ -454,8 +560,13 @@ export async function* streamJarvisGateway(input: {
       body: JSON.stringify({
         model,
         stream: true,
-        temperature: effectiveMode === "plan" ? 0.1 : 0.2,
-        max_tokens: MAX_TOKENS[effectiveMode],
+        // Thinking models take no temperature of their own choosing (the live model's screen rounds too).
+        ...(effectiveMode === "live" || model === LIVE_JARVIS_MODEL
+          ? {}
+          : { temperature: effectiveMode === "plan" ? 0.1 : 0.2 }),
+        // The live model thinks within the same budget: its screen rounds get the live budget,
+        // or the thinking eats the answer and the bar stays empty.
+        max_tokens: model === LIVE_JARVIS_MODEL ? MAX_TOKENS.live : MAX_TOKENS[effectiveMode],
         ...reasoningFor(model, effectiveMode),
         messages,
         ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
@@ -488,6 +599,8 @@ export async function* streamJarvisGateway(input: {
 
   const toolEvents = (calls: ReadonlyArray<{ readonly name: string; readonly args: string }>) =>
     calls.flatMap((call) => {
+      const card = cardFromToolCall(call.name, call.args);
+      if (card) return [encodeSse({ type: "card", card })];
       const directive = directiveFromToolCall(call.name, call.args, { defaultBotId });
       return directive ? [encodeSse({ type: "directive", directive })] : [];
     });

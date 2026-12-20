@@ -71,6 +71,7 @@ import {
   type JarvisContextTurn,
 } from "./jarvisContract";
 import {
+  orderSummonBots,
   cycleSummonBot,
   extractSummonExchange,
   PTT_HOLD_THRESHOLD_MS,
@@ -135,11 +136,13 @@ export function SummonBar() {
   const needsUnoSignIn = gateDesktopSignIn && desktopAccountQuery.data?.signedIn === false;
   const [signingIn, setSigningIn] = useState(false);
   const {
-    bots,
+    bots: serverBots,
     isLoading: botsLoading,
     isError: botsError,
     connecting: botsConnecting,
   } = useFluidBots({ enabled: !needsUnoSignIn });
+  // The ONE place the pill orders its bots (← / →, Tab, ⌘1…9 follow it).
+  const bots = useMemo(() => orderSummonBots(serverBots), [serverBots]);
   const botsUnavailable = botsError || botsConnecting;
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
@@ -237,8 +240,7 @@ export function SummonBar() {
     (state) => selectEnvironmentState(state, primaryEnvironmentId).projectById,
   );
   const activeBotProjectRoot = useMemo(
-    () =>
-      resolveBotProjectCwd(activeBot, primaryEnvironmentId, Object.values(primaryProjectById)),
+    () => resolveBotProjectCwd(activeBot, primaryEnvironmentId, Object.values(primaryProjectById)),
     [activeBot, primaryEnvironmentId, primaryProjectById],
   );
   useReportSummonProjectRoot(summonBridge, activeBotProjectRoot);

@@ -12,6 +12,8 @@
  *
  * @module components/uno2/SummonChrome
  */
+import { LIVE_BRAIN_STORAGE_KEY, isSummonLiveBrainOn } from "./summonLiveBrain";
+import { writePref } from "./SummonPrefs";
 import type { DesktopSummonBridge } from "@t3tools/contracts";
 import {
   ArrowUpIcon,
@@ -137,9 +139,7 @@ export function SummonBotPill(props: {
           data-testid="summon-bot-switcher"
           className={cn(
             "summon-face group/bot flex h-8 cursor-pointer items-center gap-1.5 rounded-full p-0.5 outline-hidden transition-all focus-visible:ring-2 focus-visible:ring-ring",
-            showSwitchCue || props.moreOpen
-              ? "bg-muted/90 pe-2.5"
-              : "hover:bg-muted/70 hover:pe-2",
+            showSwitchCue || props.moreOpen ? "bg-muted/90 pe-2.5" : "hover:bg-muted/70 hover:pe-2",
           )}
         >
           <BotMonogram bot={activeBot} name={activeBot.name} size="md" />
@@ -384,6 +384,7 @@ export function SummonMorePanel(props: {
   readonly onClose: () => void;
 }) {
   const { state: summonState, saveShortcuts } = useSummonShortcuts();
+  const [liveVoice, setLiveVoice] = useState(() => isSummonLiveBrainOn());
   const [pendingVoiceId, setPendingVoiceId] = useState<string | null>(null);
   const elevenLabsReady = Boolean(summonState?.ttsStatus?.elevenLabsConfigured);
   const savedVoiceId =
@@ -441,6 +442,24 @@ export function SummonMorePanel(props: {
         </div>
       ) : null}
 
+      <div className="flex flex-col items-start gap-1">
+        <Button
+          type="button"
+          size="xs"
+          variant={liveVoice ? "secondary" : "ghost"}
+          aria-pressed={liveVoice}
+          onClick={() => {
+            writePref(LIVE_BRAIN_STORAGE_KEY, !liveVoice);
+            setLiveVoice(isSummonLiveBrainOn());
+          }}
+        >
+          {liveVoice ? "Live voice · On" : "Live voice · Off"}
+        </Button>
+        <span className="text-2xs text-muted-foreground">
+          Experimental · Sonnet via Uno AI. Uses credits. Can act in Work and use shared screen
+          context.
+        </span>
+      </div>
       {props.showVoiceControl ? (
         <div className="flex items-center justify-between gap-2">
           <Button
@@ -475,8 +494,8 @@ export function SummonMorePanel(props: {
                     onClick={() => {
                       if (!summonState?.shortcuts) return;
                       setPendingVoiceId(preset.id);
-                      void saveShortcuts({ ttsVoiceId: preset.id }).catch(
-                        () => setPendingVoiceId(null),
+                      void saveShortcuts({ ttsVoiceId: preset.id }).catch(() =>
+                        setPendingVoiceId(null),
                       );
                     }}
                   >

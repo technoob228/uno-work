@@ -5,6 +5,7 @@ import {
   buildJarvisSystemPrompt,
   DEFAULT_JARVIS_MODEL,
   type JarvisStreamRequestPayload,
+  LIVE_JARVIS_MODEL,
   PLANNER_JARVIS_MODEL,
   streamJarvisGateway,
 } from "./jarvisStream.ts";
@@ -197,6 +198,104 @@ describe("streamJarvisGateway", () => {
     expect(
       String(((requests[0]?.["messages"] ?? []) as Array<{ content: unknown }>)[0]?.content),
     ).toContain("bots are unreachable");
+  });
+});
+
+describe("live brain (stage 2)", () => {
+  it("one Sonnet call with low thinking: rules → memory → Board, history as turns, screen + journal + words last", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return sse([
+        toolChunk(0, "app_browser_open", '{"url":"https://mail.google.com"}'),
+        contentChunk("Открыла почту."),
+      ]);
+    }) as unknown as typeof fetch;
+    const events = await run(
+      {
+        mode: "live",
+        text: "открой браузер и зайди на мою почту",
+        context: {
+          ...CONTEXT,
+          recentTurns: [
+            { role: "user", text: "привет" },
+            { role: "assistant", text: "Привет!" },
+          ],
+        },
+      },
+      fetchImpl,
+    );
+    const body = requests[0]!;
+    expect(requests).toHaveLength(1);
+    expect(body["model"]).toBe(LIVE_JARVIS_MODEL);
+    expect(body["reasoning"]).toEqual({ effort: "low" });
+    expect(body).not.toHaveProperty("temperature");
+    const messages = body["messages"] as Array<{ role: string; content: unknown }>;
+    expect(messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    const system = String(messages[0]?.content);
+    expect(system.indexOf("Правила:")).toBeLessThan(system.indexOf("Память бота"));
+    expect(system.indexOf("Память бота")).toBeLessThan(system.indexOf("Доска (сейчас):"));
+    expect(system).toContain("если человек просит сделать — делай сам, форму не показывай");
+    const last = String(messages.at(-1)?.content);
+    expect(last.indexOf("[Экран]")).toBeLessThan(last.indexOf("[Журнал последних действий]"));
+    expect(last).toContain("✓ Opened mail.google.com");
+    expect(last.trim().endsWith("открой браузер и зайди на мою почту")).toBe(true);
+    const names = ((body["tools"] ?? []) as Array<{ function: { name: string } }>).map(
+      (t) => t.function.name,
+    );
+    expect(names).toEqual(
+      expect.arrayContaining(["app_browser_open", "app_nav_open", "form_ask", "start_microthread"]),
+    );
+    expect(names).not.toContain("converse");
+    expect(events.filter((e) => e.type === "directive")).toEqual([
+      {
+        type: "directive",
+        directive: {
+          kind: "app_command",
+          id: "browser.open",
+          args: { url: "https://mail.google.com" },
+        },
+      },
+    ]);
+  });
+
+  it("form_ask becomes a choice card with the recommended option first", async () => {
+    const fetchImpl = (async () =>
+      sse([
+        toolChunk(
+          0,
+          "form_ask",
+          '{"question":"Сколько дней пробный период?","options":[{"label":"7 дней"},{"label":"14 дней"}]}',
+        ),
+      ])) as unknown as typeof fetch;
+    const events = await run(
+      { mode: "live", text: "семь или четырнадцать?", context: CONTEXT },
+      fetchImpl,
+    );
+    const cards = events.flatMap((e) => (e.type === "card" ? [e.card] : []));
+    expect(cards).toHaveLength(1);
+    expect(JSON.stringify(cards[0])).toContain("7 дней");
+  });
+
+  it("the live model's screen rounds keep low thinking and no temperature", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return sse([contentChunk("ok")]);
+    }) as unknown as typeof fetch;
+    await run(
+      {
+        mode: "plan",
+        model: LIVE_JARVIS_MODEL,
+        context: CONTEXT,
+        continuation: { goal: "почта", round: 1, executedSteps: [], elapsedMs: 900 },
+      },
+      fetchImpl,
+    );
+    expect(requests[0]?.["reasoning"]).toEqual({ effort: "low" });
+    expect(requests[0]).not.toHaveProperty("temperature");
+    // Thinking shares the budget: the screen round must not be cut to the planner's 700.
+    expect(requests[0]?.["max_tokens"]).toBe(1_200);
   });
 });
 

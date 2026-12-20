@@ -299,3 +299,12 @@ export function shouldSuppressSummonTriggerKey(
   }
   return false;
 }
+
+/**
+ * The order the quick bar cycles bots in (← / →, Tab, ⌘1…9). For now the
+ * server's order; when the night-polish branch lands, this returns the
+ * sidebar's own sort so Home, the sidebar and the pill agree.
+ */
+export function orderSummonBots<T>(bots: readonly T[]): readonly T[] {
+  return bots;
+}

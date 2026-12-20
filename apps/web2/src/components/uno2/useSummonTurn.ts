@@ -48,6 +48,7 @@ import {
   type JarvisContextTurn,
   type JarvisDirective,
   type JarvisPlannedStep,
+  type JarvisRichCard,
   JarvisStreamError,
   mergeBotAndSessionTurns,
   readActionJournal,
@@ -66,6 +67,13 @@ import type { SummonPcmAudioPlayer } from "./summonAudioPlayer";
 import type { ScreenPermissionBanner } from "./SummonChrome";
 import type { DirectReplyState, SummonReplyVisual } from "./SummonReplyPane";
 import { runPillCommand } from "./summonExactCommand";
+import {
+  askWithLiveFallback,
+  cancelRunningBotTasks,
+  EMPTY_BRAIN_REPLY,
+  isSummonLiveBrainOn,
+  refersToScreen,
+} from "./summonLiveBrain";
 import { visualToChatBlock } from "./summonVisualStore";
 
 export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
@@ -414,6 +422,12 @@ export function useSummonTurn(deps: {
       const commandId = `q-${commandStartedAt}`;
       const stepDoneMs: number[] = [];
       let firstTokenMs: number | null = null;
+      /** End of speech (key up / send) → the first real words or action of the brain. */
+      let firstRealMs: number | null = null;
+      const markReal = () => {
+        if (firstRealMs === null) firstRealMs = Date.now() - originAt;
+      };
+      let brainCalls = 0;
       let planReceivedMs: number | null = null;
       let firstAudioMs: number | null = null;
       onFirstTtsAudioRef.current = () => {
@@ -510,11 +524,23 @@ export function useSummonTurn(deps: {
       /** open_work / visual act at once, even mid-stream; the rest waits for the router. */
       let appCommandsRun = 0;
       const handleInstantDirective = (directive: JarvisDirective) => {
+        markReal();
         if (directive.kind === "app_command") {
           appCommandsRun += 1;
           void runPillCommand(summonBridge, { id: directive.id, args: directive.args }, typed, {
             botId: activeBotId,
-            stopLocally: () => {},
+            // "Остановись" understood by the brain stops what the exact "стоп" stops, and the
+            // bot's running work too.
+            stopLocally: () => {
+              planAbortRef.current = true;
+              setActionStatusLabel(null);
+              audioPlayerRef.current?.stop();
+              void summonBridge?.stopSpeaking?.();
+              void summonBridge?.cancelComputerAction?.();
+              if (activeBotId && !botsUnavailable) {
+                void cancelRunningBotTasks(getSharedFluidBotsClient(), activeBotId);
+              }
+            },
             fromBrain: true,
           }).then((run) => {
             patchReply({
@@ -616,51 +642,81 @@ export function useSummonTurn(deps: {
         let phrase = "";
         // The phrase is said to the person: a router that explains its routing is cut to the default.
         const routing = !botsUnavailable && Boolean(activeBotId);
+        // Stage 2: one live brain answers and acts itself; the router + planner + bot chain is gone.
+        let live = isSummonLiveBrainOn();
         const instantPhrase = (raw: string, said: string) => {
           const clean = raw.trim();
-          // Without bots the quick bar answers itself: that text is the reply, never cut.
-          if (!routing || clean.length <= INSTANT_PHRASE_MAX_CHARS) return clean;
+          // Without bots, or with the live brain, the quick bar's text is the reply: never cut.
+          if (live || !routing || clean.length <= INSTANT_PHRASE_MAX_CHARS) return clean;
           const name = activeBot?.name ?? "the bot";
           return detectPillLang(said || clean) === "ru" ? `Спрошу у ${name}…` : `Asking ${name}…`;
         };
-        const routed = await streamJarvisRequest(
-          {
-            mode: routing ? "route" : "answer",
-            ...(typed ? { text: typed } : {}),
-            ...(input.audioBase64 ? { audioBase64: input.audioBase64 } : {}),
-            ...(input.audioMimeType ? { audioMimeType: input.audioMimeType } : {}),
-            ...(input.language ? { language: input.language } : {}),
-            ...((botsUnavailable || !activeBotId) && screen
-              ? {
-                  imageBase64: screen.imageBase64,
-                  imageMimeType: screen.mimeType,
-                  sourceTitle: screen.sourceTitle,
-                }
-              : {}),
-            context: contextFor(frontmostApp, journalBefore),
-          },
-          {
-            onMeta: () => {
-              if (firstTokenMs === null) firstTokenMs = Date.now() - originAt;
+        const liveCards: JarvisRichCard[] = [];
+        // The window snapshot goes to the model only without bots (as before) or, for the live
+        // brain, when the phrase points at the screen: mail or a bank may be on it.
+        const sendScreen = (useLive: boolean) =>
+          Boolean(screen) &&
+          (botsUnavailable || !activeBotId || (useLive && refersToScreen(typed)));
+        const ask = (useLive: boolean) => {
+          brainCalls += 1;
+          if (!useLive) {
+            phrase = "";
+            liveCards.length = 0;
+          }
+          return streamJarvisRequest(
+            {
+              mode: useLive ? "live" : routing ? "route" : "answer",
+              ...(typed ? { text: typed } : {}),
+              ...(input.audioBase64 ? { audioBase64: input.audioBase64 } : {}),
+              ...(input.audioMimeType ? { audioMimeType: input.audioMimeType } : {}),
+              ...(input.language ? { language: input.language } : {}),
+              ...(sendScreen(useLive) && screen
+                ? {
+                    imageBase64: screen.imageBase64,
+                    imageMimeType: screen.mimeType,
+                    sourceTitle: screen.sourceTitle,
+                  }
+                : {}),
+              context: contextFor(frontmostApp, journalBefore),
             },
-            onTranscript: (spoken) => {
-              setDraft("");
-              patchReply({ transcript: spoken });
+            {
+              onMeta: () => {
+                if (firstTokenMs === null) firstTokenMs = Date.now() - originAt;
+              },
+              onTranscript: (spoken) => {
+                setDraft("");
+                patchReply({ transcript: spoken });
+              },
+              onDelta: (delta) => {
+                if (delta.trim()) markReal();
+                phrase += delta;
+                patchReply({ phrase: instantPhrase(phrase, typed), status: undefined });
+              },
+              onDirective: handleInstantDirective,
+              // A choice the brain asks for (form_ask): shown in the bar at once.
+              onCard: (card) => {
+                markReal();
+                liveCards.push(card);
+                patchReply({ cards: [...liveCards] });
+              },
             },
-            onDelta: (delta) => {
-              phrase += delta;
-              patchReply({ phrase: instantPhrase(phrase, typed), status: undefined });
-            },
-            onDirective: handleInstantDirective,
-          },
+          );
+        };
+        // The live model refused (400/404, limit, timeout): the same words go the old way, silently.
+        const asked = await askWithLiveFallback(
+          live,
+          ask,
+          (error) => error instanceof JarvisStreamError && error.code === "stt_failed",
         );
+        const routed = asked.result;
+        live = asked.live;
         phrase = routed.text;
         const words = [typed, routed.transcript].filter(Boolean).join(" ").trim();
         phrase = instantPhrase(phrase, words);
         patchReply({ phrase, model: routed.model, ttftMs: routed.ttftMs, sttMs: routed.sttMs });
 
-        // No bot reachable: the fast model's own answer is the reply.
-        if (botsUnavailable || !activeBotId) {
+        // No bot reachable: the fast model's own answer is the reply (the live brain goes on: it may act).
+        if (!live && (botsUnavailable || !activeBotId)) {
           patchReply({ text: phrase, phrase: undefined, status: undefined, streaming: false });
           appendSessionTurns(memoryKey, [
             ...(words ? [{ role: "user" as const, text: words }] : []),
@@ -691,8 +747,9 @@ export function useSummonTurn(deps: {
           handledVisualIds.size > 0 ||
           appCommandsRun > 0 ||
           openedWork;
-        // The router said nothing actionable: that is conversation.
-        if (!doesSomething) converse = true;
+        // The router said nothing actionable: that is conversation. The live brain already answered.
+        if (!doesSomething && !live) converse = true;
+        if (live) converse = false;
         if (steps.length > 0 || lookAgain) planReceivedMs = Date.now() - originAt;
 
         const jobs: Promise<unknown>[] = [];
@@ -722,7 +779,7 @@ export function useSummonTurn(deps: {
 
         // 3) The real bot answers (same history as Work and Telegram).
         let botReply = "";
-        if (converse && words) {
+        if (converse && words && activeBotId) {
           jobs.push(
             (async () => {
               // The bot answers while the pill acts: tell it the step is already in hand,
@@ -787,8 +844,11 @@ export function useSummonTurn(deps: {
                     const r = await bridge.captureScreen("window").catch(() => null);
                     if (r?.ok) shot = r;
                   }
+                  brainCalls += 1;
                   const res = await streamJarvisRequest({
                     mode: "plan",
+                    // One brain: the live model also looks at the screen between steps.
+                    ...(live ? { model: routed.model } : {}),
                     context: contextFor(frontmost, readActionJournal(activeBotId)),
                     continuation: { goal, round, executedSteps: executed, elapsedMs },
                     ...(shot
@@ -844,30 +904,60 @@ export function useSummonTurn(deps: {
           }
           // The bot's history gets one honest line (and the words, when it did not hear them
           // already); the step details stay in the action journal the bot sees next turn.
-          recordToBot(activeBotId, [
-            ...(converse
-              ? []
-              : [
-                  {
-                    id: `${commandId}-u`,
-                    sender: "user" as const,
-                    text: words,
-                    surface: "quick" as const,
-                  },
-                ]),
-            {
-              id: `${commandId}-b`,
-              sender: "bot",
-              text: finished.finalLine.slice(0, 4_000),
-              surface: "quick",
-            },
-          ]);
+          if (activeBotId)
+            recordToBot(activeBotId, [
+              ...(converse
+                ? []
+                : [
+                    {
+                      id: `${commandId}-u`,
+                      sender: "user" as const,
+                      text: words,
+                      surface: "quick" as const,
+                    },
+                  ]),
+              {
+                id: `${commandId}-b`,
+                sender: "bot",
+                text: finished.finalLine.slice(0, 4_000),
+                surface: "quick",
+              },
+            ]);
           if (!converse) {
             const speech = startSpeech();
             speech?.push(finished.finalLine);
             speech?.finish();
           }
-        } else if (!converse && (handledVisualIds.size > 0 || openedWork || delegates.length > 0)) {
+        } else if (
+          live &&
+          !phrase.trim() &&
+          liveCards.length === 0 &&
+          routed.directives.length === 0 &&
+          appCommandsRun === 0
+        ) {
+          // Nothing said, nothing done: never an empty bar.
+          patchReply({ text: EMPTY_BRAIN_REPLY, phrase: undefined });
+        } else if (live && phrase) {
+          // The live brain's answer stays in the bar, goes to the bot's history, is heard if voice replies are on.
+          patchReply({ text: phrase, phrase: undefined });
+          if (activeBotId)
+            recordToBot(activeBotId, [
+              { id: `${commandId}-u`, sender: "user", text: words, surface: "quick" },
+              {
+                id: `${commandId}-b`,
+                sender: "bot",
+                text: phrase.slice(0, 4_000),
+                surface: "quick",
+              },
+            ]);
+          const speech = startSpeech();
+          speech?.push(phrase);
+          speech?.finish();
+        } else if (
+          activeBotId &&
+          !converse &&
+          (handledVisualIds.size > 0 || openedWork || delegates.length > 0)
+        ) {
           // Pictures / Uno Work / microthreads only: keep the exchange in the bot's history.
           recordToBot(activeBotId, [
             { id: `${commandId}-u`, sender: "user", text: words, surface: "quick" },
@@ -908,6 +998,7 @@ export function useSummonTurn(deps: {
           sttMs: routed.sttMs,
           firstTokenMs,
           firstAudioMs,
+          voice: { brain: routed.model, brainCalls, endToFirstRealMs: firstRealMs, live },
           planReceivedMs,
           ...(stepDoneMs.length > 0 ? { stepDoneMs } : {}),
           ...(finished && finished.rounds > 0 ? { loopRounds: finished.rounds } : {}),
@@ -960,6 +1051,7 @@ export function useSummonTurn(deps: {
       onFirstTtsAudioRef,
       orchestratorState,
       patchReply,
+      audioPlayerRef,
       planAbortRef,
       recentTurns,
       recordToBot,
