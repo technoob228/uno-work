@@ -747,6 +747,7 @@ function SidebarDProjectRow(props: {
   folded: boolean;
   mark: DRowMark;
   onToggle: () => void;
+  onMainChat?: (() => void) | undefined;
   onNewChat: (() => void) | null;
   /** The project's menu (Rename, Copy path) at a point; null for the Home folder. */
   onMenu?: ((position: { x: number; y: number }) => void) | null;
@@ -825,6 +826,18 @@ function SidebarDProjectRow(props: {
           >
             <MoreHorizontalIcon className="size-3.5" />
           </button>
+        ) : null}
+        {props.onMainChat ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            type="button"
+            className="rounded-md px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            title="Открыть основной разговор проекта"
+            onClick={props.onMainChat}
+          >
+            Главный
+          </Button>
         ) : null}
         {props.onNewChat ? (
           <Tooltip>
@@ -2787,7 +2800,8 @@ export default function Sidebar() {
       if (thread.archivedAt !== null) continue;
       const at = thread.updatedAt ?? thread.latestUserMessageAt ?? thread.createdAt ?? null;
       const before = latest.get(thread.environmentId);
-      if (at !== null && (before === undefined || at > before)) latest.set(thread.environmentId, at);
+      if (at !== null && (before === undefined || at > before))
+        latest.set(thread.environmentId, at);
     }
     return latest;
   }, [threads]);
@@ -2811,10 +2825,7 @@ export default function Sidebar() {
       updatedAt: info.members[0]?.updatedAt,
     }));
     return orderDProjectKeys({
-      projects: [
-        ...projectsInOrder,
-        { key: HOME_FOLDER_GROUP_KEY, name: HOME_FOLDER_GROUP_NAME },
-      ],
+      projects: [...projectsInOrder, { key: HOME_FOLDER_GROUP_KEY, name: HOME_FOLDER_GROUP_NAME }],
       chats: threads
         .filter((thread) => thread.archivedAt === null)
         .map((thread) => ({ ...thread, projectKey: dGroupOf(thread).key })),
@@ -2822,8 +2833,7 @@ export default function Sidebar() {
     });
   }, [dGroupOf, dProjectInfo, dProjectSortOrder, threads]);
   const dProjectName = useCallback(
-    (key: string) =>
-      dProjectDisplayName(key, dProjectInfo.get(key)?.name),
+    (key: string) => dProjectDisplayName(key, dProjectInfo.get(key)?.name),
     [dProjectInfo],
   );
   const dPickedProjectNames = useMemo(
@@ -4231,10 +4241,7 @@ export default function Sidebar() {
     return (
       <MachineIdentityProvider identities={machineIdentities}>
         {unoWorkV2 ? (
-          <SidebarDHeader
-            isElectron={isElectron}
-            hideNetwork
-          />
+          <SidebarDHeader isElectron={isElectron} hideNetwork />
         ) : (
           <SidebarChromeHeader isElectron={isElectron} />
         )}
@@ -4674,6 +4681,33 @@ export default function Sidebar() {
       projectComputers,
       listComputerCount: dLiveComputerCount,
     });
+  const mainKey = (p: Project) => JSON.stringify(["uno.mainChat", p.environmentId, p.id]);
+  const mainCandidates = (p: Project) =>
+    [...pinnedThreads, ...activeThreads].filter(
+      (t) => t.projectId === p.id && t.environmentId === p.environmentId && t.archivedAt === null,
+    );
+  const dMainChat = (p: Project) => () => {
+    const choices = mainCandidates(p);
+    const remembered = localStorage.getItem(mainKey(p));
+    const first =
+      (remembered
+        ? threads.find(
+            (t) =>
+              t.projectId === p.id &&
+              t.environmentId === p.environmentId &&
+              t.archivedAt === null &&
+              threadKeyOf(t) === remembered,
+          )
+        : undefined) ?? choices[0];
+    if (!first) {
+      dNewChatIn(p)();
+      return;
+    }
+    localStorage.setItem(mainKey(p), threadKeyOf(first));
+    if (isMobile) setOpenMobile(false);
+    sidebarDPanel.closeNow();
+    selectThreadSearchResult(first);
+  };
   const dNewChatIn = (project: Project) => () => {
     if (isMobile) setOpenMobile(false);
     sidebarDPanel.closeNow();
@@ -4729,6 +4763,19 @@ export default function Sidebar() {
           id: "rename",
           label: "Rename project",
           run: (member: Project) => setProjectRenameTarget(toRenameTarget(member)),
+        },
+        {
+          id: "main-chat",
+          label: "Сделать текущий чат главным",
+          run: (member: Project) => {
+            const current = mainCandidates(member).find((t) => threadKeyOf(t) === routeThreadKey);
+            if (!current) {
+              toastManager.add({ type: "info", title: "Открой активный чат этого проекта" });
+              return;
+            }
+            localStorage.setItem(mainKey(member), threadKeyOf(current));
+            toastManager.add({ type: "info", title: "Главный чат проекта сохранён" });
+          },
         },
         {
           id: "copy-path",
@@ -4932,6 +4979,9 @@ export default function Sidebar() {
                 ),
               )}
               onToggle={() => toggleProjectFolded(node.path)}
+              onMainChat={
+                block.newChatProject && !block.isHome ? dMainChat(block.newChatProject) : undefined
+              }
               onNewChat={block.newChatProject ? dNewChatIn(block.newChatProject) : null}
               onMenu={
                 block.isHome || block.members.length === 0
@@ -5055,6 +5105,7 @@ export default function Sidebar() {
                   ),
                 )}
                 onToggle={() => toggleProjectFolded(group.key)}
+                onMainChat={project ? dMainChat(project) : undefined}
                 onNewChat={project ? dNewChatIn(project) : null}
                 onMenu={project ? dProjectMenu([project], null) : null}
                 onRename={dRenameProject(project)}

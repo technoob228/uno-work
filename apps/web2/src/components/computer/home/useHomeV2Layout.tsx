@@ -143,7 +143,11 @@ export function useHomeV2Layout(input: {
     const entry = grid.get(id);
     if (entry?.kind === "widget") return metaOf(entry.widget);
     if (entry?.kind === "core")
-      return entry.core === "tasks" ? TASKS_META : metaOf(CORE_AS_BLOCK[entry.core]);
+      return entry.core === "tasks"
+        ? TASKS_META
+        : entry.core === "resources"
+          ? { ...metaOf("computer"), span: 2 }
+          : metaOf(CORE_AS_BLOCK[entry.core]);
     if (isSectionEntry(entry)) return SECTION_META[entry.kind];
     if (entry?.kind === "pinned") {
       return {
