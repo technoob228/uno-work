@@ -825,13 +825,19 @@ function liveTools(options: {
 export function cardFromToolCall(name: string, rawArgs: unknown): JarvisRichCard | null {
   if (name.trim().toLowerCase() !== "form_ask") return null;
   const args =
-    typeof rawArgs === "string" ? rec(rawArgs.trim() ? parseLenientJson(rawArgs) : {}) : rec(rawArgs);
+    typeof rawArgs === "string"
+      ? rec(rawArgs.trim() ? parseLenientJson(rawArgs) : {})
+      : rec(rawArgs);
   if (!args) return null;
   const options = (Array.isArray(args["options"]) ? args["options"] : []).map((item, index) => {
     const option = rec(item);
     const label = option ? str(option["label"], 120) : str(item, 120);
     const note = option ? str(option["note"] ?? option["description"], 200) : "";
-    return { label, ...(note ? { description: note } : {}), ...(index === 0 ? { recommended: true } : {}) };
+    return {
+      label,
+      ...(note ? { description: note } : {}),
+      ...(index === 0 ? { recommended: true } : {}),
+    };
   });
   return normalizeRichCard({ kind: "choice", question: args["question"], options });
 }
