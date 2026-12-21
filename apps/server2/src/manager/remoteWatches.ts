@@ -29,6 +29,7 @@ import {
 import {
   adoptableRemoteChats,
   CHAT_TROUBLE_HOLD_MS,
+  forgetQuestion,
   isOldNews,
   remoteRetryMs,
   settleChatWatch,
@@ -159,19 +160,22 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
             );
             // Renewed or dropped while the other computer answered.
             if (current === undefined) return;
+            // Said once its status is dealt with: trouble still on hold needs another read.
+            const seenAsleep = (from: PushState): PushState =>
+              !isChat || (current.sleptRead === true) !== awake
+                ? from
+                : {
+                    ...from,
+                    watches: from.watches.map((entry) =>
+                      entry.threadId === watch.threadId
+                        ? { ...entry, sleptRead: awake ? undefined : true }
+                        : entry,
+                    ),
+                  };
             // Already told, and the person writes there now: the chat is theirs.
             if (isChat && current.toldAt !== undefined && read.status?.byPerson === true) {
               yield* commit(dropWatch(state, watch.threadId));
               return;
-            }
-            if (isChat && (current.sleptRead === true) === awake) {
-              state = {
-                ...state,
-                watches: state.watches.map((entry) =>
-                  entry === current ? { ...entry, sleptRead: awake ? undefined : true } : entry,
-                ),
-              };
-              yield* commit(state);
             }
             const result = noticeFromRemoteStatus({
               watch: current,
@@ -181,7 +185,14 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
             });
             if (result === null) {
               yield* trouble.forget(watch.threadId);
-              if (read.gone) yield* commit(dropWatch(state, watch.threadId));
+              const next = read.gone
+                ? dropWatch(state, watch.threadId)
+                : seenAsleep(
+                    isChat && status.state === "running"
+                      ? forgetQuestion(state, watch.threadId)
+                      : state,
+                  );
+              if (next !== state) yield* commit(next);
               return;
             }
             if (isChat) {
@@ -198,7 +209,7 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
                 read.gone || oldNews ? { ...result, endsWatch: true } : result,
                 { nowMs, silent: oldNews },
               );
-              yield* commit(state);
+              yield* commit(seenAsleep(state));
               yield* Effect.logInfo("chat push: remote outcome noticed").pipe(
                 Effect.annotateLogs({
                   threadId: watch.threadId,

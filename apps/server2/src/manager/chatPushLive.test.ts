@@ -327,14 +327,27 @@ it.live("read with chat_status: the chat is not woken for it", () =>
   ),
 );
 
-it.live("a sleeping computer is read once, not kept awake", () =>
+it.live("a sleeping computer: its question is told, then it is left asleep", () =>
   run(
     Effect.gen(function* () {
       awake = false;
       there = () => status("waiting-for-you");
       yield* watchRemote;
+      expect(yield* heard(1)).toBe(true);
+      expect(notices()[0]?.text).toContain("needs the person");
+      const readsSoFar = reads;
       yield* pause(real(4 * MINUTE));
-      expect(reads).toBe(1);
+      expect(reads).toBe(readsSoFar);
+      // The person answered there: it is up again, asks once more, and finishes.
+      awake = true;
+      there = () => status("running");
+      yield* pause(real(MINUTE));
+      there = () => status("waiting-for-you");
+      expect(yield* heard(2)).toBe(true);
+      yield* pause(real(2 * MINUTE));
+      expect(notices()).toHaveLength(2);
+      there = () => status("done");
+      expect(yield* heard(3)).toBe(true);
     }),
   ),
 );

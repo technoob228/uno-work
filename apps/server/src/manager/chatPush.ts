@@ -74,6 +74,14 @@ export const settleChatWatch = (
   };
 };
 
+/** A chat on another computer runs again: its next question is news. */
+export const forgetQuestion = (state: PushState, threadId: string): PushState => {
+  const sentKeys = state.sentKeys.filter(
+    (key) => !(key.startsWith(`${threadId}|remote:`) && key.endsWith("|needs_you|asks")),
+  );
+  return sentKeys.length === state.sentKeys.length ? state : { ...state, sentKeys };
+};
+
 /** The starter read the chat itself: what waits in the outbox about it is old news. */
 export const dropReadNotices = (
   state: PushState,

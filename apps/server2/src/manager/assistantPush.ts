@@ -629,7 +629,9 @@ export const noticeFromRemoteStatus = (input: {
       ? `remote:${watch.since}:${status.turnId}`
       : `remote:${watch.since}`,
     outcome,
-    outcome === "needs_you" ? status.updatedAt : null,
+    // An ordinary chat hears a question once until the chat goes on
+    // (`forgetQuestion`): `updatedAt` moves while it still waits.
+    outcome !== "needs_you" ? null : watch.chat === true ? "asks" : status.updatedAt,
   );
   if (input.sentKeys.has(key)) return null;
   const replyText = status.lastMessage?.trim() ?? "";
@@ -846,7 +848,7 @@ export const formatChatNotice = (notices: ReadonlyArray<PushNotice>): string => 
     notices.length === 1
       ? "A chat you started has news."
       : `${notices.length} chats you started have news.`,
-    "Go on with your task from here. Nothing to do until the others finish: end your turn in one short line. All the person asked for is done: give the result here and call them once (chat_call_person).]",
+    "Go on with your task from here. Nothing to do until the others finish: end your turn in one short line. All the person asked for is done: give the result here and call them once (chat_call_person; a task another chat gave you: just answer).]",
     "",
   ];
   notices.forEach((notice, index) => {
