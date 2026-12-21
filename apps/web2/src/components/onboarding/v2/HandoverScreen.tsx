@@ -1,22 +1,15 @@
 /**
- * Uno Work 2.0 Handover Screen ("Приёмка дел" — один экран, одна кнопка).
+ * Uno Work 2.0 handover screen: one screen, one primary action.
  *
- * Replaces the heavy 4-step wizard when transitioning into Uno Work 2.0 with
- * existing work:
- * - Step 0: AI gate (`StepConnectAi` if needed) + opt-in toggles
- *           (Uno Work chats ON by default; local CLI sessions OFF by default).
- * - Step 1: Live background inventory + SSE plan counters without an empty spinner.
- * - Step 2: One compact handover screen:
- *           - Summary bar + quiet offline computer notice(s)
- *           - Compact bot cards (name, «уже есть» badge for existing bots, projects,
- *             counters, 1–3 top highlights)
- *           - ≤ 5 deals: all rows shown compactly right away
- *           - > 5 deals: full list collapsed under «Посмотреть и поправить список»
- *             with filters «Все / Ждут решения / Активные» and per-deal mode switch
- *           - One primary CTA: «Передать дела»
- * - Step 3: Safe journaled apply → opens chat with the Main Bot.
+ * Replaces the heavy 4-step wizard when moving existing work into Uno Work 2.0:
+ * - AI gate (`StepConnectAi`) when no AI source is ready yet.
+ * - Start: what to read (Uno Work chats on by default, local CLI sessions off).
+ * - Scanning: live counters while chats are read and matched to bots.
+ * - Review: bot cards, the chats to hand over (all rows for ≤ 5, a disclosure
+ *   with filters above that) and one primary button.
+ * - Applying: journaled, idempotent apply, then the main bot opens.
  *
- * Zero colored side stripes; Light & Dark theme ready.
+ * No colored side stripes; light and dark themes use tokens only.
  *
  * @module components/onboarding/v2/HandoverScreen
  */
@@ -24,13 +17,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   AlertCircleIcon,
-  BotIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   LockIcon,
   RefreshCwIcon,
   SparklesIcon,
-  TerminalIcon,
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
@@ -71,6 +62,7 @@ import {
 } from "../../ui/select";
 import { Spinner } from "../../ui/spinner";
 import {
+  BotMonogram,
   PrimaryButton,
   QuietButton,
   TextAction,
@@ -88,10 +80,10 @@ import {
 const SMALL_DEALS_THRESHOLD = 5;
 
 export const HANDOVER_MODE_LABELS: Readonly<Record<HandoverDealMode, string>> = {
-  takeover: "Веди как есть",
-  drain_and_close: "Дай дойти и закрой",
-  restart_fresh: "Возьми заново",
-  ignore: "Не трогай",
+  takeover: "Bot continues",
+  drain_and_close: "Finish, then close",
+  restart_fresh: "Start a fresh task",
+  ignore: "Keep with me",
 };
 
 const ALL_DEAL_MODES: readonly HandoverDealMode[] = [
@@ -103,13 +95,8 @@ const ALL_DEAL_MODES: readonly HandoverDealMode[] = [
 
 const CLI_DEAL_MODES: readonly HandoverDealMode[] = ["restart_fresh", "ignore"];
 
-function pluralRu(n: number, one: string, few: string, many: string): string {
-  const abs = Math.abs(n) % 100;
-  const last = abs % 10;
-  if (abs > 10 && abs < 20) return many;
-  if (last === 1) return one;
-  if (last >= 2 && last <= 4) return few;
-  return many;
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
 export function formatHandoverSummaryLine(input: {
@@ -120,19 +107,17 @@ export function formatHandoverSummaryLine(input: {
   const { projectBotsCount, toHandover, toIgnore } = input;
   const botsPart =
     projectBotsCount > 0
-      ? `Главный бот + ${projectBotsCount} ${pluralRu(projectBotsCount, "бот", "бота", "ботов")} по проектам`
-      : "Главный бот";
-  const handoverPart = `${toHandover} ${pluralRu(toHandover, "дело", "дела", "дел")} к передаче`;
-  const ignorePart = `${toIgnore} не трогаем`;
-  return `${botsPart} · ${handoverPart} · ${ignorePart}`;
+      ? `Main bot + ${plural(projectBotsCount, "project bot", "project bots")}`
+      : "Main bot";
+  return `${botsPart} · ${plural(toHandover, "chat", "chats")} to hand over · ${toIgnore} stay with you`;
 }
 
 export function formatOfflineComputerLine(computer: Pick<HandoverOfflineComputer, "name">): string {
-  return `${computer.name} сейчас не в сети — его дела подхватим, когда появится`;
+  return `${computer.name} is offline. Its chats will be picked up when it’s back.`;
 }
 
 export function formatScanLiveLine(scan: Pick<HandoverScanLiveState, "activeCount" | "projectsCount">): string {
-  return `Найдено ${scan.activeCount} активных дел в ${scan.projectsCount} проектах… разбираем цели и последние итоги… собираем команду ботов`;
+  return `Found ${plural(scan.activeCount, "open chat", "open chats")} in ${plural(scan.projectsCount, "project", "projects")}. Matching them to bots…`;
 }
 
 export function filterHandoverDeals(
@@ -153,19 +138,19 @@ export function filterHandoverDeals(
 function dealStateLabel(deal: HandoverDeal): string | null {
   switch (deal.state) {
     case "waiting_human":
-      return "Ждёт решения";
+      return "Needs you";
     case "active":
-      return "Активное";
+      return "Active";
     case "finishing":
-      return "Завершается";
+      return "Finishing";
     case "bloated":
-      return "Длинный чат";
+      return "Long chat";
     case "idle_unfinished":
-      return "Незакрытый хвост";
+      return "Unfinished";
     case "active_in_terminal":
-      return "Открыта в терминале";
+      return "Open in terminal";
     case "done":
-      return "Завершено";
+      return "Done";
     default:
       return null;
   }
@@ -189,13 +174,13 @@ export function createLegacyAutomationDisabler(
     const { automationId, environmentId, computerName } = input;
     if (!environmentId) {
       throw new Error(
-        `машина «${computerName ?? "компьютер"}» сейчас не в сети — выключите автоматизацию вручную, когда она появится`,
+        `${computerName ?? "The computer"} is offline. Turn this automation off by hand when it’s back.`,
       );
     }
     const trimmed = automationId.trim();
     const numericId = /^\d{1,12}$/.test(trimmed) ? Number(trimmed) : 0;
     if (!(numericId > 0)) {
-      throw new Error(`некорректный идентификатор автоматизации (${automationId})`);
+      throw new Error(`Invalid automation id (${automationId})`);
     }
     await updateFn({
       environmentId,
@@ -205,6 +190,9 @@ export function createLegacyAutomationDisabler(
   };
 }
 
+
+const CHIP = "rounded-full border border-border bg-muted/40 px-2 py-0.5 text-2xs font-medium text-muted-foreground";
+
 function BotCard(props: {
   readonly bot: HandoverBotProposal;
   readonly editedName: string;
@@ -213,119 +201,86 @@ function BotCard(props: {
 }) {
   const { bot, editedName, nameConflict, onRename } = props;
   const highlights = bot.top_highlights.slice(0, 3);
+  const displayName = bot.is_existing ? bot.name : editedName || bot.name;
+  const meta = [
+    ...bot.projects,
+    plural(bot.active_count, "active chat", "active chats"),
+    bot.waiting_count > 0 ? `${bot.waiting_count} need${bot.waiting_count === 1 ? "s" : ""} you` : null,
+  ].filter(Boolean);
 
   return (
     <div
       data-testid={`handover-bot-card-${bot.bot_key}`}
       className={cn(
-        "flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground",
-        nameConflict ? "border-destructive/60" : "border-border",
+        "flex min-w-0 items-start gap-3 px-4 py-3.5",
+        nameConflict && "bg-destructive/5",
       )}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-muted/40 text-foreground">
-            <BotIcon aria-hidden className="size-4 text-primary" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              {bot.is_existing ? (
-                <span
-                  data-testid={`handover-bot-name-${bot.bot_key}`}
-                  className="truncate text-sm font-semibold text-foreground"
-                >
-                  {bot.name}
-                </span>
-              ) : (
-                <input
-                  type="text"
-                  aria-label={`Имя бота ${bot.name}`}
-                  aria-invalid={nameConflict ? true : undefined}
-                  data-testid={`handover-bot-name-input-${bot.bot_key}`}
-                  value={editedName}
-                  onChange={(event) => onRename(event.target.value)}
-                  className={cn(
-                    "min-w-0 max-w-56 rounded-md border bg-background px-2 py-0.5 text-sm font-semibold text-foreground outline-hidden transition-colors",
-                    nameConflict
-                      ? "border-destructive focus:border-destructive"
-                      : "border-border focus:border-primary",
-                  )}
-                />
-              )}
-              {bot.is_main ? (
-                <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
-                  Главный
-                </span>
-              ) : null}
-              {bot.is_existing ? (
-                <span
-                  data-testid={`handover-bot-existing-badge-${bot.bot_key}`}
-                  className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-2xs font-medium text-muted-foreground"
-                >
-                  уже есть
-                </span>
-              ) : null}
-            </div>
-            {nameConflict ? (
-              <p
-                role="alert"
-                data-testid={`handover-bot-name-error-${bot.bot_key}`}
-                className="mt-1 text-2xs font-medium text-destructive"
+        <BotMonogram name={displayName} size="md" className="mt-0.5" />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            {bot.is_existing ? (
+              <span
+                data-testid={`handover-bot-name-${bot.bot_key}`}
+                className="min-w-0 truncate text-sm font-semibold text-foreground"
               >
-                {nameConflict.message}
-              </p>
+                {bot.name}
+              </span>
+            ) : (
+              <input
+                type="text"
+                aria-label={`Name for ${bot.name}`}
+                title="Rename"
+                aria-invalid={nameConflict ? true : undefined}
+                data-testid={`handover-bot-name-input-${bot.bot_key}`}
+                value={editedName}
+                onChange={(event) => onRename(event.target.value)}
+                className={cn(
+                  "-mx-1.5 min-w-0 flex-1 appearance-none rounded-md border-0 bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground shadow-none outline-hidden ring-0 transition-colors hover:bg-muted/60 focus:bg-muted/60",
+                  nameConflict && "bg-destructive/10 text-destructive",
+                )}
+              />
+            )}
+            {bot.is_main ? (
+              <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
+                Main
+              </span>
             ) : null}
-            {bot.role_summary ? (
-              <p className="mt-0.5 text-xs text-muted-foreground">{bot.role_summary}</p>
+            {bot.is_existing ? (
+              <span data-testid={`handover-bot-existing-badge-${bot.bot_key}`} className={cn(CHIP, "shrink-0")}>
+                Already yours
+              </span>
             ) : null}
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-          <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 tabular-nums">
-            {bot.active_count} активных
-          </span>
-          {bot.waiting_count > 0 ? (
-            <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 font-medium text-foreground tabular-nums">
-              {bot.waiting_count} ждут решения
-            </span>
-          ) : (
-            <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 tabular-nums">
-              0 ждут решения
-            </span>
-          )}
-          <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 tabular-nums">
-            {bot.recent_memory_count} в памяти
-          </span>
-        </div>
-      </div>
-
-      {bot.projects.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5" data-testid={`handover-bot-projects-${bot.bot_key}`}>
-          {bot.projects.map((project) => (
-            <span
-              key={project}
-              className="rounded-md border border-border bg-muted/30 px-2 py-0.5 text-2xs font-medium text-foreground"
+          {nameConflict ? (
+            <p
+              role="alert"
+              data-testid={`handover-bot-name-error-${bot.bot_key}`}
+              className="mt-1 text-2xs font-medium text-destructive"
             >
-              {project}
-            </span>
-          ))}
-        </div>
-      ) : null}
+              {nameConflict.message}
+            </p>
+          ) : null}
+          {bot.role_summary ? (
+            <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{bot.role_summary}</p>
+          ) : null}
+          <p className="mt-1 text-2xs tabular-nums text-muted-foreground">{meta.join(" · ")}</p>
+
 
       {highlights.length > 0 ? (
         <ul
-          className="flex flex-col gap-1 border-t border-border/70 pt-2.5 text-xs text-foreground"
+          className="mt-2 flex flex-col gap-1 text-xs text-foreground"
           data-testid={`handover-bot-highlights-${bot.bot_key}`}
         >
           {highlights.map((line) => (
             <li key={`${bot.bot_key}-hl-${line}`} className="flex items-start gap-2">
-              <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary/70" />
+              <span aria-hidden className="mt-1.5 size-1 shrink-0 rounded-full bg-muted-foreground/60" />
               <span className="min-w-0 leading-snug">{line}</span>
             </li>
           ))}
         </ul>
       ) : null}
+        </div>
     </div>
   );
 }
@@ -342,40 +297,43 @@ function DealRow(props: {
   const included = !locked && effectiveMode !== "ignore";
   const modes = deal.source_kind === "cli_session" ? CLI_DEAL_MODES : ALL_DEAL_MODES;
   const stateBadge = dealStateLabel(deal);
+  const detail = deal.waiting_for ? `Waiting on: ${deal.waiting_for}` : deal.last_result || deal.goal;
 
   return (
     <div
       data-testid={`handover-deal-row-${deal.deal_id}`}
       className={cn(
-        "flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between",
-        locked && "bg-muted/30 opacity-80",
+        "flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4",
+        (locked || !included) && "text-muted-foreground",
       )}
     >
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <input
           type="checkbox"
-          aria-label={`Передать дело ${deal.title}`}
+          aria-label={`Hand over ${deal.title}`}
           data-testid={`handover-deal-checkbox-${deal.deal_id}`}
           checked={included}
           disabled={locked}
           onChange={(event) => onToggleIncluded(event.target.checked)}
-          className="mt-1 size-4 shrink-0 cursor-pointer rounded border-border accent-primary disabled:cursor-not-allowed"
+          className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-border accent-primary disabled:cursor-not-allowed"
         />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-foreground">{deal.title}</span>
-            {deal.project_name ? (
-              <span className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                {deal.project_name}
-              </span>
-            ) : null}
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={cn(
+                "min-w-0 truncate text-sm font-medium",
+                included ? "text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {deal.title}
+            </span>
             {stateBadge ? (
               <span
                 className={cn(
-                  "rounded-full border px-1.5 py-0.5 text-2xs",
+                  "shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium",
                   deal.state === "waiting_human"
-                    ? "border-warning/40 bg-warning/10 font-medium text-foreground"
-                    : "border-border bg-muted/30 text-muted-foreground",
+                    ? "bg-warning/15 text-foreground"
+                    : "bg-muted/60 text-muted-foreground",
                 )}
               >
                 {stateBadge}
@@ -384,30 +342,27 @@ function DealRow(props: {
             {locked ? (
               <span
                 data-testid={`handover-deal-agents-closed-${deal.deal_id}`}
-                className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-2xs font-medium text-muted-foreground"
+                className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground"
               >
-                <LockIcon aria-hidden className="size-2.5" />
-                закрыт от агентов
-              </span>
-            ) : null}
-            {deal.source_kind === "cli_session" ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-1.5 py-0.5 text-2xs text-muted-foreground">
-                <TerminalIcon aria-hidden className="size-2.5" />
-                {deal.cli_provider ?? "CLI"}
+                <LockIcon aria-hidden className="size-3" />
+                Private
               </span>
             ) : null}
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {deal.waiting_for
-              ? `Ждёт: ${deal.waiting_for}`
-              : deal.last_result || deal.goal}
-            {" · "}
-            {botName}
+            {[
+              deal.source_kind === "cli_session" ? (deal.cli_provider ?? "Terminal") : null,
+              deal.project_name || null,
+              botName,
+              detail || null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 pl-7 sm:pl-0">
+      <div className="flex shrink-0 items-center pl-7 sm:pl-0">
         <Select
           value={locked ? "ignore" : effectiveMode}
           disabled={locked}
@@ -419,9 +374,9 @@ function DealRow(props: {
         >
           <SelectTrigger
             size="sm"
-            aria-label={`Режим передачи для ${deal.title}`}
+            aria-label={`What happens to ${deal.title}`}
             data-testid={`handover-deal-mode-${deal.deal_id}`}
-            className="w-44 text-xs"
+            className="w-40 text-xs"
           >
             <SelectValue>{HANDOVER_MODE_LABELS[locked ? "ignore" : effectiveMode]}</SelectValue>
           </SelectTrigger>
@@ -464,6 +419,35 @@ export interface HandoverScreenViewProps {
   readonly onApply: () => void;
   readonly onSwitchToClassic: () => void;
   readonly onExit: () => void;
+}
+
+
+function OfflineNotice(props: { readonly computers: readonly HandoverOfflineComputer[] }) {
+  if (props.computers.length === 0) return null;
+  return (
+    <div
+      data-testid="handover-offline-notice"
+      className="flex flex-col gap-1.5 rounded-xl bg-muted/50 px-4 py-3 text-xs text-muted-foreground"
+    >
+      {props.computers.map((comp) => (
+        <div key={comp.environment_id ?? comp.computer_id ?? comp.name} className="flex items-center gap-2">
+          <WifiOffIcon aria-hidden className="size-3.5 shrink-0" />
+          <span>{formatOfflineComputerLine(comp)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ScanStat(props: { readonly label: string; readonly value: string; readonly testId?: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-2xs text-muted-foreground">{props.label}</div>
+      <div className="mt-0.5 text-lg font-semibold tabular-nums text-foreground" data-testid={props.testId}>
+        {props.value}
+      </div>
+    </div>
+  );
 }
 
 export function HandoverScreenView(props: HandoverScreenViewProps) {
@@ -535,52 +519,41 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
       ? plan.summary.offline_computers
       : scanState.offlineComputers;
 
+  const renderDeal = (deal: HandoverDeal) => (
+    <DealRow
+      key={deal.deal_id}
+      deal={deal}
+      botName={botNameByKey.get(deal.assigned_bot_key) ?? "Main bot"}
+      effectiveMode={resolveEffectiveDealMode(deal, selections?.deals[deal.deal_id])}
+      onToggleIncluded={(inc) => props.onToggleDealIncluded(deal.deal_id, inc)}
+      onChangeMode={(mode) => props.onChangeDealMode(deal.deal_id, mode)}
+    />
+  );
+
   return (
     <div
       className="flex h-dvh min-h-0 flex-col bg-background text-foreground"
       data-testid="handover-screen"
     >
-      {/* Top Bar */}
       <header className="shrink-0 border-b border-border bg-background/95 px-4 py-3 backdrop-blur-sm sm:px-6">
-        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="grid size-7 place-items-center rounded-lg border border-border bg-card">
+        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-card">
               <UnoIcon className="size-4" />
             </span>
-            <span className="text-sm font-semibold tracking-tight text-foreground">
-              Приёмка дел · Uno Work 2.0
+            <span className="truncate text-sm font-semibold tracking-tight text-foreground">
+              Hand over your work
             </span>
-            {rerun ? (
-              <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-2xs text-muted-foreground">
-                Существующие боты не перезаписываются
-              </span>
-            ) : null}
           </div>
-
-          <div className="flex items-center gap-2">
-            <TextAction
-              onClick={props.onSwitchToClassic}
-              data-testid="handover-blank-slate-btn"
-              className="text-xs"
-            >
-              Начать с чистого листа
-            </TextAction>
-            <TextAction
-              onClick={props.onExit}
-              data-testid="handover-exit-btn"
-              className="text-xs"
-            >
-              <XIcon />
-              <span>{rerun ? "Закрыть" : "Пропустить"}</span>
-            </TextAction>
-          </div>
+          <TextAction onClick={props.onExit} data-testid="handover-exit-btn" className="text-xs">
+            <XIcon />
+            <span>{rerun ? "Close" : "Skip"}</span>
+          </TextAction>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 sm:py-8">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-          {/* Step 0A: AI Connect Gate */}
+      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-8 sm:px-6 sm:py-10">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
           {phase === "ai" ? (
             <div className="flex flex-col gap-6" data-testid="handover-step-ai">
               <StepConnectAi readiness={aiReadiness} />
@@ -590,34 +563,33 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                   onClick={props.onContinueFromAi}
                   data-testid="handover-ai-continue-btn"
                 >
-                  Продолжить к описи дел
+                  Continue
                 </PrimaryButton>
               </div>
             </div>
           ) : null}
 
-          {/* Step 0B: Quick-start consent toggles */}
           {phase === "start" ? (
             <div className="flex flex-col gap-6" data-testid="handover-step-start">
               <div>
                 <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                  Передайте текущие дела команде ботов
+                  Hand your current work to bots
                 </h1>
-                <p className="mt-1.5 text-sm text-muted-foreground">
-                  Главный бот разберёт активные и недавние дела по проектам, соберёт команду ботов
-                  и покажет готовый расклад на одном экране. Всё, что не передадите, останется
-                  нетронутым.
+                <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
+                  Uno reads your open chats, groups them by project and suggests a bot for each.
+                  Nothing changes until you confirm.
+                  {rerun ? " Your current bots stay as they are." : ""}
                 </p>
               </div>
 
-              <Uno2Section label="Что посмотреть при описи" testId="handover-start-options">
+              <Uno2Section label="What to read" testId="handover-start-options">
                 <Uno2Row
-                  title="Разобрать текущие чаты Uno Work"
-                  description="Активные, ждущие и недавние чаты на подключённых компьютерах (только чтение, секреты вырезаются)."
+                  title="Uno Work chats"
+                  description="Open and recent chats on your computers. Read-only, secrets are left out."
                   trailing={
                     <input
                       type="checkbox"
-                      aria-label="Разобрать текущие чаты Uno Work"
+                      aria-label="Read Uno Work chats"
                       data-testid="handover-toggle-uno-chats"
                       checked={includeUnoChats}
                       onChange={(event) => props.onChangeIncludeUnoChats(event.target.checked)}
@@ -626,12 +598,12 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                   }
                 />
                 <Uno2Row
-                  title="Заглянуть также в локальные сессии CLI на этом компьютере"
-                  description="Claude Code, Codex, Antigravity и Gemini CLI за 14 дней (только чтение; активные в терминале не трогаем)."
+                  title="Terminal sessions on this computer"
+                  description="Claude Code, Codex, Antigravity and Gemini CLI from the last 14 days. Read-only."
                   trailing={
                     <input
                       type="checkbox"
-                      aria-label="Заглянуть также в локальные сессии CLI на этом компьютере"
+                      aria-label="Read terminal sessions on this computer"
                       data-testid="handover-toggle-cli-history"
                       checked={includeCliHistory}
                       onChange={(event) => props.onChangeIncludeCliHistory(event.target.checked)}
@@ -642,29 +614,29 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
               </Uno2Section>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <QuietButton
+                <TextAction
                   onClick={props.onSwitchToClassic}
                   data-testid="handover-start-classic-btn"
+                  className="text-xs"
                 >
-                  Начать с чистого листа
-                </QuietButton>
+                  Start from scratch instead
+                </TextAction>
                 <PrimaryButton
                   disabled={!includeUnoChats && !includeCliHistory}
                   onClick={props.onStartScan}
                   data-testid="handover-start-btn"
                 >
                   <SparklesIcon />
-                  Собрать опись дел
+                  Find my work
                 </PrimaryButton>
               </div>
             </div>
           ) : null}
 
-          {/* Step 1: Live inventory & plan generation */}
           {phase === "scanning" ? (
-            <div className="flex flex-col gap-5" data-testid="handover-step-scanning">
-              <div className="rounded-xl border border-border bg-card p-6">
-                <div className="flex items-start gap-3.5">
+            <div className="flex flex-col gap-4" data-testid="handover-step-scanning">
+              <div className="rounded-xl border border-border bg-card p-5">
+                <div className="flex items-start gap-3">
                   {scanState.error ? (
                     <AlertCircleIcon className="mt-0.5 size-5 shrink-0 text-destructive" />
                   ) : (
@@ -672,125 +644,60 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                   )}
                   <div className="min-w-0 flex-1">
                     <h2 className="text-base font-semibold text-foreground">
-                      {scanState.error ? "Не удалось завершить опись" : "Разбираем текущие дела"}
+                      {scanState.error ? "Couldn’t finish reading your chats" : "Reading your chats"}
                     </h2>
                     <p
                       className="mt-1 text-sm text-muted-foreground"
                       data-testid="handover-scan-live-line"
                     >
-                      {scanState.error ??
-                        (scanState.message.trim() || formatScanLiveLine(scanState))}
+                      {scanState.error ?? formatScanLiveLine(scanState)}
                     </p>
                   </div>
                 </div>
 
                 {!scanState.error ? (
-                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    <div className="rounded-lg border border-border bg-background px-3.5 py-2.5">
-                      <div className="text-2xs text-muted-foreground">Найдено дел</div>
-                      <div
-                        className="mt-0.5 text-lg font-semibold tabular-nums text-foreground"
-                        data-testid="handover-scan-active-count"
-                      >
-                        {scanState.activeCount}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-border bg-background px-3.5 py-2.5">
-                      <div className="text-2xs text-muted-foreground">Проектов</div>
-                      <div
-                        className="mt-0.5 text-lg font-semibold tabular-nums text-foreground"
-                        data-testid="handover-scan-projects-count"
-                      >
-                        {scanState.projectsCount}
-                      </div>
-                    </div>
-                    <div className="col-span-2 rounded-lg border border-border bg-background px-3.5 py-2.5 sm:col-span-1">
-                      <div className="text-2xs text-muted-foreground">Компьютеры</div>
-                      <div className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
-                        {scanState.completedComputers} / {Math.max(1, scanState.totalComputers)}
-                      </div>
-                    </div>
+                  <div className="mt-5 grid grid-cols-3 gap-4 border-t border-border pt-4 pl-8">
+                    <ScanStat label="Chats" value={String(scanState.activeCount)} testId="handover-scan-active-count" />
+                    <ScanStat label="Projects" value={String(scanState.projectsCount)} testId="handover-scan-projects-count" />
+                    <ScanStat
+                      label="Computers"
+                      value={`${scanState.completedComputers} of ${Math.max(1, scanState.totalComputers)}`}
+                    />
                   </div>
                 ) : (
-                  <div className="mt-4 flex flex-wrap items-center gap-2">
-                    <PrimaryButton
-                      onClick={props.onStartScan}
-                      data-testid="handover-retry-scan-btn"
-                    >
+                  <div className="mt-4 flex flex-wrap items-center gap-2 pl-8">
+                    <PrimaryButton onClick={props.onStartScan} data-testid="handover-retry-scan-btn">
                       <RefreshCwIcon />
-                      Повторить
+                      Try again
                     </PrimaryButton>
-                    <QuietButton onClick={props.onSwitchToClassic}>
-                      Начать с чистого листа
-                    </QuietButton>
+                    <QuietButton onClick={props.onSwitchToClassic}>Start from scratch</QuietButton>
                   </div>
                 )}
               </div>
-
-              {offlineComputers.length > 0 ? (
-                <div
-                  data-testid="handover-offline-notice"
-                  className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground"
-                >
-                  {offlineComputers.map((comp) => (
-                    <div
-                      key={comp.environment_id ?? comp.computer_id ?? comp.name}
-                      className="flex items-center gap-2"
-                    >
-                      <WifiOffIcon aria-hidden className="size-3.5 shrink-0" />
-                      <span>{formatOfflineComputerLine(comp)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
+              <OfflineNotice computers={offlineComputers} />
             </div>
           ) : null}
 
-          {/* Step 2 & 3: Single Handover Screen + Applying state */}
           {(phase === "review" || phase === "applying") && plan && selections ? (
             <div className="flex flex-col gap-6" data-testid="handover-step-review">
-              {/* Top Summary Bar */}
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1.5">
                 <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                  Команда ботов готова принять дела
+                  Your bots are ready to take over
                 </h1>
-                <p
-                  data-testid="handover-summary-line"
-                  className="text-sm font-medium text-foreground"
-                >
+                <p data-testid="handover-summary-line" className="text-sm text-muted-foreground">
                   {formatHandoverSummaryLine({
                     projectBotsCount: effectiveSummary.projectBotsCount,
                     toHandover: effectiveSummary.toHandover,
                     toIgnore: effectiveSummary.toIgnore,
                   })}
+                  {plan.summary.skipped_history_count > 0
+                    ? `. ${plan.summary.skipped_history_count} older chats stay in history.`
+                    : ""}
                 </p>
-                {plan.summary.skipped_history_count > 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    Ещё {plan.summary.skipped_history_count} архивных и старых чатов останутся в
-                    истории нетронутыми.
-                  </p>
-                ) : null}
               </div>
 
-              {/* Quiet offline computer notice(s) */}
-              {offlineComputers.length > 0 ? (
-                <div
-                  data-testid="handover-offline-notice"
-                  className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground"
-                >
-                  {offlineComputers.map((comp) => (
-                    <div
-                      key={comp.environment_id ?? comp.computer_id ?? comp.name}
-                      className="flex items-center gap-2"
-                    >
-                      <WifiOffIcon aria-hidden className="size-3.5 shrink-0" />
-                      <span>{formatOfflineComputerLine(comp)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
+              <OfflineNotice computers={offlineComputers} />
 
-              {/* Calm apply error with Retry */}
               {applyError ? (
                 <div
                   role="alert"
@@ -803,12 +710,11 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                   </div>
                   <QuietButton onClick={props.onApply} data-testid="handover-retry-apply-btn">
                     <RefreshCwIcon />
-                    Повторить
+                    Try again
                   </QuietButton>
                 </div>
               ) : null}
 
-              {/* Applying live progress */}
               {phase === "applying" && applyProgress ? (
                 <div
                   data-testid="handover-apply-progress"
@@ -817,96 +723,65 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                   <Spinner className="size-4 shrink-0 text-primary" />
                   <span className="min-w-0 flex-1 truncate">{applyProgress.label}</span>
                   <span className="text-xs tabular-nums text-muted-foreground">
-                    {applyProgress.completed} / {applyProgress.total}
+                    {applyProgress.completed} of {applyProgress.total}
                   </span>
                 </div>
               ) : null}
 
-              {/* Bot Cards */}
-              <div
-                className="grid grid-cols-1 gap-3 md:grid-cols-2"
-                data-testid="handover-bot-cards"
-              >
-                {plan.bots.map((bot) => (
-                  <BotCard
-                    key={bot.bot_key}
-                    bot={bot}
-                    editedName={selections.bots[bot.bot_key]?.name ?? bot.name}
-                    nameConflict={botNameConflicts[bot.bot_key]}
-                    onRename={(name) => props.onRenameNewBot(bot.bot_key, name)}
-                  />
-                ))}
-              </div>
+              <Uno2Section label={`Bots (${plan.bots.length})`} testId="handover-bot-cards">
+                  {plan.bots.map((bot) => (
+                    <BotCard
+                      key={bot.bot_key}
+                      bot={bot}
+                      editedName={selections.bots[bot.bot_key]?.name ?? bot.name}
+                      nameConflict={botNameConflicts[bot.bot_key]}
+                      onRename={(name) => props.onRenameNewBot(bot.bot_key, name)}
+                    />
+                  ))}
+              </Uno2Section>
 
-              {/* Empty state if 0 deals */}
               {totalDeals === 0 ? (
                 <div
                   data-testid="handover-empty-deals"
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-4 text-sm text-muted-foreground"
                 >
-                  <span>Активных чатов для передачи не нашлось — можно настроить 2.0 с нуля.</span>
-                  <QuietButton onClick={props.onSwitchToClassic}>
-                    Начать с чистого листа
-                  </QuietButton>
+                  <span>No open chats to hand over. You can set up 2.0 from scratch.</span>
+                  <QuietButton onClick={props.onSwitchToClassic}>Start from scratch</QuietButton>
                 </div>
               ) : isSmallWorkload ? (
-                /* ≤ 5 deals: show all rows compactly right on the main screen */
-                <Uno2Section
-                  label={`Дела к передаче (${totalDeals})`}
-                  testId="handover-compact-deals-list"
-                >
-                  {plan.deals.map((deal) => (
-                    <DealRow
-                      key={deal.deal_id}
-                      deal={deal}
-                      botName={botNameByKey.get(deal.assigned_bot_key) ?? "Главный бот"}
-                      effectiveMode={resolveEffectiveDealMode(deal, selections.deals[deal.deal_id])}
-                      onToggleIncluded={(inc) => props.onToggleDealIncluded(deal.deal_id, inc)}
-                      onChangeMode={(mode) => props.onChangeDealMode(deal.deal_id, mode)}
-                    />
-                  ))}
+                <Uno2Section label={`Chats (${totalDeals})`} testId="handover-compact-deals-list">
+                  {plan.deals.map(renderDeal)}
                 </Uno2Section>
               ) : (
-                /* > 5 deals: collapsed by default under «Посмотреть и поправить список» */
                 <div className="flex flex-col gap-3" data-testid="handover-deals-disclosure">
                   <button
                     type="button"
                     aria-expanded={dealsExpanded}
                     onClick={props.onToggleDealsExpanded}
                     data-testid="handover-expand-deals-btn"
-                    className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
+                    className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-lg px-1 py-1 text-sm font-medium text-foreground transition-colors hover:text-primary"
                   >
                     {dealsExpanded ? (
-                      <ChevronDownIcon aria-hidden className="size-3.5" />
+                      <ChevronDownIcon aria-hidden className="size-4" />
                     ) : (
-                      <ChevronRightIcon aria-hidden className="size-3.5" />
+                      <ChevronRightIcon aria-hidden className="size-4" />
                     )}
-                    <span>Посмотреть и поправить список ({totalDeals})</span>
+                    <span>Review all {totalDeals} chats</span>
                   </button>
 
                   {dealsExpanded ? (
-                    <div
-                      className="flex flex-col gap-3"
-                      data-testid="handover-expanded-deals-panel"
-                    >
-                      {/* Filter tabs: Все / Ждут решения / Активные */}
+                    <div className="flex flex-col gap-3" data-testid="handover-expanded-deals-panel">
                       <div
                         role="tablist"
-                        aria-label="Фильтр дел"
+                        aria-label="Filter chats"
                         data-testid="handover-deals-filter"
-                        className="inline-flex w-fit items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+                        className="inline-flex w-fit items-center gap-1 rounded-lg bg-muted/50 p-1"
                       >
                         {(
                           [
-                            { id: "all", label: `Все (${totalDeals})` },
-                            {
-                              id: "waiting_human",
-                              label: `Ждут решения (${effectiveSummary.waitingCount})`,
-                            },
-                            {
-                              id: "active",
-                              label: `Активные (${effectiveSummary.activeCount})`,
-                            },
+                            { id: "all", label: `All (${totalDeals})` },
+                            { id: "waiting_human", label: `Need you (${effectiveSummary.waitingCount})` },
+                            { id: "active", label: `Active (${effectiveSummary.activeCount})` },
                           ] as const
                         ).map((tab) => {
                           const selected = dealsFilter === tab.id;
@@ -931,30 +806,11 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                         })}
                       </div>
 
-                      <Uno2Section
-                        label={`Список дел (${filteredDeals.length})`}
-                        testId="handover-expanded-deals-list"
-                      >
+                      <Uno2Section label={`Chats (${filteredDeals.length})`} testId="handover-expanded-deals-list">
                         {filteredDeals.length > 0 ? (
-                          filteredDeals.map((deal) => (
-                            <DealRow
-                              key={deal.deal_id}
-                              deal={deal}
-                              botName={botNameByKey.get(deal.assigned_bot_key) ?? "Главный бот"}
-                              effectiveMode={resolveEffectiveDealMode(
-                                deal,
-                                selections.deals[deal.deal_id],
-                              )}
-                              onToggleIncluded={(inc) =>
-                                props.onToggleDealIncluded(deal.deal_id, inc)
-                              }
-                              onChangeMode={(mode) => props.onChangeDealMode(deal.deal_id, mode)}
-                            />
-                          ))
+                          filteredDeals.map(renderDeal)
                         ) : (
-                          <div className="px-4 py-4 text-xs text-muted-foreground">
-                            В этом фильтре дел нет.
-                          </div>
+                          <div className="px-4 py-4 text-xs text-muted-foreground">Nothing here.</div>
                         )}
                       </Uno2Section>
                     </div>
@@ -962,25 +818,32 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                 </div>
               )}
 
-              {/* Bottom single primary action */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            </div>
+          ) : null}
+        </div>
+      </main>
+      {(phase === "review" || phase === "applying") && plan && selections ? (
+              <footer className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6">
+<div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-muted-foreground">
                   {hasBotNameConflicts
-                    ? "Исправьте повторяющиеся имена новых ботов перед передачей."
-                    : "Любой чат можно вернуть себе в один клик прямо из шапки."}
+                    ? "Two bots have the same name. Rename one to continue."
+                    : "You can take any chat back from its header."}
                 </span>
                 <PrimaryButton
                   disabled={phase === "applying" || hasBotNameConflicts}
                   onClick={props.onApply}
                   data-testid="handover-submit-btn"
                 >
-                  {phase === "applying" ? "Передаём дела…" : "Передать дела"}
+                  {phase === "applying"
+                    ? "Handing over…"
+                    : effectiveSummary.toHandover > 0
+                      ? `Hand over ${plural(effectiveSummary.toHandover, "chat", "chats")}`
+                      : "Continue"}
                 </PrimaryButton>
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </main>
+</div>
+</footer>
+      ) : null}
     </div>
   );
 }

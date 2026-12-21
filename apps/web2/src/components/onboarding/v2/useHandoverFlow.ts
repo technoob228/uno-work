@@ -1,5 +1,5 @@
 /**
- * State machine hook for Uno Work 2.0 Handover ("Приёмка дел").
+ * State machine hook for Uno Work 2.0 Handover (handover).
  *
  * Phases:
  * - `"ai"`       — no AI source connected yet (shows `StepConnectAi`)
@@ -182,7 +182,7 @@ export function useHandoverFlow(options: UseHandoverFlowOptions) {
         completedComputers: 0,
         totalComputers: targets.length,
         offlineComputers: [],
-        message: "Собираем список дел и проектов…",
+        message: "Collecting your chats and projects…",
         error: null,
       });
 
@@ -201,7 +201,7 @@ export function useHandoverFlow(options: UseHandoverFlowOptions) {
               projectsCount: progress.foundProjects,
               completedComputers: progress.completedComputers,
               totalComputers: progress.totalComputers,
-              message: `Найдено ${progress.foundThreads} активных дел в ${progress.foundProjects} проектах… разбираем цели и последние итоги… собираем команду ботов`,
+              message: `Found ${progress.foundThreads} open chats in ${progress.foundProjects} projects. Matching them to bots…`,
             }));
           },
         });
@@ -215,7 +215,7 @@ export function useHandoverFlow(options: UseHandoverFlowOptions) {
           activeCount: collected.stats.foundThreads,
           projectsCount: collected.stats.foundProjects,
           offlineComputers: collected.offline_computers,
-          message: `Найдено ${collected.stats.foundThreads} активных дел в ${collected.stats.foundProjects} проектах… разбираем цели и последние итоги… собираем команду ботов`,
+          message: `Found ${collected.stats.foundThreads} open chats in ${collected.stats.foundProjects} projects. Matching them to bots…`,
         }));
 
         const generatedPlan = await requestHandoverPlan({
@@ -234,9 +234,8 @@ export function useHandoverFlow(options: UseHandoverFlowOptions) {
               total: ev.total,
               activeCount: ev.active_count || prev.activeCount,
               projectsCount: ev.projects_count || prev.projectsCount,
-              message:
-                ev.message?.trim() ||
-                `Найдено ${ev.active_count || prev.activeCount} активных дел в ${ev.projects_count || prev.projectsCount} проектах… разбираем цели и последние итоги… собираем команду ботов`,
+              // Server progress text is not localized; the screen writes its own line.
+              message: `Found ${ev.active_count || prev.activeCount} open chats in ${ev.projects_count || prev.projectsCount} projects. Matching them to bots…`,
             }));
           },
         });
@@ -253,7 +252,7 @@ export function useHandoverFlow(options: UseHandoverFlowOptions) {
         const message =
           error instanceof Error && error.message.trim()
             ? error.message.trim()
-            : "Не удалось собрать опись дел. Попробуйте повторить.";
+            : "Couldn’t read your chats. Try again.";
         setScanState((prev) => ({
           ...prev,
           error: message,
@@ -356,7 +355,7 @@ export function useHandoverFlow(options: UseHandoverFlowOptions) {
     setApplyError(null);
     setApplyProgress({
       stage: "checking",
-      label: "Проверяем текущих ботов и журнал перехода…",
+      label: "Checking your current bots…",
       completed: 0,
       total: 1,
     });

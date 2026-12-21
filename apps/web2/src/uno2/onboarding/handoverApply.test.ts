@@ -569,7 +569,7 @@ describe("applyHandoverPlan (X4)", () => {
     expect(setThreadBotHandler).not.toHaveBeenCalled();
     expect(
       formatHandoverApplyError(new OnboardingJournalVersionConflictError(4, null)),
-    ).toContain("Повторить");
+    ).toContain("Try again");
 
     // Read error on journal also halts before any mutation
     const brokenJournalStore: OnboardingJournalStore = {

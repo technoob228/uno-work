@@ -136,8 +136,8 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
           <Uno2Section label="Workspace setup" testId="settings-app-workspace-setup">
             <Uno2Row
               variant="setting"
-              title="Передать дела ботам"
-              description="Собрать опись активных чатов со всех компьютеров и раздать их команде ботов на одном экране."
+              title="Hand over work to bots"
+              description="Look through open chats on all your computers and hand them to your bots in one place."
               trailing={
                 <QuietButton
                   data-testid="settings-handover-open"
@@ -146,7 +146,7 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
                   }
                 >
                   <ArrowRightLeftIcon />
-                  Передать дела ботам
+                  Hand over work
                 </QuietButton>
               }
             />

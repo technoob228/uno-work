@@ -61,7 +61,7 @@ function makeBaseViewProps(
         {
           environment_id: "env-mac",
           computer_id: "computer:mac",
-          name: "Мак",
+          name: "Mac",
           reason: "offline",
         },
       ],
@@ -299,7 +299,7 @@ function makeThreeHundredDealsPlan(): HandoverPlan {
         {
           environment_id: "env-mac",
           computer_id: "computer:mac",
-          name: "Мак",
+          name: "Mac",
           reason: "offline",
         },
       ],
@@ -366,8 +366,8 @@ describe("HandoverScreen (X4)", () => {
     const html = renderWithQuery(<HandoverScreenView {...makeBaseViewProps({ phase: "start" })} />);
 
     expect(html).toContain('data-testid="handover-step-start"');
-    expect(html).toContain("Разобрать текущие чаты Uno Work");
-    expect(html).toContain("Заглянуть также в локальные сессии CLI на этом компьютере");
+    expect(html).toContain("Uno Work chats");
+    expect(html).toContain("Terminal sessions on this computer");
     expect(html).toMatch(/data-testid="handover-toggle-uno-chats"[^>]*checked=""/);
     expect(html).not.toMatch(/data-testid="handover-toggle-cli-history"[^>]*checked=""/);
     expect(html).not.toMatch(SIDE_STRIPE_RE);
@@ -380,10 +380,10 @@ describe("HandoverScreen (X4)", () => {
 
     expect(html).toContain('data-testid="handover-step-scanning"');
     expect(html).toContain(
-      "Найдено 18 активных дел в 4 проектах… разбираем цели и последние итоги… собираем команду ботов",
+      "Found 18 open chats in 4 projects. Matching them to bots…",
     );
     expect(html).toContain('data-testid="handover-offline-notice"');
-    expect(html).toContain("Мак сейчас не в сети — его дела подхватим, когда появится");
+    expect(html).toContain("Mac is offline. Its chats will be picked up when it’s back.");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
 
@@ -406,11 +406,11 @@ describe("HandoverScreen (X4)", () => {
       formatHandoverSummaryLine({ projectBotsCount: 1, toHandover: 4, toIgnore: 1 }),
     );
     expect(html).toContain('data-testid="handover-submit-btn"');
-    expect(html).toContain("Передать дела");
+    expect(html).toContain("Hand over");
 
     // Existing bot has «уже есть» badge and NO rename input; new bot HAS rename input
     expect(html).toContain('data-testid="handover-bot-existing-badge-main"');
-    expect(html).toContain("уже есть");
+    expect(html).toContain("Already yours");
     expect(html).not.toContain('data-testid="handover-bot-name-input-main"');
     expect(html).toContain('data-testid="handover-bot-name-input-proj:billing"');
 
@@ -423,13 +423,13 @@ describe("HandoverScreen (X4)", () => {
 
     // agents_closed: true deal is locked in ignore with «закрыт от агентов» badge and disabled controls
     expect(html).toContain('data-testid="handover-deal-agents-closed-thread:c1:t5"');
-    expect(html).toContain("закрыт от агентов");
+    expect(html).toContain("Private");
     expect(html).toMatch(/data-testid="handover-deal-checkbox-thread:c1:t5"[^>]*disabled=""/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="handover-deal-mode-thread:c1:t5"/);
-    expect(html).toContain("Веди как есть");
-    expect(html).toContain("Дай дойти и закрой");
-    expect(html).toContain("Возьми заново");
-    expect(html).toContain("Не трогай");
+    expect(html).toContain("Bot continues");
+    expect(html).toContain("Finish, then close");
+    expect(html).toContain("Start a fresh task");
+    expect(html).toContain("Keep with me");
     expect(
       resolveEffectiveDealMode(plan.deals[4]!, { included: true, mode: "takeover", botKey: "main" }),
     ).toBe("ignore");
@@ -456,8 +456,8 @@ describe("HandoverScreen (X4)", () => {
     expect(collapsedHtml).toContain('data-testid="handover-bot-card-main"');
     expect(collapsedHtml).toContain('data-testid="handover-bot-card-proj:uno-project"');
     expect(collapsedHtml).toContain('data-testid="handover-bot-card-proj:infra"');
-    expect(collapsedHtml).toContain("Посмотреть и поправить список (300)");
-    expect(collapsedHtml).toContain(formatOfflineComputerLine({ name: "Мак" }));
+    expect(collapsedHtml).toContain("Review all 300 chats");
+    expect(collapsedHtml).toContain(formatOfflineComputerLine({ name: "Mac" }));
     expect(collapsedHtml).not.toContain('data-testid="handover-expanded-deals-panel"');
     expect(collapsedHtml).not.toContain('data-testid="handover-deal-row-thread:c395:t-0"');
     expect(collapsedHtml).not.toMatch(SIDE_STRIPE_RE);
@@ -481,14 +481,14 @@ describe("HandoverScreen (X4)", () => {
     );
 
     expect(expandedHtml).toContain('data-testid="handover-expanded-deals-panel"');
-    expect(expandedHtml).toContain("Все (300)");
-    expect(expandedHtml).toContain("Ждут решения (30)");
-    expect(expandedHtml).toContain("Активные (90)");
+    expect(expandedHtml).toContain("All (300)");
+    expect(expandedHtml).toContain("Need you (30)");
+    expect(expandedHtml).toContain("Active (90)");
     expect(expandedHtml).toContain('data-testid="handover-deal-row-thread:c395:t-0"');
     // Deal #1 is `done`, so filtered out under `waiting_human`
     expect(expandedHtml).not.toContain('data-testid="handover-deal-row-thread:c395:t-1"');
     // Active selected mode label present
-    expect(expandedHtml).toContain("Веди как есть");
+    expect(expandedHtml).toContain("Bot continues");
     expect(expandedHtml).not.toMatch(SIDE_STRIPE_RE);
   });
 
@@ -508,7 +508,7 @@ describe("HandoverScreen (X4)", () => {
     );
 
     expect(activeHtml).toContain('data-testid="chat-bot-handler-take-back"');
-    expect(activeHtml).toContain("Вернуть себе");
+    expect(activeHtml).toContain("Take over");
     expect(activeHtml).not.toContain('data-testid="chat-bot-handler-resume"');
     expect(activeHtml).not.toMatch(SIDE_STRIPE_RE);
 
@@ -527,9 +527,9 @@ describe("HandoverScreen (X4)", () => {
     );
 
     expect(pausedHtml).toContain('data-testid="chat-bot-handler-take-back"');
-    expect(pausedHtml).toContain("Вернуть себе");
+    expect(pausedHtml).toContain("Take over");
     expect(pausedHtml).toContain('data-testid="chat-bot-handler-resume"');
-    expect(pausedHtml).toContain("Вернуть боту");
+    expect(pausedHtml).toContain("Resume bot");
     expect(pausedHtml).not.toMatch(SIDE_STRIPE_RE);
   });
 
@@ -556,7 +556,7 @@ describe("HandoverScreen (X4)", () => {
     );
 
     expect(conflictHtml).toContain('data-testid="handover-bot-name-error-proj:billing"');
-    expect(conflictHtml).toContain("уже есть");
+    expect(conflictHtml).toContain("Already yours");
     expect(conflictHtml).toContain('aria-invalid="true"');
     expect(conflictHtml).toMatch(/disabled=""[^>]*data-testid="handover-submit-btn"|data-testid="handover-submit-btn"[^>]*disabled=""/);
     expect(conflictHtml).not.toMatch(SIDE_STRIPE_RE);
@@ -585,9 +585,9 @@ describe("HandoverScreen (X4)", () => {
         automationId: "7",
         environmentId: undefined,
         title: "Morning digest",
-        computerName: "Мак",
+        computerName: "Mac",
       }),
-    ).rejects.toThrow(/не в сети/);
+    ).rejects.toThrow(/is offline/);
   });
 
   it("buildHandoverTargetsFromComputers marks only desktop primary local non-helper non-box machines as isLocalMachine", () => {
