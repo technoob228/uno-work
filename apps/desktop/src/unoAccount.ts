@@ -575,6 +575,31 @@ export class UnoAccountService {
   }
 
   /**
+   * Main-process only (UI over the air, `src/uiOta`): the signed UI manifest
+   * for this account's channel. Never exposed to the renderer. The answer is
+   * trusted only after the shell verifies both signatures.
+   */
+  async fetchUiManifest(): Promise<{ readonly status: number; readonly body: unknown }> {
+    const account = this.read();
+    if (!account) return { status: 401, body: null };
+    const response = await this.deps.fetch(`${this.consoleUrl}/api/v1/work/ui/manifest`, {
+      headers: { Authorization: `Bearer ${account.token}`, Accept: "application/json" },
+    });
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    return { status: response.status, body };
+  }
+
+  /** Public, content-addressed UI file (`/ui/blobs/<sha256>`); no account token. */
+  uiBlobUrl(sha256: string): string {
+    return `${this.consoleUrl}/ui/blobs/${sha256}`;
+  }
+
+  /**
    * Main-process-only eligibility check (`GET /api/v1/work/bots/health`): the
    * single non-release console call permitted while Uno Work 2.0 is disabled.
    * Never exposed directly to the renderer via `request()` when 2.0 is off.

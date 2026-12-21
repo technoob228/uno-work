@@ -86,6 +86,16 @@ import {
 import { isBackendReadinessAborted, waitForHttpReady } from "./backendReadiness.ts";
 import { showDesktopConfirmDialog } from "./confirmDialog.ts";
 import {
+  checkForUiUpdate,
+  consumeUiSafeModeRequest,
+  prepareUiForLaunch,
+  requestUiSafeModeOnNextLaunch,
+  UiHealthWatch,
+  uiOtaEnabled,
+  uiOtaRoot,
+} from "./uiOta/desktop.ts";
+import type { UiRootChoice } from "./uiOta/cache.ts";
+import {
   resolveDesktopCoreAdvertisedEndpoints,
   resolveDesktopServerExposure,
 } from "./serverExposure.ts";
@@ -321,7 +331,88 @@ const BACKEND_STATE_DB_PATH = Path.join(
   "state.sqlite",
 );
 const DESKTOP_SETTINGS_PATH = Path.join(STATE_DIR, "desktop-settings.json");
+// Interface over the air (src/uiOta): the UI dir chosen for this launch, its
+// health watch and the one background update check per launch.
+const UI_OTA_ROOT = uiOtaRoot(STATE_DIR);
+const uiSafeMode = consumeUiSafeModeRequest(UI_OTA_ROOT, process.argv);
+let uiChoice: UiRootChoice | null = null;
+let uiHealth: UiHealthWatch | null = null;
+let uiUpdateChecked = false;
+
+function uiRuntimeEnv() {
+  // The 2.0 daemon ships inside this app, so its version is the app's.
+  return { shellVersion: app.getVersion(), serverVersion: app.getVersion() };
+}
+
+/** Called right before the 2.0 daemon starts: verified cached UI or built-in. */
+function chooseUiForBackend(): string | undefined {
+  uiHealth?.dispose();
+  uiHealth = null;
+  uiChoice = null;
+  if (!uiOtaEnabled({ isPackaged: app.isPackaged, uno2Running: uno2Switch.running }))
+    return undefined;
+  const builtinDir = resolveDesktopStaticDirs(resolveAppRoot()).uno2;
+  if (!builtinDir) return undefined;
+  const choice = prepareUiForLaunch({
+    root: UI_OTA_ROOT,
+    builtinDir,
+    env: uiRuntimeEnv(),
+    safeMode: uiSafeMode,
+    log: (message, details) => console.info(message, details ?? {}),
+  });
+  uiChoice = choice;
+  uiHealth = new UiHealthWatch({
+    root: UI_OTA_ROOT,
+    choice,
+    log: (message, details) => console.warn(message, details ?? {}),
+    onBad: () => {
+      if (isQuitting) return;
+      app.relaunch();
+      app.quit();
+    },
+  });
+  return choice.source === "cache" ? choice.dir : undefined;
+}
+
+function onUiContentReady(): void {
+  uiHealth?.contentReady();
+  if (uiUpdateChecked || !uiChoice || uiSafeMode || !unoAccount) return;
+  uiUpdateChecked = true;
+  const current = uiChoice;
+  const account = unoAccount;
+  void checkForUiUpdate({
+    root: UI_OTA_ROOT,
+    current,
+    env: uiRuntimeEnv(),
+    fetchManifest: () => account.fetchUiManifest(),
+    blobUrl: (sha256) => account.uiBlobUrl(sha256),
+    fetch: (url) => net.fetch(url),
+    log: (message, details) => console.info(message, details ?? {}),
+  });
+}
+
+function restartInUiSafeMode(): void {
+  requestUiSafeModeOnNextLaunch(UI_OTA_ROOT);
+  app.relaunch();
+  app.quit();
+}
+
+function withUiSafeModeFlag(url: string): string {
+  if (!uiSafeMode || !url) return url;
+  try {
+    const next = new URL(url);
+    next.searchParams.set("uiSafe", "1");
+    return next.toString();
+  } catch {
+    return url;
+  }
+}
+
 function resolveMainWindowTargetUrl(): string {
+  return withUiSafeModeFlag(resolveMainWindowTargetUrlBase());
+}
+
+function resolveMainWindowTargetUrlBase(): string {
   return resolveDesktopMainWindowUrl({
     isDevelopment,
     uno2Enabled: uno2Switch.running,
@@ -1497,6 +1588,11 @@ function configureApplicationMenu(): void {
           label: "Check for Updates...",
           click: () => handleCheckForUpdatesMenuClick(),
         },
+        { type: "separator" },
+        {
+          label: "Restart in Safe Mode",
+          click: () => restartInUiSafeMode(),
+        },
       ],
     },
   );
@@ -2039,6 +2135,7 @@ function scheduleBackendRestart(reason: string): void {
 // process needs a guarded bootstrap and a safe restart instead of a retry.
 function startUno2Backend(): void {
   if (isQuitting || backendProcess) return;
+  const uiStaticDir = chooseUiForBackend();
   const payload = JSON.stringify({
     mode: "desktop",
     noBrowser: true,
@@ -2046,6 +2143,7 @@ function startUno2Backend(): void {
     t3Home: BASE_DIR,
     host: backendBindHost,
     desktopBootstrapToken: backendBootstrapToken,
+    ...(uiStaticDir ? { uiStaticDir } : {}),
     tailscaleServeEnabled: desktopSettings.tailscaleServeEnabled,
     tailscaleServePort: desktopSettings.tailscaleServePort,
     ...readPersistedBackendObservabilitySettings(),
@@ -3734,6 +3832,7 @@ function createWindow(): BrowserWindow {
           if (hasContent === true) {
             logRendererSnapshot(`${reason}:content-ready`);
             revealWindow(window);
+            onUiContentReady();
             return;
           }
 
@@ -3832,6 +3931,7 @@ function createWindow(): BrowserWindow {
   // Upstream t3code 36caf34c68.
   let rendererRecoveryTimestamps: number[] = [];
   window.webContents.on("render-process-gone", (_event, details) => {
+    uiHealth?.rendererGone();
     const recoverable =
       details.reason === "crashed" ||
       details.reason === "oom" ||
