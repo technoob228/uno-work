@@ -73,6 +73,20 @@ vi.mock("../lib/gitStatusState", () => ({
   resetGitStatusStateForTests: () => undefined,
 }));
 
+type DictationCallbacks = Parameters<typeof import("../hooks/useDictation").useDictation>[0];
+/** What the chat box gave the dictation hook: tests speak through these. */
+const dictationSpy = vi.hoisted(() => ({ callbacks: null as unknown }));
+vi.mock("../hooks/useDictation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../hooks/useDictation")>();
+  return {
+    ...actual,
+    useDictation: (callbacks: DictationCallbacks) => {
+      dictationSpy.callbacks = callbacks;
+      return actual.useDictation(callbacks);
+    },
+  };
+});
+
 const THREAD_ID = "thread-browser-test" as ThreadId;
 const THREAD_TITLE = "Browser test thread";
 const ARCHIVED_SECONDARY_THREAD_ID = "thread-secondary-project-archived" as ThreadId;
@@ -3433,6 +3447,44 @@ describe("ChatView timeline estimator parity (full app)", () => {
       );
     } finally {
       resolveDispatch({ sequence: fixture.snapshot.snapshotSequence + 1 });
+      await mounted.cleanup();
+    }
+  });
+
+  it("writes live dictation once, even when versions of the phrase arrive together", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-target-dictation" as MessageId,
+        targetText: "dictation target",
+      }),
+    });
+
+    try {
+      const composerEditor = await waitForComposerEditor();
+      composerEditor.focus();
+      const speak = () => dictationSpy.callbacks as DictationCallbacks;
+      const captured = speak().captureDraft?.() ?? null;
+      speak().onLiveStart?.(captured);
+      speak().onLiveUpdate?.("We can try to o");
+      await waitForLayout();
+      // Two versions in one tick: the editor has not drawn the first one yet.
+      speak().onLiveUpdate?.("We can try to other——");
+      speak().onLiveUpdate?.("We can try to understand the New York Times");
+      await waitForLayout();
+      expect(composerEditor.textContent).toBe("We can try to understand the New York Times");
+
+      speak().onLiveUpdate?.("We can try to understand the New York Times effect");
+      speak().onTranscript("We can try to understand the New York Times effect.", captured);
+      await vi.waitFor(
+        () => {
+          expect(composerEditor.textContent).toBe(
+            "We can try to understand the New York Times effect.",
+          );
+        },
+        { timeout: 8_000, interval: 16 },
+      );
+    } finally {
       await mounted.cleanup();
     }
   });

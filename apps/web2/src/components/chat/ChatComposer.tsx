@@ -2100,7 +2100,7 @@ export const ChatComposer = memo(
         : `${composerDraftTarget.environmentId}:${composerDraftTarget.threadId}`;
     const captureDictationDraft = useCallback((): DictationDraft => {
       const snapshot = readComposerSnapshot();
-      return { owner: dictationOwner, text: snapshot.value, cursor: snapshot.cursor };
+      return { owner: dictationOwner, text: snapshot.value, cursor: snapshot.expandedCursor };
     }, [dictationOwner, readComposerSnapshot]);
     const insertDictationTranscript = useCallback(
       (text: string, captured: DictationDraft | null) => {

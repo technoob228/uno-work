@@ -8,7 +8,7 @@ export interface DictationDraft {
   /** Which composer the words were for (a draft id / thread key / "home"). */
   readonly owner: string;
   readonly text: string;
-  /** Caret position (a collapsed selection) in `text`. */
+  /** Caret position (a collapsed selection) in `text`, counted in its characters. */
   readonly cursor: number;
 }
 
@@ -20,6 +20,7 @@ export type DictationInsert =
   | { readonly kind: "empty" };
 
 const needsSpace = (char: string | undefined) => char !== undefined && !/\s/.test(char);
+const needsSpaceBefore = (char: string | undefined) => needsSpace(char) && !/[.,!?;:)]/.test(char!);
 
 /**
  * Where a finished transcript goes (idea from upstream's voice input
@@ -45,7 +46,7 @@ export function resolveDictationInsert(
   return {
     kind: "insert",
     at,
-    insertion: `${needsSpace(before) ? " " : ""}${words}${needsSpace(after) ? " " : ""}`,
+    insertion: `${needsSpace(before) ? " " : ""}${words}${needsSpaceBefore(after) ? " " : ""}`,
   };
 }
 
@@ -55,6 +56,12 @@ export interface DictationLiveAnchor {
   readonly start: number;
   readonly end: number;
   readonly lastInsertion: string;
+  /** The whole box right after the last write: tells what the person changed since. */
+  readonly text: string;
+  /** Everything heard so far, as of the last write. */
+  readonly transcript: string;
+  /** The part of the transcript the person has edited or sent: theirs, never written again. */
+  readonly settled: string;
 }
 
 export type DictationLiveUpdate =
@@ -67,6 +74,47 @@ export type DictationLiveUpdate =
     }
   | { readonly kind: "elsewhere" }
   | { readonly kind: "noop" };
+
+/** Where live words will go: the caret the recording started at. */
+export function startLiveDictation(captured: DictationDraft | null): DictationLiveAnchor | null {
+  if (!captured) return null;
+  const at = Math.max(0, Math.min(captured.cursor, captured.text.length));
+  return {
+    owner: captured.owner,
+    start: at,
+    end: at,
+    lastInsertion: "",
+    text: captured.text,
+    transcript: "",
+    settled: "",
+  };
+}
+
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
+const FULLWIDTH_PUNCTUATION: Readonly<Record<string, string>> = {
+  "，": ",",
+  "、": ",",
+  "。": ".",
+  "！": "!",
+  "？": "?",
+  "：": ":",
+  "；": ";",
+};
+
+/**
+ * The live model sometimes puts Chinese punctuation into Russian and English
+ * speech ("walk，  no one's back"). Text that really is Chinese, Japanese or
+ * Korean keeps its own.
+ */
+export function tidyDictationText(text: string): string {
+  if (CJK.test(text)) return text;
+  return text
+    .replace(
+      /\s*([，、。！？：；])\s*/g,
+      (_, mark: string) => `${FULLWIDTH_PUNCTUATION[mark] ?? mark} `,
+    )
+    .trim();
+}
 
 /** Combine committed live segments with the current in-progress partial text. */
 export function joinDictationSegments(
@@ -89,8 +137,48 @@ export function joinDictationSegments(
 }
 
 /**
+ * Where the provisional words are in the box now. The person may have typed
+ * before or after them; null when they changed the words themselves.
+ */
+function locateLiveInsertion(anchor: DictationLiveAnchor, text: string): number | null {
+  if (text === anchor.text) return anchor.start;
+  if (text.endsWith(anchor.text.slice(anchor.start))) {
+    return text.length - (anchor.text.length - anchor.start);
+  }
+  if (text.startsWith(anchor.text.slice(0, anchor.end))) return anchor.start;
+  if (anchor.lastInsertion.trim().length === 0) return null;
+  const first = text.indexOf(anchor.lastInsertion);
+  return first >= 0 && first === text.lastIndexOf(anchor.lastInsertion) ? first : null;
+}
+
+const wordsOf = (text: string) => text.split(/\s+/).filter((word) => word.length > 0);
+const wordKey = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** The model still rewrites the last few words of a phrase; the ones before them stay. */
+const REVISED_TAIL_WORDS = 3;
+
+/** What was heard after the words the person already took over. */
+function wordsAfterSettled(settled: string, transcript: string): string {
+  if (settled.length === 0) return transcript;
+  const taken = wordsOf(settled);
+  const heard = wordsOf(transcript);
+  let common = 0;
+  while (
+    common < taken.length &&
+    common < heard.length &&
+    wordKey(taken[common]!) === wordKey(heard[common]!)
+  ) {
+    common += 1;
+  }
+  return heard.slice(Math.max(common, taken.length - REVISED_TAIL_WORDS)).join(" ");
+}
+
+/**
  * Compute an in-place replacement for live streaming dictation while respecting
  * composer ownership (never writes into another chat) and surrounding spacing.
+ *
+ * `transcript` is everything heard so far, so it is only ever written over its
+ * own earlier version. When that version can't be found (the person edited the
+ * words or sent the message), only what was heard since is added, at the end.
  */
 export function resolveLiveDictationUpdate(
   anchor: DictationLiveAnchor | null,
@@ -100,62 +188,36 @@ export function resolveLiveDictationUpdate(
   if (!current || (anchor && anchor.owner !== current.owner)) {
     return { kind: "elsewhere" };
   }
-  const words = transcript.trim();
-  const anchorIntact =
-    anchor !== null &&
-    anchor.start <= anchor.end &&
-    anchor.end <= current.text.length &&
-    current.text.slice(anchor.start, anchor.end) === anchor.lastInsertion;
+  const base = anchor ?? startLiveDictation(current)!;
+  const heard = transcript.trim();
+  const located = locateLiveInsertion(base, current.text);
+  const lost = located === null;
+  const settled = lost ? base.transcript : base.settled;
+  const start = located ?? current.text.length;
+  const end = lost ? start : start + base.lastInsertion.length;
+  const shown = lost ? "" : base.lastInsertion;
 
-  if (anchorIntact) {
-    if (words.length === 0) {
-      if (anchor.lastInsertion.length === 0) return { kind: "noop" };
-      return {
-        kind: "replace",
-        start: anchor.start,
-        end: anchor.end,
-        insertion: "",
-        nextAnchor: {
-          owner: anchor.owner,
-          start: anchor.start,
-          end: anchor.start,
-          lastInsertion: "",
-        },
-      };
-    }
-    const before = current.text[anchor.start - 1];
-    const after = current.text[anchor.end];
-    const insertion = `${needsSpace(before) ? " " : ""}${words}${needsSpace(after) ? " " : ""}`;
-    if (insertion === anchor.lastInsertion) return { kind: "noop" };
-    return {
-      kind: "replace",
-      start: anchor.start,
-      end: anchor.end,
-      insertion,
-      nextAnchor: {
-        owner: anchor.owner,
-        start: anchor.start,
-        end: anchor.start + insertion.length,
-        lastInsertion: insertion,
-      },
-    };
-  }
-
-  if (words.length === 0) return { kind: "noop" };
-  const at = Math.max(0, Math.min(current.cursor, current.text.length));
-  const before = current.text[at - 1];
-  const after = current.text[at];
-  const insertion = `${needsSpace(before) ? " " : ""}${words}${needsSpace(after) ? " " : ""}`;
+  const words = wordsAfterSettled(settled, heard);
+  const before = current.text[start - 1];
+  const after = current.text[end];
+  const insertion =
+    words.length === 0
+      ? ""
+      : `${needsSpace(before) ? " " : ""}${words}${needsSpaceBefore(after) ? " " : ""}`;
+  if (insertion === shown) return { kind: "noop" };
   return {
     kind: "replace",
-    start: at,
-    end: at,
+    start,
+    end,
     insertion,
     nextAnchor: {
-      owner: current.owner,
-      start: at,
-      end: at + insertion.length,
+      owner: base.owner,
+      start,
+      end: start + insertion.length,
       lastInsertion: insertion,
+      text: current.text.slice(0, start) + insertion + current.text.slice(end),
+      transcript: heard,
+      settled,
     },
   };
 }
@@ -167,17 +229,13 @@ export function resolveLiveDictationRevert(
 ):
   | { readonly kind: "revert"; readonly start: number; readonly end: number }
   | { readonly kind: "noop" } {
-  if (
-    anchor &&
-    current &&
-    anchor.owner === current.owner &&
-    anchor.lastInsertion.length > 0 &&
-    anchor.end <= current.text.length &&
-    current.text.slice(anchor.start, anchor.end) === anchor.lastInsertion
-  ) {
-    return { kind: "revert", start: anchor.start, end: anchor.end };
+  if (!anchor || !current || anchor.owner !== current.owner || anchor.lastInsertion.length === 0) {
+    return { kind: "noop" };
   }
-  return { kind: "noop" };
+  const start = locateLiveInsertion(anchor, current.text);
+  return start === null
+    ? { kind: "noop" }
+    : { kind: "revert", start, end: start + anchor.lastInsertion.length };
 }
 
 const NOTHING_HEARD = /contained no text|no speech|nothing was recorded/i;
