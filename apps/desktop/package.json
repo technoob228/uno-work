@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
+    "@noble/post-quantum": "0.8.0",
     "effect": "catalog:",
     "electron": "41.10.7",
     "electron-updater": "^6.6.2"

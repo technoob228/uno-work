@@ -12,7 +12,10 @@ export default defineConfig([
     ...shared,
     entry: ["src/main.ts"],
     clean: true,
-    noExternal: (id) => id.startsWith("@t3tools/") || id.startsWith("effect-acp"),
+    // @noble/post-quantum is ESM-only; bundled so the CJS main process can load it
+    // (interface-over-the-air signature check, src/uiOta).
+    noExternal: (id) =>
+      id.startsWith("@t3tools/") || id.startsWith("effect-acp") || id.startsWith("@noble/"),
   },
   {
     ...shared,
