@@ -4,9 +4,12 @@
  * the starting workspace. Plain object with a change callback, so the hook
  * stays thin and the whole run is testable without React.
  *
- * Honesty rules (founder, 21.12): a read that failed is a failure with Try
- * again, never "nothing to bring over"; the run continues on its own only
- * when at least one computer answered.
+ * Honesty rules (founder, 21.12): a read that really failed (timeout, network,
+ * 5xx, malformed answer) is read once more quietly, and only then shown as a
+ * failure with Try again, never "nothing to bring over". A computer whose
+ * Uno service can't read the setup yet is skipped quietly: no error, no
+ * block. The run waits only when nothing was read and something really
+ * failed; with only skipped computers it starts fresh from the answers.
  *
  * @module uno2/onboarding/canon/canonSetupRun
  */
@@ -39,9 +42,12 @@ import {
   failedReads,
   isReadFailure,
   mergeSetupScans,
+  readsNeedAttention,
   readsSettled,
-  someReadSucceeded,
 } from "./canonFlow";
+
+/** A real failure on the first pass is read once more before anything shows. */
+const QUIET_RETRIES_FIRST_PASS = 1;
 
 export interface CanonSetupIo {
   /** Agent setup on one computer; null = its service has no such route. */
@@ -65,6 +71,8 @@ export interface CanonSetupIo {
   ) => Promise<SynthesizeOnboardingResult>;
   /** Forget "this computer can't do it" before a retry. */
   readonly clearReadCache?: () => void;
+  /** Pause before the quiet second try of a failed read (default: none). */
+  readonly quietRetryDelayMs?: number;
 }
 
 export interface CanonSetupRequest {
@@ -90,7 +98,7 @@ export interface CanonSetupSnapshot {
   readonly designError: string | null;
   readonly proposal: OnboardingProposalV1 | null;
   readonly source: "live" | "fallback" | null;
-  /** Every computer failed: waiting for Try again or Continue without it. */
+  /** Nothing was read and a read really failed: waiting for Try again or Continue without it. */
   readonly blocked: boolean;
   readonly continuedWithout: boolean;
 }
@@ -189,33 +197,66 @@ export function createCanonSetupRun(
       return m ? [m] : [];
     });
 
+  /**
+   * Runs one read, and once more after a real failure (up to `retries`
+   * times) while it still shows "reading": a blip never reaches the screen.
+   * "Unsupported" is an answer, not a failure: it is not asked again.
+   */
+  const withQuietRetry = async (
+    attempt: () => Promise<CanonReadStatus>,
+    retries: number,
+  ): Promise<CanonReadStatus> => {
+    let status = await attempt();
+    for (let left = retries; left > 0 && isReadFailure(status); left -= 1) {
+      if (readsAbort.signal.aborted) break;
+      const delay = io.quietRetryDelayMs ?? 0;
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (readsAbort.signal.aborted) break;
+      status = await attempt();
+    }
+    return status;
+  };
+
   const readOne = async (
     target: ScanEnvironmentTarget,
     parts: { setup: boolean; projects: boolean },
+    retries: number,
   ) => {
     patchRead(target.id, {
       ...(parts.setup ? { setup: "reading" as const } : {}),
       ...(parts.projects ? { projects: "reading" as const } : {}),
     });
     const setupRead = parts.setup
-      ? io
-          .readSetup(target.environmentId as EnvironmentId, readsAbort.signal)
-          .then((scan) => {
-            if (scan) scanByComputer.set(target.id, scan);
-            patchRead(target.id, { setup: scan ? "ok" : "unsupported" });
-            set({ setupScans: orderedScans() });
-          })
-          .catch((error: unknown) => patchRead(target.id, { setup: setupStatusFromError(error) }))
+      ? withQuietRetry(
+          () =>
+            io
+              .readSetup(target.environmentId as EnvironmentId, readsAbort.signal)
+              .then((scan): CanonReadStatus => {
+                if (!scan) return "unsupported";
+                scanByComputer.set(target.id, scan);
+                return "ok";
+              }, setupStatusFromError),
+          retries,
+        ).then((status) => {
+          patchRead(target.id, { setup: status });
+          set({ setupScans: orderedScans() });
+        })
       : Promise.resolve();
     const projectsRead = parts.projects
-      ? io
-          .readProjects(target)
-          .then((outcome) => {
-            if (outcome.manifest) manifestByComputer.set(target.id, outcome.manifest);
-            patchRead(target.id, { projects: outcome.status === "ok" ? "ok" : outcome.status });
-            set({ manifests: orderedManifests() });
-          })
-          .catch(() => patchRead(target.id, { projects: "error" }))
+      ? withQuietRetry(
+          () =>
+            io.readProjects(target).then(
+              (outcome): CanonReadStatus => {
+                if (outcome.manifest) manifestByComputer.set(target.id, outcome.manifest);
+                return outcome.status;
+              },
+              (): CanonReadStatus => "error",
+            ),
+          retries,
+        ).then((status) => {
+          patchRead(target.id, { projects: status });
+          set({ manifests: orderedManifests() });
+        })
       : Promise.resolve();
     await Promise.all([setupRead, projectsRead]);
   };
@@ -301,8 +342,7 @@ export function createCanonSetupRun(
 
   const afterReads = (opts: { redesignIfChanged: boolean; changed: boolean }) => {
     if (disposed || !readsSettled(snap.reads)) return;
-    const allFailed = snap.reads.length > 0 && !someReadSucceeded(snap.reads);
-    if (allFailed && !snap.continuedWithout) {
+    if (readsNeedAttention(snap.reads) && !snap.continuedWithout) {
       set({ blocked: true });
       return;
     }
@@ -329,7 +369,9 @@ export function createCanonSetupRun(
         })),
       });
       void Promise.all(
-        request.targets.map((t) => readOne(t, { setup: true, projects: true })),
+        request.targets.map((t) =>
+          readOne(t, { setup: true, projects: true }, QUIET_RETRIES_FIRST_PASS),
+        ),
       ).then(() => afterReads({ redesignIfChanged: false, changed: false }));
     },
     retry: () => {
@@ -345,10 +387,12 @@ export function createCanonSetupRun(
           const target = request.targets.find((t) => t.id === r.computerId);
           return target
             ? [
-                readOne(target, {
-                  setup: isReadFailure(r.setup),
-                  projects: isReadFailure(r.projects),
-                }),
+                // The person asked: one honest try, no extra wait.
+                readOne(
+                  target,
+                  { setup: isReadFailure(r.setup), projects: isReadFailure(r.projects) },
+                  0,
+                ),
               ]
             : [];
         }),

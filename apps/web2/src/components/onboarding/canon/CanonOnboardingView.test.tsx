@@ -56,6 +56,15 @@ describe("canonical setup screens", () => {
     expect(html).not.toMatch(/Nothing to bring over|starting fresh/);
   });
 
+  it("a computer that can't read the setup yet is calm: no error, no warning chip", () => {
+    const html = screen("setup-skipped");
+    expect(html).not.toContain('data-testid="canon-setup-error"');
+    expect(html).not.toContain('data-testid="canon-read-chip-failed"');
+    expect(html).toContain('data-testid="canon-read-chip-skipped"');
+    expect(html).not.toMatch(/Couldn’t|didn’t answer|Continue without it/);
+    expect(html).toContain("Setup uses your answers and connected apps");
+  });
+
   it("the quiz is personal only: no autonomy question", () => {
     for (const name of ["setup-running", "setup-error", "setup-done"] as const) {
       expect(screen(name)).not.toMatch(/on their own|Ask before changing/);

@@ -275,7 +275,10 @@ export function buildConnectorRows(
 
 // ── Step 4: reading the setup ────────────────────────────────────────────────
 
-/** How one read on one computer went. `unsupported` = its Uno service has no such route. */
+/**
+ * How one read on one computer went. `unsupported` = its Uno service has no
+ * such reader yet (an older cloud computer): skipped quietly, never an error.
+ */
 export type CanonReadStatus = "reading" | "ok" | "unsupported" | "timeout" | "error";
 
 export interface CanonComputerRead {
@@ -287,32 +290,44 @@ export interface CanonComputerRead {
   readonly projects: CanonReadStatus;
 }
 
-export const isReadFailure = (s: CanonReadStatus): boolean =>
-  s === "unsupported" || s === "timeout" || s === "error";
+/**
+ * A real failure: timeout, network error, a 5xx or a malformed answer. A
+ * service that simply has no such reader is not one (founder, 21.12: no
+ * error for a computer just because it can't read the setup).
+ */
+export const isReadFailure = (s: CanonReadStatus): boolean => s === "timeout" || s === "error";
 
 export function readsSettled(reads: readonly CanonComputerRead[]): boolean {
   return reads.every((r) => r.setup !== "reading" && r.projects !== "reading");
 }
 
+/** Computers with a real failure in either read (what Try again reads again). */
 export function failedReads(reads: readonly CanonComputerRead[]): readonly CanonComputerRead[] {
   return reads.filter((r) => isReadFailure(r.setup) || isReadFailure(r.projects));
 }
 
-/** At least one computer answered both reads. */
+/** At least one computer answered at least one read. */
 export function someReadSucceeded(reads: readonly CanonComputerRead[]): boolean {
   return reads.some((r) => r.setup === "ok" || r.projects === "ok");
 }
 
 /**
- * The honest sentence for a computer that couldn't be read. Never "nothing
- * to bring over": a failed read is a failure, shown with Try again.
+ * Wait for Try again only when nothing was read and a real failure may be
+ * hiding the person's setup. Computers that can't read it yet don't block:
+ * with only those, setup starts fresh from the answers and connected apps.
+ */
+export function readsNeedAttention(reads: readonly CanonComputerRead[]): boolean {
+  return !someReadSucceeded(reads) && failedReads(reads).length > 0;
+}
+
+/**
+ * The honest sentence for a computer whose read really failed. Never
+ * "nothing to bring over": a failed read is a failure, shown with Try again.
+ * A computer that simply can't read the setup yet gets no sentence.
  */
 export function readFailureText(read: CanonComputerRead): string | null {
   const statuses = [read.setup, read.projects].filter(isReadFailure);
   if (statuses.length === 0) return null;
-  if (statuses.includes("unsupported")) {
-    return `Couldn’t read ${read.label}: its Uno service didn’t answer this request. It may be restarting or need an update.`;
-  }
   if (statuses.includes("timeout")) {
     return `Reading ${read.label} took too long.`;
   }
@@ -485,14 +500,18 @@ export interface CanonPhasesInput {
 export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[] {
   const settled = readsSettled(input.reads);
   const failed = failedReads(input.reads);
+  const statusesOf = (parts: readonly ("setup" | "projects")[]) =>
+    input.reads.flatMap((r) => parts.map((part) => r[part]));
   const readState = (parts: readonly ("setup" | "projects")[]): CanonPhaseState => {
     if (input.nothingToRead) return "done";
-    if (input.reads.some((r) => parts.some((part) => r[part] === "reading"))) return "running";
-    const allFailed =
-      input.reads.length > 0 &&
-      input.reads.every((r) => parts.every((part) => isReadFailure(r[part])));
-    return allFailed ? "attention" : "done";
+    const statuses = statusesOf(parts);
+    if (statuses.includes("reading")) return "running";
+    // Attention only for a real failure with nothing read; "can't read yet" is done.
+    return !statuses.includes("ok") && statuses.some(isReadFailure) ? "attention" : "done";
   };
+  // Settled with nothing read and nothing failed: every computer can't read it yet.
+  const startsFresh = (parts: readonly ("setup" | "projects")[]) =>
+    settled && failed.length === 0 && !statusesOf(parts).includes("ok");
 
   const usage = agentUsage(input.scan, input.manifests);
   const historyDetail = input.nothingToRead
@@ -506,7 +525,9 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
             .join(", ")
         : failed.length > 0
           ? "Couldn’t read the history yet"
-          : "No agent sessions in the last 30 days";
+          : startsFresh(["setup", "projects"])
+            ? "Setup uses your answers and connected apps"
+            : "No agent sessions in the last 30 days";
 
   const projectCount = new Set(input.manifests.flatMap((m) => m.projects.map((p) => p.slug))).size;
   const syncable = input.proposal
@@ -522,7 +543,9 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
         ? "Looking only in project folders, never the whole disk"
         : failed.length > 0
           ? "Couldn’t read the project folders yet"
-          : "No project folders found";
+          : startsFresh(["projects"])
+            ? "Add projects later from any computer"
+            : "No project folders found";
 
   const specialists = input.proposal ? input.proposal.bots.filter((b) => !b.is_main).length : 0;
   const botsState: CanonPhaseState = input.designError
@@ -733,10 +756,16 @@ export function focusBotTempId(
 
 // ── Step 4: small view models ────────────────────────────────────────────────
 
-/** One chip under the progress rail: still reading, read, or couldn't be read. */
-export function readChipState(read: CanonComputerRead): "reading" | "read" | "failed" {
+export type CanonReadChipState = "reading" | "read" | "skipped" | "failed";
+
+/**
+ * One chip under the progress rail: still reading, read, really failed, or
+ * skipped (its service can't read the setup yet; shown calm, no warning).
+ */
+export function readChipState(read: CanonComputerRead): CanonReadChipState {
   if (read.setup === "reading" || read.projects === "reading") return "reading";
-  return isReadFailure(read.setup) || isReadFailure(read.projects) ? "failed" : "read";
+  if (isReadFailure(read.setup) || isReadFailure(read.projects)) return "failed";
+  return read.setup === "ok" || read.projects === "ok" ? "read" : "skipped";
 }
 
 /** The option already picked for this question (so it shows selected after Change). */

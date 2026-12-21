@@ -1,7 +1,7 @@
 /**
  * Step 4 · Auto-setup. Left: what the frontier model is doing, with real
- * finds on every line and an honest error + Try again when a computer
- * couldn't be read. Right: a short personal quiz that runs meanwhile (and a
+ * finds on every line and an honest error + Try again when a read really
+ * failed (a computer that can't read the setup yet is skipped calmly). Right: a short personal quiz that runs meanwhile (and a
  * nudge to connect a subscription the history shows in use).
  *
  * @module components/onboarding/canon/CanonSetupStep
@@ -23,6 +23,7 @@ import type {
   CanonPhase,
   CanonQuizId,
   CanonQuizQuestion,
+  CanonReadChipState,
   SubscriptionNudge,
 } from "../../../uno2/onboarding/canon/canonFlow";
 import { Input } from "../../ui/input";
@@ -53,7 +54,7 @@ function PhaseIcon(props: { readonly state: CanonPhase["state"] }) {
 export interface CanonComputerChip {
   readonly id: string;
   readonly label: string;
-  readonly state: "reading" | "read" | "failed";
+  readonly state: CanonReadChipState;
 }
 
 export interface CanonQuizView {
@@ -181,9 +182,9 @@ function NudgeCard(props: {
 export function CanonSetupStep(props: {
   readonly phases: readonly CanonPhase[];
   readonly computers: readonly CanonComputerChip[];
-  /** Human sentences for every computer that couldn't be read. */
+  /** Human sentences for every computer whose read really failed. */
   readonly failures: readonly string[];
-  /** Nothing could be read: the run waits for Try again or Continue without it. */
+  /** Nothing was read and a read failed: the run waits for Try again or Continue without it. */
   readonly blocked: boolean;
   readonly designError: string | null;
   readonly auditLine: string | null;
@@ -280,16 +281,22 @@ export function CanonSetupStep(props: {
                   key={c.id}
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full border px-2 py-0.5",
-                    c.state === "failed" ? "border-warning/40 text-foreground" : "border-border",
+                    c.state === "failed"
+                      ? "border-warning/40 text-foreground"
+                      : c.state === "skipped"
+                        ? "border-border/60 text-muted-foreground/70"
+                        : "border-border",
                   )}
+                  {...(c.state === "skipped" ? { title: "Nothing to read here yet" } : {})}
+                  data-testid={`canon-read-chip-${c.state}`}
                 >
                   {c.state === "reading" ? (
                     <Loader2Icon className="size-3 animate-spin" />
                   ) : c.state === "read" ? (
                     <CheckIcon className="size-3 text-success" />
-                  ) : (
+                  ) : c.state === "failed" ? (
                     <AlertCircleIcon className="size-3 text-warning" />
-                  )}
+                  ) : null}
                   {c.label}
                 </span>
               ))}

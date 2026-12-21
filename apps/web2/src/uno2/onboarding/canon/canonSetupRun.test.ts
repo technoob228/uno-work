@@ -129,7 +129,7 @@ describe("canon setup run", () => {
     expect(s.blocked).toBe(false);
   });
 
-  it("a crashed service (404) stops at an honest error instead of an empty setup", async () => {
+  it("a computer without the reader (404) is skipped quietly: setup starts fresh", async () => {
     const io = makeIo({
       readSetup: vi.fn(async () => null),
       readProjects: vi.fn(async (t: ScanEnvironmentTarget) => ({
@@ -137,13 +137,86 @@ describe("canon setup run", () => {
         status: "unsupported" as const,
       })),
     });
-    const { r } = run([target("mac")], io);
+    const { r } = run([target("cloud")], io);
     r.start();
     await settle();
     const s = r.getSnapshot();
     expect(s.reads[0]).toMatchObject({ setup: "unsupported", projects: "unsupported" });
+    expect(s.blocked).toBe(false);
+    expect(s.continuedWithout).toBe(false);
+    // An answer, not a failure: never asked twice.
+    expect(io.readSetup).toHaveBeenCalledTimes(1);
+    expect(io.readProjects).toHaveBeenCalledTimes(1);
+    expect(io.synthesize).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(io.synthesize).mock.calls[0]![0].manifests).toEqual([]);
+    expect(s.proposal).not.toBeNull();
+  });
+
+  it("skips the computer without the reader and reads the others", async () => {
+    const io = makeIo({
+      readSetup: vi.fn(async (env: EnvironmentId) =>
+        env === ("env-cloud" as EnvironmentId) ? null : SCAN,
+      ),
+      readProjects: vi.fn(async (t: ScanEnvironmentTarget) =>
+        t.id === "cloud" ? { target: t, status: "unsupported" as const } : ok(t),
+      ),
+    });
+    const { r } = run([target("mac"), target("cloud")], io);
+    r.start();
+    await settle();
+    const s = r.getSnapshot();
+    expect(s.blocked).toBe(false);
+    expect(s.setupScans).toEqual([SCAN]);
+    expect(s.manifests).toHaveLength(1);
+    expect(s.reads[1]).toMatchObject({ setup: "unsupported", projects: "unsupported" });
+    expect(s.proposal).not.toBeNull();
+  });
+
+  it("reads a failed computer once more quietly before showing anything", async () => {
+    let setupCalls = 0;
+    let projectCalls = 0;
+    const io = makeIo({
+      readSetup: vi.fn(async () => {
+        setupCalls += 1;
+        if (setupCalls === 1) throw new Error("socket hang up");
+        return SCAN;
+      }),
+      readProjects: vi.fn(async (t: ScanEnvironmentTarget) => {
+        projectCalls += 1;
+        return projectCalls === 1 ? { target: t, status: "timeout" as const } : ok(t);
+      }),
+    });
+    const { r, snaps } = run([target("mac")], io);
+    r.start();
+    await settle();
+    expect(io.readSetup).toHaveBeenCalledTimes(2);
+    expect(io.readProjects).toHaveBeenCalledTimes(2);
+    expect(r.getSnapshot().reads[0]).toMatchObject({ setup: "ok", projects: "ok" });
+    // The first failure never reached the screen.
+    const shown = snaps.flatMap((x) => x.reads.flatMap((read) => [read.setup, read.projects]));
+    expect(shown).not.toContain("error");
+    expect(shown).not.toContain("timeout");
+    expect(snaps.some((x) => x.blocked)).toBe(false);
+    expect(r.getSnapshot().proposal).not.toBeNull();
+  });
+
+  it("a computer that keeps failing next to a skipped one still waits for Try again", async () => {
+    const io = makeIo({
+      readSetup: vi.fn(async (env: EnvironmentId) => {
+        if (env === ("env-cloud" as EnvironmentId)) return null;
+        throw new Error("502");
+      }),
+      readProjects: vi.fn(async (t: ScanEnvironmentTarget) => ({
+        target: t,
+        status: t.id === "cloud" ? ("unsupported" as const) : ("error" as const),
+      })),
+    });
+    const { r } = run([target("mac"), target("cloud")], io);
+    r.start();
+    await settle();
+    const s = r.getSnapshot();
     expect(s.blocked).toBe(true);
-    expect(s.proposal).toBeNull();
+    expect(s.reads[0]).toMatchObject({ setup: "error", projects: "error" });
     expect(io.synthesize).not.toHaveBeenCalled();
   });
 
@@ -163,9 +236,12 @@ describe("canon setup run", () => {
     await settle();
     expect(r.getSnapshot().reads[0]).toMatchObject({ setup: "timeout", projects: "error" });
     expect(r.getSnapshot().blocked).toBe(true);
+    // The first pass already tried twice.
+    expect(io.readSetup).toHaveBeenCalledTimes(2);
     fail = false;
     r.retry();
     await settle();
+    expect(io.readSetup).toHaveBeenCalledTimes(3);
     expect(io.clearReadCache).toHaveBeenCalled();
     expect(r.getSnapshot().reads[0]).toMatchObject({ setup: "ok", projects: "ok" });
     expect(r.getSnapshot().proposal).not.toBeNull();

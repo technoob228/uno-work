@@ -37,6 +37,8 @@ export const LIVE_CANON_SETUP_IO: CanonSetupIo = {
   fetchProfile: (req, signal) => fetchOnboardingProfile(req, signal),
   synthesize: (request, options) => synthesizeOnboardingProposal(request, options),
   clearReadCache: clearUnsupportedScanCache,
+  // A restarting service or a network blip: give it a moment before the quiet second try.
+  quietRetryDelayMs: 1_500,
 };
 
 export function useCanonSetup(options: {

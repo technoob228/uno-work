@@ -48,6 +48,7 @@ export type CanonFixtureScreen =
   | "connectors"
   | "setup-running"
   | "setup-error"
+  | "setup-skipped"
   | "setup-done"
   | "review";
 
@@ -57,6 +58,7 @@ export const CANON_FIXTURE_SCREENS: readonly CanonFixtureScreen[] = [
   "connectors",
   "setup-running",
   "setup-error",
+  "setup-skipped",
   "setup-done",
   "review",
 ];
@@ -299,6 +301,7 @@ const STEP: Readonly<Record<CanonFixtureScreen, CanonStepId>> = {
   connectors: "connectors",
   "setup-running": "setup",
   "setup-error": "setup",
+  "setup-skipped": "setup",
   "setup-done": "setup",
   review: "review",
 };
@@ -337,7 +340,7 @@ export function canonFixture(
         })
       : screen === "setup-error"
         ? setupProps({
-            reads: READ_FROM.map((r) => ({ ...r, setup: "unsupported", projects: "unsupported" })),
+            reads: READ_FROM.map((r) => ({ ...r, setup: "timeout", projects: "error" })),
             manifests: [],
             scans: [],
             blocked: true,
@@ -345,15 +348,30 @@ export function canonFixture(
             proposal: null,
             answers: applyQuizAnswer({}, "focus", null, "Launch the new pricing page"),
           })
-        : setupProps({
-            reads: ok,
-            manifests: full,
-            scans: [SCAN],
-            blocked: false,
-            designing: false,
-            proposal,
-            answers: allAnswered,
-          });
+        : screen === "setup-skipped"
+          ? // Every computer's service can't read the setup yet: a calm fresh start.
+            setupProps({
+              reads: READ_FROM.map((r) => ({
+                ...r,
+                setup: "unsupported",
+                projects: "unsupported",
+              })),
+              manifests: [],
+              scans: [],
+              blocked: false,
+              designing: true,
+              proposal: null,
+              answers: {},
+            })
+          : setupProps({
+              reads: ok,
+              manifests: full,
+              scans: [SCAN],
+              blocked: false,
+              designing: false,
+              proposal,
+              answers: allAnswered,
+            });
 
   const computers = options.desktop ? COMPUTERS.filter((c) => c.kind !== "mac") : COMPUTERS;
 

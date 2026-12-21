@@ -27,6 +27,7 @@ import {
   readAuditLine,
   readChipState,
   readFailureText,
+  readsNeedAttention,
   subscriptionNudges,
 } from "./canonFlow";
 
@@ -202,17 +203,64 @@ describe("reading the setup honestly", () => {
     ...patch,
   });
 
-  it("a route the service doesn't have is a failure with a reason, not an empty setup", () => {
-    const failed = read({ setup: "unsupported" });
-    expect(failedReads([failed])).toHaveLength(1);
-    expect(readFailureText(failed)).toMatch(/didn’t answer/);
+  it("a service without the reader is skipped quietly, never an error", () => {
+    const skipped = read({ setup: "unsupported", projects: "unsupported" });
+    expect(failedReads([skipped])).toHaveLength(0);
+    expect(readFailureText(skipped)).toBeNull();
+    expect(readsNeedAttention([skipped])).toBe(false);
+    expect(readsNeedAttention([skipped, read({ setup: "unsupported", projects: "ok" })])).toBe(
+      false,
+    );
+  });
+
+  it("a real failure is a failure with a reason, not an empty setup", () => {
+    expect(failedReads([read({ projects: "error" })])).toHaveLength(1);
     expect(readFailureText(read({ projects: "timeout" }))).toMatch(/too long/);
+    expect(readFailureText(read({ setup: "error", projects: "unsupported" }))).toBe(
+      "Couldn’t read MacBook Pro.",
+    );
     expect(readFailureText(read({}))).toBeNull();
+    // Waits for Try again only when nothing was read at all.
+    const broken = read({ setup: "timeout", projects: "error" });
+    expect(readsNeedAttention([broken])).toBe(true);
+    expect(
+      readsNeedAttention([broken, read({ setup: "unsupported", projects: "unsupported" })]),
+    ).toBe(true);
+    expect(readsNeedAttention([broken, read({ computerId: "box" })])).toBe(false);
+  });
+
+  it("only skipped computers: the rail is calm and setup starts from the answers", () => {
+    const phases = buildCanonPhases({
+      reads: [
+        read({ setup: "unsupported", projects: "unsupported" }),
+        read({
+          computerId: "box",
+          label: "work-box",
+          setup: "unsupported",
+          projects: "unsupported",
+        }),
+      ],
+      scan: null,
+      manifests: [],
+      designing: true,
+      proposal: null,
+      designError: null,
+      nothingToRead: false,
+    });
+    expect(phases[0]).toMatchObject({
+      state: "done",
+      detail: "Setup uses your answers and connected apps",
+    });
+    expect(phases[1]).toMatchObject({
+      state: "done",
+      detail: "Add projects later from any computer",
+    });
+    expect(phases.map((p) => p.detail).join(" ")).not.toMatch(/Couldn’t|didn’t answer/);
   });
 
   it("the rail never says 'nothing found' while every read failed", () => {
     const phases = buildCanonPhases({
-      reads: [read({ setup: "unsupported", projects: "error" })],
+      reads: [read({ setup: "timeout", projects: "error" })],
       scan: null,
       manifests: [],
       designing: false,
@@ -358,11 +406,16 @@ describe("personal quiz", () => {
 });
 
 describe("setup step view models", () => {
-  it("marks a computer chip failed when any part of it couldn't be read", () => {
+  it("marks a computer chip failed only for a real failure, skipped when it can't read yet", () => {
     const base = { computerId: "a", label: "Mac" };
     expect(readChipState({ ...base, setup: "ok", projects: "reading" })).toBe("reading");
     expect(readChipState({ ...base, setup: "ok", projects: "ok" })).toBe("read");
-    expect(readChipState({ ...base, setup: "unsupported", projects: "ok" })).toBe("failed");
+    expect(readChipState({ ...base, setup: "unsupported", projects: "ok" })).toBe("read");
+    expect(readChipState({ ...base, setup: "unsupported", projects: "unsupported" })).toBe(
+      "skipped",
+    );
+    expect(readChipState({ ...base, setup: "ok", projects: "timeout" })).toBe("failed");
+    expect(readChipState({ ...base, setup: "unsupported", projects: "error" })).toBe("failed");
   });
 
   it("keeps the picked option and summarises answers in words", () => {
