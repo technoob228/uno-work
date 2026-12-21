@@ -78,7 +78,6 @@ import {
   isProxyBotsBaseUrl,
 } from "../../uno2/fluidBotsClient";
 import { humanTasksQueryKeys, useBotOnboardingActions } from "../../uno2/humanTasksApi";
-import { ProjectRequests } from "./ProjectRequests";
 import { useAccountSharedBoard, useBotBursts, useBurstActions } from "../../uno2/sharedBoardApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
@@ -1861,13 +1860,6 @@ export function FluidBotView(props: {
                 botId={activeBot.id}
                 activeTabId={panel.activeTab?.id ?? null}
                 panelOpen={panel.open}
-              />
-              <ProjectRequests
-                key={"requests-" + activeBot.id}
-                botId={activeBot.id}
-                projects={activeBot.projects}
-                draft={draft}
-                edit={setDraft}
               />
               <BotComposer
                 key={activeBot.id}

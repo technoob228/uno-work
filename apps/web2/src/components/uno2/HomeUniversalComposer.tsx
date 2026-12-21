@@ -39,7 +39,6 @@ import { HomeComposer, type HomeStartOptions } from "../computer/home/HomeCompos
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
-import { ProjectRequests } from "./ProjectRequests";
 import { BotComposer } from "./BotComposer";
 import { BotModelLine } from "./AiModelPicker";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
@@ -359,13 +358,6 @@ export function HomeUniversalComposer(props: {
       }}
     >
       {targetStrip}
-      <ProjectRequests
-        key={"requests-" + bot.id}
-        botId={bot.id}
-        projects={bot.projects}
-        draft={draft}
-        edit={setDraft}
-      />
       <BotComposer
         key={bot.id}
         botId={bot.id}

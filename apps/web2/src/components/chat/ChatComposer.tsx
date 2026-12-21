@@ -1,4 +1,3 @@
-import { AccountRequests } from "../chat/LocalRequests";
 import { scopedThreadKey } from "@t3tools/client-runtime";
 import type {
   ApprovalRequestId,
@@ -3652,16 +3651,6 @@ export const ChatComposer = memo(
       >
         {/* Outside the surface: a tap there expands the phone composer and
             would shift the chip from under the finger. */}
-        {activeThread && !activePendingProgress && !showPlanFollowUpPrompt ? (
-          <AccountRequests
-            key={JSON.stringify([activeThread.environmentId, activeThread.projectId])}
-            account={activeThread.environmentId}
-            botId={activeThread.projectId}
-            projects={[]}
-            draft={prompt}
-            edit={setPrompt}
-          />
-        ) : null}
         <ComposerPanelNewsChip />
         {agentMove && chatAgent ? (
           <div
