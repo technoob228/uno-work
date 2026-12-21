@@ -16,6 +16,9 @@ export default defineConfig([
     // (interface-over-the-air signature check, src/uiOta).
     noExternal: (id) =>
       id.startsWith("@t3tools/") || id.startsWith("effect-acp") || id.startsWith("@noble/"),
+    // Bundling them is intended; without this list tsdown fails the build
+    // ("Consider adding inlineOnly option…").
+    inlineOnly: [/^@noble\//],
   },
   {
     ...shared,
