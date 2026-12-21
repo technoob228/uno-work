@@ -12,7 +12,12 @@
  *
  * 1. One driver at a time, one install at a time — HarnessSetupService's own
  *    per-driver job lock (a manual click while this runs is refused with
- *    "already running", same as two manual clicks would be).
+ *    "already running", same as two manual clicks would be) plus, since
+ *    server and server2 (Work 2.0) can run side by side on one machine and
+ *    share one global npm-managed CLI, a cross-process lock on disk
+ *    (`acquireCrossProcessInstallLock`) so the two daemons never both start
+ *    installing the same driver at once; the daemon that loses just skips
+ *    this look and tries again next time.
  * 2. A version that already failed its post-install probe is never
  *    installed again by itself ({@link AgentAutoUpdateBlock.version}); any
  *    failure pauses that driver for {@link AUTO_UPDATE_PAUSE_AFTER_FAILURE}
@@ -47,6 +52,10 @@
  *
  * @module agentAutoUpdate
  */
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+
 import {
   ProviderDriverKind,
   type ProviderSetupJobId,
@@ -74,6 +83,93 @@ export const AUTO_UPDATE_PAUSE_AFTER_FAILURE = Duration.hours(6);
 const INSTALL_POLL_INTERVAL = Duration.seconds(2);
 /** Slightly over HarnessSetupService's own INSTALL_JOB_TIMEOUT_MS (15 min). */
 const INSTALL_POLL_MAX = Duration.minutes(16);
+
+/**
+ * server and server2 (Work 2.0) can run side by side on one machine and
+ * share one global, npm-managed Claude/Codex/Gemini/Grok — two daemons, two
+ * heaps, so HarnessSetupService's own per-driver job lock (an in-memory
+ * `Map`) never sees the other process. `mkdir` without `recursive` is atomic
+ * on POSIX even across processes, so a lock directory under the shared
+ * `os.tmpdir()` (one machine, one /tmp) is a real cross-process mutex.
+ */
+export const CROSS_PROCESS_LOCK_DIR = path.join(os.tmpdir(), "uno-work-agent-autoupdate-locks");
+/** Comfortably over INSTALL_POLL_MAX — a lock this old is a dead process's leftover. */
+const CROSS_PROCESS_LOCK_STALE_AFTER = Duration.minutes(20);
+
+interface CrossProcessLockOwner {
+  readonly pid: number;
+  readonly startedAt: number;
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Best-effort: a lock whose owner can't be read or is gone/stale is reclaimed, not trusted. */
+async function readLockOwner(dir: string): Promise<CrossProcessLockOwner | undefined> {
+  try {
+    return JSON.parse(
+      await readFile(path.join(dir, "owner.json"), "utf8"),
+    ) as CrossProcessLockOwner;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The lock directory's own age, for the brief window between `mkdir`
+ * succeeding and `owner.json` landing in it — a missing owner file there
+ * means "being claimed right now", not "stale"; only an old missing file is.
+ */
+async function lockDirAgeMs(dir: string): Promise<number> {
+  try {
+    return Date.now() - (await stat(dir)).ctimeMs;
+  } catch {
+    return 0; // raced away entirely — treat as freshly gone, not stale
+  }
+}
+
+/**
+ * Acquire the machine-wide lock for installing `driver`, or report that
+ * another Work daemon on this same machine already holds it. One retry
+ * after clearing a stale lock (dead PID or past
+ * {@link CROSS_PROCESS_LOCK_STALE_AFTER}) — never a loop.
+ */
+export async function acquireCrossProcessInstallLock(
+  driver: UpdatableAgentDriver,
+  retrying = false,
+): Promise<boolean> {
+  const dir = path.join(CROSS_PROCESS_LOCK_DIR, driver);
+  try {
+    await mkdir(CROSS_PROCESS_LOCK_DIR, { recursive: true });
+    await mkdir(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (retrying) return false; // already cleared one stale lock this call — don't loop
+    const owner = await readLockOwner(dir);
+    const staleMs = Duration.toMillis(CROSS_PROCESS_LOCK_STALE_AFTER);
+    const stale = owner
+      ? Date.now() - owner.startedAt > staleMs || !isProcessAlive(owner.pid)
+      : (await lockDirAgeMs(dir)) > staleMs; // no owner file yet: being claimed, not stale
+    if (!stale) return false;
+    await rm(dir, { recursive: true, force: true });
+    return acquireCrossProcessInstallLock(driver, true);
+  }
+  const owner: CrossProcessLockOwner = { pid: process.pid, startedAt: Date.now() };
+  await writeFile(path.join(dir, "owner.json"), JSON.stringify(owner));
+  return true;
+}
+
+export async function releaseCrossProcessInstallLock(driver: UpdatableAgentDriver): Promise<void> {
+  await rm(path.join(CROSS_PROCESS_LOCK_DIR, driver), { recursive: true, force: true }).catch(
+    () => {},
+  );
+}
 
 /** OpenCode is pinned (UPDATABLE_AGENTS) — every other driver auto-update may touch. */
 export const AUTO_UPDATE_DRIVERS: ReadonlyArray<UpdatableAgentDriver> = UPDATABLE_AGENTS.filter(
@@ -145,28 +241,42 @@ const waitForInstall = (jobId: ProviderSetupJobId) =>
     }
   });
 
-/** One driver: install `target` (or `pinVersion` for a rollback), wait, report what happened. */
+/**
+ * One driver: install `target` (or `pinVersion` for a rollback), wait,
+ * report what happened. Holds the cross-process lock for the whole attempt —
+ * the other Work daemon on this machine (server vs. server2) sees "skipped"
+ * and tries again next look, same as a manual click already in flight.
+ */
 const runInstall = (driver: UpdatableAgentDriver, pinVersion?: string) =>
   Effect.gen(function* () {
-    const harnessSetup = yield* HarnessSetup;
-    const started = yield* harnessSetup
-      .installStart({
-        driver: ProviderDriverKind.make(driver),
-        ...(pinVersion ? { pinVersion } : {}),
-      })
-      .pipe(Effect.result);
-    if (Result.isFailure(started)) {
-      // "conflict": a manual click is already installing this driver — next look tries again.
-      return { outcome: "skipped" as const, reason: started.failure.message };
-    }
-    const status = yield* waitForInstall(started.success.jobId);
-    if (status.state !== "succeeded") {
+    const gotLock = yield* Effect.promise(() => acquireCrossProcessInstallLock(driver));
+    if (!gotLock) {
       return {
-        outcome: "failed" as const,
-        reason: status.error ?? "timed out waiting for the install",
+        outcome: "skipped" as const,
+        reason: "another Work daemon on this machine is already installing this driver",
       };
     }
-    return { outcome: "succeeded" as const };
+    return yield* Effect.gen(function* () {
+      const harnessSetup = yield* HarnessSetup;
+      const started = yield* harnessSetup
+        .installStart({
+          driver: ProviderDriverKind.make(driver),
+          ...(pinVersion ? { pinVersion } : {}),
+        })
+        .pipe(Effect.result);
+      if (Result.isFailure(started)) {
+        // "conflict": a manual click is already installing this driver — next look tries again.
+        return { outcome: "skipped" as const, reason: started.failure.message };
+      }
+      const status = yield* waitForInstall(started.success.jobId);
+      if (status.state !== "succeeded") {
+        return {
+          outcome: "failed" as const,
+          reason: status.error ?? "timed out waiting for the install",
+        };
+      }
+      return { outcome: "succeeded" as const };
+    }).pipe(Effect.ensuring(Effect.promise(() => releaseCrossProcessInstallLock(driver))));
   });
 
 /** Settings → Agents toggle and the per-driver history, read once per look. */

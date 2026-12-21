@@ -1,9 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
+import * as path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  acquireCrossProcessInstallLock,
   agentsDueForAutoUpdate,
   AUTO_UPDATE_DRIVERS,
+  CROSS_PROCESS_LOCK_DIR,
   isAutoUpdatePaused,
+  releaseCrossProcessInstallLock,
   type AutoUpdateBlockedEntry,
 } from "./agentAutoUpdate.ts";
 
@@ -87,5 +93,54 @@ describe("agentsDueForAutoUpdate", () => {
       now,
     });
     expect(due).toEqual(["claudeAgent"]);
+  });
+});
+
+// server and server2 (Work 2.0) can share one global npm-managed CLI on one
+// machine — this is the cross-process mutex that stops them both installing
+// the same driver at once (HarnessSetupService's own lock is per-process).
+describe("acquireCrossProcessInstallLock / releaseCrossProcessInstallLock", () => {
+  afterEach(async () => {
+    await Promise.all(
+      (["claudeAgent", "codex", "gemini", "grok"] as const).map((driver) =>
+        releaseCrossProcessInstallLock(driver),
+      ),
+    );
+  });
+
+  it("a second attempt for the same driver fails while the first holds it", async () => {
+    await expect(acquireCrossProcessInstallLock("claudeAgent")).resolves.toBe(true);
+    await expect(acquireCrossProcessInstallLock("claudeAgent")).resolves.toBe(false);
+  });
+
+  it("releasing lets the next attempt succeed", async () => {
+    await acquireCrossProcessInstallLock("codex");
+    await releaseCrossProcessInstallLock("codex");
+    await expect(acquireCrossProcessInstallLock("codex")).resolves.toBe(true);
+  });
+
+  it("different drivers never block each other", async () => {
+    await expect(acquireCrossProcessInstallLock("gemini")).resolves.toBe(true);
+    await expect(acquireCrossProcessInstallLock("grok")).resolves.toBe(true);
+  });
+
+  it("reclaims a lock left by a process that is no longer running", async () => {
+    const dir = path.join(CROSS_PROCESS_LOCK_DIR, "claudeAgent");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, "owner.json"),
+      JSON.stringify({ pid: 999_999_999, startedAt: Date.now() }),
+    );
+    await expect(acquireCrossProcessInstallLock("claudeAgent")).resolves.toBe(true);
+  });
+
+  it("does not reclaim a fresh lock held by a process that is still alive", async () => {
+    const dir = path.join(CROSS_PROCESS_LOCK_DIR, "claudeAgent");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, "owner.json"),
+      JSON.stringify({ pid: process.pid, startedAt: Date.now() }),
+    );
+    await expect(acquireCrossProcessInstallLock("claudeAgent")).resolves.toBe(false);
   });
 });
