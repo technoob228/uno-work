@@ -478,7 +478,7 @@ export function pointUiCurrent(root: string, targetDir: string | null): string {
   FS.mkdirSync(root, { recursive: true });
   const link = Path.join(root, "current");
   if (targetDir === null) {
-    FS.rmSync(link, { recursive: false, force: true });
+    removeUiPointer(link);
     return link;
   }
   const tmp = Path.join(root, `current.new-${Crypto.randomUUID()}`);
@@ -487,10 +487,22 @@ export function pointUiCurrent(root: string, targetDir: string | null): string {
     FS.renameSync(tmp, link);
   } catch {
     // Windows: rename over an existing junction fails — swap in two steps.
-    FS.rmSync(link, { recursive: false, force: true });
+    removeUiPointer(link);
     FS.renameSync(tmp, link);
   }
   return link;
+}
+
+/** Removes the link itself, never the version it points to (Windows junctions too). */
+function removeUiPointer(link: string): void {
+  try {
+    FS.unlinkSync(link);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return;
+    // Windows reports a junction as a directory: rmdir drops the junction only.
+    FS.rmdirSync(link);
+  }
 }
 
 /** The pointer target for a choice: a cached version dir, or null for the built-in UI. */

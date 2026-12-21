@@ -31,7 +31,7 @@ import { Cause, Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/unstable/http";
 
 import { respondToAuthError } from "../auth/http.ts";
-import { resolveStaticDir, ServerConfig } from "../config.ts";
+import { activeUiOverlayDir, resolveStaticDir, ServerConfig } from "../config.ts";
 import { OFFICE_ENGINE_API_SCRIPT } from "../officeEngine.ts";
 import { negotiateOfficeEncoding } from "../officeEngineAssets.ts";
 import { AuthError, ServerAuth } from "../auth/Services/ServerAuth.ts";
@@ -756,7 +756,10 @@ function jsonReply(body: unknown, status = 200) {
 /** `<staticDir>/office-share.html`, or null (dev without a build, old client). */
 const readOfficeSharePage = Effect.gen(function* () {
   const config = yield* ServerConfig;
+  // The page names hashed chunks of the UI build it ships with: read it from
+  // the build the static handler serves now (a downloaded UI, else built-in).
   const staticDir =
+    (yield* activeUiOverlayDir(config.uiOverlayDir)) ??
     config.staticDir ??
     (config.devUrl
       ? yield* resolveStaticDir().pipe(Effect.orElseSucceed(() => undefined))

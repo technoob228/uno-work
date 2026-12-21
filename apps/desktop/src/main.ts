@@ -619,8 +619,8 @@ function failUno2Launch(reason: string): void {
 }
 
 /**
- * 2.0 did not open while a downloaded interface was live: blame the
- * interface first, not 2.0. An unproven version is marked bad; either way
+ * 2.0 did not open although the daemon served a page of a downloaded
+ * interface: blame the interface first, not 2.0. An unproven version is marked bad; either way
  * this launch goes back to the built-in UI and gets one more cold-start
  * window before the usual fallback to classic mode.
  */
@@ -634,7 +634,9 @@ function rescueUno2LaunchFromCachedUi(reason: string): boolean {
     !launchTimer ||
     !choice ||
     choice.source !== "cache" ||
-    !uiBuiltinDir
+    !uiBuiltinDir ||
+    // No page came from the daemon yet: a slow daemon, not this interface.
+    uiLoadsSinceLaunch === 0
   ) {
     return false;
   }
