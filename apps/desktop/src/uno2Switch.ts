@@ -29,6 +29,9 @@ export const UNO2_ELIGIBILITY_GRANT_KEY = "uno2EligibilityGrant";
 export const UNO2_LAST_FAILURE_REASON_KEY = "uno2LastFailureReason";
 export const UNO2_COLD_START_TIMEOUT_MS = 60_000;
 const STABLE_WINDOW_MS = 15_000;
+/** Shown in Settings while a session runs classic after 2.0 kept stopping. */
+export const UNO2_KEPT_STOPPING_REASON =
+  "Uno Work 2.0 stopped several times in a row, so Uno Work opened the classic version for now.";
 export interface PersistedUno2EligibilityGrant {
   readonly accountId: string;
   readonly verifiedAt: number;
@@ -368,6 +371,11 @@ const revocationReasons = {
 export function createUno2Switch(deps: {
   settingsPath: string;
   safe: boolean;
+  /**
+   * This session runs classic because the 2.0 server kept stopping while it
+   * worked. Unlike `safe`, the saved choice stays: the next launch is 2.0.
+   */
+  fallback?: boolean;
   accountId: () => string | null;
   hasServer: () => boolean;
   forceAllowed: () => boolean;
@@ -379,7 +387,7 @@ export function createUno2Switch(deps: {
   const unfinished = FS.existsSync(marker);
   const running = chooseUno2AtStartup({
     state,
-    safe: deps.safe,
+    safe: deps.safe || deps.fallback === true,
     unfinished,
     now: Date.now(),
     accountId: state.enabled ? deps.accountId() : null,
@@ -408,7 +416,9 @@ export function createUno2Switch(deps: {
       console.warn("[desktop] could not persist Uno 2.0 reset", error);
     }
   };
-  if (!running && (state.enabled || unfinished)) {
+  // A crash while 2.0 worked is not a reason to turn 2.0 off.
+  const fellBack = !running && deps.fallback === true && state.enabled && !unfinished;
+  if (!running && !fellBack && (state.enabled || unfinished)) {
     reset(
       state.lastFailureReason ??
         (unfinished
@@ -456,6 +466,8 @@ export function createUno2Switch(deps: {
   });
   return {
     running,
+    /** This session is classic only because 2.0 kept stopping; 2.0 stays on. */
+    fellBack,
     getState,
     firstEnablePending: () => running && state.firstEnablePending,
     acknowledgeFirstEnable() {
@@ -473,6 +485,15 @@ export function createUno2Switch(deps: {
           removeMarker();
         } catch {
           onFailure();
+          return;
+        }
+        // 2.0 is up again: the note about the earlier fallback is history.
+        if (state.lastFailureReason) {
+          try {
+            persist({ ...state, lastFailureReason: null });
+          } catch (error) {
+            console.warn("[desktop] could not clear the Uno 2.0 failure note", error);
+          }
         }
       }, STABLE_WINDOW_MS);
     },
@@ -488,6 +509,21 @@ export function createUno2Switch(deps: {
     fail(reason: string) {
       revoked = true;
       reset(reason);
+    },
+    /**
+     * Classic for the rest of this session only: the saved choice and access
+     * stay, the reason is kept for Settings and the notice.
+     */
+    fallBackForSession(reason: string) {
+      revoked = true;
+      clearTimeout(stableTimer);
+      generation++;
+      try {
+        persist({ ...state, lastFailureReason: reason });
+        removeMarker();
+      } catch (error) {
+        console.warn("[desktop] could not save the Uno 2.0 fallback note", error);
+      }
     },
     revoke,
     eligible: async () => Boolean(await check()),

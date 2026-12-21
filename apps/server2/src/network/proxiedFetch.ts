@@ -167,18 +167,27 @@ function abortError(signal: AbortSignal): Error {
   );
 }
 
+/**
+ * `promise`, or the abort, whichever comes first. A socket that arrives after
+ * the abort has no owner and no 'error' listener: `disposeLate` closes it, or a
+ * later reset of that socket would crash the daemon.
+ */
 function raceWithAbort<T>(
   promise: Promise<T>,
   signal: AbortSignal | null | undefined,
   onAbort?: () => void,
+  disposeLate?: (value: T) => void,
 ): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
     onAbort?.();
+    promise.then(disposeLate, () => undefined);
     return Promise.reject(abortError(signal));
   }
   return new Promise<T>((resolve, reject) => {
+    let aborted = false;
     const handleAbort = () => {
+      aborted = true;
       onAbort?.();
       reject(abortError(signal));
     };
@@ -186,6 +195,10 @@ function raceWithAbort<T>(
     promise.then(
       (value) => {
         signal.removeEventListener("abort", handleAbort);
+        if (aborted) {
+          disposeLate?.(value);
+          return;
+        }
         resolve(value);
       },
       (error: unknown) => {
@@ -278,7 +291,12 @@ async function sendOnceThroughProxy(input: {
   const useTunnel = url.protocol === "https:" || proxy.scheme === "socks5";
   let tunnelSocket: Net.Socket | null = null;
   if (useTunnel) {
-    const rawSocket = await raceWithAbort(dialThroughProxy(proxy, targetHost, targetPort), signal);
+    const rawSocket = await raceWithAbort(
+      dialThroughProxy(proxy, targetHost, targetPort),
+      signal,
+      undefined,
+      (late) => late.destroy(),
+    );
     if (signal?.aborted) {
       rawSocket.destroy();
       throw abortError(signal);
@@ -289,6 +307,7 @@ async function sendOnceThroughProxy(input: {
           openTlsOverSocket(rawSocket, targetHost, tlsOptions),
           signal,
           () => rawSocket.destroy(),
+          (late) => late.destroy(),
         );
       } catch (error) {
         rawSocket.destroy();
