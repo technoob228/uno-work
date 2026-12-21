@@ -123,7 +123,6 @@
     "components/computer/home/HomeStart.tsx": 8,
     "components/computer/home/HomeThreads.tsx": 7,
     "components/computer/home/HomeWidgetBodies.tsx": 4,
-    "components/computer/home/PlanLimitsAccountBlock.tsx": 3,
     "components/computer/home/PlanLimitsElsewhere.tsx": 2,
     "components/computer/ProgramDialog.tsx": 8,
     "components/computer/resources/ResourcesView.tsx": 9,

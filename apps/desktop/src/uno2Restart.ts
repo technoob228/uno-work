@@ -17,6 +17,8 @@ export async function resolveModeRestartPort(
 }
 
 const PORT_ARG = "--uno2-port=";
+/** Relaunch flag: classic for one session because 2.0 kept stopping (2.0 stays on). */
+export const UNO2_FALLBACK_ARG = "--uno2-fallback";
 
 export function restartPort(args: readonly string[]): number | undefined {
   const raw = args.find((arg) => arg.startsWith(PORT_ARG))?.slice(PORT_ARG.length);
@@ -53,10 +55,13 @@ export function stopDesktopChild(
 export function createModeRestart() {
   let pending: { args: string[]; closing: boolean } | undefined;
   return {
-    request(args: readonly string[], port: number, safe: boolean) {
+    request(args: readonly string[], port: number, safe: boolean, fallback = false) {
       if (pending) return false;
-      const next = args.filter((arg) => arg !== "--uno2-safe" && !arg.startsWith(PORT_ARG));
+      const next = args.filter(
+        (arg) => arg !== "--uno2-safe" && arg !== UNO2_FALLBACK_ARG && !arg.startsWith(PORT_ARG),
+      );
       if (safe) next.push("--uno2-safe");
+      if (fallback) next.push(UNO2_FALLBACK_ARG);
       // A failed port probe can trigger safe recovery before bootstrap assigns backendPort.
       const previousPort = port || restartPort(args);
       if (previousPort) next.push(PORT_ARG + previousPort);
@@ -85,6 +90,39 @@ export function createModeRestart() {
       if (pending !== attempt) return;
       pending = undefined;
       relaunch(attempt.args);
+    },
+  };
+}
+
+/**
+ * The 2.0 server stopped on its own (21.12.2026: a dropped connection after
+ * the Mac woke killed it, and one exit turned 2.0 off for good). Start it
+ * again — the window reconnects by itself — and give up on 2.0 for the
+ * session only when it can't stay up: more than {@link UNO2_SERVER_RESTART_LIMIT}
+ * restarts within {@link UNO2_SERVER_RESTART_WINDOW_MS}.
+ */
+export const UNO2_SERVER_RESTART_LIMIT = 3;
+export const UNO2_SERVER_RESTART_WINDOW_MS = 2 * 60_000;
+const UNO2_SERVER_RESTART_DELAYS_MS = [1_000, 5_000, 15_000] as const;
+
+export type Uno2ServerExitDecision =
+  | { readonly kind: "restart"; readonly attempt: number; readonly delayMs: number }
+  | { readonly kind: "fallback" };
+
+export function createUno2ServerRecovery(
+  limit = UNO2_SERVER_RESTART_LIMIT,
+  windowMs = UNO2_SERVER_RESTART_WINDOW_MS,
+) {
+  let restarts: number[] = [];
+  return {
+    unexpectedExit(now: number): Uno2ServerExitDecision {
+      restarts = restarts.filter((at) => now - at < windowMs);
+      if (restarts.length >= limit) return { kind: "fallback" };
+      restarts.push(now);
+      const attempt = restarts.length;
+      const delayMs =
+        UNO2_SERVER_RESTART_DELAYS_MS[Math.min(attempt, UNO2_SERVER_RESTART_DELAYS_MS.length) - 1]!;
+      return { kind: "restart", attempt, delayMs };
     },
   };
 }

@@ -38,6 +38,7 @@ import {
   isAntigravityVersionSupported,
   legacyAntigravityFamily,
   makeAntigravitySessionUpdateTransform,
+  probeAntigravityKeyring,
   makeAntigravityUserInputResponse,
   materializeAntigravityShadowHome,
   parseAntigravityAuthorizationUrl,
@@ -180,6 +181,30 @@ describe("Antigravity sign-in state", () => {
     expect(
       describeAntigravityAuth({ apiKey: false, tokenFile: false, keyring: false }).status,
     ).toBe("unauthenticated");
+  });
+
+  it("finds the agy 1.6+ Keychain sign-in (account antigravity-unified) as well as the 1.5 one", async () => {
+    const lookupFor = (present: string) => {
+      const calls: string[][] = [];
+      const lookup = async (command: string, args: ReadonlyArray<string>) => {
+        calls.push([command, ...args]);
+        return args.includes(present);
+      };
+      return { calls, lookup };
+    };
+    const unified = lookupFor("antigravity-unified");
+    expect(await probeAntigravityKeyring("darwin", unified.lookup)).toBe(true);
+    expect(unified.calls[0]).toEqual([
+      "/usr/bin/security",
+      "find-generic-password",
+      "-s",
+      "gemini",
+      "-a",
+      "antigravity-unified",
+    ]);
+    expect(await probeAntigravityKeyring("darwin", lookupFor("antigravity").lookup)).toBe(true);
+    expect(await probeAntigravityKeyring("darwin", lookupFor("nothing").lookup)).toBe(false);
+    expect(await probeAntigravityKeyring("linux", lookupFor("antigravity").lookup)).toBe(false);
   });
 
   it("reads a token the CLI wrote, and not an empty one", () => {

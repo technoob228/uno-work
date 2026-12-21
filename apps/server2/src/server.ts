@@ -283,6 +283,7 @@ import { PluginRuntimeLive } from "./plugins/PluginRuntime.ts";
 import { ReminderSchedulerLive } from "./reminders/Layers/ReminderScheduler.ts";
 import { NetService } from "@t3tools/shared/Net";
 import { installStartupGate } from "./startupGate.ts";
+import { guardUpgradeSockets } from "./networkErrorGuard.ts";
 import { portPreviewLayer } from "./portPreviewHttp.ts";
 import { warmOfficeEngineCompression } from "./officeEngineAssets.ts";
 import { disableTailscaleServe, ensureTailscaleServe } from "@t3tools/tailscale";
@@ -322,6 +323,8 @@ const HttpServerLive = Layer.unwrap(
       return NodeHttpServer.layer(
         () => {
           const server = NodeHttp.createServer();
+          // First: an upgrade socket reset before `ws` takes it must not kill the daemon.
+          guardUpgradeSockets(server);
           installStartupGate(server);
           return server;
         },

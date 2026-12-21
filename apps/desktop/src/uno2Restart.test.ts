@@ -3,9 +3,12 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createModeRestart,
+  createUno2ServerRecovery,
   restartPort,
   stopDesktopChild,
   resolveModeRestartPort,
+  UNO2_FALLBACK_ARG,
+  UNO2_SERVER_RESTART_WINDOW_MS,
 } from "./uno2Restart.ts";
 
 afterEach(() => {
@@ -115,5 +118,68 @@ describe("restart through desktop quit", () => {
       /app.on\("will-quit",[^]*?finishCleanLaunch\(\)[^]*?stopBackendAndWaitForExit\(\)[^]*?app.relaunch/,
     );
     expect(src).toContain("resolveModeRestartPort(previousPort");
+  });
+});
+
+// 21.12.2026: one exit of the 2.0 server used to turn 2.0 off for good.
+describe("2.0 server recovery", () => {
+  it("restarts with backoff and gives up only after 3 restarts in 2 minutes", () => {
+    const recovery = createUno2ServerRecovery();
+    const t0 = 1_000_000;
+    expect(recovery.unexpectedExit(t0)).toEqual({ kind: "restart", attempt: 1, delayMs: 1_000 });
+    expect(recovery.unexpectedExit(t0 + 10_000)).toEqual({
+      kind: "restart",
+      attempt: 2,
+      delayMs: 5_000,
+    });
+    expect(recovery.unexpectedExit(t0 + 30_000)).toEqual({
+      kind: "restart",
+      attempt: 3,
+      delayMs: 15_000,
+    });
+    expect(recovery.unexpectedExit(t0 + 60_000)).toEqual({ kind: "fallback" });
+  });
+
+  it("a crash now and then, hours apart, is always restarted", () => {
+    const recovery = createUno2ServerRecovery();
+    for (let hour = 0; hour < 10; hour += 1) {
+      expect(recovery.unexpectedExit(hour * 3_600_000)).toEqual({
+        kind: "restart",
+        attempt: 1,
+        delayMs: 1_000,
+      });
+    }
+  });
+
+  it("old restarts leave the 2-minute window", () => {
+    const recovery = createUno2ServerRecovery();
+    recovery.unexpectedExit(0);
+    recovery.unexpectedExit(1_000);
+    recovery.unexpectedExit(2_000);
+    expect(recovery.unexpectedExit(UNO2_SERVER_RESTART_WINDOW_MS + 1_000)).toEqual({
+      kind: "restart",
+      attempt: 2,
+      delayMs: 5_000,
+    });
+  });
+
+  it("relaunches classic for one session with the fallback flag, and drops it next time", async () => {
+    const restart = createModeRestart();
+    expect(restart.request(["--other", "--uno2-port=3773"], 3773, false, true)).toBe(true);
+    expect(restart.beginClose()).toBe(true);
+    const launch = vi.fn();
+    await restart.finish(async () => true, launch);
+    expect(launch).toHaveBeenCalledExactlyOnceWith([
+      "--other",
+      UNO2_FALLBACK_ARG,
+      "--uno2-port=3773",
+    ]);
+
+    const again = createModeRestart();
+    again.request(launch.mock.calls[0]![0], 3773, false);
+    again.beginClose();
+    const next = vi.fn();
+    await again.finish(async () => true, next);
+    expect(next).toHaveBeenCalledExactlyOnceWith(["--other", "--uno2-port=3773"]);
   });
 });

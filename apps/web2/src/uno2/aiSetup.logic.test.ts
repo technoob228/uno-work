@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  antigravityPlanNumbers,
   autoSetup,
   botDefaultRoles,
   botExtraRules,
@@ -711,5 +712,100 @@ describe("Needs you is not there by default", () => {
     });
     expect(chosen.home.map((block) => block.type)).toEqual(["threads", "needs-you"]);
     expect(chosen.sidebar).toHaveLength(1);
+  });
+});
+
+describe("antigravityPlanNumbers", () => {
+  const now = Date.parse("2026-12-21T16:00:00.000Z");
+  // What `agy usage --json` gave on 21.12: Gemini out for the week, Claude/GPT untouched.
+  const harness = {
+    instanceId: "antigravity",
+    driver: "antigravity",
+    name: "Antigravity",
+    checkedAt: "2026-12-21T15:59:00.000Z",
+    windows: [
+      {
+        id: "gemini-weekly",
+        kind: "weekly" as const,
+        label: "Gemini Models · Weekly",
+        usedPercent: 100,
+        resetsAt: "2026-12-23T11:39:17.000Z",
+        windowDurationMins: 10080,
+      },
+      {
+        id: "gemini-5h",
+        kind: "session" as const,
+        label: "Gemini Models · 5-hour",
+        usedPercent: 0,
+        windowDurationMins: 300,
+      },
+      {
+        id: "3p-weekly",
+        kind: "weekly" as const,
+        label: "Claude and GPT models · Weekly",
+        usedPercent: 0,
+        windowDurationMins: 10080,
+      },
+      {
+        id: "3p-5h",
+        kind: "session" as const,
+        label: "Claude and GPT models · 5-hour",
+        usedPercent: 20,
+        windowDurationMins: 300,
+      },
+    ],
+  };
+
+  it("turns the daemon's Antigravity row into the plan's numbers", () => {
+    const [entry, ...rest] = antigravityPlanNumbers(
+      [{ environmentId: "env-mac", name: "MacBook", harnesses: [harness] }],
+      now,
+    );
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({
+      provider: "antigravity",
+      environmentIds: ["env-mac"],
+      computerNames: ["MacBook"],
+      // Gemini is full, but Claude/GPT still has 80% room: not "resting".
+      roomPercent: 80,
+      fullUntil: undefined,
+    });
+    expect(entry?.windows).toHaveLength(4);
+  });
+
+  it("is full only when every model group is, until the first group comes back", () => {
+    const full = {
+      ...harness,
+      windows: harness.windows.map((window) =>
+        window.id === "3p-weekly"
+          ? { ...window, usedPercent: 100, resetsAt: "2026-12-22T10:00:00.000Z" }
+          : window,
+      ),
+    };
+    const [entry] = antigravityPlanNumbers(
+      [{ environmentId: "env-mac", name: "MacBook", harnesses: [full] }],
+      now,
+    );
+    expect(entry?.roomPercent).toBe(0);
+    expect(entry?.fullUntil).toBe("2026-12-22T10:00:00.000Z");
+  });
+
+  it("leaves out other harnesses, API-key sign-ins and computers not read", () => {
+    expect(
+      antigravityPlanNumbers(
+        [
+          {
+            environmentId: "env-a",
+            name: "A",
+            harnesses: [
+              { ...harness, driver: "cursor", instanceId: "cursor" },
+              { ...harness, windows: [], unavailable: "apiKey" as const },
+            ],
+          },
+          { environmentId: "env-b", name: "B", harnesses: null },
+        ],
+        now,
+      ),
+    ).toEqual([]);
   });
 });

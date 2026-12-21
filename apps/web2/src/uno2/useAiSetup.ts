@@ -27,6 +27,7 @@ import {
   type AiPick,
   type AiRole,
   type AiSetup,
+  antigravityPlanNumbers,
   autoSetup,
   botDefaultRoles,
   botRulesOnAccount,
@@ -114,8 +115,8 @@ export function usePlanNumbers(nowMs: number): readonly PlanNumbers[] {
   // Re-pooled when the numbers change or a minute passes, not on every tick.
   const minute = Math.floor(nowMs / 60_000);
   return useMemo(
-    () =>
-      poolPlans(computers, minute * 60_000).flatMap((pooled) =>
+    () => [
+      ...poolPlans(computers, minute * 60_000).flatMap((pooled) =>
         pooled.accounts.map(
           (entry): PlanNumbers => ({
             id: entry.account.id,
@@ -134,6 +135,9 @@ export function usePlanNumbers(nowMs: number): readonly PlanNumbers[] {
           }),
         ),
       ),
+      // Antigravity reports through the daemon's harness rows, not `accounts`.
+      ...antigravityPlanNumbers(computers, minute * 60_000),
+    ],
     [computers, minute],
   );
 }

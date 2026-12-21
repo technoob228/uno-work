@@ -4,8 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { recoverUno2Startup, sendUno2Bootstrap } from "./uno2Bootstrap.ts";
-import { createUno2Switch, readUno2StateFromFile } from "./uno2Switch.ts";
+import { recoverUno2ServerExit, recoverUno2Startup, sendUno2Bootstrap } from "./uno2Bootstrap.ts";
+import { createUno2ServerRecovery } from "./uno2Restart.ts";
+import {
+  createUno2Switch,
+  readUno2StateFromFile,
+  UNO2_KEPT_STOPPING_REASON,
+} from "./uno2Switch.ts";
 
 describe("2.0 server startup", () => {
   it("recovers once if a child exits without reading fd 3", async () => {
@@ -93,4 +98,82 @@ describe("2.0 server startup", () => {
       expect(fail).toHaveBeenCalledOnce();
     },
   );
+});
+
+// 21.12.2026: the 2.0 server died once after the Mac woke from sleep and the
+// desktop turned 2.0 off for good, silently. Now it is restarted, and a
+// fallback after it keeps stopping lasts one session.
+describe("2.0 server stops on its own", () => {
+  const setup = async () => {
+    const dir = mkdtempSync(join(tmpdir(), "uno2-exit-"));
+    const deps = {
+      settingsPath: join(dir, "settings.json"),
+      safe: false,
+      accountId: () => "user:1",
+      hasServer: () => true,
+      forceAllowed: () => false,
+      probe: async () => ({ status: 200, contentType: "application/json", body: { ok: true } }),
+      onRevoked: vi.fn(),
+    };
+    await createUno2Switch(deps).setEnabled(true);
+    const active = createUno2Switch(deps);
+    active.beginLaunch();
+    const recovery = createUno2ServerRecovery();
+    const restart = vi.fn();
+    const relaunch = vi.fn();
+    const exit = (at: number) =>
+      recoverUno2ServerExit(
+        "The Uno Work 2.0 server stopped unexpectedly.",
+        recovery.unexpectedExit(at),
+        active.launchPending(),
+        {
+          restart,
+          failLaunch: (reason) => recoverUno2Startup(reason, active, vi.fn(), relaunch),
+          fallBackForSession: () => {
+            active.fallBackForSession(UNO2_KEPT_STOPPING_REASON);
+            relaunch("fallback");
+          },
+        },
+      );
+    return { dir, deps, active, restart, relaunch, exit };
+  };
+
+  it("while it worked: restarts it, and after 3 restarts in 2 minutes falls back for this session only", async () => {
+    const { dir, deps, active, restart, relaunch, exit } = await setup();
+    try {
+      active.cleanExit(); // the launch had finished long ago
+      exit(0);
+      expect(restart).toHaveBeenLastCalledWith(1_000, 1);
+      expect(readUno2StateFromFile(deps.settingsPath).enabled).toBe(true);
+      exit(20_000);
+      exit(40_000);
+      expect(restart).toHaveBeenCalledTimes(3);
+      expect(relaunch).not.toHaveBeenCalled();
+      exit(60_000);
+      expect(restart).toHaveBeenCalledTimes(3);
+      expect(relaunch).toHaveBeenCalledExactlyOnceWith("fallback");
+      const saved = readUno2StateFromFile(deps.settingsPath);
+      expect(saved.enabled).toBe(true);
+      expect(saved.lastFailureReason).toBe(UNO2_KEPT_STOPPING_REASON);
+      expect(createUno2Switch(deps).running).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("during its first start: restarts it too, and only then uses the startup recovery", async () => {
+    const { dir, deps, restart, relaunch, exit } = await setup();
+    try {
+      exit(0);
+      exit(1_000);
+      exit(2_000);
+      expect(restart).toHaveBeenCalledTimes(3);
+      expect(readUno2StateFromFile(deps.settingsPath).enabled).toBe(true);
+      exit(3_000);
+      expect(relaunch).toHaveBeenCalledExactlyOnceWith(true);
+      expect(readUno2StateFromFile(deps.settingsPath).enabled).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

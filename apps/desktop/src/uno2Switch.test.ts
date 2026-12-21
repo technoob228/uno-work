@@ -21,6 +21,7 @@ import {
   resolveDesktopSummonBaseUrl,
   resolveUno2DisplayNameOverride,
   selectDesktopStaticRoot,
+  UNO2_KEPT_STOPPING_REASON,
 } from "./uno2Switch.ts";
 
 const tempDirs: string[] = [];
@@ -494,5 +495,65 @@ describe("startup recovery and access", () => {
     start().revoke(reason);
     expect(deps.onRevoked).toHaveBeenCalledExactlyOnceWith(message);
     expect(start().running).toBe(false);
+  });
+});
+
+// 21.12.2026: one crash of the 2.0 server while it worked turned 2.0 off for
+// good. A runtime fallback now lasts one session; the saved choice stays.
+describe("fallback after 2.0 kept stopping", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps 2.0 on, runs classic for one session and says why", async () => {
+    const { deps, start } = fixture();
+    await start().setEnabled(true);
+    const active = start();
+    active.beginLaunch();
+    active.cleanExit(); // the launch had finished; the server died later
+    active.fallBackForSession(UNO2_KEPT_STOPPING_REASON);
+
+    const saved = readUno2StateFromFile(deps.settingsPath);
+    expect(saved.enabled).toBe(true);
+    expect(saved.eligibilityGrant).not.toBeNull();
+    expect(saved.lastFailureReason).toBe(UNO2_KEPT_STOPPING_REASON);
+
+    const classic = createUno2Switch({ ...deps, fallback: true });
+    expect(classic.running).toBe(false);
+    expect(classic.fellBack).toBe(true);
+    expect(classic.getState()).toEqual({
+      enabled: true,
+      restartRequired: true,
+      lastError: UNO2_KEPT_STOPPING_REASON,
+    });
+    expect(readUno2StateFromFile(deps.settingsPath).enabled).toBe(true);
+
+    // The next normal start is 2.0 again; once it is stable the note goes.
+    vi.useFakeTimers();
+    const again = start();
+    expect(again.running).toBe(true);
+    expect(again.fellBack).toBe(false);
+    again.beginLaunch();
+    again.windowReady(vi.fn());
+    vi.advanceTimersByTime(15_000);
+    expect(again.getState().lastError).toBeNull();
+    expect(readUno2StateFromFile(deps.settingsPath).lastFailureReason).toBeUndefined();
+  });
+
+  it("an unfinished launch still turns 2.0 off, as before", async () => {
+    const { deps, start } = fixture();
+    await start().setEnabled(true);
+    start().beginLaunch();
+    const recovered = createUno2Switch({ ...deps, fallback: true });
+    expect(recovered.running).toBe(false);
+    expect(recovered.fellBack).toBe(false);
+    expect(readUno2StateFromFile(deps.settingsPath).enabled).toBe(false);
+  });
+
+  it("does not claim a fallback when 2.0 was off", () => {
+    const { deps } = fixture();
+    const classic = createUno2Switch({ ...deps, fallback: true });
+    expect(classic.fellBack).toBe(false);
+    expect(classic.getState().lastError).toBeNull();
   });
 });

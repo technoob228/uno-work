@@ -24,7 +24,12 @@
  *
  * Pure, so the rules are unit-tested without React (planRoom.logic.test.ts).
  */
-import type { EnvironmentId, PlanLimitsAccount, PlanLimitsWindow } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  PlanLimitsAccount,
+  PlanLimitsHarness,
+  PlanLimitsWindow,
+} from "@t3tools/contracts";
 import {
   blocksWork,
   isPlanLimitText,
@@ -105,6 +110,8 @@ export interface PlanComputer {
   readonly name: string;
   readonly connected: boolean;
   readonly accounts: ReadonlyArray<PlanLimitsAccount> | null;
+  /** The other harnesses' limits (Antigravity…), `PlanLimits.harnesses`; absent — not read. */
+  readonly harnesses?: ReadonlyArray<PlanLimitsHarness> | null;
 }
 
 /**

@@ -52,12 +52,15 @@ import { SUPPORT_EMAIL } from "@t3tools/shared/supportDraft";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { isUno2ForceAllowedByEnv } from "@t3tools/shared/uno2Eligibility";
 import type { RemoteT3RunnerOptions } from "@t3tools/ssh/tunnel";
-import { sendUno2Bootstrap, recoverUno2Startup } from "./uno2Bootstrap.ts";
+import { sendUno2Bootstrap, recoverUno2ServerExit, recoverUno2Startup } from "./uno2Bootstrap.ts";
 import {
   createModeRestart,
+  createUno2ServerRecovery,
   restartPort,
   stopDesktopChild,
   resolveModeRestartPort,
+  UNO2_FALLBACK_ARG,
+  UNO2_SERVER_RESTART_LIMIT,
 } from "./uno2Restart.ts";
 import {
   type DesktopSettings,
@@ -205,6 +208,7 @@ import {
   resolveUno2DisplayNameOverride,
   selectDesktopStaticRoot,
   UNO2_COLD_START_TIMEOUT_MS,
+  UNO2_KEPT_STOPPING_REASON,
 } from "./uno2Switch.ts";
 import {
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
@@ -597,8 +601,9 @@ function disableUno2(): void {
 }
 
 const modeRestart = createModeRestart();
-function restartForMode(safe: boolean): void {
-  if (isQuitting || !modeRestart.request(process.argv.slice(1), backendPort, safe)) return;
+function restartForMode(safe: boolean, fallback = false): void {
+  if (isQuitting || !modeRestart.request(process.argv.slice(1), backendPort, safe, fallback))
+    return;
   app.quit();
 }
 
@@ -619,6 +624,72 @@ function failUno2Launch(reason: string): void {
   if (rescueUno2LaunchFromCachedUi(reason)) return;
   recoverUno2Startup(reason, uno2Switch, disableUno2, restartForMode);
 }
+
+/**
+ * The 2.0 server stopped on its own. Until 21.12 one exit at any time turned
+ * 2.0 off for good and quietly reopened classic. Now: start it again (the
+ * window reconnects); only when it keeps stopping, fall back — for this session
+ * if 2.0 had been working (the choice stays on), as before if it never came up.
+ */
+const uno2ServerRecovery = createUno2ServerRecovery();
+function handleUno2ServerExit(reason: string, child: ChildProcess.ChildProcess): void {
+  if (isQuitting || !uno2Lifetime) return;
+  const decision = uno2ServerRecovery.unexpectedExit(Date.now());
+  if (decision.kind === "fallback") {
+    writeDesktopLogHeader(`Uno Work 2.0 server kept stopping; giving up on 2.0 reason=${reason}`);
+  }
+  recoverUno2ServerExit(reason, decision, uno2Switch.launchPending(), {
+    restart: (delayMs, attempt) => {
+      writeDesktopLogHeader(
+        `Uno Work 2.0 server stopped (${reason}); restart ${attempt}/${UNO2_SERVER_RESTART_LIMIT} in ${delayMs}ms`,
+      );
+      // The old process may still hold the port (its pipe failed, not the process).
+      expectedBackendExitChildren.add(child);
+      void stopDesktopChild(child).then(() => {
+        if (isQuitting || !uno2Lifetime || backendProcess || restartTimer) return;
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
+          if (uno2Lifetime) startUno2Backend();
+        }, delayMs);
+      });
+    },
+    failLaunch: failUno2Launch,
+    fallBackForSession: () => {
+      uno2Switch.fallBackForSession(UNO2_KEPT_STOPPING_REASON);
+      disableUno2();
+      restartForMode(false, true);
+    },
+  });
+}
+
+/** Classic opened because 2.0 kept stopping: say so, once, and offer 2.0 again. */
+let uno2FallbackNoticeShown = false;
+function showUno2FallbackNotice(window: BrowserWindow): void {
+  if (uno2FallbackNoticeShown || !uno2Switch.fellBack) return;
+  uno2FallbackNoticeShown = true;
+  void dialog
+    .showMessageBox(window, {
+      type: "warning",
+      message: "Uno Work 2.0 stopped, so the classic version is open",
+      detail:
+        "It stopped several times in a row and could not start again. Your chats and files are safe. Uno Work 2.0 is still on and opens the next time you start Uno Work.",
+      buttons: ["Open Uno Work 2.0 again", "Keep classic for now"],
+      defaultId: 1,
+      cancelId: 1,
+    })
+    .then(({ response }) => {
+      if (response === 0) restartForMode(false);
+    })
+    .catch(() => undefined);
+}
+// Shown from here, not from the classic window-open path, which must stay
+// byte-identical to the release (uno2ReleaseParity.test.ts).
+app.on("browser-window-created", (_event, window) => {
+  if (!uno2Switch.fellBack || uno2FallbackNoticeShown) return;
+  window.once("ready-to-show", () => {
+    if (window === mainWindow) showUno2FallbackNotice(window);
+  });
+});
 
 /**
  * 2.0 did not open although the daemon served a page of a downloaded
@@ -1077,7 +1148,8 @@ function relaunchDesktopApp(reason: string): void {
         }
         app.relaunch({
           execPath: process.execPath,
-          args: process.argv.slice(1),
+          // A classic session after 2.0 kept stopping ends here: the next start is 2.0 again.
+          args: process.argv.slice(1).filter((arg) => arg !== UNO2_FALLBACK_ARG),
         });
         app.exit(0);
       });
@@ -2340,8 +2412,9 @@ function startUno2Backend(): void {
   backendListeningDetector = new ServerListeningDetector();
   sendUno2Bootstrap(child, payload + "\n", (reason) => {
     writeBackendSessionBoundary("END", `pid=${child.pid ?? "unknown"} ${reason}`);
+    if (backendProcess === child) backendProcess = null;
     if (isQuitting || expectedBackendExitChildren.has(child)) return;
-    failUno2Launch(reason);
+    handleUno2ServerExit(reason, child);
   });
   writeBackendSessionBoundary("START", `pid=${child.pid ?? "unknown"} port=${backendPort}`);
   captureBackendOutput(child);
@@ -2581,6 +2654,7 @@ function initializeDesktopMode(): void {
   uno2Switch = createUno2Switch({
     settingsPath: DESKTOP_SETTINGS_PATH,
     safe: process.argv.includes("--uno2-safe"),
+    fallback: process.argv.includes(UNO2_FALLBACK_ARG),
     accountId: () => unoAccount.accountId(),
     hasServer: () =>
       FS.existsSync(resolveBackendEntry(true)) &&

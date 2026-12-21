@@ -8,6 +8,10 @@
 
 ---
 
+## v0.0.219 — 2026-12-21
+
+- **Uno Work 2.0 early access fixes.** Screenshots can be dragged or pasted into bot chats. Your Antigravity subscription is recognized again after sign-in (Antigravity 1.6) and its limits show up in Work 2.0. The "Поручения" strip above the chat input is gone. Work 2.0 no longer stops when the Mac wakes from sleep or the network drops; if it ever stops, Uno Work restarts it instead of quietly switching back to the classic version.
+
 ## v0.0.218 — 2026-12-21
 
 - **Uno Work 2.0 early access: a new first-run setup.** Uno reads your current setup (global agent rules, skills, connected tools and recent chats) while you answer a few questions about how you work. It then adds what it found to your bots without overwriting anything, with one-click undo. Quick Bar shortcuts are taught by trying them.
