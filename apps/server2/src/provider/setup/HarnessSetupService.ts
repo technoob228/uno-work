@@ -357,6 +357,8 @@ export const GROK_LOGIN_ARGS: ReadonlyArray<string> = ["login", "--device-auth"]
 interface InstallExtra {
   readonly command: string;
   readonly help?: ProviderInstallHelp;
+  /** A rollback: install this exact version instead of the newest one. */
+  readonly pinVersion?: string;
 }
 
 interface AuthExtra {
@@ -547,6 +549,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
         npmGlobalWritable: npm?.globalWritable ?? true,
         uvAvailable,
         ...(npm ? { npmBin: npm.npm } : {}),
+        ...(job.extra.pinVersion ? { pinVersion: job.extra.pinVersion } : {}),
       });
       if (plan.kind === "unsupported") {
         installs.finish(job.jobId, { state: "failed", error: plan.reason });
@@ -628,7 +631,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     const started = installs.start({
       kind: "install",
       driver: input.driver,
-      extra: { command: "" },
+      extra: { command: "", ...(input.pinVersion ? { pinVersion: input.pinVersion } : {}) },
     });
     if (!started.ok) {
       throw fail("conflict", `An install for ${input.driver} is already running.`);

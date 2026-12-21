@@ -17,6 +17,7 @@ import { ServerSettingsError } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 
 import { buildServerProvider, type ServerProviderDraft } from "../providerSnapshot.ts";
+import { behindNpmLatest } from "../../agentUpdates.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
 import { scopedSafeTeardown } from "./scopedSafeTeardown.ts";
 import packageJson from "../../../package.json" with { type: "json" };
@@ -535,6 +536,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 
   const snapshot = probeResult.success.value;
   const accountStatus = accountProbeStatus(snapshot.account, snapshot.authMethod ?? null);
+  const updateAvailable = behindNpmLatest("codex", snapshot.version ?? null);
 
   return buildServerProvider({
     presentation: CODEX_PRESENTATION,
@@ -549,6 +551,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       auth: accountStatus.auth,
       ...(accountStatus.message ? { message: accountStatus.message } : {}),
     },
+    ...(updateAvailable ? { updateAvailable } : {}),
   });
 });
 

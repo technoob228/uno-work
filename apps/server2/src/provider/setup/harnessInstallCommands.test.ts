@@ -76,6 +76,15 @@ describe("resolveInstallPlan", () => {
     expect(packageFor("opencode")).toBe(`opencode-ai@${UNO_OPENCODE_VERSION}`);
   });
 
+  it("installs an exact version instead of latest when pinned (agentAutoUpdate.ts rollback)", () => {
+    const plan = resolveInstallPlan(driver("claudeAgent"), {
+      ...baseContext,
+      pinVersion: "2.1.321",
+    });
+    if (plan.kind !== "command") throw new Error("expected a command plan");
+    expect(plan.args).toEqual(["install", "-g", "@anthropic-ai/claude-code@2.1.321"]);
+  });
+
   it("lets npm 12 run Grok's postinstall, which fetches the native binary", () => {
     const plan = resolveInstallPlan(driver("grok"), { ...baseContext, npmGlobalWritable: false });
     if (plan.kind !== "command") throw new Error("expected a command plan");

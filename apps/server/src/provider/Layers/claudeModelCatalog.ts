@@ -15,6 +15,12 @@
  * Pure apart from {@link rememberClaudeModels} (what the turn path reads);
  * the probe itself lives in ClaudeProvider.ts. Tested in
  * claudeModelCatalog.test.ts.
+ *
+ * A new Anthropic model release needs two things here: a `CLAUDE_FALLBACK_MODELS`
+ * entry (newest first) and, if an older installed CLI wouldn't know it, a
+ * `MINIMUM_VERSION_BY_MODEL` floor — everything else (routing, "strongest
+ * model", the npm-latest "Update" light) already generalizes by itself
+ * (modelStrength.ts, agentUpdates.ts).
  */
 import type { ModelCapabilities, ServerProviderModel } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -30,10 +36,13 @@ export const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelC
  * The first Claude Code release that knows each model id (checked in the
  * published CLI binaries, 28.09.2026: `claude-opus-5-5` first appears in
  * 2.1.280, `claude-fable-5-1` in 2.1.257; 09.11.2026: `claude-fable-5-2` —
- * 2.1.321, "now the default Fable model"). A CLI that is older keeps the
- * model out of the list and offers an update (`updateAvailable`) — unless it
- * lists the model itself.
+ * 2.1.321, "now the default Fable model"; 21.12.2026: `claude-opus-5-6` and
+ * `claude-sonnet-5-6` — 2.1.354, npm `latest` the same day). A CLI that is
+ * older keeps the model out of the list and offers an update
+ * (`updateAvailable`) — unless it lists the model itself.
  */
+const MINIMUM_CLAUDE_OPUS_5_6_VERSION = "2.1.354";
+const MINIMUM_CLAUDE_SONNET_5_6_VERSION = "2.1.354";
 const MINIMUM_CLAUDE_FABLE_5_2_VERSION = "2.1.321";
 const MINIMUM_CLAUDE_OPUS_5_5_VERSION = "2.1.280";
 const MINIMUM_CLAUDE_FABLE_5_1_VERSION = "2.1.257";
@@ -105,6 +114,18 @@ export const HAIKU_CAPABILITIES: ModelCapabilities = createModelCapabilities({
  * CLI does.
  */
 export const CLAUDE_FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
+  {
+    slug: "claude-opus-5-6",
+    name: "Claude Opus 5.6",
+    isCustom: false,
+    capabilities: modernClaudeCapabilities({ fastMode: true, contextWindow: true }),
+  },
+  {
+    slug: "claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6",
+    isCustom: false,
+    capabilities: modernClaudeCapabilities({ fastMode: false, contextWindow: true }),
+  },
   {
     slug: "claude-opus-5-5",
     name: "Claude Opus 5.5",
@@ -326,6 +347,12 @@ const MINIMUM_VERSION_BY_MODEL: ReadonlyArray<{
   readonly name: string;
   readonly version: string;
 }> = [
+  { slug: "claude-opus-5-6", name: "Claude Opus 5.6", version: MINIMUM_CLAUDE_OPUS_5_6_VERSION },
+  {
+    slug: "claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6",
+    version: MINIMUM_CLAUDE_SONNET_5_6_VERSION,
+  },
   {
     slug: "claude-fable-5-2",
     name: "Claude Fable 5.2",

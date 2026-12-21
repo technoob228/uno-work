@@ -33,6 +33,7 @@ export function isWeakModel(slug: string): boolean {
  */
 export const STRONG_MODELS_BY_DRIVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   claudeAgent: [
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",

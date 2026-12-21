@@ -209,7 +209,10 @@ describe("the Claude model list follows the installed CLI", () => {
     expect(find(list.models, "claude-sonnet-5-5")?.aliases).toEqual(["sonnet"]);
     expect(find(list.models, "claude-sonnet-5-5")?.name).toBe("Claude Sonnet 5.5");
     expect(find(list.models, "claude-sonnet-5")?.aliases).toBeUndefined();
-    expect(list.upgradeMessage).toBeUndefined();
+    // Opus 5.6 needs 2.1.354 and isn't in this CLI's list (09.11 fixture) — "Update" fires.
+    expect(list.upgradeMessage).toBe(
+      "Claude Code v2.1.321 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
+    );
   });
 
   it('marks the CLI\'s "Default (recommended)" — the strongest pick comes from the CLI (14.11)', () => {
@@ -241,14 +244,19 @@ describe("the Claude model list follows the installed CLI", () => {
   it("falls back to the built-ins by version when the CLI didn't answer", () => {
     const current = buildClaudeModelList({ version: "2.1.321", cliModels: undefined });
     expect(slugs(current.models)).toContain("claude-fable-5-2");
-    expect(current.upgradeMessage).toBeUndefined();
+    // Current for Fable 5.2 (2.1.321), still behind Opus 5.6's floor (2.1.354).
+    expect(current.upgradeMessage).toBe(
+      "Claude Code v2.1.321 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
+    );
 
     // Canary 2534 on 09.11: Claude Code 2.1.316 — no Fable 5.2, "Update" instead.
     const older = buildClaudeModelList({ version: "2.1.316", cliModels: undefined });
     expect(slugs(older.models)).not.toContain("claude-fable-5-2");
+    expect(slugs(older.models)).not.toContain("claude-opus-5-6");
     expect(slugs(older.models)).toContain("claude-fable-5-1");
+    // The newest unmet model wins the message (21.12: Opus 5.6 outranks Fable 5.2).
     expect(older.upgradeMessage).toBe(
-      "Claude Code v2.1.316 is too old for Claude Fable 5.2. Upgrade to v2.1.321 or newer to access it.",
+      "Claude Code v2.1.316 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
     );
   });
 
@@ -260,7 +268,11 @@ describe("the Claude model list follows the installed CLI", () => {
       ],
     });
     expect(slugs(list.models)).toContain("claude-fable-5-2");
-    expect(list.upgradeMessage).toBeUndefined();
+    // Fable 5.2 itself needs no update (the CLI lists it) — Opus 5.6 still does,
+    // this CLI is well below its floor and doesn't list it either.
+    expect(list.upgradeMessage).toBe(
+      "Claude Code v2.1.316 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
+    );
   });
 
   it("shows a model this build doesn't know under the CLI's id, with what the CLI says it has", () => {
@@ -281,10 +293,13 @@ describe("the Claude model list follows the installed CLI", () => {
         },
       ],
     });
-    // A family this build doesn't know first, Opus 6 before Opus 5.5, the rest as it was.
-    expect(slugs(list.models).slice(0, 3)).toEqual([
+    // A family this build doesn't know first, Opus 6 before Opus 5.6 and Sonnet 5.6
+    // (2.1.400 meets their 2.1.354 floor) before Opus 5.5, the rest as it was.
+    expect(slugs(list.models).slice(0, 5)).toEqual([
       "claude-mythos-1",
       "claude-opus-6",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-opus-5-5",
     ]);
     const opus6 = find(list.models, "claude-opus-6");

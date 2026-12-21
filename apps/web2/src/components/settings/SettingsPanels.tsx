@@ -80,6 +80,26 @@ const TIMESTAMP_FORMAT_LABELS = {
   "24-hour": "24-hour",
 } as const;
 
+function AgentAutoUpdateRow() {
+  const agentAutoUpdate = useSettings((s) => s.agentAutoUpdate);
+  const { updateSettings } = useUpdateSettings();
+  return (
+    <SettingsRow
+      title="Keep agents up to date"
+      description="Claude, Codex, Gemini CLI and Grok update themselves when a newer build is out — new models show up here without you touching this page. OpenCode stays pinned."
+      control={
+        <Switch
+          checked={agentAutoUpdate.enabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ agentAutoUpdate: { ...agentAutoUpdate, enabled: Boolean(checked) } })
+          }
+          aria-label="Keep agents up to date automatically"
+        />
+      }
+    />
+  );
+}
+
 function UpdateEverythingRow() {
   const [open, setOpen] = useState(false);
   return (
@@ -1156,6 +1176,7 @@ function AboutSection({ simple }: { simple: boolean }) {
         />
       )}
       <UpdateEverythingRow />
+      <AgentAutoUpdateRow />
       {isElectron && !simple ? <UnoCodeInstallSection /> : null}
       {simple ? null : (
         <>

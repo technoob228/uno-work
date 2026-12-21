@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   agentUpdateStatuses,
+  behindNpmLatest,
+  cachedNpmLatestVersion,
   isNpmManagedPath,
   latestNpmVersion,
   resetAgentUpdatesCacheForTest,
@@ -88,6 +90,30 @@ describe("latestNpmVersion", () => {
       throw new Error("offline");
     };
     expect(await latestNpmVersion("opencode-ai", { fetch })).toBeNull();
+  });
+});
+
+describe("behindNpmLatest", () => {
+  beforeEach(resetAgentUpdatesCacheForTest);
+
+  it("is false until the background check has ever run", () => {
+    expect(behindNpmLatest("claudeAgent", "2.1.280")).toBe(false);
+  });
+
+  it("lights up once the cache has seen a newer npm latest", async () => {
+    await latestNpmVersion("@anthropic-ai/claude-code", {
+      fetch: async () => new Response(JSON.stringify({ version: "2.1.354" })),
+    });
+    expect(behindNpmLatest("claudeAgent", "2.1.280")).toBe(true);
+    expect(behindNpmLatest("claudeAgent", "2.1.354")).toBe(false);
+    expect(cachedNpmLatestVersion("@anthropic-ai/claude-code")).toBe("2.1.354");
+  });
+
+  it("never flags OpenCode — it is pinned, not followed", async () => {
+    await latestNpmVersion("opencode-ai", {
+      fetch: async () => new Response(JSON.stringify({ version: "99.0.0" })),
+    });
+    expect(behindNpmLatest("opencode", "1.0.0")).toBe(false);
   });
 });
 

@@ -28,6 +28,7 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "../providerSnapshot.ts";
+import { behindNpmLatest } from "../../agentUpdates.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import {
   buildClaudeModelList,
@@ -670,7 +671,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   });
   rememberClaudeModels(modelList.models);
   const versionUpgradeMessage = modelList.upgradeMessage;
-  const updateAvailable = versionUpgradeMessage !== undefined;
+  const updateAvailable =
+    versionUpgradeMessage !== undefined || behindNpmLatest("claudeAgent", parsedVersion);
   const models = providerModelsFromSettings(
     modelList.models,
     PROVIDER,
