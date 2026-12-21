@@ -682,6 +682,14 @@ function showUno2FallbackNotice(window: BrowserWindow): void {
     })
     .catch(() => undefined);
 }
+// Shown from here, not from the classic window-open path, which must stay
+// byte-identical to the release (uno2ReleaseParity.test.ts).
+app.on("browser-window-created", (_event, window) => {
+  if (!uno2Switch.fellBack || uno2FallbackNoticeShown) return;
+  window.once("ready-to-show", () => {
+    if (window === mainWindow) showUno2FallbackNotice(window);
+  });
+});
 
 /**
  * 2.0 did not open although the daemon served a page of a downloaded
@@ -1251,7 +1259,6 @@ function ensureInitialBackendWindowOpen(): void {
       }
       mainWindow = createWindow();
       writeDesktopLogHeader("bootstrap main window created");
-      showUno2FallbackNotice(mainWindow);
     })
     .catch((error) => {
       if (isBackendReadinessAborted(error)) {
