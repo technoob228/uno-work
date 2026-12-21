@@ -89,6 +89,8 @@ export interface AppliedBots {
 export interface UseMagicOnboardingOptions {
   readonly computers: readonly ConnectedComputer[];
   readonly existingBots: readonly BotProfile[];
+  /** False when loading the bots failed: the list above may be missing some. */
+  readonly existingBotsKnown?: boolean | undefined;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly connectedFamilies: ReadonlySet<AiFamily>;
   readonly connectedAiSources: readonly string[];
@@ -266,10 +268,19 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
 
   // ── Background reads ───────────────────────────────────────────────────────
   // Bots that existed before onboarding started — never treated as ours.
-  const initialBotIds = useRef<ReadonlySet<string>>(new Set());
+  // null: unknown (the bot service didn't answer), so only bots apply reports as new are ours.
+  const initialBotIds = useRef<ReadonlySet<string> | null>(new Set());
   const start = useCallback(() => {
     if (started) return;
-    initialBotIds.current = new Set(options.existingBots.map((b) => b.id));
+    const known = options.existingBotsKnown !== false;
+    initialBotIds.current = known ? new Set(options.existingBots.map((b) => b.id)) : null;
+    // Ask once more: the list the screen loaded can be stale or missing.
+    void (options.botsClient ?? getSharedFluidBotsClient())
+      .listBots()
+      .then((bots) => {
+        initialBotIds.current = new Set([...(initialBotIds.current ?? []), ...bots.map((b) => b.id)]);
+      })
+      .catch(() => undefined);
     setStarted(true);
     setStep("interview");
     abortRef.current?.abort();
@@ -349,9 +360,11 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
   }, [
     existingBotRefs,
     io,
+    options.botsClient,
     options.computers,
     options.connectedAiSources,
     options.existingBots,
+    options.existingBotsKnown,
     options.includeCliHistory,
     options.primaryEnvironmentId,
     started,
@@ -528,7 +541,9 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
         // A retry finds its own bots from the first try as "existing": they are still ours.
         createdBotIds: [
           ...result.createdBotIds,
-          ...result.existingBotIds.filter((id) => !initialBotIds.current.has(id)),
+          ...(initialBotIds.current
+            ? result.existingBotIds.filter((id) => !initialBotIds.current?.has(id))
+            : []),
         ],
         ...(focusBotId ? { focusBotId } : {}),
         enabled: enabledRows,

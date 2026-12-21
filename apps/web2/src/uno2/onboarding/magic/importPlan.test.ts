@@ -404,6 +404,93 @@ describe("applyMagicImport", () => {
     expect(state.order).toEqual(["proj", "main", "b-old"]);
   });
 
+  it("a rerun from Settings treats bots set up by the first run as its own", async () => {
+    const { client, state } = fakeClient([bot("main", "Be kind.")]);
+    const undo = memoryUndo();
+    const base = {
+      client,
+      undo,
+      mainBotId: "main",
+      scan: scan(),
+      profile,
+      style: workingStyleFrom({}, undefined, "Russian"),
+    };
+    await applyMagicImport({ ...base, createdBotIds: ["main"], enabled: new Set(["rules"]) });
+    // Second run: "main" now exists before Start, so it is not in createdBotIds.
+    await applyMagicImport({
+      ...base,
+      createdBotIds: [],
+      enabled: new Set(["rules"]),
+      style: workingStyleFrom({ freedom: { optionId: "ask_first" } }, undefined, "Russian"),
+    });
+    const text = state.bots.get("main")!.instruction!;
+    expect(text.split("## Working with me").length).toBe(2);
+    expect(text).toContain("Ask me before changing files");
+    expect([...state.docs.values()].some((d) => d.title === "How I work (from your agents)")).toBe(false);
+    expect(state.facts.size).toBe(0);
+  });
+
+  it("turning rules off on a rerun takes them out of the section", async () => {
+    const { client, state } = fakeClient([bot("main")]);
+    const undo = memoryUndo();
+    const base = {
+      client,
+      undo,
+      mainBotId: "main",
+      createdBotIds: ["main"],
+      scan: scan(),
+      profile,
+      style: workingStyleFrom({}, undefined, "English"),
+    };
+    await applyMagicImport({ ...base, enabled: new Set(["rules"]) });
+    expect(state.bots.get("main")!.instruction).toContain("## How I work");
+    await applyMagicImport({ ...base, enabled: new Set() });
+    expect(state.bots.get("main")!.instruction).not.toContain("## How I work");
+    expect(state.bots.get("main")!.instruction).toContain("## Working with me");
+  });
+
+  it("leaves a section the person edited alone", async () => {
+    const { client, state } = fakeClient([bot("main")]);
+    const undo = memoryUndo();
+    const base = { client, undo, mainBotId: "main", createdBotIds: ["main"], scan: null, profile: null };
+    await applyMagicImport({ ...base, enabled: new Set(), style: workingStyleFrom({}, undefined, "English") });
+    const edited = state.bots.get("main")!.instruction!.replace("ask in Uno.", "ask in Uno, briefly.");
+    await client.updateBot("main", { instruction: edited });
+    await applyMagicImport({
+      ...base,
+      enabled: new Set(),
+      style: workingStyleFrom({ freedom: { optionId: "ask_first" } }, undefined, "English"),
+    });
+    expect(state.bots.get("main")!.instruction).toBe(edited);
+  });
+
+  it("counts things the person already deleted as undone", async () => {
+    const { client } = fakeClient([bot("main")]);
+    const undo = memoryUndo();
+    await applyMagicImport({
+      client,
+      undo,
+      mainBotId: "main",
+      createdBotIds: ["main"],
+      enabled: new Set(["memory", "skills"]),
+      scan: scan(),
+      profile,
+      style: workingStyleFrom({}, undefined, "English"),
+    });
+    const gone: MagicImportClient = {
+      ...client,
+      deleteMemoryFact: async () => {
+        throw Object.assign(new Error("Not found"), { status: 404 });
+      },
+      deleteDoc: async () => {
+        throw new Error("HTTP 404: no such doc");
+      },
+    };
+    const r = await undoMagicImport({ client: gone, undo });
+    expect(r.failed).toBe(0);
+    expect(undo.value).toBeNull();
+  });
+
   it("keeps entries that failed to undo so a retry can finish", async () => {
     const { client } = fakeClient([bot("main")]);
     const undo = memoryUndo();

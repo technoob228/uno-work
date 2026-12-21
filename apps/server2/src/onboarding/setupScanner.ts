@@ -494,6 +494,8 @@ interface SkillRoot {
   readonly source: SetupAgentId;
   readonly scope: SetupScope;
   readonly plugin?: string;
+  /** Project roots: the project folder every file read must stay inside. */
+  readonly projectDir?: string;
 }
 
 function stripFrontmatter(text: string): string {
@@ -546,7 +548,7 @@ async function readSkillsInRoot(
       ctx,
       skillFile,
       SKILL_READ_BYTES,
-      root.scope === "project" ? root.dir : undefined,
+      root.scope === "project" ? (root.projectDir ?? root.dir) : undefined,
     );
     if (!read) continue;
     const displayPath = tildePath(ctx, folder);
@@ -1262,8 +1264,18 @@ export async function runSetupScan(options: SetupScanOptions = {}): Promise<Setu
       scope: "global",
     },
     ...projectDirs.flatMap((dir): SkillRoot[] => [
-      { dir: path.join(dir, ".claude", "skills"), source: "claude", scope: "project" },
-      { dir: path.join(dir, ".agents", "skills"), source: "codex", scope: "project" },
+      {
+        dir: path.join(dir, ".claude", "skills"),
+        source: "claude",
+        scope: "project",
+        projectDir: dir,
+      },
+      {
+        dir: path.join(dir, ".agents", "skills"),
+        source: "codex",
+        scope: "project",
+        projectDir: dir,
+      },
     ]),
     ...(await pluginSkillRootsFor(ctx, homes.claudeDir)),
   ];

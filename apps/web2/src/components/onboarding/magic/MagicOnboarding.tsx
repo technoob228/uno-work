@@ -53,7 +53,7 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
   const queryClient = useQueryClient();
   const { updateSettings } = useUpdateSettings();
   const computers = useVisibleComputers();
-  const { data: existingBots, isLoading: botsLoading } = useFluidBots();
+  const { data: existingBots, isLoading: botsLoading, isSuccess: botsKnown } = useFluidBots();
   const aiAccount = useAccountAiSetup();
   const { connectors, refetch: refetchConnectors } = useWorkConnectors();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -98,6 +98,7 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
   const flow = useMagicOnboarding({
     computers,
     existingBots: existingBots ?? [],
+    existingBotsKnown: botsKnown,
     primaryEnvironmentId,
     connectedFamilies,
     connectedAiSources,

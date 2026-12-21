@@ -250,7 +250,8 @@ export function fallbackFacts(scan: SetupScanV1 | null, max = 3): readonly strin
   if (!scan) return [];
   const global = scan.rules.filter((r) => r.scope === "global");
   const candidates: { text: string; score: number }[] = [];
-  for (const rule of global.length > 0 ? global : scan.rules) {
+  // Project rules may be someone else's: never shown as "how you work".
+  for (const rule of global) {
     for (const raw of rule.excerpt.split("\n")) {
       const m = RULE_LINE.exec(raw);
       if (!m?.[1]) continue;
@@ -331,7 +332,16 @@ export function localUndoStorage(storage: Storage | undefined = globalThis.local
         const raw = storage?.getItem(MAGIC_IMPORT_UNDO_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw) as MagicUndoJournal;
-        return parsed?.schema_version === 1 && Array.isArray(parsed.entries) ? parsed : null;
+        if (parsed?.schema_version !== 1 || !Array.isArray(parsed.entries)) return null;
+        // Entries from early test builds had another shape; they can't be undone safely.
+        const entries = parsed.entries.filter(
+          (e) =>
+            (e.kind === "instruction" && typeof e.added === "string") ||
+            (e.kind === "bot_order" && Array.isArray(e.after)) ||
+            e.kind === "fact" ||
+            e.kind === "doc",
+        );
+        return entries.length > 0 ? { ...parsed, entries } : null;
       } catch {
         return null;
       }
@@ -432,6 +442,16 @@ export interface ApplyMagicImportResult {
   readonly rulesReachBots: boolean;
 }
 
+function stripSection(text: string, section: string): string {
+  return text.includes(`\n\n${section}`) ? text.replace(`\n\n${section}`, "") : text.replace(section, "");
+}
+
+/** The thing is already gone (deleted by the person): nothing left to undo. */
+function isNotFound(err: unknown): boolean {
+  if (typeof err === "object" && err !== null && (err as { status?: unknown }).status === 404) return true;
+  return err instanceof Error && /^HTTP 404\b/.test(err.message);
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -454,7 +474,11 @@ export async function applyMagicImport(input: ApplyMagicImportInput): Promise<Ap
   const { client, enabled, scan, profile, style } = input;
   const entries: MagicUndoEntry[] = [...(input.undo.load()?.entries ?? [])];
   const warnings: string[] = [];
-  const created = new Set(input.createdBotIds);
+  // Bots an earlier run already wrote a section into were set up by onboarding too.
+  const created = new Set([
+    ...input.createdBotIds,
+    ...entries.flatMap((e) => (e.kind === "instruction" ? [e.botId] : [])),
+  ]);
   let rulesReachBots = false;
   const journalOf = (): MagicUndoJournal => ({
     schema_version: 1,
@@ -479,16 +503,23 @@ export async function applyMagicImport(input: ApplyMagicImportInput): Promise<Ap
     for (const bot of bots) {
       if (!created.has(bot.id)) continue;
       const before = bot.instruction ?? "";
-      if (before.includes(section)) {
+      const prior = entries.find(
+        (e): e is Extract<MagicUndoEntry, { kind: "instruction" }> =>
+          e.kind === "instruction" && e.botId === bot.id,
+      );
+      if (prior) {
+        // The person edited inside our section: theirs now, leave it alone.
+        if (!before.includes(prior.added)) continue;
+        if (prior.added === section) {
+          if (rulesText) rulesReachBots = true;
+          continue;
+        }
+      } else if (before.includes(section)) {
         if (rulesText) rulesReachBots = true;
         continue;
       }
       // A previous run's section for this bot is replaced by the new one, not stacked.
-      const prior = entries.find(
-        (e): e is Extract<MagicUndoEntry, { kind: "instruction" }> =>
-          e.kind === "instruction" && e.botId === bot.id && before.includes(e.added),
-      );
-      const base = prior ? before.replace(`\n\n${prior.added}`, "").replace(prior.added, "") : before;
+      const base = prior ? stripSection(before, prior.added) : before;
       try {
         await client.updateBot(bot.id, {
           instruction: base.trim() ? `${base.trim()}\n\n${section}` : section,
@@ -637,10 +668,7 @@ export async function undoMagicImport(input: {
           const bot = bots.find((b) => b.id === entry.botId);
           const current = bot?.instruction ?? "";
           if (bot && current.includes(entry.added)) {
-            const next = current.includes(`\n\n${entry.added}`)
-              ? current.replace(`\n\n${entry.added}`, "")
-              : current.replace(entry.added, "");
-            await input.client.updateBot(entry.botId, { instruction: next.trim() });
+            await input.client.updateBot(entry.botId, { instruction: stripSection(current, entry.added).trim() });
           }
           break;
         }
@@ -659,7 +687,11 @@ export async function undoMagicImport(input: {
         }
       }
       undone += 1;
-    } catch {
+    } catch (err) {
+      if (isNotFound(err)) {
+        undone += 1;
+        continue;
+      }
       failed += 1;
       keep.unshift(entry);
     }

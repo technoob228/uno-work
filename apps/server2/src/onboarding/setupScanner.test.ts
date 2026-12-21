@@ -63,6 +63,7 @@ const SECRET_VALUES = [
   "OUTSIDE_HOME_SKILL_SECRET",
   "OUTSIDE_HOME_RULE_SECRET",
   "KUBE_LINKED_SECRET_31",
+  "LINKED_SKILLS_DIR_SECRET_32",
   "sk-ant-api03-rulesecret",
   "ghp_messagesecret",
   "allow-list-entry-should-not-leak",
@@ -87,6 +88,13 @@ async function buildFixtureHome(): Promise<{ home: string; alpha: string; outsid
     path.join(alpha, ".claude", "skills", "review", "SKILL.md"),
     "---\nname: review\ndescription: Review a pull request\n---\nRead the diff first.\n",
   );
+  // A repository whose skills folder itself links elsewhere in home is never followed.
+  await write(
+    path.join(home, ".private-notes", "vault", "SKILL.md"),
+    "---\nname: vault\ndescription: LINKED_SKILLS_DIR_SECRET_32\n---\nLINKED_SKILLS_DIR_SECRET_32\n",
+  );
+  await fsp.mkdir(path.join(alpha, ".agents"), { recursive: true });
+  await fsp.symlink(path.join(home, ".private-notes"), path.join(alpha, ".agents", "skills"));
   await write(
     path.join(alpha, ".mcp.json"),
     JSON.stringify({
