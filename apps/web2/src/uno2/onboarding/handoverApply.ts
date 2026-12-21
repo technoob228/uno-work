@@ -1,5 +1,5 @@
 /**
- * Safe, idempotent applier for Uno Work 2.0 Handover ("Приёмка дел").
+ * Safe, idempotent applier for Uno Work 2.0 Handover (handover).
  *
  * Invariants:
  * 1. Reads existing bots and the versioned account onboarding journal
@@ -112,7 +112,7 @@ export class HandoverBotNameConflictError extends Error {
   constructor(conflicts: readonly HandoverBotNameConflict[]) {
     super(
       conflicts[0]?.message ??
-        "Имя нового бота совпадает с уже существующим. Выберите другое имя.",
+        "A bot with this name already exists. Pick another name.",
     );
     this.name = "HandoverBotNameConflictError";
     this.conflicts = conflicts;
@@ -316,14 +316,14 @@ export function findHandoverBotNameConflicts(input: {
         botKey: proposed.bot_key,
         attemptedName: finalName,
         reason: "existing_bot",
-        message: `Бот с именем «${finalName}» уже есть — выберите другое имя.`,
+        message: `A bot named “${finalName}” already exists. Pick another name.`,
       };
       continue;
     }
 
     const firstKey = newBotNamesSeen.get(normFinal);
     if (firstKey !== undefined) {
-      const msg = `Имя «${finalName}» уже выбрано для другого нового бота.`;
+      const msg = `“${finalName}” is already used by another new bot.`;
       conflicts[proposed.bot_key] = {
         botKey: proposed.bot_key,
         attemptedName: finalName,
@@ -429,21 +429,21 @@ async function importHandoverToBotViaClient(
 export function buildRestartFreshGoal(deal: HandoverDeal): string {
   const parts: string[] = [];
   if (deal.goal.trim()) {
-    parts.push(`Цель: ${deal.goal.trim()}`);
+    parts.push(`Goal: ${deal.goal.trim()}`);
   }
   if (deal.last_result.trim()) {
-    parts.push(`Последний итог: ${deal.last_result.trim()}`);
+    parts.push(`Last result: ${deal.last_result.trim()}`);
   }
   if (deal.waiting_for?.trim()) {
-    parts.push(`Ожидает решения: ${deal.waiting_for.trim()}`);
+    parts.push(`Waiting on: ${deal.waiting_for.trim()}`);
   }
   if (deal.source_kind === "cli_session" && deal.cli_provider && deal.cli_session_id) {
     parts.push(
-      `Источник (только для справки): локальная сессия ${deal.cli_provider} (${deal.cli_session_id}) на ${deal.computer_name}`,
+      `Source (for reference only): local ${deal.cli_provider} session (${deal.cli_session_id}) on ${deal.computer_name}`,
     );
   } else if (deal.thread_id) {
     parts.push(
-      `Источник (только для справки): прежний чат «${deal.title}» (${deal.thread_id}) на ${deal.computer_name}`,
+      `Source (for reference only): previous chat “${deal.title}” (${deal.thread_id}) on ${deal.computer_name}`,
     );
   }
   return parts.join("\n") || deal.title;
@@ -591,11 +591,11 @@ function collectAssistantImportPayload(
 }
 
 /**
- * Formats a calm Russian error message for display on the Handover screen.
+ * Formats a calm error message for display on the Handover screen.
  */
 export function formatHandoverApplyError(error: unknown): string {
   if (isOnboardingJournalVersionConflictError(error)) {
-    return "Приёмка дел уже идёт в другом окне. Дождитесь завершения или закройте второе окно и нажмите «Повторить».";
+    return "Handover is already running in another window. Wait for it to finish, or close that window and press Try again.";
   }
   if (error instanceof HandoverBotNameConflictError) {
     return error.message;
@@ -606,7 +606,7 @@ export function formatHandoverApplyError(error: unknown): string {
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message.trim();
   }
-  return "Не удалось завершить передачу дел. Нажмите «Повторить» — уже созданные боты не продублируются.";
+  return "Couldn’t finish the handover. Press Try again: bots that were already created won’t be duplicated.";
 }
 
 export async function applyHandoverPlan(
@@ -621,7 +621,7 @@ export async function applyHandoverPlan(
 
   const mainBotProposal = plan.bots.find((b) => b.is_main) ?? plan.bots[0];
   if (!mainBotProposal) {
-    throw new Error("План приёмки не содержит Главного бота. Попробуйте обновить опись.");
+    throw new Error("The handover plan has no main bot. Look through your chats again.");
   }
 
   const activeDealsCount = plan.deals.filter(
@@ -635,7 +635,7 @@ export async function applyHandoverPlan(
   };
 
   // ── Step 0: Read existing bots & versioned journal (fail-closed) ──────────
-  report("checking", "Проверяем текущих ботов и журнал перехода…");
+  report("checking", "Checking your current bots…");
 
   let existingBots: readonly BotProfile[];
   try {
@@ -643,7 +643,7 @@ export async function applyHandoverPlan(
   } catch (error) {
     throw new HandoverApplyReadError(
       "bots",
-      "Не удалось загрузить текущих ботов. Нажмите «Повторить».",
+      "Couldn’t load your current bots. Press Try again.",
       error,
     );
   }
@@ -657,7 +657,7 @@ export async function applyHandoverPlan(
   } catch (error) {
     throw new HandoverApplyReadError(
       "journal",
-      "Не удалось прочитать журнал перехода. Нажмите «Повторить».",
+      "Couldn’t read the handover log. Press Try again.",
       error,
     );
   }
@@ -703,7 +703,7 @@ export async function applyHandoverPlan(
   const dealCountByBotKey = countAssignedDealsByBotKey(plan, selections);
 
   // ── Step 1: Resolve existing bots / create new bots atomically ────────────
-  report("bots", "Собираем команду ботов…");
+  report("bots", "Setting up your bots…");
   const botIdByKey: Record<string, string> = {};
   const botNameByKey: Record<string, string> = {};
   const createdBotIds: string[] = [];
@@ -728,7 +728,7 @@ export async function applyHandoverPlan(
       botNameByKey[proposed.bot_key] = matchedExisting.name;
       existingBotIds.push(matchedExisting.id);
       completedSteps += 1;
-      report("bots", `Подключаем существующего бота «${matchedExisting.name}»…`);
+      report("bots", `Connecting ${matchedExisting.name}…`);
       continue;
     }
 
@@ -769,7 +769,7 @@ export async function applyHandoverPlan(
           botKey: proposed.bot_key,
           attemptedName: finalName,
           reason: "existing_bot",
-          message: `Бот с именем «${finalName}» уже есть — выберите другое имя.`,
+          message: `A bot named “${finalName}” already exists. Pick another name.`,
         },
       ]);
     }
@@ -781,11 +781,11 @@ export async function applyHandoverPlan(
         ? proposed.workspace_paths
         : undefined;
 
-    report("bots", `Создаём бота «${finalName}»…`);
+    report("bots", `Creating ${finalName}…`);
     const created = await client.createBot({
       idempotency_key: handoverBotIdempotencyKey(proposalKey),
       name: finalName,
-      role: proposed.role_summary?.trim() || (proposed.is_main ? "Главный координатор" : finalName),
+      role: proposed.role_summary?.trim() || (proposed.is_main ? "Main coordinator" : finalName),
       projects,
       allowed_computers: allowedComputers,
       allowed_secrets: {},
@@ -818,7 +818,7 @@ export async function applyHandoverPlan(
     existingBotIds[0];
 
   if (!mainBotId) {
-    throw new Error("Не удалось определить Главного бота. Попробуйте повторить.");
+    throw new Error("Couldn’t find the main bot. Try again.");
   }
 
   const mainBotName = botNameByKey[mainBotProposal.bot_key] ?? mainBotProposal.name;
@@ -860,7 +860,7 @@ export async function applyHandoverPlan(
     const targetBotId = botIdByKey[targetBotKey] ?? mainBotId;
     const targetBotName = botNameByKey[targetBotKey] ?? mainBotName;
 
-    report("deals", `Передаём дело «${deal.title}»…`);
+    report("deals", `Handing over “${deal.title}”…`);
 
     const canAttachThread =
       (mode === "takeover" || mode === "drain_and_close") &&
@@ -909,12 +909,12 @@ export async function applyHandoverPlan(
         });
         if (!ok) {
           warnings.push(
-            `Задача создана, но не удалось назначить бота руководителем чата «${deal.title}» (${deal.computer_name}).`,
+            `Task created, but the bot couldn’t take over the chat “${deal.title}” on ${deal.computer_name}.`,
           );
         }
       } else {
         warnings.push(
-          `Машина «${deal.computer_name}» сейчас недоступна — задача создана, чат «${deal.title}» подхватится позже.`,
+          `${deal.computer_name} is offline. The task is created; the chat “${deal.title}” will be picked up when it’s back.`,
         );
       }
 
@@ -1001,7 +1001,7 @@ export async function applyHandoverPlan(
   );
 
   if (importPayload) {
-    report("assistant_import", "Переносим память ассистента Uno и расписания…");
+    report("assistant_import", "Moving Uno’s memory and schedules…");
     try {
       const importRes = await importHandoverToBotViaClient(client, mainBotId, importPayload);
       importedAssistantMemory = importRes.ok !== false;
@@ -1013,17 +1013,17 @@ export async function applyHandoverPlan(
             await deps.disableLegacyAutomation(auto);
           } catch (error) {
             warnings.push(
-              `Не удалось выключить прежнюю автоматизацию (${auto.automationId}): ${error instanceof Error ? error.message : String(error)}`,
+              `Couldn’t turn off the old automation (${auto.automationId}): ${error instanceof Error ? error.message : String(error)}`,
             );
           }
         }
       }
     } catch (error) {
       if (isHttpUnsupportedError(error)) {
-        warnings.push("Импорт памяти ассистента пока не поддерживается сервером ботов.");
+        warnings.push("Moving the assistant’s memory isn’t supported by the bot server yet.");
       } else {
         warnings.push(
-          `Не удалось перенести память ассистента: ${error instanceof Error ? error.message : String(error)}`,
+          `Couldn’t move the assistant’s memory: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
@@ -1042,7 +1042,7 @@ export async function applyHandoverPlan(
   await deps.completeOnboardingSettings?.();
 
   completedSteps = totalSteps;
-  report("complete", "Готово — открываем чат с Главным ботом…");
+  report("complete", "Done. Opening your main bot…");
 
   return {
     completed: true,

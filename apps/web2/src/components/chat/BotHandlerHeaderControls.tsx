@@ -2,9 +2,9 @@
  * Inline reversibility controls for a chat handed over to a 2.0 Fluid Bot
  * (`handler.kind === "bot"`).
  *
- * - Always offers one-click **«Вернуть себе»** (`thread.handler.set` with `handler: null`).
+ * - Always offers one-click **Take over** (`thread.handler.set` with `handler: null`).
  * - When `handler.pausedByHuman === true` (the person wrote in the chat so the bot
- *   stepped aside), also offers **«Вернуть боту»** (`thread.handler.set` with
+ *   stepped aside), also offers **Resume bot** (`thread.handler.set` with
  *   `pausedByHuman: false`).
  *
  * Zero colored side stripes; uses full-perimeter borders and calm pills.
@@ -37,7 +37,7 @@ export function BotHandlerHeaderControls(props: BotHandlerHeaderControlsProps) {
   const setBotHandler = props.onSetBotHandler ?? setThreadBotHandler;
   const [busy, setBusy] = useState(false);
 
-  const botLabel = handler.label?.trim() || handler.title?.trim() || "бот";
+  const botLabel = handler.label?.trim() || handler.title?.trim() || "Bot";
   const paused = handler.pausedByHuman === true;
 
   const handleTakeBack = () => {
@@ -80,7 +80,7 @@ export function BotHandlerHeaderControls(props: BotHandlerHeaderControlsProps) {
     >
       <BotIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
       <span className="min-w-0 truncate">
-        {paused ? `На паузе · ${botLabel}` : compact ? botLabel : `Ведёт ${botLabel}`}
+        {paused ? `Paused · ${botLabel}` : compact ? botLabel : `${botLabel} is on it`}
       </span>
       {paused ? (
         <Button
@@ -93,7 +93,7 @@ export function BotHandlerHeaderControls(props: BotHandlerHeaderControlsProps) {
           className="h-5 gap-1 rounded-full px-2 text-2xs"
         >
           <PlayIcon aria-hidden className="size-2.5" />
-          Вернуть боту
+          Resume bot
         </Button>
       ) : null}
       <Button
@@ -106,7 +106,7 @@ export function BotHandlerHeaderControls(props: BotHandlerHeaderControlsProps) {
         className="h-5 gap-1 rounded-full px-2 text-2xs"
       >
         <CornerUpLeftIcon aria-hidden className="size-2.5" />
-        Вернуть себе
+        Take over
       </Button>
     </div>
   );
