@@ -86,6 +86,20 @@ import {
 import { isBackendReadinessAborted, waitForHttpReady } from "./backendReadiness.ts";
 import { showDesktopConfirmDialog } from "./confirmDialog.ts";
 import {
+  checkForUiUpdate,
+  consumeUiSafeModeRequest,
+  fallBackToBuiltinUi,
+  prepareUiForLaunch,
+  requestUiSafeModeOnNextLaunch,
+  UI_MOUNT_TIMEOUT_MS,
+  UI_MOUNTED_PROBE,
+  UI_UPDATE_INTERVAL_MS,
+  UI_UPDATED_EVENT_SCRIPT,
+  uiOtaEnabled,
+  uiOtaRoot,
+} from "./uiOta/desktop.ts";
+import { recordUiLoad, type UiRootChoice } from "./uiOta/cache.ts";
+import {
   resolveDesktopCoreAdvertisedEndpoints,
   resolveDesktopServerExposure,
 } from "./serverExposure.ts";
@@ -321,7 +335,142 @@ const BACKEND_STATE_DB_PATH = Path.join(
   "state.sqlite",
 );
 const DESKTOP_SETTINGS_PATH = Path.join(STATE_DIR, "desktop-settings.json");
+// Interface over the air (src/uiOta). The 2.0 daemon serves <ui-ota>/current;
+// the shell points it at a verified cached UI or the built-in one, checks for
+// a newer signed version at content-ready and every 10 minutes, and watches
+// that an unproven version mounts (two failed loads → back to built-in).
+const UI_OTA_ROOT = uiOtaRoot(STATE_DIR);
+const uiSafeMode = consumeUiSafeModeRequest(UI_OTA_ROOT, process.argv);
+let uiChoice: UiRootChoice | null = null;
+let uiBuiltinDir: string | null = null;
+let uiUpdateTimer: ReturnType<typeof setInterval> | undefined;
+let uiIdleTimer: ReturnType<typeof setInterval> | undefined;
+let uiReloadPending = false;
+const UI_IDLE_RELOAD_SECONDS = 180;
+const uiLog = (message: string, details?: Record<string, unknown>) =>
+  console.info(message, details ?? {});
+
+function uiRuntimeEnv() {
+  // The 2.0 daemon ships inside this app, so its version is the app's.
+  return { shellVersion: app.getVersion(), serverVersion: app.getVersion() };
+}
+
+/** Called right before the 2.0 daemon starts: the dir it serves the UI from. */
+function chooseUiForBackend(): string | undefined {
+  uiChoice = null;
+  if (!uiOtaEnabled({ isPackaged: app.isPackaged })) return undefined;
+  uiBuiltinDir = resolveDesktopStaticDirs(resolveAppRoot()).uno2;
+  if (!uiBuiltinDir) return undefined;
+  const prepared = prepareUiForLaunch({
+    root: UI_OTA_ROOT,
+    builtinDir: uiBuiltinDir,
+    env: uiRuntimeEnv(),
+    safeMode: uiSafeMode,
+    log: uiLog,
+  });
+  if (!prepared) return undefined;
+  uiChoice = prepared.choice;
+  return prepared.staticDir;
+}
+
+function runUiUpdateCheck(): void {
+  const current = uiChoice;
+  const request = unoAccount?.uiManifestRequest();
+  if (!current || uiSafeMode || !request) return;
+  void checkForUiUpdate({
+    root: UI_OTA_ROOT,
+    current,
+    env: uiRuntimeEnv(),
+    manifestUrl: request.url,
+    authToken: request.token,
+    blobUrl: (sha256) => unoAccount.uiBlobUrl(sha256),
+    fetch: (url, init) => net.fetch(url, init),
+    log: uiLog,
+  }).then((next) => {
+    if (!next) return;
+    uiChoice = next;
+    uiReloadPending = true;
+    const win = getNonSummonWindow();
+    if (win && !win.isDestroyed()) {
+      void win.webContents.executeJavaScript(UI_UPDATED_EVENT_SCRIPT, true).catch(() => {});
+    }
+  });
+}
+
+/** After every load of the main window: did the interface mount? */
+function watchUiMount(window: BrowserWindow): void {
+  const choice = uiChoice;
+  if (!choice || choice.source !== "cache") return;
+  uiReloadPending = false;
+  const startedAt = Date.now();
+  const poll = () => {
+    if (window.isDestroyed() || uiChoice?.serial !== choice.serial) return;
+    void window.webContents
+      .executeJavaScript(UI_MOUNTED_PROBE, true)
+      .catch(() => false)
+      .then((mounted) => {
+        if (window.isDestroyed() || uiChoice?.serial !== choice.serial) return;
+        if (mounted === true) {
+          recordUiLoad(UI_OTA_ROOT, choice.serial, true);
+          return;
+        }
+        if (Date.now() - startedAt < UI_MOUNT_TIMEOUT_MS) {
+          setTimeout(poll, 500);
+          return;
+        }
+        const verdict = recordUiLoad(UI_OTA_ROOT, choice.serial, false);
+        console.warn("[ui-ota] interface did not mount in 20 s", {
+          serial: choice.serial,
+          verdict,
+        });
+        if (verdict === "bad" && uiBuiltinDir) {
+          uiChoice = fallBackToBuiltinUi(UI_OTA_ROOT, uiBuiltinDir, uiLog);
+        }
+        if (verdict === "bad" || verdict === "retry") window.webContents.reload();
+      });
+  };
+  setTimeout(poll, 500);
+}
+
+function onUiContentReady(): void {
+  if (!uiChoice || uiSafeMode || uiUpdateTimer) return;
+  runUiUpdateCheck();
+  uiUpdateTimer = setInterval(runUiUpdateCheck, UI_UPDATE_INTERVAL_MS);
+  uiUpdateTimer.unref?.();
+  // A new interface is live and nobody is at the computer: reload quietly.
+  uiIdleTimer = setInterval(() => {
+    if (!uiReloadPending) return;
+    const win = getNonSummonWindow();
+    if (!win || win.isDestroyed() || win.isFocused()) return;
+    if (powerMonitor.getSystemIdleTime() < UI_IDLE_RELOAD_SECONDS) return;
+    uiReloadPending = false;
+    win.webContents.reload();
+  }, 60_000);
+  uiIdleTimer.unref?.();
+}
+
+function restartInUiSafeMode(): void {
+  requestUiSafeModeOnNextLaunch(UI_OTA_ROOT);
+  app.relaunch();
+  app.quit();
+}
+
+function withUiSafeModeFlag(url: string): string {
+  if (!uiSafeMode || !url) return url;
+  try {
+    const next = new URL(url);
+    next.searchParams.set("uiSafe", "1");
+    return next.toString();
+  } catch {
+    return url;
+  }
+}
+
 function resolveMainWindowTargetUrl(): string {
+  return withUiSafeModeFlag(resolveMainWindowTargetUrlBase());
+}
+
+function resolveMainWindowTargetUrlBase(): string {
   return resolveDesktopMainWindowUrl({
     isDevelopment,
     uno2Enabled: uno2Switch.running,
@@ -1497,6 +1646,11 @@ function configureApplicationMenu(): void {
           label: "Check for Updates...",
           click: () => handleCheckForUpdatesMenuClick(),
         },
+        { type: "separator" },
+        {
+          label: "Restart in Safe Mode",
+          click: () => restartInUiSafeMode(),
+        },
       ],
     },
   );
@@ -2039,6 +2193,7 @@ function scheduleBackendRestart(reason: string): void {
 // process needs a guarded bootstrap and a safe restart instead of a retry.
 function startUno2Backend(): void {
   if (isQuitting || backendProcess) return;
+  const uiStaticDir = chooseUiForBackend();
   const payload = JSON.stringify({
     mode: "desktop",
     noBrowser: true,
@@ -2046,6 +2201,7 @@ function startUno2Backend(): void {
     t3Home: BASE_DIR,
     host: backendBindHost,
     desktopBootstrapToken: backendBootstrapToken,
+    ...(uiStaticDir ? { uiStaticDir } : {}),
     tailscaleServeEnabled: desktopSettings.tailscaleServeEnabled,
     tailscaleServePort: desktopSettings.tailscaleServePort,
     ...readPersistedBackendObservabilitySettings(),
@@ -3734,6 +3890,7 @@ function createWindow(): BrowserWindow {
           if (hasContent === true) {
             logRendererSnapshot(`${reason}:content-ready`);
             revealWindow(window);
+            onUiContentReady();
             return;
           }
 
@@ -3803,6 +3960,7 @@ function createWindow(): BrowserWindow {
     }
     logRendererSnapshot("did-finish-load");
     revealWhenRendererHasContent("did-finish-load");
+    watchUiMount(window);
   });
   window.webContents.on("console-message", (event) => {
     const details = event as Electron.Event<Electron.WebContentsConsoleMessageEventParams>;

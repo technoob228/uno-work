@@ -299,7 +299,28 @@ export { MAX_CUSTOM_CSS_BYTES };
  * `-moz-binding`, `javascript:` — escapes, comments and case included.
  */
 export function normalizeCustomCss(raw: unknown): string | undefined {
+  if (isUiSafeMode()) return undefined;
   return sanitizeCustomCss(raw);
+}
+
+const UI_SAFE_MODE_KEY = "uno.uiSafeMode";
+
+/**
+ * Safe mode of the desktop shell (UI over the air): the shell starts the
+ * built-in interface with `?uiSafe=1` after a failed update or on request.
+ * The account's custom CSS is then not applied. Kept for the whole tab.
+ */
+export function isUiSafeMode(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (new URLSearchParams(window.location.search).get("uiSafe") === "1") {
+      window.sessionStorage.setItem(UI_SAFE_MODE_KEY, "1");
+      return true;
+    }
+    return window.sessionStorage.getItem(UI_SAFE_MODE_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;

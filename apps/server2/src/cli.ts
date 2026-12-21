@@ -77,6 +77,15 @@ import { WorkspacePathsLive } from "./workspace/Layers/WorkspacePaths.ts";
 
 const PortSchema = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }));
 
+/** The shell's verified UI dir if it exists and has an index.html, else undefined. */
+const verifiedDesktopUiDir = Effect.fn(function* (dir: string | undefined) {
+  if (!dir) return undefined;
+  const { join } = yield* Path.Path;
+  const { exists } = yield* FileSystem.FileSystem;
+  const ok = yield* exists(join(dir, "index.html")).pipe(Effect.orElseSucceed(() => false));
+  return ok ? dir : undefined;
+});
+
 const BootstrapEnvelopeSchema = Schema.Struct({
   mode: Schema.optional(RuntimeMode),
   port: Schema.optional(PortSchema),
@@ -85,6 +94,11 @@ const BootstrapEnvelopeSchema = Schema.Struct({
   devUrl: Schema.optional(Schema.URLFromString),
   noBrowser: Schema.optional(Schema.Boolean),
   desktopBootstrapToken: Schema.optional(Schema.String),
+  /**
+   * Desktop only: the UI directory the shell already verified (signed UI over
+   * the air, apps/desktop/src/uiOta). Ignored unless it holds an index.html.
+   */
+  uiStaticDir: Schema.optional(Schema.String),
   autoBootstrapProjectFromCwd: Schema.optional(Schema.Boolean),
   logWebSocketEvents: Schema.optional(Schema.Boolean),
   tailscaleServeEnabled: Schema.optional(Schema.Boolean),
@@ -373,7 +387,10 @@ export const resolveServerConfig = (
       ),
       () => 443,
     );
-    const staticDir = devUrl ? undefined : yield* resolveStaticDir();
+    const staticDir = devUrl
+      ? undefined
+      : ((mode === "desktop" ? yield* verifiedDesktopUiDir(bootstrap?.uiStaticDir) : undefined) ??
+        (yield* resolveStaticDir()));
     const host = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.host,

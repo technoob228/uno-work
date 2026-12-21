@@ -575,6 +575,23 @@ export class UnoAccountService {
   }
 
   /**
+   * Main-process only (UI over the air, `src/uiOta`): where to ask for the
+   * signed UI manifest of this account's channel, with the account token.
+   * Never exposed to the renderer; the answer is trusted only after the
+   * shell verifies both signatures.
+   */
+  uiManifestRequest(): { readonly url: string; readonly token: string } | null {
+    const account = this.read();
+    if (!account) return null;
+    return { url: `${this.consoleUrl}/api/v1/work/ui/manifest`, token: account.token };
+  }
+
+  /** Public, content-addressed UI file (`/ui/blobs/<sha256>`); no account token. */
+  uiBlobUrl(sha256: string): string {
+    return `${this.consoleUrl}/ui/blobs/${sha256}`;
+  }
+
+  /**
    * Main-process-only eligibility check (`GET /api/v1/work/bots/health`): the
    * single non-release console call permitted while Uno Work 2.0 is disabled.
    * Never exposed directly to the renderer via `request()` when 2.0 is off.
