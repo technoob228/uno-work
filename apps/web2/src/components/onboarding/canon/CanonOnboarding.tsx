@@ -60,7 +60,9 @@ import {
   readFailureText,
   subscriptionNudges,
 } from "../../../uno2/onboarding/canon/canonFlow";
+import { withOwnComputerSpecs } from "../../../uno2/onboarding/canon/canonAddComputer";
 import { launchCanonWorkspace } from "../../../uno2/onboarding/canon/canonLaunch";
+import { useCanonAddComputer } from "../../../uno2/onboarding/canon/useCanonAddComputer";
 import { useCanonSetup } from "../../../uno2/onboarding/canon/useCanonSetup";
 import { languageName, localUndoStorage } from "../../../uno2/onboarding/magic/importPlan";
 import {
@@ -99,7 +101,6 @@ import {
 import { toastManager } from "../../ui/toast";
 import { AddAISourceDialog, type ConnectChoice } from "../../uno2/AddAISourceDialog";
 import { planStateLine, useNowTick } from "../../uno2/AISourcesView";
-import { ConnectComputerDialog } from "../../uno2/ConnectComputerDialog";
 import { formatUnoAiStatusLine } from "../v2/StepConnectAi";
 import { AdvancedSshServers } from "../v2/StepEnvironments";
 import { CanonOnboardingView } from "./CanonOnboardingView";
@@ -166,7 +167,11 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const computers = useVisibleComputers();
   const boxesData = useQuery({ ...computersQuery(), enabled: reachable }).data;
   const boxes = useMemo(() => boxesData ?? [], [boxesData]);
-  const computerRows = useMemo(() => buildComputerRows(computers, boxes), [boxes, computers]);
+  const own = useOwnComputers();
+  const computerRows = useMemo(
+    () => withOwnComputerSpecs(buildComputerRows(computers, boxes), own.computers),
+    [boxes, computers, own.computers],
+  );
   const alwaysOnNames = useMemo(() => boxes.filter((b) => b.alwaysOn).map((b) => b.name), [boxes]);
   const pool = useQuery({
     queryKey: ["uno2", "onboarding", "compute-pool", alwaysOnNames.join(",")],
@@ -190,7 +195,6 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   );
 
   const desktop = useComputersLifecycleDesktop();
-  const own = useOwnComputers();
   const helper = useThisMacHelper();
   const refreshMyComputers = useRefreshMyComputers();
   const [authorizing, setAuthorizing] = useState(false);
@@ -226,7 +230,12 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
       setAuthorizing(false);
     }
   }, [authorizing, own.hostId, queryClient, refreshMyComputers]);
-  const [addComputerOpen, setAddComputerOpen] = useState(false);
+  // The person's own Mac, Windows or Linux computer, with one command (open by
+  // itself in the browser; the desktop app has "This Mac" in one click).
+  const addComputer = useCanonAddComputer({
+    onScreen: step === "computers",
+    openByDefault: !desktop,
+  });
 
   // ── Step 3: Apps ───────────────────────────────────────────────────────────
   const primaryEnvId = usePrimaryEnvironmentId();
@@ -574,7 +583,15 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           thisMac,
           hours: computeHours,
           onAuthorizeThisMac: () => void authorizeThisMac(),
-          onAddComputer: () => setAddComputerOpen(true),
+          addComputer: {
+            open: addComputer.open,
+            state: addComputer.state,
+            os: addComputer.os,
+            phone: addComputer.phone,
+            onOs: addComputer.setOs,
+            onHide: addComputer.hide,
+          },
+          onAddComputer: addComputer.openRow,
           advanced: <AdvancedSshServers />,
         }}
         connectors={{
@@ -641,7 +658,6 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           yourAi.refetch();
         }}
       />
-      <ConnectComputerDialog open={addComputerOpen} onOpenChange={setAddComputerOpen} />
     </>
   );
 }

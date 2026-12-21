@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { CanonComputersStep } from "./CanonComputersStep";
 import { CANON_FIXTURE_SCREENS, canonFixture } from "./canonFixtures";
 import { CanonOnboardingView } from "./CanonOnboardingView";
 
@@ -46,6 +47,39 @@ describe("canonical setup screens", () => {
     expect(html).toContain("62 free compute hours left this month");
     expect(html).not.toMatch(/Use temporary|Allow temporary/);
     expect(screen("computers", true)).toContain('data-testid="canon-authorize-mac"');
+  });
+
+  it("in the browser, step 2 adds the person's own computer with one command", () => {
+    const html = screen("computers-add");
+    expect(html).toContain('data-testid="canon-add-computer-row"');
+    expect(html).toContain("Add your computer");
+    expect(html).toContain("curl -fsSL https://app.uno4.work/c/7KQ2-M9XF | sh");
+    expect(html).toContain("Paste into Terminal:");
+    expect(html).toContain("Copy");
+    // The browser's system first, the other two a click away.
+    expect(html).toMatch(/aria-selected="true"[^>]*data-testid="canon-add-os-mac"/);
+    expect(html).toContain('data-testid="canon-add-os-windows"');
+    expect(html).toContain('data-testid="canon-add-os-linux"');
+    expect(html).toContain("Waiting for your computer…");
+    // The row is the way to add: no second "Add a computer", no "No computers yet".
+    expect(html).not.toContain('data-testid="canon-add-computer"');
+    expect(html).not.toContain('data-testid="canon-no-computers"');
+    // Closed by default elsewhere: the desktop app keeps "This Mac" in one click.
+    expect(screen("computers", true)).not.toContain("canon-add-computer-row");
+    expect(screen("computers", true)).toContain('data-testid="canon-add-computer"');
+  });
+
+  it("while no code can be had, the row is calm and shows no command", () => {
+    const props = canonFixture("computers-add", { desktop: false, advanced: null }).computers;
+    for (const state of [{ kind: "preparing" }, { kind: "not-ready" }] as const) {
+      const html = render(
+        <CanonComputersStep {...props} addComputer={{ ...props.addComputer, state }} />,
+      );
+      expect(html).toContain(`data-testid="canon-add-status-${state.kind}"`);
+      expect(html).not.toContain('data-testid="canon-add-command"');
+      expect(html).not.toContain('role="alert"');
+      expect(html).not.toContain("text-destructive");
+    }
   });
 
   it("a failed read is an error with Try again, never an empty setup", () => {

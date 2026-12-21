@@ -52,6 +52,7 @@ import type { CanonOnboardingViewProps } from "./CanonOnboardingView";
 export type CanonFixtureScreen =
   | "ai"
   | "computers"
+  | "computers-add"
   | "connectors"
   | "setup-running"
   | "setup-error"
@@ -62,6 +63,7 @@ export type CanonFixtureScreen =
 export const CANON_FIXTURE_SCREENS: readonly CanonFixtureScreen[] = [
   "ai",
   "computers",
+  "computers-add",
   "connectors",
   "setup-running",
   "setup-error",
@@ -185,6 +187,9 @@ const COMPUTERS: readonly CanonComputerInput[] = [
     boxId: 4120,
   },
 ];
+
+/** The macOS command `myComputer.pair` answers (a made-up code). */
+const ADD_COMMAND_MAC = "curl -fsSL https://app.uno4.work/c/7KQ2-M9XF | sh";
 
 const BOXES: readonly CanonAccountBoxInput[] = [
   {
@@ -322,6 +327,7 @@ function setupProps(input: {
 const STEP: Readonly<Record<CanonFixtureScreen, CanonStepId>> = {
   ai: "ai",
   computers: "computers",
+  "computers-add": "computers",
   connectors: "connectors",
   "setup-running": "setup",
   "setup-error": "setup",
@@ -402,7 +408,11 @@ export function canonFixture(
               answers: allAnswered,
             });
 
-  const computers = options.desktop ? COMPUTERS.filter((c) => c.kind !== "mac") : COMPUTERS;
+  // In the desktop app this Mac is offered in one click; "computers-add" is the
+  // browser before the person's own computer is in: one command for it.
+  const adding = screen === "computers-add";
+  const computers =
+    options.desktop || adding ? COMPUTERS.filter((c) => c.kind !== "mac") : COMPUTERS;
 
   return {
     step: STEP[screen],
@@ -430,6 +440,16 @@ export function canonFixture(
       thisMac: options.desktop ? "ask" : "hidden",
       hours: { freeHours: 62, monthlyHours: 120, reservedHours: 48, usedHours: 10, parallel: 3 },
       onAuthorizeThisMac: noop,
+      addComputer: {
+        open: adding,
+        state: adding
+          ? { kind: "command", command: ADD_COMMAND_MAC, wait: "waiting" }
+          : { kind: "preparing" },
+        os: "mac",
+        phone: false,
+        onOs: noop,
+        onHide: noop,
+      },
       onAddComputer: noop,
       advanced: options.advanced,
     },
