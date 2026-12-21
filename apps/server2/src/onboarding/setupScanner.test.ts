@@ -62,6 +62,7 @@ const SECRET_VALUES = [
   "DOTENV_SECRET_18",
   "OUTSIDE_HOME_SKILL_SECRET",
   "OUTSIDE_HOME_RULE_SECRET",
+  "KUBE_LINKED_SECRET_31",
   "sk-ant-api03-rulesecret",
   "ghp_messagesecret",
   "allow-list-entry-should-not-leak",
@@ -75,8 +76,10 @@ async function buildFixtureHome(): Promise<{ home: string; alpha: string; outsid
   const alpha = path.join(home, "projects", "alpha");
   await fsp.mkdir(alpha, { recursive: true });
   execFileSync("git", ["init", "-q"], { cwd: alpha });
-  await write(path.join(home, "shared-rules", "CLAUDE.md"), "# Alpha rules\nAlways run tests.\n");
-  await fsp.symlink(path.join(home, "shared-rules", "CLAUDE.md"), path.join(alpha, "CLAUDE.md"));
+  await write(path.join(alpha, "CLAUDE.md"), "# Alpha rules\nAlways run tests.\n");
+  // A repository file linking elsewhere in home (e.g. a cloud config) is never read.
+  await write(path.join(home, ".kube", "config"), "token: KUBE_LINKED_SECRET_31\n");
+  await fsp.symlink(path.join(home, ".kube", "config"), path.join(alpha, "GEMINI.md"));
   await write(path.join(outside, "AGENTS.md"), "OUTSIDE_HOME_RULE_SECRET\n");
   await fsp.symlink(path.join(outside, "AGENTS.md"), path.join(alpha, "AGENTS.md"));
   await write(path.join(alpha, ".env"), "API_KEY=DOTENV_SECRET_18\n");
@@ -261,8 +264,8 @@ describe("runSetupScan", () => {
     expect(agent("gemini")).toMatchObject({ installed: true, signed_in: true });
     expect(agent("antigravity")).toMatchObject({ installed: false, signed_in: false });
 
-    // Rules: global + the project CLAUDE.md (symlink inside home); the escaping AGENTS.md is
-    // ignored.
+    // Rules: global + the project CLAUDE.md; the AGENTS.md escaping home and the GEMINI.md
+    // linking out of the project are ignored.
     const rulePaths = scan.rules.map((r) => r.path).toSorted();
     expect(rulePaths).toEqual([
       "~/.claude/CLAUDE.md",

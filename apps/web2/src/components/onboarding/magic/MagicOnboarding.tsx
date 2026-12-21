@@ -53,7 +53,7 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
   const queryClient = useQueryClient();
   const { updateSettings } = useUpdateSettings();
   const computers = useVisibleComputers();
-  const { data: existingBots } = useFluidBots();
+  const { data: existingBots, isLoading: botsLoading } = useFluidBots();
   const aiAccount = useAccountAiSetup();
   const { connectors, refetch: refetchConnectors } = useWorkConnectors();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -155,7 +155,9 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
     if (bridge && typeof bridge.onQuickBarShown === "function") {
       unsubs.push(
         bridge.onQuickBarShown((e) => {
-          if (e.shortcut === undefined || e.shortcut === "toggle") setSummonShown(true);
+          if (e.reason === "hotkey" && (e.shortcut === undefined || e.shortcut === "toggle")) {
+            setSummonShown(true);
+          }
         }),
       );
     }
@@ -194,13 +196,10 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
 
   // ── Lesson 2: ⌃1…⌃9 ─────────────────────────────────────────────────────────
   const lessonBots = useMemo<readonly LessonBot[]>(() => {
+    // Until the bots exist, only the main bot (⌃1) is shown: the rest may change.
+    const main = flow.plan?.bots.find((b) => b.is_main);
     const source =
-      flow.applied?.bots ??
-      (flow.plan
-        ? flow.plan.bots
-            .toSorted((a, b) => Number(b.is_main) - Number(a.is_main))
-            .map((b) => ({ id: `pending:${b.bot_key}`, name: b.name }))
-        : []);
+      flow.applied?.bots ?? (main ? [{ id: `pending:${main.bot_key}`, name: main.name }] : []);
     return source.slice(0, 9).map((b, i) => ({ ...b, keyLabel: botKeyLabel(i) }));
   }, [flow.applied, flow.plan]);
 
@@ -257,11 +256,15 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
   useEffect(() => {
     if (flow.step !== "hello") return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) onStartKey();
+      if (e.key !== "Enter" || e.metaKey || e.ctrlKey || botsLoading) return;
+      // Enter on another focused button (Skip) does that button's job only.
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("button") && target.closest("button")?.dataset.testid !== "magic-start") return;
+      onStartKey();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [flow.step, onStartKey]);
+  }, [botsLoading, flow.step, onStartKey]);
 
   return (
     <>
@@ -285,6 +288,7 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
         litBotId={litIndex !== null ? (lessonBots[litIndex]?.id ?? null) : null}
         applying={flow.applying}
         applyError={flow.applyError}
+        startReady={!botsLoading}
         onStart={flow.start}
         onSkip={() => void onSkip()}
         onSkipQuestions={flow.skipQuestions}

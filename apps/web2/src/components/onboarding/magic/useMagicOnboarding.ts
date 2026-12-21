@@ -71,6 +71,8 @@ import { buildHandoverTargetsFromComputers } from "../v2/useHandoverFlow";
 /** How long a question may wait for what it's built from. */
 export const MATERIAL_GRACE_MS = 2_500;
 
+const PLAN_TIMEOUT_MS = 60_000;
+
 export type MagicStep = "hello" | "interview" | "pick" | "summary" | "key_summon" | "key_bots";
 
 export interface FeedItem {
@@ -263,8 +265,11 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
   );
 
   // ── Background reads ───────────────────────────────────────────────────────
+  // Bots that existed before onboarding started — never treated as ours.
+  const initialBotIds = useRef<ReadonlySet<string>>(new Set());
   const start = useCallback(() => {
     if (started) return;
+    initialBotIds.current = new Set(options.existingBots.map((b) => b.id));
     setStarted(true);
     setStep("interview");
     abortRef.current?.abort();
@@ -289,7 +294,10 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
         .fetchOnboardingProfile(
           {
             rules: s.rules.map((r) => ({ source: r.source, scope: r.scope, project: r.project, excerpt: r.excerpt })),
-            memory: s.memory.map((m) => ({ source: m.source, scope: m.scope, project: m.project, excerpt: m.excerpt })),
+            // Global memory first: the service keeps only the first dozen stores.
+            memory: s.memory
+              .toSorted((a, b) => Number(a.scope !== "global") - Number(b.scope !== "global"))
+              .map((m) => ({ source: m.source, scope: m.scope, project: m.project, excerpt: m.excerpt })),
             skills: uniqueSkills(s).map((k) => ({ name: k.name, description: k.description })),
             sample_messages: s.sample_messages,
             ...(s.language_hint ? { lang_hint: s.language_hint.code } : {}),
@@ -327,6 +335,8 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
           connected_ai_sources: options.connectedAiSources,
           include_cli_sessions: options.includeCliHistory,
           ...(lang ? { lang } : {}),
+          // Past this, a plan with just the main bot beats a stuck summary screen.
+          timeoutMs: PLAN_TIMEOUT_MS,
           signal,
         });
         if (!signal.aborted) setPlan(generated);
@@ -469,8 +479,10 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
   const summaryReady = plan !== null && scan !== undefined && profile !== undefined;
 
   // ── Apply ──────────────────────────────────────────────────────────────────
+  const applyingRef = useRef(false);
   const runApply = useCallback(async () => {
-    if (!plan || applying) return;
+    if (!plan || applyingRef.current) return;
+    applyingRef.current = true;
     setApplying(true);
     setApplyError(null);
     try {
@@ -513,14 +525,17 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
         client,
         undo: localUndoStorage(),
         mainBotId: result.mainBotId,
-        createdBotIds: result.createdBotIds,
+        // A retry finds its own bots from the first try as "existing": they are still ours.
+        createdBotIds: [
+          ...result.createdBotIds,
+          ...result.existingBotIds.filter((id) => !initialBotIds.current.has(id)),
+        ],
         ...(focusBotId ? { focusBotId } : {}),
         enabled: enabledRows,
         scan: scan ?? null,
         profile: profile ?? null,
         style,
       });
-      void importResult;
 
       // First message: what was taken, the week's focus, who waits, first thing.
       const active = new Set(selectionsActiveIds(selections));
@@ -535,7 +550,7 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
         waiting,
         ...(focusName ? { focusProject: focusName } : {}),
         ...(first ? { firstThing: shortTitle(first) } : {}),
-        knowsRules: enabledRows.has("rules") && Boolean(scan?.rules.length),
+        knowsRules: importResult.rulesReachBots,
       });
       await postWelcome(client, result.mainBotId, welcome);
 
@@ -553,11 +568,11 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
     } catch (error) {
       setApplyError(formatHandoverApplyError(error));
     } finally {
+      applyingRef.current = false;
       setApplying(false);
     }
   }, [
     answers,
-    applying,
     enabledRows,
     excludedDeals,
     inventories,

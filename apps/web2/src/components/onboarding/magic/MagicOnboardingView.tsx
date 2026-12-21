@@ -65,6 +65,8 @@ export interface MagicOnboardingViewProps {
   readonly litBotId: string | null;
   readonly applying: boolean;
   readonly applyError: string | null;
+  /** false until existing bots are known — starting earlier could duplicate the main bot. */
+  readonly startReady?: boolean | undefined;
   readonly onStart: () => void;
   readonly onSkip: () => void;
   readonly onSkipQuestions: () => void;
@@ -154,7 +156,9 @@ function Feed(props: { readonly items: readonly FeedItem[]; readonly live: boole
 
 // ── Screens ─────────────────────────────────────────────────────────────────
 
-function HelloScreen(props: Pick<MagicOnboardingViewProps, "onStart" | "onSkip" | "rerun">) {
+function HelloScreen(
+  props: Pick<MagicOnboardingViewProps, "onStart" | "onSkip" | "rerun" | "startReady">,
+) {
   return (
     <div className="flex flex-col gap-6" data-testid="magic-hello">
       <span className="grid size-10 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm">
@@ -165,14 +169,15 @@ function HelloScreen(props: Pick<MagicOnboardingViewProps, "onStart" | "onSkip" 
           {props.rerun ? "Bring your setup into Uno again." : "Let’s set Uno up around how you already work."}
         </Heading>
         <Quiet>
-          I’ll look through your chats and agent setup while we talk. Keys and passwords stay where
-          they are.
+          While we talk, I’ll read your chats and agent setup, and Uno AI will sum them up. Keys and
+          passwords stay where they are.
         </Quiet>
       </div>
       <div className="flex items-center gap-4">
         <PrimaryButton
           className="h-10 px-4 text-sm"
           onClick={props.onStart}
+          disabled={props.startReady === false}
           autoFocus
           data-testid="magic-start"
         >
@@ -574,7 +579,12 @@ export function MagicOnboardingView(props: MagicOnboardingViewProps) {
       <main className="flex min-h-0 flex-1 overflow-y-auto px-6">
         <div key={screenKey} className="uno-onb-enter m-auto w-full max-w-[34rem] py-10">
           {step === "hello" ? (
-            <HelloScreen onStart={props.onStart} onSkip={props.onSkip} rerun={props.rerun} />
+            <HelloScreen
+              onStart={props.onStart}
+              onSkip={props.onSkip}
+              rerun={props.rerun}
+              startReady={props.startReady}
+            />
           ) : step === "interview" ? (
             props.question ? (
               <QuestionScreen question={props.question} onAnswer={props.onAnswer} />

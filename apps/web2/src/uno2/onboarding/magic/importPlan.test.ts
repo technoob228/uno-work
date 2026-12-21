@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { BotProfile, MemoryFact, WorkspaceUISettings } from "../../types";
+import type { BotMemoryResponse, BotProfile, MemoryFact, WorkspaceUISettings } from "../../types";
 import type { HandoverInventoryResponse, HandoverPlan } from "../handoverTypes";
 import {
   applyMagicImport,
@@ -177,6 +177,23 @@ function fakeClient(bots: BotProfile[]) {
       state.bots.set(id, next);
       return next;
     },
+    getMemory: async (botId) =>
+      ({
+        index: [],
+        scopes: {
+          bot: {
+            scope: "bot",
+            updated_at: "",
+            facts: [...state.facts.entries()]
+              .filter(([, f]) => f.botId === botId)
+              .map(([id, f]) => ({ id, kind: "fact", text: f.text, updated_at: "" }) as MemoryFact),
+          },
+        },
+      }) as BotMemoryResponse,
+    listDocs: async (botId) =>
+      [...state.docs.entries()]
+        .filter(([, d]) => d.botId === botId)
+        .map(([id, d]) => ({ id, title: d.title }) as never),
     addMemoryFact: async (botId, input) => {
       const id = `f${++state.seq}`;
       state.facts.set(id, { botId, text: input.text });
@@ -288,6 +305,103 @@ describe("applyMagicImport", () => {
       "Ask me before changing files, running commands that change things, or sending anything.",
       "Reply to me in English.",
     ]);
+  });
+
+  it("is repeatable: a second run adds nothing twice and replaces its own section", async () => {
+    const { client, state } = fakeClient([bot("main", "Be kind."), bot("proj")]);
+    const undo = memoryUndo();
+    const run = (freedom: "forks" | "ask_first") =>
+      applyMagicImport({
+        client,
+        undo,
+        mainBotId: "main",
+        createdBotIds: ["main", "proj"],
+        focusBotId: "proj",
+        enabled: new Set(["rules", "skills", "memory", "connections"]),
+        scan: scan(),
+        profile,
+        style: workingStyleFrom({ freedom: { optionId: freedom } }, "app", "Russian"),
+      });
+    await run("forks");
+    const firstEntries = undo.value!.entries.length;
+    const factsBefore = state.facts.size;
+    const docsBefore = state.docs.size;
+    await run("forks");
+    expect(undo.value!.entries.length).toBe(firstEntries);
+    expect(state.facts.size).toBe(factsBefore);
+    expect(state.docs.size).toBe(docsBefore);
+    expect(state.bots.get("main")!.instruction!.split("## Working with me").length).toBe(2);
+
+    await run("ask_first");
+    const main = state.bots.get("main")!.instruction!;
+    expect(main.split("## Working with me").length).toBe(2);
+    expect(main).toContain("Ask me before changing files");
+    expect(main).not.toContain("Ask me only at real forks");
+    expect(undo.value!.entries.filter((e) => e.kind === "instruction")).toHaveLength(2);
+
+    await undoMagicImport({ client, undo });
+    expect(state.bots.get("main")!.instruction).toBe("Be kind.");
+    expect(state.bots.get("proj")!.instruction).toBe("");
+    expect(state.facts.size).toBe(0);
+    expect(state.docs.size).toBe(0);
+  });
+
+  it("gives an existing main bot the rules as a note it reads", async () => {
+    const { client, state } = fakeClient([bot("main", "Mine.")]);
+    const res = await applyMagicImport({
+      client,
+      undo: memoryUndo(),
+      mainBotId: "main",
+      createdBotIds: [],
+      enabled: new Set(["rules"]),
+      scan: scan(),
+      profile,
+      style: workingStyleFrom({}, undefined, "English"),
+    });
+    expect(res.rulesReachBots).toBe(true);
+    expect(state.bots.get("main")!.instruction).toBe("Mine.");
+    const doc = [...state.docs.values()].find((d) => d.title === "How I work (from your agents)");
+    expect(doc?.content).toContain("Ship from release branches.");
+  });
+
+  it("notes connections without copying any key", async () => {
+    const { client, state } = fakeClient([bot("main")]);
+    await applyMagicImport({
+      client,
+      undo: memoryUndo(),
+      mainBotId: "main",
+      createdBotIds: ["main"],
+      enabled: new Set(["connections"]),
+      scan: scan(),
+      profile: null,
+      style: workingStyleFrom({}, undefined, "English"),
+    });
+    const text = [...state.facts.values()].map((f) => f.text).join("\n");
+    expect(text).toContain("Connections in my coding agents: GitHub, Linear.");
+    expect(text).toContain("secure key request");
+    expect(text).not.toMatch(/GITHUB_TOKEN|Authorization/);
+  });
+
+  it("undo leaves the person's own edits and a bot order they changed", async () => {
+    const { client, state } = fakeClient([bot("main", "Be kind."), bot("proj")]);
+    const undo = memoryUndo();
+    await applyMagicImport({
+      client,
+      undo,
+      mainBotId: "main",
+      createdBotIds: ["main"],
+      focusBotId: "proj",
+      enabled: new Set(),
+      scan: null,
+      profile: null,
+      style: workingStyleFrom({}, undefined, "English"),
+    });
+    const withEdit = `${state.bots.get("main")!.instruction}\n\nMy own line.`;
+    await client.updateBot("main", { instruction: withEdit });
+    state.order = ["proj", "main", "b-old"];
+    await undoMagicImport({ client, undo });
+    expect(state.bots.get("main")!.instruction).toBe("Be kind.\n\nMy own line.");
+    expect(state.order).toEqual(["proj", "main", "b-old"]);
   });
 
   it("keeps entries that failed to undo so a retry can finish", async () => {

@@ -271,6 +271,8 @@ async function readTextCapped(
   ctx: ScanContext,
   absPath: string,
   maxBytes: number,
+  /** Files of a project (someone else's repository): the real file must stay inside it. */
+  confineTo?: string,
 ): Promise<{ readonly text: string; readonly bytes: number; readonly mtimeMs: number } | null> {
   if (isSensitiveFileName(path.basename(absPath))) {
     ctx.sensitiveSkipped += 1;
@@ -278,6 +280,13 @@ async function readTextCapped(
   }
   const res = await resolveInHome(ctx, absPath);
   if (!res || !res.stat.isFile()) return null;
+  if (confineTo !== undefined) {
+    const realRoot = await fsp.realpath(confineTo).catch(() => null);
+    if (!realRoot || !isInside(realRoot, res.real)) {
+      ctx.sensitiveSkipped += 1;
+      return null;
+    }
+  }
   if (isSensitiveFileName(path.basename(res.real))) {
     ctx.sensitiveSkipped += 1;
     return null;
@@ -452,7 +461,12 @@ async function readRuleFile(
 ): Promise<Timed<SetupRuleFile> | null> {
   const displayPath = tildePath(ctx, absPath);
   if (!displayPath) return null;
-  const read = await readTextCapped(ctx, absPath, RULE_READ_BYTES);
+  const read = await readTextCapped(
+    ctx,
+    absPath,
+    RULE_READ_BYTES,
+    scope === "project" ? path.dirname(absPath) : undefined,
+  );
   if (!read || read.text.trim().length === 0) return null;
   return {
     item: {
@@ -528,7 +542,12 @@ async function readSkillsInRoot(
     if (!resolvedFolder?.stat.isDirectory()) continue;
     if (seenSkillDirs.has(resolvedFolder.real)) continue;
     const skillFile = path.join(folder, "SKILL.md");
-    const read = await readTextCapped(ctx, skillFile, SKILL_READ_BYTES);
+    const read = await readTextCapped(
+      ctx,
+      skillFile,
+      SKILL_READ_BYTES,
+      root.scope === "project" ? root.dir : undefined,
+    );
     if (!read) continue;
     const displayPath = tildePath(ctx, folder);
     if (!displayPath) continue;
