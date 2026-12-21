@@ -598,12 +598,12 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                   }
                 />
                 <Uno2Row
-                  title="Terminal sessions on this computer"
+                  title="Terminal sessions"
                   description="Claude Code, Codex, Antigravity and Gemini CLI from the last 14 days. Read-only."
                   trailing={
                     <input
                       type="checkbox"
-                      aria-label="Read terminal sessions on this computer"
+                      aria-label="Read terminal sessions"
                       data-testid="handover-toggle-cli-history"
                       checked={includeCliHistory}
                       onChange={(event) => props.onChangeIncludeCliHistory(event.target.checked)}

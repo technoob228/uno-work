@@ -8,6 +8,11 @@
 
 ---
 
+## v0.0.217 — 2026-12-21
+
+- **Includes everything planned for 0.0.216** (0.0.216 was not released on its own): for Uno Work 2.0 early access, a main chat for each project, text saved for later on this device, and opt-in Live voice in Quick Bar.
+- **The desktop app can now receive interface updates without a reinstall.** Off until rolled out; nothing changes for you yet.
+
 ## v0.0.216 — 2026-12-20
 
 - **Uno Work 2.0 early access only.** Choose a main chat for each project. Save text for later on this device and return open items to the draft without sending. Resources defaults to half a row alongside Tasks on wide screens. Existing layout choices are preserved. Quick Bar → More → Live voice lets testers opt in to a single Sonnet call for replies and actions. Uses Uno AI credits. Off by default.

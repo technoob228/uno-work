@@ -367,7 +367,7 @@ describe("HandoverScreen (X4)", () => {
 
     expect(html).toContain('data-testid="handover-step-start"');
     expect(html).toContain("Uno Work chats");
-    expect(html).toContain("Terminal sessions on this computer");
+    expect(html).toContain("Terminal sessions");
     expect(html).toMatch(/data-testid="handover-toggle-uno-chats"[^>]*checked=""/);
     expect(html).not.toMatch(/data-testid="handover-toggle-cli-history"[^>]*checked=""/);
     expect(html).not.toMatch(SIDE_STRIPE_RE);
