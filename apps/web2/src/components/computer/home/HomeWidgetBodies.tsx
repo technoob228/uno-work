@@ -41,7 +41,8 @@ import { useStartingAppId } from "../useAppPrimaryAction";
 import { useMinuteClock } from "../../../hooks/useMinuteClock";
 import { aiSpendDays, formatUsdShort, type SpendDay } from "./homeInfo";
 import { recentHomeEntries } from "./homeModel";
-import { PlanLimitsAccountBlock } from "./PlanLimitsAccountBlock";
+import { PlanLimitsAccountBlock, PlanLimitsHarnessBlock } from "./PlanLimitsAccountBlock";
+import { orderHarnessRows } from "./planLimitsModel";
 import { planLimitsQueryOptions, useAiHours, useAiSpend } from "./useHomeInfo";
 import { PlanLimitsElsewhere } from "./PlanLimitsElsewhere";
 import {
@@ -516,7 +517,8 @@ export function PlanLimitsWidget({ environmentId }: { environmentId: Environment
   const now = Math.max(Date.parse(clock), Date.now());
   if (query.isPending) return <Skeleton className="h-24 rounded-xl" />;
   const accounts = query.data?.accounts ?? [];
-  if (accounts.length === 0) {
+  const harnesses = orderHarnessRows(query.data?.harnesses ?? []);
+  if (accounts.length === 0 && harnesses.length === 0) {
     return (
       <p className="text-xs text-muted-foreground">
         {query.isError
@@ -529,6 +531,9 @@ export function PlanLimitsWidget({ environmentId }: { environmentId: Environment
     <div className="flex flex-col gap-4" data-testid="home-plan-limits">
       {accounts.map((account) => (
         <PlanLimitsAccountBlock key={account.id} account={account} now={now} />
+      ))}
+      {harnesses.map((harness) => (
+        <PlanLimitsHarnessBlock key={harness.instanceId} harness={harness} now={now} />
       ))}
       <PlanLimitsElsewhere environmentId={environmentId} now={now} />
     </div>

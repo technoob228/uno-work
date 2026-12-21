@@ -31,7 +31,9 @@
  *
  * @module uno2/aiSetup.logic
  */
+import type { PlanLimitsHarness } from "@t3tools/contracts";
 import { isWeakModel, STRONG_MODELS_BY_DRIVER } from "@t3tools/shared/modelStrength";
+import { usedNow } from "@t3tools/shared/planLimitRules";
 
 import { effectiveSourceStatus, findSourceHostComputer, sourceHostKind } from "./aiSourcesClient";
 import {
@@ -213,6 +215,92 @@ export interface PlanNumbers {
     readonly usedPercent: number;
     readonly resetsAt?: string | undefined;
   }[];
+}
+
+/** One computer's Antigravity rows from `PlanLimits.harnesses` (the daemon's harness limits). */
+export interface HarnessLimitsOnComputer {
+  readonly environmentId: string;
+  readonly name: string;
+  readonly harnesses?: ReadonlyArray<PlanLimitsHarness> | null;
+}
+
+/** "Gemini Models · Weekly" → "Gemini Models": Antigravity meters each model group apart. */
+function harnessWindowGroup(label: string): string {
+  const cut = label.lastIndexOf(" · ");
+  return cut > 0 ? label.slice(0, cut) : "";
+}
+
+/**
+ * The Antigravity plan's numbers (`PlanLimits.harnesses`, driver
+ * `antigravity`) as Home's plan numbers, one entry per account across the
+ * computers (the freshest read wins). Its model groups (Gemini, Claude/GPT)
+ * have limits of their own: the plan has room while any group has, and is
+ * full only when every group is. A sign-in with no plan limits (API key) is
+ * left out.
+ */
+export function antigravityPlanNumbers(
+  computers: ReadonlyArray<HarnessLimitsOnComputer>,
+  nowMs: number,
+): PlanNumbers[] {
+  const byId = new Map<string, { harness: PlanLimitsHarness; at: number; where: HarnessLimitsOnComputer[] }>();
+  for (const computer of computers) {
+    for (const harness of computer.harnesses ?? []) {
+      if (harness.driver !== "antigravity" || harness.unavailable !== undefined) continue;
+      const email = harness.account?.includes("@") ? harness.account.toLowerCase() : null;
+      const id = `antigravity:${email ?? `${computer.environmentId}:${harness.instanceId}`}`;
+      const at = harness.checkedAt ? Date.parse(harness.checkedAt) || 0 : 0;
+      const seen = byId.get(id);
+      if (!seen) {
+        byId.set(id, { harness, at, where: [computer] });
+        continue;
+      }
+      seen.where.push(computer);
+      if (at > seen.at && harness.windows.length > 0) {
+        seen.harness = harness;
+        seen.at = at;
+      }
+    }
+  }
+  return [...byId.entries()].map(([id, { harness, where }]): PlanNumbers => {
+    const groups = new Map<string, PlanLimitsHarness["windows"][number][]>();
+    for (const window of harness.windows) {
+      const key = harnessWindowGroup(window.label);
+      groups.set(key, [...(groups.get(key) ?? []), window]);
+    }
+    let roomPercent: number | null = null;
+    let allFull = groups.size > 0;
+    const resets: number[] = [];
+    for (const windows of groups.values()) {
+      const used = Math.max(...windows.map((window) => usedNow(window, nowMs)));
+      const room = Math.max(0, Math.min(100, Math.round(100 - used)));
+      roomPercent = roomPercent === null ? room : Math.max(roomPercent, room);
+      if (used < 100) {
+        allFull = false;
+        continue;
+      }
+      for (const window of windows) {
+        const at = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+        if (usedNow(window, nowMs) >= 100 && Number.isFinite(at)) resets.push(at);
+      }
+    }
+    const email = harness.account?.includes("@") ? harness.account : null;
+    return {
+      id,
+      provider: "antigravity",
+      plan: harness.plan ?? null,
+      email,
+      environmentIds: where.map((computer) => computer.environmentId),
+      computerNames: where.map((computer) => computer.name),
+      roomPercent,
+      // The plan comes back when the first full group does.
+      fullUntil: allFull ? (resets.length > 0 ? new Date(Math.min(...resets)).toISOString() : null) : undefined,
+      windows: harness.windows.map((window) => ({
+        label: window.label,
+        usedPercent: Math.round(window.usedPercent),
+        ...(window.resetsAt ? { resetsAt: window.resetsAt } : {}),
+      })),
+    };
+  });
 }
 
 export type YourAiPlace =

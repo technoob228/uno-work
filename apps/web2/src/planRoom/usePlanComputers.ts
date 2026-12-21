@@ -58,6 +58,7 @@ export function usePlanComputers(options: { readonly enabled?: boolean } = {}): 
       name: machine.name,
       connected: machine.connectionState === "connected",
       accounts: byId.get(machine.id)?.data?.accounts ?? null,
+      harnesses: byId.get(machine.id)?.data?.harnesses ?? null,
     }),
   );
   return {
