@@ -62,6 +62,8 @@ import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { readLocalApi } from "../localApi";
 import { ensureClientSettingsHydrated, getClientSettings, useSettings } from "../hooks/useSettings";
 import { useFeatureFlag } from "../hooks/useFeatureFlags";
+import { resolveFeatureFlag } from "../featureFlags";
+import { decideFirstRunSetup, hasSeenWork2Setup } from "../components/onboarding/work2SetupOnce";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKeyFromPath,
@@ -115,10 +117,7 @@ import {
   DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
   DesktopSignInGate,
 } from "../components/uno2/DesktopSignInGate";
-import {
-  pushSummonVisual,
-  summonVisualToPreviewFile,
-} from "../components/uno2/summonVisualStore";
+import { pushSummonVisual, summonVisualToPreviewFile } from "../components/uno2/summonVisualStore";
 import { WorkHotkeysBridge } from "../components/uno2/WorkHotkeysBridge";
 import { botPanelThreadId } from "../components/uno2/useBotWorkspacePanel";
 
@@ -178,21 +177,24 @@ export const Route = createRootRouteWithContext<{
     // "fixed". RootRouteView navigates instead.
     const skipDesktopStageOnboarding =
       isElectron && isStageChannel() && Boolean(window.desktopBridge?.unoAccount);
-    const needsOnboarding =
-      authGateState.status === "authenticated" &&
-      !skipDesktopStageOnboarding &&
-      !getClientSettings().onboardingCompleted &&
+    const clientSettings = getClientSettings();
+    const setupDecision = decideFirstRunSetup({
+      authenticated: authGateState.status === "authenticated",
+      skipDesktopStageOnboarding,
       // A Uno AI chat moving here / the console's first message / the console's
       // "Upload a project" (?do=upload): straight to Home, which acts on it.
-      !hasUnoAiArrival() &&
-      !hasWorkIntent() &&
-      location.pathname !== "/onboarding" &&
-      location.pathname !== "/pair" &&
-      location.pathname !== "/summon";
+      arrivingWithIntent: hasUnoAiArrival() || hasWorkIntent(),
+      pathname: location.pathname,
+      onboardingCompleted: clientSettings.onboardingCompleted,
+      featureFlags: clientSettings.featureFlags,
+      unoWorkV2: resolveFeatureFlag(clientSettings.featureFlags, "unoWorkV2"),
+    });
 
     return {
       authGateState,
-      needsOnboarding,
+      needsOnboarding: setupDecision === "first-run",
+      // Onboarded before the Work 2.0 setup existed: it opens once, as a re-run.
+      needsWork2SetupOnce: setupDecision === "work2-once",
     };
   },
   component: RootRouteView,
@@ -247,6 +249,16 @@ function RootRouteScreens() {
     "needsOnboarding" in context &&
     context.needsOnboarding === true &&
     !onboardingCompleted;
+  // Live too: the setup marks itself seen as it opens, so later navigations pass.
+  const work2SetupSeen = useSettings((settings) => hasSeenWork2Setup(settings.featureFlags));
+  const needsWork2SetupOnce =
+    !needsOnboarding &&
+    !useDesktopStageSignInGate &&
+    unoWorkV2 &&
+    "needsWork2SetupOnce" in context &&
+    context.needsWork2SetupOnce === true &&
+    onboardingCompleted &&
+    !work2SetupSeen;
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
 
   // The first real screen is in this commit: the index.html splash goes
@@ -302,6 +314,14 @@ function RootRouteScreens() {
     } else {
       return <Navigate to="/onboarding" replace />;
     }
+  }
+  if (
+    needsWork2SetupOnce &&
+    pathname !== "/onboarding" &&
+    pathname !== "/pair" &&
+    pathname !== "/summon"
+  ) {
+    return <Navigate to="/onboarding" search={{ rerun: "1" }} replace />;
   }
 
   // Pairing and onboarding render without the app shell, but they still need
@@ -407,7 +427,11 @@ function SummonMainWindowBridge() {
         readonly draftId?: string;
         readonly botId?: string;
       };
-      if (match.routeId === "/_chat/$environmentId/$threadId" && params.environmentId && params.threadId) {
+      if (
+        match.routeId === "/_chat/$environmentId/$threadId" &&
+        params.environmentId &&
+        params.threadId
+      ) {
         return {
           kind: "thread" as const,
           environmentId: params.environmentId as EnvironmentId,

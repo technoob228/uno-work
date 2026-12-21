@@ -18,7 +18,8 @@ import { useShallow } from "zustand/react/shallow";
 
 import { aiHoursSummary } from "../../../account/aiHours";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
-import { useUpdateSettings } from "../../../hooks/useSettings";
+import { getClientSettings, useSettings, useUpdateSettings } from "../../../hooks/useSettings";
+import { hasSeenWork2Setup, work2SetupSeenPatch } from "../work2SetupOnce";
 import { cn, newCommandId, newProjectId } from "../../../lib/utils";
 import { readEnvironmentApi } from "../../../environmentApi";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
@@ -76,6 +77,15 @@ export function CanonicalOnboardingWizard(props: {
 }) {
   const requestedMode = props.mode ?? "canon";
   const [flowMode, setFlowMode] = useState<OnboardingFlowMode>(requestedMode);
+
+  // Opening the setup (first run, the one-time offer after an update, or
+  // Settings) counts as seeing it: the app never sends this device here again.
+  const { updateSettings } = useUpdateSettings();
+  const work2SetupSeen = useSettings((settings) => hasSeenWork2Setup(settings.featureFlags));
+  useEffect(() => {
+    if (work2SetupSeen) return;
+    void updateSettings(work2SetupSeenPatch(getClientSettings().featureFlags)).catch(() => {});
+  }, [updateSettings, work2SetupSeen]);
 
   useEffect(() => {
     setFlowMode(requestedMode);
