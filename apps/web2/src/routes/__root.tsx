@@ -253,6 +253,9 @@ function RootRouteScreens() {
   // before the browser paints it (lib/bootShell.ts).
   useLayoutEffect(() => {
     hideBootShell();
+    // The real app shell is up (not the error/fatal screen): the desktop
+    // shell's over-the-air UI health check reads this (apps/desktop/src/uiOta).
+    document.documentElement.dataset.unoMounted = "1";
   }, []);
 
   useEffect(() => {

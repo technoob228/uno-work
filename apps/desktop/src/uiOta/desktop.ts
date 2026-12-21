@@ -19,6 +19,7 @@ import * as Path from "node:path";
 import {
   chooseUiRoot,
   installUiVersion,
+  readBuiltinUiSerial,
   pointUiCurrent,
   pruneUiCache,
   readUiOtaState,
@@ -27,15 +28,18 @@ import {
   type UiRootChoice,
 } from "./cache.ts";
 import { UI_PUBLIC_KEYS, uiPublicKeysConfigured } from "./keys.ts";
-import { UiOtaError, type UiRuntimeEnvironment } from "./manifest.ts";
+import { sha256Hex, UiOtaError, type UiRuntimeEnvironment } from "./manifest.ts";
 
 export const UI_SAFE_MODE_FLAG = "--safe-mode";
 export const UI_UPDATE_INTERVAL_MS = 10 * 60_000;
 export const UI_MOUNT_TIMEOUT_MS = 20_000;
+/** First load after launch: the 2.0 daemon may take up to a minute to answer. */
+export const UI_FIRST_MOUNT_TIMEOUT_MS = 60_000;
 const SAFE_MODE_NEXT_FILE = "safe-mode-next";
 const MAX_MANIFEST_RESPONSE_BYTES = 6 * 1024 * 1024;
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 60_000;
+const RETRY_FAILED_MANIFEST_MS = 6 * 60 * 60_000;
 
 type Log = (message: string, details?: Record<string, unknown>) => void;
 
@@ -116,7 +120,7 @@ export function fallBackToBuiltinUi(root: string, builtinDir: string, log: Log):
   return {
     source: "builtin",
     dir: builtinDir,
-    serial: 0,
+    serial: readBuiltinUiSerial(builtinDir),
     skipped: ["previous version marked bad"],
   };
 }
@@ -173,7 +177,10 @@ export async function checkForUiUpdate(input: {
   readonly blobUrl: (sha256: string) => string;
   readonly fetch: UiFetch;
   readonly log: Log;
+  /** Manifests (sha256 of bytes) that failed recently: not downloaded again. */
+  readonly recentlyFailed?: Map<string, number>;
 }): Promise<UiRootChoice | null> {
+  let manifestKey: string | null = null;
   try {
     if (!input.authToken) return null;
     const res = await input.fetch(input.manifestUrl, {
@@ -201,6 +208,9 @@ export async function checkForUiUpdate(input: {
       return null;
     }
     const manifestBytes = new Uint8Array(Buffer.from(body.manifest, "base64"));
+    manifestKey = sha256Hex(manifestBytes);
+    const failedAt = input.recentlyFailed?.get(manifestKey);
+    if (failedAt !== undefined && Date.now() - failedAt < RETRY_FAILED_MANIFEST_MS) return null;
     const installed = await installUiVersion({
       root: input.root,
       keys: UI_PUBLIC_KEYS,
@@ -223,9 +233,9 @@ export async function checkForUiUpdate(input: {
     if (installed.serial <= input.current.serial) return null;
     if (readUiOtaState(input.root).bad.includes(installed.serial)) return null;
     const dir = versionDir(input.root, installed.serial);
-    pointUiCurrent(input.root, dir);
-    recordActiveUiVersion(input.root, installed.serial);
-    input.log("[ui-ota] new interface is live; the page will offer a reload", {
+    // Not switched yet: the shell swaps the pointer right before the next
+    // main-window load, so open pages keep their own chunks.
+    input.log("[ui-ota] new interface installed; the page will offer a reload", {
       version: installed.version,
       serial: installed.serial,
       channel: typeof body.channel === "string" ? body.channel : null,
@@ -238,6 +248,7 @@ export async function checkForUiUpdate(input: {
       skipped: [],
     };
   } catch (error) {
+    if (manifestKey) input.recentlyFailed?.set(manifestKey, Date.now());
     input.log("[ui-ota] update skipped", {
       code: error instanceof UiOtaError ? error.code : "error",
       error: error instanceof Error ? error.message : String(error),
@@ -247,15 +258,17 @@ export async function checkForUiUpdate(input: {
 }
 
 /**
- * Run in the page by the shell after a load: the app mounted when the splash
- * (`#boot-shell`, removed by the app on its first paint) is gone and #root
- * has content. A dead bundle keeps the splash forever.
+ * Run in the page by the shell after a load: the real app shell sets
+ * `data-uno-mounted` on <html> when it mounts (apps/web2 __root.tsx). A dead
+ * bundle or the error screen never sets it.
  */
-export const UI_MOUNTED_PROBE = `(() => {
-  if (document.getElementById("boot-shell")) return false;
-  const root = document.querySelector("#root");
-  return Boolean(root && root.children.length > 0);
-})()`;
+export const UI_MOUNTED_PROBE = `document.documentElement.dataset.unoMounted === "1"`;
 
 /** Tells the page a new interface is live ("Updated · Reload", apps/web2 UiUpdatedNotice). */
 export const UI_UPDATED_EVENT_SCRIPT = `window.dispatchEvent(new CustomEvent("uno-ui-updated")); true`;
+
+/** Switch the live UI to `choice` (right before a main-window load). */
+export function activateUiChoice(root: string, choice: UiRootChoice): void {
+  pointUiCurrent(root, choice.dir);
+  recordActiveUiVersion(root, choice.source === "cache" ? choice.serial : undefined);
+}

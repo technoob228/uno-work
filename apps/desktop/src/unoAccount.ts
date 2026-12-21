@@ -586,9 +586,9 @@ export class UnoAccountService {
     return { url: `${this.consoleUrl}/api/v1/work/ui/manifest`, token: account.token };
   }
 
-  /** Public, content-addressed UI file (`/ui/blobs/<sha256>`); no account token. */
+  /** Public, content-addressed UI file (`/api/v1/work/ui/blobs/<sha256>`); no account token. */
   uiBlobUrl(sha256: string): string {
-    return `${this.consoleUrl}/ui/blobs/${sha256}`;
+    return `${this.consoleUrl}/api/v1/work/ui/blobs/${sha256}`;
   }
 
   /**

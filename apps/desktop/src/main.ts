@@ -86,11 +86,13 @@ import {
 import { isBackendReadinessAborted, waitForHttpReady } from "./backendReadiness.ts";
 import { showDesktopConfirmDialog } from "./confirmDialog.ts";
 import {
+  activateUiChoice,
   checkForUiUpdate,
   consumeUiSafeModeRequest,
   fallBackToBuiltinUi,
   prepareUiForLaunch,
   requestUiSafeModeOnNextLaunch,
+  UI_FIRST_MOUNT_TIMEOUT_MS,
   UI_MOUNT_TIMEOUT_MS,
   UI_MOUNTED_PROBE,
   UI_UPDATE_INTERVAL_MS,
@@ -342,10 +344,14 @@ const DESKTOP_SETTINGS_PATH = Path.join(STATE_DIR, "desktop-settings.json");
 const UI_OTA_ROOT = uiOtaRoot(STATE_DIR);
 const uiSafeMode = consumeUiSafeModeRequest(UI_OTA_ROOT, process.argv);
 let uiChoice: UiRootChoice | null = null;
+let uiPending: UiRootChoice | null = null;
 let uiBuiltinDir: string | null = null;
 let uiUpdateTimer: ReturnType<typeof setInterval> | undefined;
 let uiIdleTimer: ReturnType<typeof setInterval> | undefined;
-let uiReloadPending = false;
+let uiUpdateInFlight = false;
+let uiMountGeneration = 0;
+let uiLoadsSinceLaunch = 0;
+const uiRecentlyFailed = new Map<string, number>();
 const UI_IDLE_RELOAD_SECONDS = 180;
 const uiLog = (message: string, details?: Record<string, unknown>) =>
   console.info(message, details ?? {});
@@ -358,6 +364,8 @@ function uiRuntimeEnv() {
 /** Called right before the 2.0 daemon starts: the dir it serves the UI from. */
 function chooseUiForBackend(): string | undefined {
   uiChoice = null;
+  uiPending = null;
+  uiLoadsSinceLaunch = 0;
   if (!uiOtaEnabled({ isPackaged: app.isPackaged })) return undefined;
   uiBuiltinDir = resolveDesktopStaticDirs(resolveAppRoot()).uno2;
   if (!uiBuiltinDir) return undefined;
@@ -374,9 +382,10 @@ function chooseUiForBackend(): string | undefined {
 }
 
 function runUiUpdateCheck(): void {
-  const current = uiChoice;
+  const current = uiPending ?? uiChoice;
   const request = unoAccount?.uiManifestRequest();
-  if (!current || uiSafeMode || !request) return;
+  if (!current || uiSafeMode || !request || uiUpdateInFlight) return;
+  uiUpdateInFlight = true;
   void checkForUiUpdate({
     root: UI_OTA_ROOT,
     current,
@@ -386,44 +395,73 @@ function runUiUpdateCheck(): void {
     blobUrl: (sha256) => unoAccount.uiBlobUrl(sha256),
     fetch: (url, init) => net.fetch(url, init),
     log: uiLog,
-  }).then((next) => {
-    if (!next) return;
-    uiChoice = next;
-    uiReloadPending = true;
-    const win = getNonSummonWindow();
-    if (win && !win.isDestroyed()) {
-      void win.webContents.executeJavaScript(UI_UPDATED_EVENT_SCRIPT, true).catch(() => {});
-    }
-  });
+    recentlyFailed: uiRecentlyFailed,
+  })
+    .then((next) => {
+      if (!next) return;
+      uiPending = next;
+      const win = getNonSummonWindow();
+      if (win && !win.isDestroyed()) {
+        void win.webContents.executeJavaScript(UI_UPDATED_EVENT_SCRIPT, true).catch(() => {});
+      }
+    })
+    .finally(() => {
+      uiUpdateInFlight = false;
+    });
 }
 
-/** After every load of the main window: did the interface mount? */
+/**
+ * A main-window document load is starting: a downloaded version waiting for
+ * a reload goes live now (never under an open page, whose old chunks would 404).
+ */
+function onUiMainFrameNavigation(): void {
+  if (!uiPending) return;
+  const next = uiPending;
+  uiPending = null;
+  try {
+    activateUiChoice(UI_OTA_ROOT, next);
+    uiChoice = next;
+    uiLoadsSinceLaunch = 0;
+    uiLog("[ui-ota] switched to the new interface", { serial: next.serial });
+  } catch (error) {
+    console.warn("[ui-ota] switch failed, staying on the current interface", {
+      error: String(error),
+    });
+  }
+}
+
+/** After a load of the main window: did the real app shell mount? One check per window. */
 function watchUiMount(window: BrowserWindow): void {
   const choice = uiChoice;
   if (!choice || choice.source !== "cache") return;
-  uiReloadPending = false;
-  const startedAt = Date.now();
+  const generation = ++uiMountGeneration;
+  const timeoutMs = uiLoadsSinceLaunch === 0 ? UI_FIRST_MOUNT_TIMEOUT_MS : UI_MOUNT_TIMEOUT_MS;
+  uiLoadsSinceLaunch += 1;
+  const startedAt = performance.now();
+  const alive = () =>
+    !window.isDestroyed() && generation === uiMountGeneration && uiChoice?.serial === choice.serial;
   const poll = () => {
-    if (window.isDestroyed() || uiChoice?.serial !== choice.serial) return;
+    if (!alive()) return;
     void window.webContents
       .executeJavaScript(UI_MOUNTED_PROBE, true)
       .catch(() => false)
       .then((mounted) => {
-        if (window.isDestroyed() || uiChoice?.serial !== choice.serial) return;
+        if (!alive()) return;
         if (mounted === true) {
           recordUiLoad(UI_OTA_ROOT, choice.serial, true);
           return;
         }
-        if (Date.now() - startedAt < UI_MOUNT_TIMEOUT_MS) {
+        if (performance.now() - startedAt < timeoutMs) {
           setTimeout(poll, 500);
           return;
         }
         const verdict = recordUiLoad(UI_OTA_ROOT, choice.serial, false);
-        console.warn("[ui-ota] interface did not mount in 20 s", {
+        console.warn("[ui-ota] interface did not mount in time", {
           serial: choice.serial,
           verdict,
         });
         if (verdict === "bad" && uiBuiltinDir) {
+          uiPending = null;
           uiChoice = fallBackToBuiltinUi(UI_OTA_ROOT, uiBuiltinDir, uiLog);
         }
         if (verdict === "bad" || verdict === "retry") window.webContents.reload();
@@ -434,17 +472,29 @@ function watchUiMount(window: BrowserWindow): void {
 
 function onUiContentReady(): void {
   if (!uiChoice || uiSafeMode || uiUpdateTimer) return;
+  // Laptop sleep is not a failed load: drop any running mount check.
+  powerMonitor.on("suspend", () => {
+    uiMountGeneration += 1;
+  });
   runUiUpdateCheck();
   uiUpdateTimer = setInterval(runUiUpdateCheck, UI_UPDATE_INTERVAL_MS);
   uiUpdateTimer.unref?.();
-  // A new interface is live and nobody is at the computer: reload quietly.
+  // A new interface waits and nobody is at the computer: save drafts, reload.
   uiIdleTimer = setInterval(() => {
-    if (!uiReloadPending) return;
+    if (!uiPending) return;
     const win = getNonSummonWindow();
     if (!win || win.isDestroyed() || win.isFocused()) return;
     if (powerMonitor.getSystemIdleTime() < UI_IDLE_RELOAD_SECONDS) return;
-    uiReloadPending = false;
-    win.webContents.reload();
+    void flushWindowsBeforeQuit({
+      windows: [win],
+      ipcMain,
+      timeoutMs: QUIT_DRAFT_FLUSH_TIMEOUT_MS,
+      isTrustedSender: (event) => isTrustedIpcSender(event as Electron.IpcMainEvent),
+    })
+      .catch(() => {})
+      .then(() => {
+        if (!win.isDestroyed() && uiPending) win.webContents.reload();
+      });
   }, 60_000);
   uiIdleTimer.unref?.();
 }
@@ -456,7 +506,7 @@ function restartInUiSafeMode(): void {
 }
 
 function withUiSafeModeFlag(url: string): string {
-  if (!uiSafeMode || !url) return url;
+  if (!uiSafeMode || !url || !uiOtaEnabled({ isPackaged: app.isPackaged })) return url;
   try {
     const next = new URL(url);
     next.searchParams.set("uiSafe", "1");
@@ -1646,11 +1696,12 @@ function configureApplicationMenu(): void {
           label: "Check for Updates...",
           click: () => handleCheckForUpdatesMenuClick(),
         },
-        { type: "separator" },
-        {
-          label: "Restart in Safe Mode",
-          click: () => restartInUiSafeMode(),
-        },
+        ...(uiOtaEnabled({ isPackaged: app.isPackaged })
+          ? ([
+              { type: "separator" },
+              { label: "Restart in Safe Mode", click: () => restartInUiSafeMode() },
+            ] satisfies Electron.MenuItemConstructorOptions[])
+          : []),
       ],
     },
   );
@@ -3926,6 +3977,9 @@ function createWindow(): BrowserWindow {
   window.webContents.on("dom-ready", () => {
     console.info("[desktop] main window dom-ready", { url: window.webContents.getURL() });
     logRendererSnapshot("dom-ready");
+  });
+  window.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) onUiMainFrameNavigation();
   });
   window.webContents.on("did-finish-load", () => {
     window.setTitle(APP_DISPLAY_NAME);
