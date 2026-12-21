@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { AiPick } from "../../aiSetup.logic";
+import type { AccountAiPrefs, AiPick, YourAiPlan } from "../../aiSetup.logic";
 import { fetchOnboardingProfile, fetchSetupScan } from "../magic/setupScanClient";
 import type { OnboardingProfileV1 } from "../magic/setupScanTypes";
 import {
@@ -28,6 +28,7 @@ import {
   createCanonSetupRun,
   EMPTY_CANON_SETUP,
 } from "./canonSetupRun";
+import { defaultBotModelPick, withDefaultModelPicks } from "./canonModelDefaults";
 
 export const LIVE_CANON_SETUP_IO: CanonSetupIo = {
   readSetup: (environmentId, signal) => fetchSetupScan({ environmentId, signal }),
@@ -43,6 +44,9 @@ export const LIVE_CANON_SETUP_IO: CanonSetupIo = {
 
 export function useCanonSetup(options: {
   readonly occupiedShortcuts: ReadonlySet<string>;
+  /** The person's plans: each bot starts on one of them (Uno AI only when none). */
+  readonly aiPlans: readonly YourAiPlan[];
+  readonly aiPrefs?: Pick<AccountAiPrefs, "mode" | "prefer"> | undefined;
   readonly io?: CanonSetupIo | undefined;
 }) {
   const io = options.io ?? LIVE_CANON_SETUP_IO;
@@ -51,6 +55,8 @@ export function useCanonSetup(options: {
   const [selections, setSelections] = useState<OnboardingReviewSelections | null>(null);
   const occupiedRef = useRef(options.occupiedShortcuts);
   occupiedRef.current = options.occupiedShortcuts;
+  /** Bots whose model the person picked by hand: their pick never moves. */
+  const handPickedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => () => runRef.current?.run.dispose(), []);
 
@@ -69,14 +75,30 @@ export function useCanonSetup(options: {
     [io],
   );
 
-  // A new proposal: fresh selections with its recommended models and shortcuts.
+  // A new proposal: fresh selections with its recommended shortcuts.
   const proposal = snapshot.proposal;
   useEffect(() => {
     if (!proposal) return;
+    handPickedRef.current = new Set();
     setSelections(
       buildInitialReviewSelections(proposal, { occupiedShortcuts: occupiedRef.current }),
     );
   }, [proposal]);
+
+  // Every bot not picked by hand sits on its default model, resolved into its
+  // pick (what the card shows is what Launch applies), and follows the plans
+  // as they load or change. Runs after the effect above in the same commit,
+  // so a new proposal never shows a model without a pick.
+  const { aiPlans } = options;
+  const prefsMode = options.aiPrefs?.mode;
+  const prefsPrefer = options.aiPrefs?.prefer ?? null;
+  useEffect(() => {
+    if (!proposal) return;
+    const prefs = prefsMode ? { mode: prefsMode, prefer: prefsPrefer } : undefined;
+    setSelections((prev) =>
+      prev ? withDefaultModelPicks(prev, proposal, aiPlans, handPickedRef.current, prefs) : prev,
+    );
+  }, [aiPlans, prefsMode, prefsPrefer, proposal]);
 
   const retry = useCallback(() => runRef.current?.run.retry(), []);
   const continueWithout = useCallback(() => runRef.current?.run.continueWithout(), []);
@@ -94,8 +116,20 @@ export function useCanonSetup(options: {
     });
   }, []);
   const pickBotModel = useCallback(
-    (tempId: string, modelPick: AiPick | null) => updateBot(tempId, { modelPick }),
-    [updateBot],
+    (tempId: string, modelPick: AiPick | null) => {
+      const rec = proposal?.bots.find((b) => b.temp_id === tempId)?.model_recommendation;
+      if (modelPick) {
+        handPickedRef.current.add(tempId);
+        updateBot(tempId, { modelPick });
+        return;
+      }
+      // Back to the default: resolved again, never a bare null the card can't show.
+      handPickedRef.current.delete(tempId);
+      updateBot(tempId, {
+        modelPick: rec ? defaultBotModelPick(rec, aiPlans, options.aiPrefs) : null,
+      });
+    },
+    [aiPlans, options.aiPrefs, proposal, updateBot],
   );
   const toggleProject = useCallback((key: string, on: boolean) => {
     setSelections((prev) =>

@@ -286,7 +286,11 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     () => collectOccupiedSummonShortcuts(summon.state?.shortcuts),
     [summon.state?.shortcuts],
   );
-  const setup = useCanonSetup({ occupiedShortcuts });
+  const setup = useCanonSetup({
+    occupiedShortcuts,
+    aiPlans: aiAccount.plans,
+    aiPrefs: aiAccount.prefs,
+  });
   const snap = setup.snapshot;
 
   const targets = useMemo<readonly ScanEnvironmentTarget[]>(
@@ -418,7 +422,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const launch = useCallback(async () => {
     const proposal = snap.proposal;
     const selections = setup.selections;
-    if (!proposal || !selections || launching) return;
+    // Plans still loading: the bots' models aren't final yet.
+    if (!proposal || !selections || launching || yourAi.isLoading) return;
     setLaunching(true);
     setApplyError(null);
     try {
@@ -524,6 +529,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     snap.proposal,
     storeProjects,
     updateSettings,
+    yourAi.isLoading,
   ]);
 
   const later = useCallback(async () => {
@@ -611,6 +617,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                 skippedBotNames,
                 accountSetup: aiAccount.setup,
                 aiPlans: aiAccount.plans,
+                modelsLoading: yourAi.isLoading,
                 shortcutConflicts: setup.shortcutConflicts,
                 launching,
                 applyProgress,

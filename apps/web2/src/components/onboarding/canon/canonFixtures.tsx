@@ -7,7 +7,13 @@
  */
 import type { ReactNode } from "react";
 
-import { autoSetup, DEFAULT_ACCOUNT_AI_PREFS } from "../../../uno2/aiSetup.logic";
+import {
+  autoSetup,
+  DEFAULT_ACCOUNT_AI_PREFS,
+  FABLE,
+  OPUS,
+  type YourAiPlan,
+} from "../../../uno2/aiSetup.logic";
 import {
   agentUsage,
   applyQuizAnswer,
@@ -31,6 +37,7 @@ import {
   readFailureText,
   subscriptionNudges,
 } from "../../../uno2/onboarding/canon/canonFlow";
+import { withDefaultModelPicks } from "../../../uno2/onboarding/canon/canonModelDefaults";
 import type { SetupScanV1 } from "../../../uno2/onboarding/magic/setupScanTypes";
 import { buildInitialReviewSelections } from "../../../uno2/onboarding/onboardingApply";
 import {
@@ -214,6 +221,23 @@ const COMPUTER_LABELS: Readonly<Record<string, string>> = {
   "computer:4120": "work-box",
 };
 
+/** The Claude subscription connected in Step 1: every bot starts on it. */
+const CLAUDE_PLAN: YourAiPlan = {
+  key: "src:src-claude",
+  family: "claude",
+  title: "Claude Max 20x",
+  account: "work",
+  email: null,
+  state: "ready",
+  restingUntil: null,
+  place: { kind: "cloud" },
+  sourceId: "src-claude",
+  priority: 0,
+  roomPercent: 80,
+  windows: [],
+  models: [OPUS, FABLE],
+};
+
 function proposalFor(manifests: readonly OnboardingScanManifestV1[]): OnboardingProposalV1 {
   return buildFallbackOnboardingProposal({
     manifests,
@@ -316,7 +340,12 @@ export function canonFixture(
 ): CanonOnboardingViewProps {
   const full = [MAC_MANIFEST, CLOUD_MANIFEST];
   const proposal = proposalFor(full);
-  const selections = buildInitialReviewSelections(proposal);
+  const selections = withDefaultModelPicks(
+    buildInitialReviewSelections(proposal),
+    proposal,
+    [CLAUDE_PLAN],
+    new Set(),
+  );
   const ok = READ_FROM.map((r): CanonComputerRead => ({ ...r, setup: "ok", projects: "ok" }));
   const allAnswered = applyQuizAnswer(
     applyQuizAnswer(applyQuizAnswer({}, "focus", "project:storefront"), "replies", "brief"),
@@ -425,8 +454,8 @@ export function canonFixture(
             computerLabels: COMPUTER_LABELS,
             unavailableSyncProjects: [],
             skippedBotNames: [],
-            accountSetup: autoSetup([], DEFAULT_ACCOUNT_AI_PREFS),
-            aiPlans: [],
+            accountSetup: autoSetup([CLAUDE_PLAN], DEFAULT_ACCOUNT_AI_PREFS),
+            aiPlans: [CLAUDE_PLAN],
             shortcutConflicts: {},
             showDesktopShortcuts: options.desktop,
             launching: false,

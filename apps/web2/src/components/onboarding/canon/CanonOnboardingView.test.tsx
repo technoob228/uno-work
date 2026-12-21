@@ -65,6 +65,13 @@ describe("canonical setup screens", () => {
     expect(html).toContain("Setup uses your answers and connected apps");
   });
 
+  it("review starts every bot on the person's own subscription", () => {
+    const html = screen("review");
+    expect(html).toContain('data-testid="review-bot-model-');
+    expect(html).toContain("Claude Max 20x");
+    expect(html).not.toContain("review-bot-model-loading-");
+  });
+
   it("the quiz is personal only: no autonomy question", () => {
     for (const name of ["setup-running", "setup-error", "setup-done"] as const) {
       expect(screen(name)).not.toMatch(/on their own|Ask before changing/);
