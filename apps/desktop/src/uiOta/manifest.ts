@@ -274,11 +274,17 @@ export function incompatibilityReason(
   if (r.server_min && compareDottedVersions(env.serverVersion, r.server_min) < 0) {
     return `needs daemon ${r.server_min}, have ${env.serverVersion}`;
   }
-  if (r.hand_protocol !== undefined && env.handProtocol !== r.hand_protocol) {
+  // A protocol the daemon does not report is unknown → not required.
+  if (
+    r.hand_protocol !== undefined &&
+    env.handProtocol !== undefined &&
+    env.handProtocol !== r.hand_protocol
+  ) {
     return `needs hand protocol ${r.hand_protocol}, have ${env.handProtocol ?? "unknown"}`;
   }
   if (
     r.orchestration_protocol !== undefined &&
+    env.orchestrationProtocol !== undefined &&
     env.orchestrationProtocol !== r.orchestration_protocol
   ) {
     return `needs orchestration protocol ${r.orchestration_protocol}, have ${env.orchestrationProtocol ?? "unknown"}`;

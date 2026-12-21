@@ -4,12 +4,12 @@ import * as Path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readUiOtaState } from "./cache.ts";
+import { pointUiCurrent, readUiOtaState, recordUiLoad, uiCurrentTarget } from "./cache.ts";
 import {
   checkForUiUpdate,
   consumeUiSafeModeRequest,
+  readCappedBody,
   requestUiSafeModeOnNextLaunch,
-  UiHealthWatch,
 } from "./desktop.ts";
 import { uiPublicKeysConfigured } from "./keys.ts";
 
@@ -20,59 +20,42 @@ function tmp(): string {
   return d;
 }
 afterEach(() => {
-  vi.useRealTimers();
   for (const d of dirs.splice(0)) FS.rmSync(d, { recursive: true, force: true });
-});
-
-const cached = (root: string) => ({
-  source: "cache" as const,
-  dir: Path.join(root, "versions", "20261221120000"),
-  serial: 20261221120000,
-  skipped: [],
 });
 const log = () => {};
 
-describe("UiHealthWatch", () => {
-  it("marks a cached UI bad when content-ready does not come in 20 s", () => {
-    vi.useFakeTimers();
+describe("recordUiLoad", () => {
+  it("condemns an unproven version only after two failed loads in a row", () => {
     const root = tmp();
-    const onBad = vi.fn();
-    const watch = new UiHealthWatch({ root, choice: cached(root), onBad, log });
-    vi.advanceTimersByTime(20_001);
-    watch.dispose();
-    expect(onBad).toHaveBeenCalledOnce();
+    expect(recordUiLoad(root, 20261221120000, false)).toBe("retry");
+    expect(readUiOtaState(root).bad).toEqual([]);
+    expect(recordUiLoad(root, 20261221120000, false)).toBe("bad");
     expect(readUiOtaState(root).bad).toContain(20261221120000);
   });
 
-  it("is quiet after content-ready, and fails on two crashes in 10 minutes", () => {
-    vi.useFakeTimers();
+  it("a mount resets the streak, and a proven version is never condemned", () => {
     const root = tmp();
-    const onBad = vi.fn();
-    const watch = new UiHealthWatch({ root, choice: cached(root), onBad, log });
-    watch.contentReady();
-    vi.advanceTimersByTime(60_000);
-    expect(onBad).not.toHaveBeenCalled();
-    watch.rendererGone(1_000);
-    watch.rendererGone(1_000 + 11 * 60_000);
-    expect(onBad).not.toHaveBeenCalled();
-    watch.rendererGone(1_000 + 12 * 60_000);
-    expect(onBad).toHaveBeenCalledOnce();
+    expect(recordUiLoad(root, 20261221120000, false)).toBe("retry");
+    expect(recordUiLoad(root, 20261221120000, true)).toBe("proven");
+    expect(recordUiLoad(root, 20261221120000, false)).toBe("ignored");
+    expect(recordUiLoad(root, 20261221120000, false)).toBe("ignored");
+    expect(readUiOtaState(root).bad).toEqual([]);
   });
+});
 
-  it("never acts on the built-in UI", () => {
-    vi.useFakeTimers();
+describe("pointUiCurrent", () => {
+  it("swaps the pointer the daemon serves from", () => {
     const root = tmp();
-    const onBad = vi.fn();
-    const watch = new UiHealthWatch({
-      root,
-      choice: { source: "builtin", dir: root, serial: 0, skipped: [] },
-      onBad,
-      log,
-    });
-    vi.advanceTimersByTime(60_000);
-    watch.rendererGone(1);
-    watch.rendererGone(2);
-    expect(onBad).not.toHaveBeenCalled();
+    const a = tmp();
+    const b = tmp();
+    FS.writeFileSync(Path.join(a, "index.html"), "a");
+    FS.writeFileSync(Path.join(b, "index.html"), "b");
+    const link = pointUiCurrent(root, a);
+    expect(FS.readFileSync(Path.join(link, "index.html"), "utf8")).toBe("a");
+    pointUiCurrent(root, b);
+    expect(FS.readFileSync(Path.join(link, "index.html"), "utf8")).toBe("b");
+    expect(uiCurrentTarget(root)).toBe(Path.resolve(b));
+    expect(FS.readdirSync(root).filter((n) => n.startsWith("current.new"))).toEqual([]);
   });
 });
 
@@ -87,53 +70,73 @@ describe("safe mode", () => {
   });
 });
 
+describe("readCappedBody", () => {
+  it("refuses bodies over the cap, declared or streamed", async () => {
+    await expect(
+      readCappedBody(new Response("x".repeat(10), { headers: { "content-length": "10" } }), 5),
+    ).rejects.toThrow(/larger/);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 4; i += 1) controller.enqueue(new Uint8Array(4));
+        controller.close();
+      },
+    });
+    await expect(readCappedBody(new Response(stream), 10)).rejects.toThrow(/larger/);
+    expect((await readCappedBody(new Response("abc"), 10)).length).toBe(3);
+  });
+});
+
 describe("checkForUiUpdate", () => {
   const base = (root: string) => ({
     root,
     current: { source: "builtin" as const, dir: root, serial: 0, skipped: [] },
     env: { shellVersion: "0.0.217", serverVersion: "0.0.217" },
+    manifestUrl: "https://console.test/api/v1/work/ui/manifest",
+    authToken: "tok",
     blobUrl: (sha: string) => `https://console.test/ui/blobs/${sha}`,
     log,
   });
+  const json = (status: number, body: unknown) =>
+    new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
 
-  it("does nothing for the builtin channel, errors or garbage — and never throws", async () => {
+  it("does nothing for the builtin channel, errors, garbage or no account — and never throws", async () => {
     const root = tmp();
-    const fetch = vi.fn();
-    for (const answer of [
-      { status: 200, body: { channel: "builtin" } },
-      { status: 404, body: null },
-      { status: 200, body: "nope" },
-      { status: 200, body: { channel: "early", manifest: "e30=" } },
+    for (const res of [
+      json(200, { channel: "builtin" }),
+      json(404, {}),
+      json(200, "nope"),
+      json(200, { channel: "early", manifest: "e30=" }),
     ]) {
-      await expect(
-        checkForUiUpdate({ ...base(root), fetchManifest: async () => answer, fetch }),
-      ).resolves.toBeNull();
+      const fetch = vi.fn(async (url: string) => {
+        if (url.includes("/ui/blobs/")) throw new Error("must not download");
+        return res;
+      });
+      await expect(checkForUiUpdate({ ...base(root), fetch })).resolves.toBeNull();
     }
+    const offline = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    await expect(checkForUiUpdate({ ...base(root), fetch: offline })).resolves.toBeNull();
+    const never = vi.fn();
     await expect(
-      checkForUiUpdate({
-        ...base(root),
-        fetchManifest: async () => {
-          throw new Error("offline");
-        },
-        fetch,
-      }),
+      checkForUiUpdate({ ...base(root), authToken: null, fetch: never }),
     ).resolves.toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(never).not.toHaveBeenCalled();
   });
 
   it("refuses a signed-looking manifest when no keys are built in", async () => {
     expect(uiPublicKeysConfigured()).toBe(false);
     const root = tmp();
-    const fetch = vi.fn();
-    const result = await checkForUiUpdate({
-      ...base(root),
-      fetchManifest: async () => ({
-        status: 200,
-        body: { channel: "early", manifest: "e30=", sig_slhdsa: "AA==", sig_ed25519: "AA==" },
-      }),
-      fetch,
+    const fetch = vi.fn(async (url: string) => {
+      if (url.includes("/ui/blobs/")) throw new Error("must not download");
+      return json(200, {
+        channel: "early",
+        manifest: "e30=",
+        sig_slhdsa: "AA==",
+        sig_ed25519: "AA==",
+      });
     });
-    expect(result).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
+    await expect(checkForUiUpdate({ ...base(root), fetch })).resolves.toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

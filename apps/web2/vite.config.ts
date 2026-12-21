@@ -6,6 +6,27 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { defineConfig } from "vite";
 import pkg from "./package.json" with { type: "json" };
 
+/**
+ * `dist/manifest.json` with the build time as `serial`: the desktop shell
+ * compares it with a downloaded interface (UI over the air) so a newer app
+ * release beats an older cached UI. Unsigned on purpose — the files here are
+ * part of the signed app itself.
+ */
+function builtinUiManifest() {
+  return {
+    name: "uno-builtin-ui-manifest",
+    apply: "build" as const,
+    generateBundle(this: { emitFile: (file: { type: "asset"; fileName: string; source: string }) => void }) {
+      const serial = Number(new Date().toISOString().replace(/\D/g, "").slice(0, 14));
+      this.emitFile({
+        type: "asset",
+        fileName: "manifest.json",
+        source: `${JSON.stringify({ format: "uno-ui-builtin/1", app: "work2", serial }, null, 2)}\n`,
+      });
+    },
+  };
+}
+
 const appVersion = (() => {
   try {
     const raw = readFileSync(new URL("../server/package.json", import.meta.url), "utf8");
@@ -70,6 +91,7 @@ export default defineConfig(({ mode }) => {
   const lite = mode === "lite" || process.env.VITE_UNO_WORK_LITE?.trim() === "1";
   return {
     plugins: [
+      builtinUiManifest(),
       tanstackRouter(),
       react(),
       babel({

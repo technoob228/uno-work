@@ -26,6 +26,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { DevModeSync } from "../components/DevModeSync";
 import { SplashScreen } from "../components/SplashScreen";
 import { StaleBundleNotice } from "../components/StaleBundleNotice";
+import { UiUpdatedNotice } from "../components/UiUpdatedNotice";
 import { CommandPalette } from "../components/CommandPalette";
 import { SetupTourCoach } from "../components/setup/SetupTour";
 import { ConnectComputerDialog } from "../components/localComputer/ConnectComputerDialog";
@@ -374,6 +375,7 @@ function RootRouteScreens() {
         {primaryEnvironmentAuthenticated ? <EconomyPresenceBootstrap /> : null}
         {primaryEnvironmentAuthenticated ? <SlowRpcAckToastCoordinator /> : null}
         {primaryEnvironmentAuthenticated ? <StaleBundleNotice /> : null}
+        <UiUpdatedNotice />
         {primaryEnvironmentAuthenticated ? (
           <WebSocketConnectionSurface>{appShell}</WebSocketConnectionSurface>
         ) : (

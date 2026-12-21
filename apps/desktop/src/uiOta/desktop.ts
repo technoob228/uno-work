@@ -3,13 +3,15 @@
  * thin; everything that decides trust lives in `manifest.ts` / `cache.ts`.
  *
  * - `prepareUiForLaunch` — before the 2.0 daemon starts: pick the verified
- *   cached UI or the built-in one; the dir goes to apps/server2 via bootstrap.
- * - `UiHealthWatch` — a cached UI that does not reach content-ready in 20 s or
- *   crashes twice in 10 min is marked bad; the shell relaunches on built-in.
- * - `checkForUiUpdate` — after content-ready, quietly fetch the account's
- *   channel manifest and install a newer signed version for the NEXT launch.
+ *   cached UI or the built-in one and point `<root>/current` at it. The daemon
+ *   serves `<root>/current`, so a later swap needs no daemon restart.
+ * - `checkForUiUpdate` — at content-ready and every 10 minutes: the account's
+ *   channel manifest → install a newer signed version → swap the pointer. The
+ *   page then shows "Updated · Reload"; an idle window reloads by itself.
+ * - `recordUiLoad` (cache.ts) — a version that never mounted and fails two
+ *   loads in a row is marked bad; the pointer goes back to the built-in UI.
  *
- * Nothing here shows anything to the person; failures are log lines.
+ * Nothing here shows a dialog; failures are log lines.
  */
 import * as FS from "node:fs";
 import * as Path from "node:path";
@@ -17,21 +19,25 @@ import * as Path from "node:path";
 import {
   chooseUiRoot,
   installUiVersion,
-  markUiVersionBad,
+  pointUiCurrent,
   pruneUiCache,
   readUiOtaState,
   recordActiveUiVersion,
-  writeUiOtaState,
+  versionDir,
   type UiRootChoice,
 } from "./cache.ts";
 import { UI_PUBLIC_KEYS, uiPublicKeysConfigured } from "./keys.ts";
 import { UiOtaError, type UiRuntimeEnvironment } from "./manifest.ts";
 
 export const UI_SAFE_MODE_FLAG = "--safe-mode";
+export const UI_UPDATE_INTERVAL_MS = 10 * 60_000;
+export const UI_MOUNT_TIMEOUT_MS = 20_000;
 const SAFE_MODE_NEXT_FILE = "safe-mode-next";
-const CONTENT_READY_TIMEOUT_MS = 20_000;
-const CRASH_WINDOW_MS = 10 * 60_000;
+const MAX_MANIFEST_RESPONSE_BYTES = 6 * 1024 * 1024;
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 60_000;
+
+type Log = (message: string, details?: Record<string, unknown>) => void;
 
 export function uiOtaRoot(stateDir: string): string {
   return Path.join(stateDir, "ui-ota");
@@ -57,140 +63,138 @@ export function requestUiSafeModeOnNextLaunch(root: string): void {
   FS.writeFileSync(Path.join(root, SAFE_MODE_NEXT_FILE), `${new Date().toISOString()}\n`);
 }
 
-/** Over-the-air UI is on only for the packaged 2.0 shell with real keys. */
-export function uiOtaEnabled(input: {
-  readonly isPackaged: boolean;
-  readonly uno2Running: boolean;
-}): boolean {
+/** Over-the-air UI is on only for the packaged shell with real keys. */
+export function uiOtaEnabled(input: { readonly isPackaged: boolean }): boolean {
   return (
-    input.isPackaged &&
-    input.uno2Running &&
-    uiPublicKeysConfigured() &&
-    process.env.UNO_WORK_UI_OTA_DISABLE !== "1"
+    input.isPackaged && uiPublicKeysConfigured() && process.env.UNO_WORK_UI_OTA_DISABLE !== "1"
   );
 }
 
+/**
+ * Returns the dir for the daemon (`<root>/current`) and the choice, or null
+ * when the pointer could not be made (the daemon then uses its built-in UI).
+ */
 export function prepareUiForLaunch(input: {
   readonly root: string;
   readonly builtinDir: string;
   readonly env: UiRuntimeEnvironment;
   readonly safeMode: boolean;
-  readonly log: (message: string, details?: Record<string, unknown>) => void;
-}): UiRootChoice {
-  let choice: UiRootChoice;
+  readonly log: Log;
+}): { readonly staticDir: string; readonly choice: UiRootChoice } | null {
   try {
-    choice = chooseUiRoot({
+    const choice = chooseUiRoot({
       root: input.root,
       builtinDir: input.builtinDir,
       keys: UI_PUBLIC_KEYS,
       env: input.env,
       safeMode: input.safeMode,
     });
-  } catch (error) {
-    input.log("[ui-ota] choice failed, using built-in", { error: String(error) });
-    return { source: "builtin", dir: input.builtinDir, serial: 0, skipped: [String(error)] };
-  }
-  recordActiveUiVersion(input.root, choice.source === "cache" ? choice.serial : undefined);
-  pruneUiCache(input.root);
-  input.log("[ui-ota] interface for this launch", {
-    source: choice.source,
-    serial: choice.serial,
-    version: choice.version ?? null,
-    safeMode: input.safeMode,
-    skipped: choice.skipped.slice(0, 5),
-  });
-  return choice;
-}
-
-/**
- * Watches a cached UI after launch. `onBad` must relaunch the app (the daemon
- * serves the static dir chosen at its start).
- */
-export interface UiHealthWatchInput {
-  readonly root: string;
-  readonly choice: UiRootChoice;
-  readonly onBad: (reason: string) => void;
-  readonly log: (message: string, details?: Record<string, unknown>) => void;
-}
-
-export class UiHealthWatch {
-  private readonly crashes: number[] = [];
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  private settled = false;
-
-  private readonly input: UiHealthWatchInput;
-
-  constructor(input: UiHealthWatchInput) {
-    this.input = input;
-    if (input.choice.source !== "cache") {
-      this.settled = true;
-      return;
-    }
-    this.timer = setTimeout(() => this.fail("no content-ready in 20 s"), CONTENT_READY_TIMEOUT_MS);
-    this.timer.unref?.();
-  }
-
-  contentReady(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = undefined;
-  }
-
-  rendererGone(now = Date.now()): void {
-    if (this.input.choice.source !== "cache" || this.settled) return;
-    this.crashes.push(now);
-    while (this.crashes.length > 0 && now - (this.crashes[0] ?? 0) > CRASH_WINDOW_MS) {
-      this.crashes.shift();
-    }
-    if (this.crashes.length >= 2) this.fail("renderer crashed twice in 10 min");
-  }
-
-  dispose(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.settled = true;
-  }
-
-  private fail(reason: string): void {
-    if (this.settled) return;
-    this.settled = true;
-    if (this.timer) clearTimeout(this.timer);
-    const serial = this.input.choice.serial;
-    writeUiOtaState(this.input.root, markUiVersionBad(readUiOtaState(this.input.root), serial));
-    this.input.log("[ui-ota] interface version marked bad, back to the previous one", {
-      serial,
-      reason,
+    const staticDir = pointUiCurrent(input.root, choice.dir);
+    recordActiveUiVersion(input.root, choice.source === "cache" ? choice.serial : undefined);
+    pruneUiCache(input.root);
+    input.log("[ui-ota] interface for this launch", {
+      source: choice.source,
+      serial: choice.serial,
+      version: choice.version ?? null,
+      safeMode: input.safeMode,
+      skipped: choice.skipped.slice(0, 5),
     });
-    this.input.onBad(reason);
+    return { staticDir, choice };
+  } catch (error) {
+    input.log("[ui-ota] could not prepare, the daemon uses its built-in UI", {
+      error: String(error),
+    });
+    return null;
   }
 }
+
+/** Back to the built-in UI after a version was marked bad. */
+export function fallBackToBuiltinUi(root: string, builtinDir: string, log: Log): UiRootChoice {
+  pointUiCurrent(root, builtinDir);
+  recordActiveUiVersion(root, undefined);
+  log("[ui-ota] back on the built-in interface");
+  return {
+    source: "builtin",
+    dir: builtinDir,
+    serial: 0,
+    skipped: ["previous version marked bad"],
+  };
+}
+
+/** Reads a response body, refusing more than `max` bytes (a hostile server must not exhaust memory). */
+export async function readCappedBody(response: Response, max: number): Promise<Uint8Array> {
+  const declared = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > max) {
+    await response.body?.cancel().catch(() => {});
+    throw new UiOtaError("download-failed", `response larger than ${max} bytes`);
+  }
+  if (!response.body) return new Uint8Array(await response.arrayBuffer());
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      throw new UiOtaError("download-failed", `response larger than ${max} bytes`);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+export type UiFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 interface ManifestAnswer {
   readonly channel?: unknown;
-  readonly version?: unknown;
   readonly manifest?: unknown;
   readonly sig_slhdsa?: unknown;
   readonly sig_ed25519?: unknown;
 }
 
 /**
- * Quiet background update. Installs a newer signed version for the next
- * launch; returns its serial or null. Never throws.
+ * Quiet update check. Installs a newer signed version and points `current`
+ * at it; returns the new choice or null. Never throws.
  */
 export async function checkForUiUpdate(input: {
   readonly root: string;
   readonly current: UiRootChoice;
   readonly env: UiRuntimeEnvironment;
-  readonly fetchManifest: () => Promise<{ readonly status: number; readonly body: unknown }>;
+  readonly manifestUrl: string;
+  readonly authToken: string | null;
   readonly blobUrl: (sha256: string) => string;
-  readonly fetch: (url: string) => Promise<Response>;
-  readonly log: (message: string, details?: Record<string, unknown>) => void;
-}): Promise<number | null> {
+  readonly fetch: UiFetch;
+  readonly log: Log;
+}): Promise<UiRootChoice | null> {
   try {
-    const answer = await input.fetchManifest();
-    if (answer.status !== 200 || typeof answer.body !== "object" || answer.body === null) {
-      input.log("[ui-ota] no manifest", { status: answer.status });
+    if (!input.authToken) return null;
+    const res = await input.fetch(input.manifestUrl, {
+      headers: { Authorization: `Bearer ${input.authToken}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (res.status !== 200) {
+      await res.body?.cancel().catch(() => {});
+      input.log("[ui-ota] no manifest", { status: res.status });
       return null;
     }
-    const body = answer.body as ManifestAnswer;
+    let body: ManifestAnswer;
+    try {
+      body = JSON.parse(
+        new TextDecoder().decode(await readCappedBody(res, MAX_MANIFEST_RESPONSE_BYTES)),
+      ) as ManifestAnswer;
+    } catch (error) {
+      if (error instanceof UiOtaError) throw error;
+      return null;
+    }
+    if (typeof body !== "object" || body === null) return null;
     if (body.channel === "builtin" || typeof body.manifest !== "string") return null;
     if (typeof body.sig_slhdsa !== "string" || typeof body.sig_ed25519 !== "string") {
       input.log("[ui-ota] manifest without signatures ignored");
@@ -206,18 +210,33 @@ export async function checkForUiUpdate(input: {
       now: new Date(),
       fetchBlob: async (sha256, size) => {
         if (size > MAX_BLOB_BYTES) throw new UiOtaError("download-failed", "file too large");
-        const res = await input.fetch(input.blobUrl(sha256));
-        if (!res.ok) throw new UiOtaError("download-failed", `blob ${sha256}: HTTP ${res.status}`);
-        return new Uint8Array(await res.arrayBuffer());
+        const blob = await input.fetch(input.blobUrl(sha256), {
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+        if (!blob.ok) {
+          await blob.body?.cancel().catch(() => {});
+          throw new UiOtaError("download-failed", `blob ${sha256}: HTTP ${blob.status}`);
+        }
+        return readCappedBody(blob, size);
       },
     });
     if (installed.serial <= input.current.serial) return null;
-    input.log("[ui-ota] new interface ready for the next launch", {
+    if (readUiOtaState(input.root).bad.includes(installed.serial)) return null;
+    const dir = versionDir(input.root, installed.serial);
+    pointUiCurrent(input.root, dir);
+    recordActiveUiVersion(input.root, installed.serial);
+    input.log("[ui-ota] new interface is live; the page will offer a reload", {
       version: installed.version,
       serial: installed.serial,
       channel: typeof body.channel === "string" ? body.channel : null,
     });
-    return installed.serial;
+    return {
+      source: "cache",
+      dir,
+      serial: installed.serial,
+      version: installed.version,
+      skipped: [],
+    };
   } catch (error) {
     input.log("[ui-ota] update skipped", {
       code: error instanceof UiOtaError ? error.code : "error",
@@ -226,3 +245,17 @@ export async function checkForUiUpdate(input: {
     return null;
   }
 }
+
+/**
+ * Run in the page by the shell after a load: the app mounted when the splash
+ * (`#boot-shell`, removed by the app on its first paint) is gone and #root
+ * has content. A dead bundle keeps the splash forever.
+ */
+export const UI_MOUNTED_PROBE = `(() => {
+  if (document.getElementById("boot-shell")) return false;
+  const root = document.querySelector("#root");
+  return Boolean(root && root.children.length > 0);
+})()`;
+
+/** Tells the page a new interface is live ("Updated · Reload", apps/web2 UiUpdatedNotice). */
+export const UI_UPDATED_EVENT_SCRIPT = `window.dispatchEvent(new CustomEvent("uno-ui-updated")); true`;

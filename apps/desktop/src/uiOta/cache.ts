@@ -32,8 +32,16 @@ import {
 export interface UiOtaState {
   readonly floorSerial: number;
   readonly bad: ReadonlyArray<number>;
-  /** serial → SHA-256 of the manifest bytes whose signatures were verified at install. */
+  /**
+   * serial → "<manifest sha256>:<key set fingerprint>" of the manifest bytes
+   * whose signatures were verified at install. A shell with other keys
+   * (revoked key) does not trust these records.
+   */
   readonly verified?: Readonly<Record<string, string>>;
+  /** Versions that already mounted once; only unproven versions can be marked bad. */
+  readonly proven?: ReadonlyArray<number>;
+  /** Consecutive failed loads of an unproven version. */
+  readonly failStreak?: { readonly serial: number; readonly count: number };
   readonly active?: number;
   readonly previous?: number;
 }
@@ -62,13 +70,38 @@ export function readUiOtaState(root: string): UiOtaState {
         : {}),
       ...(num(raw.active) !== undefined ? { active: num(raw.active) as number } : {}),
       ...(num(raw.previous) !== undefined ? { previous: num(raw.previous) as number } : {}),
+      ...(Array.isArray(raw.proven)
+        ? { proven: raw.proven.filter((x): x is number => num(x) !== undefined).slice(-20) }
+        : {}),
+      ...parseFailStreak(raw.failStreak, num),
     };
   } catch {
     return EMPTY_STATE;
   }
 }
 
-export function writeUiOtaState(root: string, state: UiOtaState): void {
+function parseFailStreak(
+  value: unknown,
+  num: (v: unknown) => number | undefined,
+): { failStreak?: { serial: number; count: number } } {
+  if (!value || typeof value !== "object") return {};
+  const v = value as Record<string, unknown>;
+  const serial = num(v.serial);
+  const count = num(v.count);
+  return serial !== undefined && count !== undefined ? { failStreak: { serial, count } } : {};
+}
+
+/** Never throws: a full disk must not stop the app (the choice falls back to built-in). */
+export function writeUiOtaState(root: string, state: UiOtaState): boolean {
+  try {
+    writeUiOtaStateStrict(root, state);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writeUiOtaStateStrict(root: string, state: UiOtaState): void {
   FS.mkdirSync(root, { recursive: true });
   const tmp = Path.join(root, `state.json.${process.pid}.${Crypto.randomUUID()}`);
   FS.writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
@@ -91,7 +124,25 @@ export function markUiVersionBad(state: UiOtaState, serial: number): UiOtaState 
   return next;
 }
 
-function versionDir(root: string, serial: number): string {
+export function uiKeysFingerprint(keys: UiPublicKeys): string {
+  return Crypto.createHash("sha256")
+    .update(JSON.stringify([keys.primary, keys.reserve]))
+    .digest("hex")
+    .slice(0, 16);
+}
+
+function verifiedRecord(manifestBytes: Uint8Array, keys: UiPublicKeys): string {
+  return `${sha256Hex(manifestBytes)}:${uiKeysFingerprint(keys)}`;
+}
+
+function withVerified(root: string, state: UiOtaState, serial: number, record: string): UiOtaState {
+  return {
+    ...state,
+    verified: { ...pruneVerified(state.verified, root), [String(serial)]: record },
+  };
+}
+
+export function versionDir(root: string, serial: number): string {
   return Path.join(root, "versions", String(serial));
 }
 
@@ -135,7 +186,9 @@ export function checkCachedUiVersion(input: {
         slhdsa: String(sigs.slhdsa ?? ""),
         ed25519: String(sigs.ed25519 ?? ""),
       });
-    } else if (input.state.verified?.[String(input.serial)] !== sha256Hex(manifestBytes)) {
+    } else if (
+      input.state.verified?.[String(input.serial)] !== verifiedRecord(manifestBytes, input.keys)
+    ) {
       return { ok: false, reason: "manifest is not the one verified at install" };
     }
     const manifest = parseUiManifest(manifestBytes);
@@ -274,7 +327,20 @@ export async function installUiVersion(input: {
       state,
       env: input.env,
     });
-    if (check.ok) return manifest;
+    if (check.ok) {
+      // Survived a crash between rename and the state write: record it now.
+      const st = raiseFloor(readUiOtaState(input.root), manifest.min_serial);
+      writeUiOtaState(
+        input.root,
+        withVerified(
+          input.root,
+          st,
+          manifest.serial,
+          verifiedRecord(input.manifestBytes, input.keys),
+        ),
+      );
+      return manifest;
+    }
     FS.rmSync(finalDir, { recursive: true, force: true });
   }
   const known = indexCachedFiles(input.root);
@@ -311,13 +377,19 @@ export async function installUiVersion(input: {
     throw error;
   }
   const after = raiseFloor(readUiOtaState(input.root), manifest.min_serial);
-  writeUiOtaState(input.root, {
-    ...after,
-    verified: {
-      ...pruneVerified(after.verified, input.root),
-      [String(manifest.serial)]: sha256Hex(input.manifestBytes),
-    },
-  });
+  if (
+    !writeUiOtaState(
+      input.root,
+      withVerified(
+        input.root,
+        after,
+        manifest.serial,
+        verifiedRecord(input.manifestBytes, input.keys),
+      ),
+    )
+  ) {
+    throw new UiOtaError("download-failed", "could not record the verified UI version");
+  }
   return manifest;
 }
 
@@ -392,4 +464,62 @@ export function pruneUiCache(root: string, keep = 2): void {
   } catch {
     // best effort
   }
+}
+
+/**
+ * `<root>/current` → the UI dir the daemon serves (cached version or the
+ * built-in one). Swapped atomically (new link + rename); on Windows a
+ * junction (no admin rights needed).
+ */
+export function pointUiCurrent(root: string, targetDir: string): string {
+  FS.mkdirSync(root, { recursive: true });
+  const link = Path.join(root, "current");
+  const tmp = Path.join(root, `current.new-${Crypto.randomUUID()}`);
+  FS.symlinkSync(Path.resolve(targetDir), tmp, process.platform === "win32" ? "junction" : "dir");
+  try {
+    FS.renameSync(tmp, link);
+  } catch {
+    // Windows: rename over an existing junction fails — swap in two steps.
+    FS.rmSync(link, { recursive: false, force: true });
+    FS.renameSync(tmp, link);
+  }
+  return link;
+}
+
+export function uiCurrentTarget(root: string): string | null {
+  try {
+    return FS.readlinkSync(Path.join(root, "current"));
+  } catch {
+    return null;
+  }
+}
+
+export type UiLoadVerdict = "proven" | "retry" | "bad" | "ignored";
+
+/**
+ * One load of the main window finished. Only versions that never mounted can
+ * be condemned, and only after two failed loads in a row.
+ */
+export function recordUiLoad(root: string, serial: number, mounted: boolean): UiLoadVerdict {
+  const state = readUiOtaState(root);
+  const proven = state.proven ?? [];
+  if (mounted) {
+    if (!proven.includes(serial) || state.failStreak) {
+      const { failStreak: _f, ...rest } = state;
+      writeUiOtaState(root, {
+        ...rest,
+        proven: [...proven.filter((s) => s !== serial), serial].slice(-20),
+      });
+    }
+    return "proven";
+  }
+  if (proven.includes(serial)) return "ignored";
+  const count = state.failStreak?.serial === serial ? state.failStreak.count + 1 : 1;
+  if (count >= 2) {
+    const { failStreak: _f, ...rest } = markUiVersionBad(state, serial);
+    writeUiOtaState(root, rest);
+    return "bad";
+  }
+  writeUiOtaState(root, { ...state, failStreak: { serial, count } });
+  return "retry";
 }

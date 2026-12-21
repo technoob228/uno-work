@@ -575,23 +575,15 @@ export class UnoAccountService {
   }
 
   /**
-   * Main-process only (UI over the air, `src/uiOta`): the signed UI manifest
-   * for this account's channel. Never exposed to the renderer. The answer is
-   * trusted only after the shell verifies both signatures.
+   * Main-process only (UI over the air, `src/uiOta`): where to ask for the
+   * signed UI manifest of this account's channel, with the account token.
+   * Never exposed to the renderer; the answer is trusted only after the
+   * shell verifies both signatures.
    */
-  async fetchUiManifest(): Promise<{ readonly status: number; readonly body: unknown }> {
+  uiManifestRequest(): { readonly url: string; readonly token: string } | null {
     const account = this.read();
-    if (!account) return { status: 401, body: null };
-    const response = await this.deps.fetch(`${this.consoleUrl}/api/v1/work/ui/manifest`, {
-      headers: { Authorization: `Bearer ${account.token}`, Accept: "application/json" },
-    });
-    let body: unknown = null;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    return { status: response.status, body };
+    if (!account) return null;
+    return { url: `${this.consoleUrl}/api/v1/work/ui/manifest`, token: account.token };
   }
 
   /** Public, content-addressed UI file (`/ui/blobs/<sha256>`); no account token. */
