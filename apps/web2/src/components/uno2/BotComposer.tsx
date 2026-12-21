@@ -13,6 +13,7 @@
 import {
   ArrowUpIcon,
   FileTextIcon,
+  ImageIcon,
   LoaderCircleIcon,
   MicIcon,
   PanelRightIcon,
@@ -45,6 +46,7 @@ import {
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
 import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
+import { realRawMediaWriterDeps } from "../../mediaCapture/rawMediaRuntime";
 import { appendVoiceRecordingsToPrompt } from "../../mediaCapture/voiceRecording";
 import { VoiceRecordingChips } from "../../mediaCapture/VoiceRecordingChips";
 import {
@@ -69,6 +71,20 @@ import {
 import { DictationRetryChip, showDictationError } from "../chat/DictationRetry";
 import { toastManager } from "../ui/toast";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
+import {
+  appendImagesToMessage,
+  isAttachableImageFile,
+  MAX_IMAGE_ATTACHMENT_BYTES,
+  type SavedBotImage,
+  saveBotImage,
+} from "./botComposerImages";
+
+/** A picture on its way to the computer; the message waits for it on Send. */
+interface ComposerImage {
+  readonly id: string;
+  readonly name: string;
+  readonly saved: Promise<SavedBotImage | null>;
+}
 
 export interface ComposerAttachment {
   readonly id: string;
@@ -281,6 +297,7 @@ export function BotComposer(props: {
   readonly docked?: boolean;
 }) {
   const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
+  const [images, setImages] = useState<readonly ComposerImage[]>([]);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [dictationSupported, setDictationSupported] = useState(false);
   const [recordingSupported, setRecordingSupported] = useState(false);
@@ -436,6 +453,7 @@ export function BotComposer(props: {
   const hasContent =
     props.draft.trim().length > 0 ||
     attachments.length > 0 ||
+    images.length > 0 ||
     quotes.length > 0 ||
     voiceClips.length > 0 ||
     recording !== null;
@@ -449,7 +467,7 @@ export function BotComposer(props: {
     if (recording) {
       const check = homeSendCheck({
         text: props.draft,
-        attachments: attachments.length + quotes.length + voiceClips.length,
+        attachments: attachments.length + images.length + quotes.length + voiceClips.length,
         recording,
       });
       if (check.kind === "blocked") {
@@ -461,7 +479,18 @@ export function BotComposer(props: {
     if (voiceClips.length > 0) {
       await useVoiceRecordingStore.getState().waitForLocalSaves(recordingKey);
     }
-    const withFiles = composeMessageWithAttachments(props.draft, attachments);
+    const currentImages = images;
+    const savedImages = (await Promise.all(currentImages.map((image) => image.saved))).filter(
+      (image): image is SavedBotImage => image !== null,
+    );
+    if (currentImages.length > 0 && savedImages.length === 0 && !props.draft.trim()) {
+      setImages([]);
+      return;
+    }
+    const withFiles = appendImagesToMessage(
+      composeMessageWithAttachments(props.draft, attachments),
+      savedImages,
+    );
     const withQuotes = appendQuotesToPrompt(withFiles, quotes);
     const takenRecording = recording ? useScreenRecordingStore.getState().take(recordingKey) : null;
     const takenVoice =
@@ -470,9 +499,11 @@ export function BotComposer(props: {
     const finalPayload = appendVoiceRecordingsToPrompt(withRecording, takenVoice?.forAgent ?? []);
     const currentAttachments = attachments;
     setAttachments([]);
+    setImages([]);
     const sent = await props.onSend(finalPayload);
     if (!sent) {
       setAttachments((prev) => (prev.length === 0 ? currentAttachments : prev));
+      setImages((prev) => (prev.length === 0 ? currentImages : prev));
       if (takenRecording) useScreenRecordingStore.getState().restore(takenRecording.item);
       if (takenVoice && takenVoice.items.length > 0) {
         useVoiceRecordingStore.getState().restore(recordingKey, takenVoice.items);
@@ -490,12 +521,51 @@ export function BotComposer(props: {
     if (Date.now() - at < 2_000) void sendRef.current();
   }, [props.draft]);
 
+  // Pictures are saved on the chat's computer right away (Send waits for it):
+  // a bot message is text, so it carries where the picture is.
+  const startImageSave = (file: File): ComposerImage | null => {
+    if (file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+      toastManager.add({ type: "error", title: `${file.name} is larger than 50 MB` });
+      return null;
+    }
+    if (!effectiveEnvId) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't attach the picture",
+        description: "Connect a computer first: the picture is saved there for the bot.",
+      });
+      return null;
+    }
+    const saved = saveBotImage(realRawMediaWriterDeps(effectiveEnvId), {
+      file,
+      projectCwd: props.projectCwd ?? null,
+    }).catch((error: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: `Couldn't attach ${file.name || "the picture"}`,
+        description: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    });
+    return {
+      id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
+      name: file.name || "image",
+      saved,
+    };
+  };
+
   const attachFiles = async (files: readonly File[]) => {
     if (files.length === 0) return;
     const accepted: ComposerAttachment[] = [];
+    const pictures: ComposerImage[] = [];
     for (const file of files) {
+      if (isAttachableImageFile(file)) {
+        const picture = startImageSave(file);
+        if (picture) pictures.push(picture);
+        continue;
+      }
       if (!isAttachableTextFile(file)) {
-        toastManager.add({ type: "error", title: `${file.name} isn't a text file` });
+        toastManager.add({ type: "error", title: `${file.name} isn't a text file or a picture` });
         continue;
       }
       if (file.size > MAX_ATTACHMENT_BYTES) {
@@ -518,6 +588,7 @@ export function BotComposer(props: {
         });
       }
     }
+    if (pictures.length > 0) setImages((prev) => [...prev, ...pictures]);
     if (accepted.length > 0) {
       setAttachments((prev) => [
         ...prev.filter((item) => !accepted.some((next) => next.id === item.id)),
@@ -558,6 +629,34 @@ export function BotComposer(props: {
     event.preventDefault();
     void attachFiles(files);
   };
+
+  // Anywhere in the chat window, as in the old chat: a screenshot dropped on
+  // the empty conversation (not exactly on this box) still lands here. A drop
+  // something else took (the box itself, a panel) stays its own.
+  const attachFilesRef = useRef(attachFiles);
+  attachFilesRef.current = attachFiles;
+  useEffect(() => {
+    const carries = (event: globalThis.DragEvent) =>
+      event.dataTransfer?.types?.includes("Files") === true;
+    const onWindowDragOver = (event: globalThis.DragEvent) => {
+      if (!carries(event) || event.defaultPrevented) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    };
+    const onWindowDrop = (event: globalThis.DragEvent) => {
+      if (!carries(event) || event.defaultPrevented || !event.dataTransfer) return;
+      const files = Array.from(event.dataTransfer.files);
+      if (files.length === 0) return;
+      event.preventDefault();
+      void attachFilesRef.current(files);
+    };
+    window.addEventListener("dragover", onWindowDragOver);
+    window.addEventListener("drop", onWindowDrop);
+    return () => {
+      window.removeEventListener("dragover", onWindowDragOver);
+      window.removeEventListener("drop", onWindowDrop);
+    };
+  }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -615,7 +714,10 @@ export function BotComposer(props: {
           <RecordingComposerCard item={recording} />
         </div>
       ) : null}
-      {quotes.length > 0 || attachments.length > 0 || voiceClips.length > 0 ? (
+      {quotes.length > 0 ||
+      attachments.length > 0 ||
+      images.length > 0 ||
+      voiceClips.length > 0 ? (
         <div className="flex flex-wrap gap-1.5 px-3 pt-3" data-testid="bot-composer-attachments">
           <VoiceRecordingChips threadKey={recordingKey} clips={voiceClips} />
           {quotes.map((quote) => (
@@ -636,6 +738,24 @@ export function BotComposer(props: {
                   <XIcon className="size-3" />
                 </button>
               ) : null}
+            </span>
+          ))}
+          {images.map((image) => (
+            <span
+              key={image.id}
+              data-testid="bot-composer-image"
+              className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-lg border border-border bg-background ps-2 pe-1 text-xs text-foreground"
+            >
+              <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{image.name}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${image.name}`}
+                onClick={() => setImages((prev) => prev.filter((item) => item.id !== image.id))}
+                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <XIcon className="size-3" />
+              </button>
             </span>
           ))}
           {attachments.map((file) => (
@@ -677,8 +797,8 @@ export function BotComposer(props: {
         {props.toolbarStart}
         <button
           type="button"
-          aria-label="Attach a text file"
-          title="Attach a text file (or drop / paste)"
+          aria-label="Attach a file or picture"
+          title="Attach a text file or picture (or drop / paste)"
           onClick={() => fileInputRef.current?.click()}
           data-testid="bot-attach-file"
           className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
@@ -690,7 +810,7 @@ export function BotComposer(props: {
           type="file"
           multiple
           hidden
-          accept="text/*,.md,.json,.yaml,.yml,.toml,.csv,.log,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sh,.sql"
+          accept="image/*,text/*,.md,.json,.yaml,.yml,.toml,.csv,.log,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sh,.sql"
           onChange={onFileInputChange}
         />
         {dictationSupported ? (
