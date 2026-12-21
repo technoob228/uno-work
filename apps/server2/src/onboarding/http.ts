@@ -10,6 +10,12 @@
  *   Body: `{ include_uno_chats?: boolean, include_cli_history?: boolean, read_cli_history?: boolean, idle_days?: number, max_deep_chats?: number }`
  *   Returns: `HandoverInventoryResponse` (strictly read-only, secret-redacted, <= 2 KB excerpt per deep thread).
  *
+ * - `POST /api/manager/onboarding/setup-scan`
+ *   Body: `{ consent: true }`
+ *   Returns: `SetupScanV1` — how the coding agents are set up here (rules,
+ *   skills, MCP server shapes, memory, sign-in state, permission habits),
+ *   secret-free and redacted, <= 200 KB (`setupScanner.ts`).
+ *
  * Scan and inventory outputs are never logged.
  *
  * @module onboarding/http
@@ -37,11 +43,16 @@ import {
   type OnboardingEnvironmentKind,
   type OnboardingScanManifestV1,
 } from "./onboardingScanner.ts";
+import { runSetupScan, SETUP_SCAN_PATH, type SetupScanV1 } from "./setupScanner.ts";
 
 export const ONBOARDING_SCAN_PATH = "/api/manager/onboarding/scan";
 export const ONBOARDING_INVENTORY_PATH = "/api/manager/onboarding/inventory";
 const SCAN_HTTP_TIMEOUT_MS = 25_000;
 export const INVENTORY_HTTP_TIMEOUT_MS = 22_000;
+export const ONBOARDING_SETUP_SCAN_PATH = SETUP_SCAN_PATH;
+/** The client gives up at 20 s; the scanner itself stops starting reads ~3 s earlier. */
+export const SETUP_SCAN_HTTP_TIMEOUT_MS = 15_000;
+const SETUP_SCAN_READ_MARGIN_MS = 3_000;
 const AUTOMATIONS_LIST_TIMEOUT_MS = 4_000;
 
 const json = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body, { status });
@@ -127,6 +138,55 @@ export async function handleOnboardingScanPayload(
   return { status: 200, body: manifest };
 }
 
+export async function handleSetupScanPayload(
+  body: Record<string, unknown>,
+  defaults: {
+    readonly homeDir?: string;
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly timeoutMs?: number;
+    readonly skipSqlite?: boolean;
+  } = {},
+): Promise<{
+  readonly status: number;
+  readonly body: SetupScanV1 | { readonly error: string; readonly code: string };
+}> {
+  if (body["consent"] !== true) {
+    return {
+      status: 400,
+      body: {
+        code: "CONSENT_REQUIRED",
+        error: "Explicit consent (consent: true) is required before reading agent setup.",
+      },
+    };
+  }
+
+  const timeoutMs = defaults.timeoutMs ?? SETUP_SCAN_HTTP_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  const scan = runSetupScan({
+    timeoutMs: Math.max(2_000, timeoutMs - SETUP_SCAN_READ_MARGIN_MS),
+    ...(defaults.homeDir !== undefined ? { homeDir: defaults.homeDir } : {}),
+    ...(defaults.env !== undefined ? { env: defaults.env } : {}),
+    ...(defaults.skipSqlite ? { skipSqlite: true } : {}),
+  });
+  // The timeout may win; a late failure must not become an unhandled rejection.
+  void scan.catch(() => undefined);
+  try {
+    const result = await Promise.race([scan, timedOut]);
+    if (result === null) {
+      return {
+        status: 504,
+        body: { code: "SETUP_SCAN_TIMEOUT", error: "Reading the agent setup timed out." },
+      };
+    }
+    return { status: 200, body: result };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export function handleOnboardingInventoryPayload(
   body: Record<string, unknown>,
   options: Omit<CollectHandoverInventoryOptions, "request">,
@@ -171,6 +231,35 @@ export const onboardingScanRouteLayer = HttpRouter.add(
           body: {
             code: "SCAN_FAILED",
             error: "Onboarding metadata scan failed unexpectedly.",
+          },
+        }),
+      ),
+    );
+
+    return json(result.body, result.status);
+  }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
+);
+
+export const onboardingSetupScanRouteLayer = HttpRouter.add(
+  "POST",
+  ONBOARDING_SETUP_SCAN_PATH,
+  Effect.gen(function* () {
+    yield* authenticateOwnerSession;
+    const body = yield* readJsonBody;
+
+    const result = yield* Effect.tryPromise({
+      try: () => handleSetupScanPayload(body),
+      catch: (cause) =>
+        new OnboardingScanError({
+          message: cause instanceof Error ? cause.message : String(cause),
+        }),
+    }).pipe(
+      Effect.catchTag("OnboardingScanError", () =>
+        Effect.succeed({
+          status: 500,
+          body: {
+            code: "SETUP_SCAN_FAILED",
+            error: "Reading the agent setup failed unexpectedly.",
           },
         }),
       ),
@@ -256,5 +345,6 @@ export const onboardingInventoryRouteLayer = HttpRouter.add(
 
 export const onboardingRouteLayers = [
   onboardingScanRouteLayer,
+  onboardingSetupScanRouteLayer,
   onboardingInventoryRouteLayer,
 ] as const;

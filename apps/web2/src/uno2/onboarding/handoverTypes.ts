@@ -197,6 +197,8 @@ export interface HandoverPlanRequest {
   readonly connected_ai_sources: readonly string[];
   readonly include_cli_sessions: boolean;
   readonly max_deep_chats?: number | undefined;
+  /** ISO 639-1 language the person writes in; deal cards follow each chat's own language. */
+  readonly lang?: string | undefined;
 }
 
 export type HandoverPlanPhase = "collecting" | "classifying" | "synthesizing";

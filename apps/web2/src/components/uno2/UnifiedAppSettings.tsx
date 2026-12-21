@@ -12,7 +12,7 @@
  * @module components/uno2/UnifiedAppSettings
  */
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowRightLeftIcon, ChevronRightIcon, SparklesIcon } from "lucide-react";
+import { ChevronRightIcon, SparklesIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { LookSection } from "../../blocks/LookSettings";
@@ -24,6 +24,7 @@ import { KeyboardSettings } from "../settings/KeyboardSettings";
 import { GeneralSettingsPanel } from "../settings/SettingsPanels";
 import { SettingsPageContainer } from "../settings/settingsLayout";
 import { cn } from "../../lib/utils";
+import { MagicImportUndoRow } from "../onboarding/magic/MagicImportUndoRow";
 import { ProactivitySettingsSection } from "./ProactivitySettingsSection";
 import { SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
 import { QuietButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
@@ -136,36 +137,19 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
           <Uno2Section label="Workspace setup" testId="settings-app-workspace-setup">
             <Uno2Row
               variant="setting"
-              title="Hand over work to bots"
-              description="Look through open chats on all your computers and hand them to your bots in one place."
-              trailing={
-                <QuietButton
-                  data-testid="settings-handover-open"
-                  onClick={() =>
-                    void navigate({ to: "/onboarding", search: { rerun: "1", mode: "handover" } })
-                  }
-                >
-                  <ArrowRightLeftIcon />
-                  Hand over work
-                </QuietButton>
-              }
-            />
-            <Uno2Row
-              variant="setting"
-              title="AI workspace setup"
-              description="Run the setup wizard again to add projects, connectors or bots. Nothing you have is removed."
+              title="Bring in your setup"
+              description="Rules, skills, connections and work in progress from your agents. Added to Uno, nothing overwritten."
               trailing={
                 <QuietButton
                   data-testid="settings-rerun-onboarding"
-                  onClick={() =>
-                    void navigate({ to: "/onboarding", search: { rerun: "1", mode: "classic" } })
-                  }
+                  onClick={() => void navigate({ to: "/onboarding", search: { rerun: "1" } })}
                 >
                   <SparklesIcon />
-                  Re-run AI workspace setup
+                  Start
                 </QuietButton>
               }
             />
+            <MagicImportUndoRow />
           </Uno2Section>
           <SettingsFold title="Sidebar and chats" testId="settings-app-chats">
             <GeneralSettingsPanel simple={!devMode} embedded part="chats" />

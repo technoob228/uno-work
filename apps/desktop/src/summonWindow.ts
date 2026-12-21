@@ -51,7 +51,13 @@ import {
 } from "./macosComputerActions.ts";
 import { createMacosHotkeyHelper, type NativeHotkeyStatus } from "./macosHotkeyHelper.ts";
 import type { SummonGestureCommand, SummonGestureDestination } from "./summonGesture.ts";
-import { createSummonHotkeyDriver } from "./summonHotkeyDriver.ts";
+import { createSummonHotkeyDriver, type SummonHotkeyCommandContext } from "./summonHotkeyDriver.ts";
+import {
+  broadcastQuickBarShown,
+  hotkeyTrigger,
+  quickBarShownEvent,
+  type SummonOpenTrigger,
+} from "./summonShown.ts";
 import { verifyRegisteredProjectRoot } from "./summonProjectRoot.ts";
 import { createTtsVoiceService } from "./ttsVoiceService.ts";
 
@@ -95,6 +101,11 @@ export interface SummonControllerDeps {
   readonly preloadPath: string;
   readonly getAppBaseUrl: () => string | null;
   readonly getMainWindow: () => BrowserWindow | null;
+  /**
+   * Every Uno Work window that hears "the Quick Bar was shown" (`SUMMON_SHOWN_CHANNEL`);
+   * the Quick Bar itself is always skipped. Defaults to the main window.
+   */
+  readonly listMainWindows?: () => readonly BrowserWindow[];
   readonly revealMainWindow: (window: BrowserWindow) => void;
   readonly openSettingsInMainWindow?: (section?: string) => void;
   readonly getAppDisplayName: () => string;
@@ -398,11 +409,12 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
   function executeGestureCommand(
     command: SummonGestureCommand,
-    context: { readonly botId: string | null },
+    context: SummonHotkeyCommandContext,
   ): void {
     if (command.type === "schedule-reveal") return; // the driver owns the timer
+    const trigger = hotkeyTrigger(context.targetKind);
     if (command.type === "open-screen") {
-      open({ mode: "screen", allowToggleHide: false });
+      open({ mode: "screen", allowToggleHide: false, trigger });
       return;
     }
     if (command.destination === "work") {
@@ -439,6 +451,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
             mode: "voice",
             allowToggleHide: false,
             triggeredAtMs: command.ts,
+            trigger,
           });
         } else {
           // Microphone at once, bar only once the press is clean (no ⌘C surprise).
@@ -454,7 +467,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         }
         return;
       case "reveal":
-        open({ botId: context.botId, mode: "voice", allowToggleHide: false });
+        open({ botId: context.botId, mode: "voice", allowToggleHide: false, trigger });
         return;
       case "send":
         isListening = false;
@@ -477,9 +490,20 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         sendSummonEvent({ type: "ptt-hands-free" });
         return;
       case "open-type":
-        open({ botId: command.botId, mode: "type", allowToggleHide: true });
+        open({ botId: command.botId, mode: "type", allowToggleHide: true, trigger });
         return;
     }
+  }
+
+  /** Tell the Uno Work windows the bar is up, and whether a summon key did it. */
+  function announceShown(trigger: SummonOpenTrigger | undefined): void {
+    const main = deps.getMainWindow();
+    const windows = deps.listMainWindows?.() ?? (main ? [main] : []);
+    broadcastQuickBarShown(
+      windows,
+      (window) => window === summonWindow,
+      quickBarShownEvent(trigger, Date.now()),
+    );
   }
 
   const hotkeys = createSummonHotkeyDriver({
@@ -808,6 +832,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     readonly mode?: DesktopSummonOpenMode | undefined;
     readonly allowToggleHide?: boolean | undefined;
     readonly triggeredAtMs?: number | undefined;
+    readonly trigger?: SummonOpenTrigger | undefined;
   }): void {
     const mode = options?.mode ?? "type";
     const requestedBotId = options?.botId ?? null;
@@ -892,6 +917,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       win.webContents.send(SUMMON_EVENT_CHANNEL, event);
     }
     syncEscapeRegistration();
+    announceShown(options?.trigger);
   }
 
   function resize(height: number, width?: number): void {

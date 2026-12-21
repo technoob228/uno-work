@@ -564,6 +564,8 @@ function getSummonController(): SummonController | null {
         devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),
       }),
     getMainWindow: () => getNonSummonWindow(),
+    // Like the update state, "the Quick Bar was shown" goes to every app window.
+    listMainWindows: () => BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed()),
     revealMainWindow: (win) => revealWindow(win),
     openSettingsInMainWindow: (section) => {
       dispatchMenuAction(section === "keyboard" ? "open-settings:keyboard" : "open-settings");

@@ -29,6 +29,7 @@ import {
   type SummonGestureEvent,
   type SummonGestureState,
   type SummonGestureTarget,
+  type SummonGestureTargetKind,
 } from "./summonGesture.ts";
 import { finalizeSummonRegistrations, normalizeSummonShortcut } from "./summonShortcuts.ts";
 
@@ -40,6 +41,8 @@ const MONITOR_PRESS_WINDOW_MS = 400;
 export interface SummonHotkeyCommandContext {
   /** Bot the current gesture talks to (`null` = the bar's / chat's current bot). */
   readonly botId: string | null;
+  /** Which kind of shortcut was pressed last in this gesture (`null` before any press). */
+  readonly targetKind: SummonGestureTargetKind | null;
 }
 
 export interface SummonHotkeyDriverDeps {
@@ -101,6 +104,7 @@ export function createSummonHotkeyDriver(deps: SummonHotkeyDriverDeps): SummonHo
   let monitorActive = false;
   let state: SummonGestureState = INITIAL_SUMMON_GESTURE_STATE;
   let currentBotId: string | null = null;
+  let currentTargetKind: SummonGestureTargetKind | null = null;
   const registered = new Map<string, RegisteredShortcut>();
   const electronAccelerators = new Set<string>();
   const lastMonitorDownAt = new Map<string, number>();
@@ -129,13 +133,14 @@ export function createSummonHotkeyDriver(deps: SummonHotkeyDriverDeps): SummonHo
         }, command.delayMs);
         continue;
       }
-      deps.execute(command, { botId: currentBotId });
+      deps.execute(command, { botId: currentBotId, targetKind: currentTargetKind });
     }
   }
 
   function press(shortcut: string, ts: number): void {
     const entry = registered.get(shortcut);
     if (!entry || !config) return;
+    currentTargetKind = entry.target.kind;
     dispatch({
       type: "down",
       shortcut,
