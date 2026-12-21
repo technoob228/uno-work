@@ -164,9 +164,19 @@ export function noteAgentCliLaunch(
   const dir = agentCliDir(kind, root);
   // Read and written in one go, like the updater's own changes; it reads the
   // file again before each of them, so its lock is not needed here.
-  writeAgentCliState(
-    dir,
-    goBackFrom(readAgentCliState(dir), version, `does not start in chats: ${fault}`.slice(0, 300)),
-  );
+  try {
+    writeAgentCliState(
+      dir,
+      goBackFrom(
+        readAgentCliState(dir),
+        version,
+        `does not start in chats: ${fault}`.slice(0, 300),
+      ),
+    );
+  } catch {
+    // A full disk or no rights: the chat still has to end with its own error,
+    // so nothing is thrown at it. The next failed start tries again.
+    return null;
+  }
   return version;
 }

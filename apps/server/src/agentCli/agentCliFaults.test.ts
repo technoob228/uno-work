@@ -130,6 +130,19 @@ describe("after a switch", () => {
     expect(readAgentCliState(dir).previous).toBeUndefined();
   });
 
+  it("throws nothing at the chat when going back can't be saved, and tries again", () => {
+    const dir = ownCopies("claude", "exit 1");
+    const { path } = activeOwnCli("claude", dir)!;
+    noteAgentCliLaunch("claude", path, "unknown option", { root });
+    // A file where the folder was: works for root too, unlike taking rights away.
+    fs.renameSync(dir, `${dir}.away`);
+    fs.writeFileSync(dir, "");
+    expect(noteAgentCliLaunch("claude", path, "unknown option", { root })).toBeNull();
+    fs.rmSync(dir);
+    fs.renameSync(`${dir}.away`, dir);
+    expect(noteAgentCliLaunch("claude", path, "unknown option", { root })).toBe("1.2.0");
+  });
+
   it("leaves a version alone once it has started, and the person's CLI always", () => {
     const dir = ownCopies("claude", "exit 1");
     const { path } = activeOwnCli("claude", dir)!;
