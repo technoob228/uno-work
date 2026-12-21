@@ -48,8 +48,10 @@ import {
   foundProjectsFrom,
   type InterviewAnswers,
   type InterviewFindings,
+  type InterviewQuestion,
   type InterviewQuestionId,
   interviewProgress,
+  type NextQuestion,
   nextQuestion,
   projectKey,
   skipsPermissionPrompts,
@@ -65,6 +67,9 @@ import type {
   SetupScanV1,
 } from "../../../uno2/onboarding/magic/setupScanTypes";
 import { buildHandoverTargetsFromComputers } from "../v2/useHandoverFlow";
+
+/** How long a question may wait for what it's built from. */
+export const MATERIAL_GRACE_MS = 2_500;
 
 export type MagicStep = "hello" | "interview" | "pick" | "summary" | "key_summon" | "key_bots";
 
@@ -236,6 +241,13 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
   const [applied, setApplied] = useState<AppliedBots | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  // Questions wait for their material at most this long, then Uno decides without it.
+  const [graceOver, setGraceOver] = useState(false);
+  useEffect(() => {
+    if (!started) return;
+    const t = setTimeout(() => setGraceOver(true), MATERIAL_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [started]);
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const existingBotRefs = useMemo<readonly HandoverExistingBotRef[]>(
@@ -348,8 +360,13 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
       projects,
       signedInAgents: scan === undefined ? null : (scan?.agents.filter((a) => a.signed_in).map((a) => a.id) ?? []),
       connectedFamilies: options.connectedFamilies,
-      telegramLinked: Boolean(inventories?.some((i) => i.assistant.telegram_connected)),
-      skipsPermissionPrompts: skipsPermissionPrompts(scan ?? null),
+      telegramLinked:
+        inventories !== null
+          ? inventories.some((i) => i.assistant.telegram_connected === true)
+          : graceOver
+            ? false
+            : null,
+      skipsPermissionPrompts: scan !== undefined || graceOver ? skipsPermissionPrompts(scan ?? null) : null,
       inProgress: plan
         ? {
             total: activeSet.size,
@@ -357,9 +374,18 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
           }
         : null,
     };
-  }, [inventories, options.connectedFamilies, plan, projects, scan]);
+  }, [graceOver, inventories, options.connectedFamilies, plan, projects, scan]);
 
-  const next = useMemo(() => nextQuestion(findings, answers), [answers, findings]);
+  // A shown question stays put until answered: data landing in the background
+  // never swaps or reorders it under the person's cursor.
+  const computedNext = useMemo(() => nextQuestion(findings, answers), [answers, findings]);
+  const [frozen, setFrozen] = useState<InterviewQuestion | null>(null);
+  useEffect(() => {
+    if (frozen && !answers[frozen.id]) return;
+    setFrozen(computedNext.kind === "ask" ? computedNext.question : null);
+  }, [answers, computedNext, frozen]);
+  const next: NextQuestion =
+    frozen && !answers[frozen.id] ? { kind: "ask", question: frozen } : computedNext;
   const progress = useMemo(() => interviewProgress(findings, answers), [answers, findings]);
 
   // Interview finished → summary (or the deal picker first).
@@ -602,6 +628,7 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
     step,
     setStep,
     start,
+    answeredCount: Object.keys(answers).length,
     feed,
     progress,
     next,

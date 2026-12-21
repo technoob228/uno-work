@@ -528,11 +528,13 @@ function BotsScreen(
   );
 }
 
-function WaitingScreen() {
+function WaitingScreen(props: { readonly warmingUp: boolean }) {
   return (
     <div className="flex flex-col gap-4" data-testid="magic-waiting">
-      <Heading>Sorting what’s still in progress…</Heading>
-      <Breathing>Almost there.</Breathing>
+      <Heading>
+        {props.warmingUp ? "Getting to know how you work…" : "Sorting what’s still in progress…"}
+      </Heading>
+      <Breathing>{props.warmingUp ? "A few seconds." : "Almost there."}</Breathing>
     </div>
   );
 }
@@ -551,10 +553,14 @@ export function MagicOnboardingView(props: MagicOnboardingViewProps) {
       data-step={step}
     >
       <header className="flex h-14 shrink-0 items-center justify-between px-6">
-        <span className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-          <UnoIcon className="size-4" />
-          Uno
-        </span>
+        {step === "hello" ? (
+          <span />
+        ) : (
+          <span className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+            <UnoIcon className="size-4" />
+            Uno
+          </span>
+        )}
         {step === "interview" ? <ProgressDots done={props.progress.done} total={props.progress.total} /> : <span />}
         {step === "interview" || step === "pick" ? (
           <TextAction className="text-xs" onClick={props.onSkipQuestions} data-testid="magic-skip-questions">
@@ -573,7 +579,7 @@ export function MagicOnboardingView(props: MagicOnboardingViewProps) {
             props.question ? (
               <QuestionScreen question={props.question} onAnswer={props.onAnswer} />
             ) : (
-              <WaitingScreen />
+              <WaitingScreen warmingUp={props.progress.done === 0} />
             )
           ) : step === "pick" ? (
             <PickScreen

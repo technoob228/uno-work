@@ -29,8 +29,10 @@ export interface InterviewFindings {
   /** null while the setup scan is running; [] when it finished empty or is unsupported (web). */
   readonly signedInAgents: readonly SetupAgentId[] | null;
   readonly connectedFamilies: ReadonlySet<AiFamily>;
-  readonly telegramLinked: boolean;
-  readonly skipsPermissionPrompts: boolean;
+  /** null while unknown — the question waits a moment for it. */
+  readonly telegramLinked: boolean | null;
+  /** null while unknown — the question waits a moment for it. */
+  readonly skipsPermissionPrompts: boolean | null;
   /** null while the handover plan is being built. */
   readonly inProgress: { readonly total: number; readonly waiting: number } | null;
 }
@@ -163,6 +165,7 @@ export function buildQuestion(
       };
     }
     case "reach": {
+      if (findings.telegramLinked === null) return "pending";
       return findings.telegramLinked
         ? {
             id,
@@ -183,6 +186,7 @@ export function buildQuestion(
           };
     }
     case "freedom": {
+      if (findings.skipsPermissionPrompts === null) return "pending";
       return {
         id,
         prompt: "How much can bots do on their own?",
@@ -305,21 +309,22 @@ export function foundProjectsFrom(input: {
     if (cur) cur.chats += by;
     else counts.set(key, { name: clean, chats: by });
   };
+  if (!input.plan && !input.inventories) return null;
+  // All recent chats count (the chat lists), not only unfinished work (the plan).
+  for (const inv of input.inventories ?? []) {
+    const nameById = new Map(inv.projects.map((p) => [p.id ?? p.path, p.name]));
+    for (const p of inv.projects) bump(p.name, 0);
+    for (const t of inv.threads) bump(t.project_name ?? nameById.get(t.project_id ?? ""), 1);
+    for (const c of inv.cli_sessions ?? []) bump(basename(c.cwd), 1);
+  }
   if (input.plan) {
     for (const p of input.plan.projects) bump(p.name, 0);
-    const nameById = new Map(input.plan.projects.map((p) => [p.canonical_id, p.name]));
-    for (const deal of input.plan.deals) {
-      bump(deal.project_name ?? nameById.get(deal.project_canonical_id ?? ""), 1);
+    if (!input.inventories) {
+      const nameById = new Map(input.plan.projects.map((p) => [p.canonical_id, p.name]));
+      for (const deal of input.plan.deals) {
+        bump(deal.project_name ?? nameById.get(deal.project_canonical_id ?? ""), 1);
+      }
     }
-  } else if (input.inventories) {
-    for (const inv of input.inventories) {
-      const nameById = new Map(inv.projects.map((p) => [p.id ?? p.path, p.name]));
-      for (const p of inv.projects) bump(p.name, 0);
-      for (const t of inv.threads) bump(t.project_name ?? nameById.get(t.project_id ?? ""), 1);
-      for (const c of inv.cli_sessions ?? []) bump(basename(c.cwd), 1);
-    }
-  } else {
-    return null;
   }
   return [...counts.entries()].map(([id, v]) => ({ id, name: v.name, recentChats: v.chats }));
 }

@@ -109,6 +109,19 @@ describe("nextQuestion", () => {
     expect(third.kind).toBe("waiting");
   });
 
+  it("waits a moment for what reach and freedom are built from", () => {
+    const f = findings({
+      projects: null,
+      signedInAgents: null,
+      inProgress: null,
+      telegramLinked: null,
+      skipsPermissionPrompts: null,
+    });
+    expect(buildQuestion("reach", f)).toBe("pending");
+    expect(buildQuestion("freedom", f)).toBe("pending");
+    expect(nextQuestion(f, {}).kind).toBe("waiting");
+  });
+
   it("is done when everything askable is answered", () => {
     const f = findings({ projects: [], signedInAgents: [], inProgress: { total: 0, waiting: 0 } });
     expect(nextQuestion(f, { reach: { optionId: "here" }, freedom: { optionId: "forks" } }).kind).toBe("done");
@@ -152,7 +165,9 @@ describe("findings", () => {
       projects: [{ canonical_id: "uno-work-app", name: "Uno-Work-App", locations: [], auto_sync_eligible: true }],
       deals: [{ project_canonical_id: "uno-work-app" }],
     } as unknown as HandoverPlan;
-    expect(foundProjectsFrom({ plan, inventories: [inv] })).toEqual([
+    // With both: every recent chat counts, the plan only adds projects.
+    expect(foundProjectsFrom({ plan, inventories: [inv] })).toEqual(early);
+    expect(foundProjectsFrom({ plan, inventories: null })).toEqual([
       { id: "uno-work-app", name: "Uno-Work-App", recentChats: 1 },
     ]);
     expect(foundProjectsFrom({ plan: null, inventories: null })).toBeNull();
