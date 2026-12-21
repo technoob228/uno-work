@@ -1171,6 +1171,37 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("desktop UI pointer: served while it holds a UI, built-in otherwise, per request", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ui-builtin-" });
+      yield* fileSystem.writeFileString(
+        path.join(staticDir, "index.html"),
+        "<html>builtin-ui</html>",
+      );
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ui-ota-" });
+      const uiOverlayDir = path.join(root, "current");
+
+      yield* buildAppUnderTest({ config: { staticDir, uiOverlayDir } });
+
+      const before = yield* HttpClient.get("/");
+      assert.include(yield* before.text, "builtin-ui");
+
+      yield* fileSystem.makeDirectory(uiOverlayDir);
+      yield* fileSystem.writeFileString(
+        path.join(uiOverlayDir, "index.html"),
+        "<html>ota-ui</html>",
+      );
+      const after = yield* HttpClient.get("/");
+      assert.include(yield* after.text, "ota-ui");
+
+      yield* fileSystem.remove(uiOverlayDir, { recursive: true });
+      const back = yield* HttpClient.get("/");
+      assert.include(yield* back.text, "builtin-ui");
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("SPA fallback: app routes get index.html with no-cache, missing assets get 404", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

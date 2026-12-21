@@ -4,7 +4,13 @@ import * as Path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pointUiCurrent, readUiOtaState, recordUiLoad, uiCurrentTarget } from "./cache.ts";
+import {
+  pageIsFromUiDir,
+  pointUiCurrent,
+  readUiOtaState,
+  recordUiLoad,
+  uiCurrentTarget,
+} from "./cache.ts";
 import {
   checkForUiUpdate,
   consumeUiSafeModeRequest,
@@ -56,6 +62,33 @@ describe("pointUiCurrent", () => {
     expect(FS.readFileSync(Path.join(link, "index.html"), "utf8")).toBe("b");
     expect(uiCurrentTarget(root)).toBe(Path.resolve(b));
     expect(FS.readdirSync(root).filter((n) => n.startsWith("current.new"))).toEqual([]);
+  });
+
+  it("built-in UI removes the pointer (never a link into app.asar)", () => {
+    const root = tmp();
+    const a = tmp();
+    FS.writeFileSync(Path.join(a, "index.html"), "a");
+    const link = pointUiCurrent(root, a);
+    pointUiCurrent(root, null);
+    expect(FS.existsSync(link)).toBe(false);
+    expect(uiCurrentTarget(root)).toBeNull();
+    pointUiCurrent(root, null);
+    pointUiCurrent(root, a);
+    expect(FS.readFileSync(Path.join(link, "index.html"), "utf8")).toBe("a");
+  });
+});
+
+describe("pageIsFromUiDir", () => {
+  it("matches the page's entry script against the version's index.html", () => {
+    const dir = tmp();
+    FS.writeFileSync(
+      Path.join(dir, "index.html"),
+      '<script type="module" src="/assets2/index-NEW123.js"></script>',
+    );
+    expect(pageIsFromUiDir(dir, "/assets2/index-NEW123.js")).toBe(true);
+    expect(pageIsFromUiDir(dir, "/assets2/index-OLD999.js")).toBe(false);
+    expect(pageIsFromUiDir(dir, "")).toBe(true);
+    expect(pageIsFromUiDir(tmp(), "/assets2/index-NEW123.js")).toBe(true);
   });
 });
 
