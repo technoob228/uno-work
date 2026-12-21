@@ -8,6 +8,10 @@
 
 ---
 
+## v0.0.218 — 2026-12-21
+
+- **Uno Work 2.0 early access: a new first-run setup.** Uno reads your current setup (global agent rules, skills, connected tools and recent chats) while you answer a few questions about how you work. It then adds what it found to your bots without overwriting anything, with one-click undo. Quick Bar shortcuts are taught by trying them.
+
 ## v0.0.217 — 2026-12-21
 
 - **Includes everything planned for 0.0.216** (0.0.216 was not released on its own): for Uno Work 2.0 early access, a main chat for each project, text saved for later on this device, and opt-in Live voice in Quick Bar.
