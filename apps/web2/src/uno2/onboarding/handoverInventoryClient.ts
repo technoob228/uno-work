@@ -1359,6 +1359,8 @@ export interface RequestHandoverPlanOptions {
   readonly connected_ai_sources: readonly string[];
   readonly include_cli_sessions: boolean;
   readonly max_deep_chats?: number | undefined;
+  /** ISO 639-1 language hint for bot summaries (deal cards follow each chat's language). */
+  readonly lang?: string | undefined;
   /** Hard timeout for the whole plan request (default 120_000 ms). */
   readonly timeoutMs?: number | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -1445,6 +1447,7 @@ export async function requestHandoverPlan(
     connected_ai_sources: opts.connected_ai_sources,
     include_cli_sessions: opts.include_cli_sessions,
     ...(opts.max_deep_chats !== undefined ? { max_deep_chats: opts.max_deep_chats } : {}),
+    ...(opts.lang ? { lang: opts.lang } : {}),
   };
 
   const sanitizeContext = {

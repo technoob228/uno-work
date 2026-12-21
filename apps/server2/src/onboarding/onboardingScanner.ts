@@ -36,8 +36,15 @@ import {
   isZstdPath,
   resolveChatRoots,
 } from "../myComputer/import/chatPaths.ts";
-import { peekClaudeSession } from "../myComputer/import/claudeSessions.ts";
-import { parseCodexIndex, peekCodexSession } from "../myComputer/import/codexSessions.ts";
+import {
+  extractClaudeExcerpts,
+  peekClaudeSession,
+} from "../myComputer/import/claudeSessions.ts";
+import {
+  extractCodexExcerpts,
+  parseCodexIndex,
+  peekCodexSession,
+} from "../myComputer/import/codexSessions.ts";
 import { isoDate, type SessionPeek } from "../myComputer/import/sessionText.ts";
 import { isAutoSyncableFolderPath } from "../projectSync/projectSyncCore.ts";
 import {
@@ -197,12 +204,32 @@ const STACK_HINT_MAP: ReadonlyArray<readonly [RegExp, string]> = [
   [/^wrangler\.(?:toml|jsonc?)$/i, "cloudflare"],
 ];
 
-interface RawSessionSignal {
+/**
+ * One local CLI session as Phase A saw it. `firstUserMessage` is the person's
+ * raw first prompt (clamped, NOT redacted): it never enters the scan manifest
+ * and callers must redact it before it leaves the process.
+ */
+export interface OnboardingSessionSignal {
   readonly provider: OnboardingProvider;
   readonly sessionId: string;
   readonly title: string;
   readonly cwd: string | null;
   readonly lastActiveAt: string;
+  readonly firstUserMessage: string | null;
+}
+
+type RawSessionSignal = OnboardingSessionSignal;
+
+/** Raw first prompts are kept short in memory; consumers clamp further. */
+const MAX_FIRST_MESSAGE_CHARS = 1_000;
+
+function clampFirstMessage(text: string | null): string | null {
+  if (!text) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  return trimmed.length <= MAX_FIRST_MESSAGE_CHARS
+    ? trimmed
+    : trimmed.slice(0, MAX_FIRST_MESSAGE_CHARS);
 }
 
 interface CandidateSessionFile {
@@ -474,6 +501,7 @@ async function scanClaudeLocal(input: {
       title: clampString(input.redactor.redact(rawTitle), MAX_TITLE_CHARS),
       cwd: parsed.cwd,
       lastActiveAt,
+      firstUserMessage: clampFirstMessage(extractClaudeExcerpts(peek).firstUserMessage),
     });
   });
 
@@ -633,6 +661,7 @@ async function scanCodexLocal(input: {
       title: clampString(input.redactor.redact(rawTitle), MAX_TITLE_CHARS),
       cwd: parsed.cwd,
       lastActiveAt,
+      firstUserMessage: clampFirstMessage(extractCodexExcerpts(peek).firstUserMessage),
     });
   });
 
@@ -865,6 +894,229 @@ function fitManifestWithinBudget(manifest: OnboardingScanManifestV1): Onboarding
   return current;
 }
 
+export interface CliSessionSignals {
+  readonly sessions: ReadonlyArray<OnboardingSessionSignal>;
+  /** Absolute roots that existed and were looked at. */
+  readonly rootsChecked: ReadonlyArray<string>;
+  readonly filesPeeked: number;
+  readonly sensitiveSkipped: number;
+}
+
+/**
+ * Phase A on its own: peeks recent Claude Code, Codex and Antigravity sessions
+ * (60 days, newest first, bounded counts) without following symlinks. Shared by
+ * the onboarding scan and the setup scan (`setupScanner.ts`).
+ */
+export async function collectCliSessionSignals(input: {
+  readonly homeDir: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly nowMs: number;
+  readonly deadlineMs: number;
+  readonly redactor: SecretRedactor;
+  readonly skipSqlite?: boolean;
+}): Promise<CliSessionSignals> {
+  const { homeDir, env, redactor } = input;
+  const cutoff60dMs = input.nowMs - MAX_SESSION_AGE_DAYS * 86_400_000;
+  const chatRoots = resolveChatRoots({
+    os: process.platform === "win32" ? "windows" : "posix",
+    home: homeDir,
+    env: {
+      claudeConfigDir: env["CLAUDE_CONFIG_DIR"]?.trim() || null,
+      codexHome: env["CODEX_HOME"]?.trim() || null,
+      xdgDataHome: env["XDG_DATA_HOME"]?.trim() || null,
+      hasSqlite3: false,
+      hasOpenCode: false,
+    },
+  });
+
+  const agOpts: AntigravityLocalScanOptions = {
+    homeDir,
+    env,
+    maxDays: MAX_SESSION_AGE_DAYS,
+    nowMs: input.nowMs,
+    ...(input.skipSqlite ? { skipSqlite: true } : {}),
+  };
+
+  const [claudeRes, codexRes, agRes] = await Promise.all([
+    scanClaudeLocal({
+      projectsRoot: chatRoots.claudeProjects,
+      cutoffMs: cutoff60dMs,
+      deadlineMs: input.deadlineMs,
+      redactor,
+    }),
+    scanCodexLocal({
+      sessionsRoot: chatRoots.codexSessions,
+      indexPath: chatRoots.codexIndex,
+      cutoffMs: cutoff60dMs,
+      deadlineMs: input.deadlineMs,
+      redactor,
+    }),
+    scanAntigravitySessionsLocal(agOpts),
+  ]);
+
+  const rootsChecked: Array<string> = [];
+  if (claudeRes.rootChecked) rootsChecked.push(claudeRes.rootChecked);
+  if (codexRes.rootChecked) rootsChecked.push(codexRes.rootChecked);
+  for (const r of agRes.rootsChecked) rootsChecked.push(r);
+
+  const sessions: Array<OnboardingSessionSignal> = [...claudeRes.sessions, ...codexRes.sessions];
+  for (const s of agRes.sessions) {
+    sessions.push({
+      provider: "antigravity",
+      sessionId: s.sessionId,
+      title: clampString(redactor.redact(s.title), MAX_TITLE_CHARS),
+      cwd: s.cwd,
+      lastActiveAt: s.lastActiveAt,
+      firstUserMessage: null,
+    });
+  }
+
+  return {
+    sessions,
+    rootsChecked,
+    filesPeeked: claudeRes.filesPeeked + codexRes.filesPeeked + agRes.filesPeeked,
+    sensitiveSkipped:
+      claudeRes.sensitiveSkipped + codexRes.sensitiveSkipped + agRes.sensitiveFilesSkipped,
+  };
+}
+
+export interface OnboardingProjectCandidate {
+  /** Canonical absolute project root (git root, worktrees collapsed). */
+  readonly dirPath: string;
+  readonly sessionCount30d: number;
+  readonly isGit: boolean;
+}
+
+/**
+ * Phase B discovery on its own: the top active session cwds collapsed onto
+ * their canonical git roots, plus direct git-repo children of `SCAN_ROOTS`,
+ * filtered by `isSafeOnboardingProjectDir` and ordered by 30-day activity.
+ */
+export async function discoverOnboardingProjectCandidates(input: {
+  readonly sessions: ReadonlyArray<OnboardingSessionSignal>;
+  readonly homeDir: string;
+  readonly nowMs: number;
+  readonly deadlineMs: number;
+  readonly limit?: number;
+}): Promise<{
+  readonly candidates: ReadonlyArray<OnboardingProjectCandidate>;
+  /** Absolute `SCAN_ROOTS` entries that existed and were listed. */
+  readonly rootsChecked: ReadonlyArray<string>;
+}> {
+  const { homeDir, deadlineMs } = input;
+  const cutoff30dMs = input.nowMs - RECENT_WINDOW_DAYS * 86_400_000;
+  const limit = Math.max(1, input.limit ?? MAX_PROJECTS);
+  const rootsChecked: Array<string> = [];
+
+  // Active cwds with 30-day counts from Phase A
+  const rawCwdCounts = new Map<string, number>();
+  for (const s of input.sessions) {
+    if (!s.cwd) continue;
+    const ts = Date.parse(s.lastActiveAt);
+    const weight = Number.isFinite(ts) && ts >= cutoff30dMs ? 1 : 0;
+    const rawCwd = path.resolve(s.cwd);
+    const resolvedCwd = await fsp.realpath(rawCwd).catch(() => rawCwd);
+    rawCwdCounts.set(resolvedCwd, (rawCwdCounts.get(resolvedCwd) ?? 0) + weight);
+  }
+
+  const candidateMap = new Map<string, { sessionCount30d: number; isGit: boolean }>();
+
+  // 1. Top 15 active cwds from Phase A (collapsing subdirs & git worktrees to canonical root)
+  const rankedCwds = [...rawCwdCounts.entries()]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, MAX_ACTIVE_CWDS);
+
+  for (const [cwdPath, count30d] of rankedCwds) {
+    if (Date.now() >= deadlineMs) break;
+    try {
+      const st = await fsp.lstat(cwdPath);
+      if (st.isSymbolicLink() || !st.isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    const resolved = await resolveCanonicalProjectRoot(cwdPath);
+    const canonical = await fsp.realpath(resolved.root).catch(() => resolved.root);
+    if (!isSafeOnboardingProjectDir(canonical, homeDir)) continue;
+    const prev = candidateMap.get(canonical);
+    candidateMap.set(canonical, {
+      sessionCount30d: (prev?.sessionCount30d ?? 0) + count30d,
+      isGit: (prev?.isGit ?? false) || resolved.isGit,
+    });
+  }
+
+  // 2. Direct git-repo children of SCAN_ROOTS (deduped by realpath for macOS case-insensitivity)
+  const seenRootRealpaths = new Set<string>();
+  for (const relRoot of SCAN_ROOTS) {
+    if (Date.now() >= deadlineMs) break;
+    const absRoot = path.join(homeDir, relRoot);
+    let rootReal: string;
+    try {
+      const st = await fsp.lstat(absRoot);
+      if (st.isSymbolicLink() || !st.isDirectory()) continue;
+      rootReal = await fsp.realpath(absRoot);
+    } catch {
+      continue;
+    }
+    if (seenRootRealpaths.has(rootReal)) continue;
+    seenRootRealpaths.add(rootReal);
+    rootsChecked.push(absRoot);
+
+    let children: ReadonlyArray<import("node:fs").Dirent>;
+    try {
+      children = await fsp.readdir(absRoot, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const child of children) {
+      if (!child.isDirectory() || child.isSymbolicLink() || child.name.startsWith(".")) continue;
+      const childPath = path.join(absRoot, child.name);
+      const gitPath = path.join(childPath, ".git");
+      let isGitRepo = false;
+      try {
+        await fsp.lstat(gitPath);
+        isGitRepo = true;
+      } catch {
+        isGitRepo = false;
+      }
+      if (!isGitRepo) continue;
+      const canonical = await fsp.realpath(childPath).catch(() => childPath);
+      if (!isSafeOnboardingProjectDir(canonical, homeDir)) continue;
+      if (!candidateMap.has(canonical)) {
+        candidateMap.set(canonical, { sessionCount30d: 0, isGit: true });
+      }
+    }
+  }
+
+  // Also include remaining session counts for any discovered repo whose subdirs/worktrees matched
+  for (const [cwdPath, count30d] of rawCwdCounts.entries()) {
+    if (count30d <= 0) continue;
+    for (const [repoRoot, meta] of candidateMap.entries()) {
+      if (cwdPath === repoRoot || cwdPath.startsWith(`${repoRoot}${path.sep}`)) {
+        if (!rankedCwds.some(([r]) => r === cwdPath)) {
+          meta.sessionCount30d += count30d;
+        }
+        break;
+      }
+    }
+  }
+
+  const candidates = [...candidateMap.entries()]
+    .toSorted((a, b) => {
+      if (b[1].sessionCount30d !== a[1].sessionCount30d) {
+        return b[1].sessionCount30d - a[1].sessionCount30d;
+      }
+      return a[0].localeCompare(b[0]);
+    })
+    .slice(0, limit)
+    .map(([dirPath, meta]) => ({
+      dirPath,
+      sessionCount30d: meta.sessionCount30d,
+      isGit: meta.isGit,
+    }));
+
+  return { candidates, rootsChecked };
+}
+
 /**
  * Runs the bounded, consent-gated, metadata-only onboarding scan on this machine.
  */
@@ -889,7 +1141,6 @@ export async function runOnboardingScan(
   let projectDirsInspected = 0;
   let sensitiveFilesSkipped = 0;
 
-  const cutoff60dMs = nowMs - MAX_SESSION_AGE_DAYS * 86_400_000;
   const cutoff30dMs = nowMs - RECENT_WINDOW_DAYS * 86_400_000;
 
   const allSessions: Array<RawSessionSignal> = [];
@@ -904,66 +1155,21 @@ export async function runOnboardingScan(
 
   // ── Phase A: CLI History Metadata Extractor ────────────────────────────
   if (includeCliHistory) {
-    const chatRoots = resolveChatRoots({
-      os: process.platform === "win32" ? "windows" : "posix",
-      home: homeDir,
-      env: {
-        claudeConfigDir: env["CLAUDE_CONFIG_DIR"]?.trim() || null,
-        codexHome: env["CODEX_HOME"]?.trim() || null,
-        xdgDataHome: env["XDG_DATA_HOME"]?.trim() || null,
-        hasSqlite3: false,
-        hasOpenCode: false,
-      },
-    });
-
-    const agOpts: AntigravityLocalScanOptions = {
+    const signals = await collectCliSessionSignals({
       homeDir,
       env,
-      maxDays: MAX_SESSION_AGE_DAYS,
       nowMs,
+      deadlineMs: phaseADeadline,
+      redactor,
       ...(options.skipSqlite ? { skipSqlite: true } : {}),
-    };
+    });
 
-    const [claudeRes, codexRes, agRes] = await Promise.all([
-      scanClaudeLocal({
-        projectsRoot: chatRoots.claudeProjects,
-        cutoffMs: cutoff60dMs,
-        deadlineMs: phaseADeadline,
-        redactor,
-      }),
-      scanCodexLocal({
-        sessionsRoot: chatRoots.codexSessions,
-        indexPath: chatRoots.codexIndex,
-        cutoffMs: cutoff60dMs,
-        deadlineMs: phaseADeadline,
-        redactor,
-      }),
-      scanAntigravitySessionsLocal(agOpts),
-    ]);
-
-    if (claudeRes.rootChecked)
-      rootsChecked.add(toTildePath(claudeRes.rootChecked, homeDir) ?? claudeRes.rootChecked);
-    if (codexRes.rootChecked)
-      rootsChecked.add(toTildePath(codexRes.rootChecked, homeDir) ?? codexRes.rootChecked);
-    for (const r of agRes.rootsChecked) {
+    for (const r of signals.rootsChecked) {
       rootsChecked.add(toTildePath(r, homeDir) ?? r);
     }
-
-    sessionFilesPeeked += claudeRes.filesPeeked + codexRes.filesPeeked + agRes.filesPeeked;
-    sensitiveFilesSkipped +=
-      claudeRes.sensitiveSkipped + codexRes.sensitiveSkipped + agRes.sensitiveFilesSkipped;
-
-    for (const s of claudeRes.sessions) allSessions.push(s);
-    for (const s of codexRes.sessions) allSessions.push(s);
-    for (const s of agRes.sessions) {
-      allSessions.push({
-        provider: "antigravity",
-        sessionId: s.sessionId,
-        title: clampString(redactor.redact(s.title), MAX_TITLE_CHARS),
-        cwd: s.cwd,
-        lastActiveAt: s.lastActiveAt,
-      });
-    }
+    sessionFilesPeeked += signals.filesPeeked;
+    sensitiveFilesSkipped += signals.sensitiveSkipped;
+    for (const s of signals.sessions) allSessions.push(s);
 
     for (const s of allSessions) {
       const bucket = providerCounts[s.provider];
@@ -1000,117 +1206,26 @@ export async function runOnboardingScan(
     });
   }
 
-  // Compute active cwds with 30-day counts from Phase A
-  const rawCwdCounts = new Map<string, number>();
-  for (const s of allSessions) {
-    if (!s.cwd) continue;
-    const ts = Date.parse(s.lastActiveAt);
-    const weight = Number.isFinite(ts) && ts >= cutoff30dMs ? 1 : 0;
-    const rawCwd = path.resolve(s.cwd);
-    const resolvedCwd = await fsp.realpath(rawCwd).catch(() => rawCwd);
-    rawCwdCounts.set(resolvedCwd, (rawCwdCounts.get(resolvedCwd) ?? 0) + weight);
-  }
-
   // ── Phase B: Selective Top-Level Project Scanner ───────────────────────
   const projects: Array<OnboardingScannedProject> = [];
   if (includeProjects && Date.now() < phaseBDeadline) {
-    const candidateMap = new Map<string, { sessionCount30d: number; isGit: boolean }>();
-
-    // 1. Top 15 active cwds from Phase A (collapsing subdirs & git worktrees to canonical root)
-    const rankedCwds = [...rawCwdCounts.entries()]
-      .toSorted((a, b) => b[1] - a[1])
-      .slice(0, MAX_ACTIVE_CWDS);
-
-    for (const [cwdPath, count30d] of rankedCwds) {
-      if (Date.now() >= phaseBDeadline) break;
-      try {
-        const st = await fsp.lstat(cwdPath);
-        if (st.isSymbolicLink() || !st.isDirectory()) continue;
-      } catch {
-        continue;
-      }
-      const resolved = await resolveCanonicalProjectRoot(cwdPath);
-      const canonical = await fsp.realpath(resolved.root).catch(() => resolved.root);
-      if (!isSafeOnboardingProjectDir(canonical, homeDir)) continue;
-      const prev = candidateMap.get(canonical);
-      candidateMap.set(canonical, {
-        sessionCount30d: (prev?.sessionCount30d ?? 0) + count30d,
-        isGit: (prev?.isGit ?? false) || resolved.isGit,
-      });
+    const discovery = await discoverOnboardingProjectCandidates({
+      sessions: allSessions,
+      homeDir,
+      nowMs,
+      deadlineMs: phaseBDeadline,
+    });
+    for (const r of discovery.rootsChecked) {
+      rootsChecked.add(toTildePath(r, homeDir) ?? r);
     }
-
-    // 2. Direct git-repo children of SCAN_ROOTS (deduped by realpath for macOS case-insensitivity)
-    const seenRootRealpaths = new Set<string>();
-    for (const relRoot of SCAN_ROOTS) {
-      if (Date.now() >= phaseBDeadline) break;
-      const absRoot = path.join(homeDir, relRoot);
-      let rootReal: string;
-      try {
-        const st = await fsp.lstat(absRoot);
-        if (st.isSymbolicLink() || !st.isDirectory()) continue;
-        rootReal = await fsp.realpath(absRoot);
-      } catch {
-        continue;
-      }
-      if (seenRootRealpaths.has(rootReal)) continue;
-      seenRootRealpaths.add(rootReal);
-      rootsChecked.add(toTildePath(absRoot, homeDir) ?? absRoot);
-
-      let children: ReadonlyArray<import("node:fs").Dirent>;
-      try {
-        children = await fsp.readdir(absRoot, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const child of children) {
-        if (!child.isDirectory() || child.isSymbolicLink() || child.name.startsWith(".")) continue;
-        const childPath = path.join(absRoot, child.name);
-        const gitPath = path.join(childPath, ".git");
-        let isGitRepo = false;
-        try {
-          await fsp.lstat(gitPath);
-          isGitRepo = true;
-        } catch {
-          isGitRepo = false;
-        }
-        if (!isGitRepo) continue;
-        const canonical = await fsp.realpath(childPath).catch(() => childPath);
-        if (!isSafeOnboardingProjectDir(canonical, homeDir)) continue;
-        if (!candidateMap.has(canonical)) {
-          candidateMap.set(canonical, { sessionCount30d: 0, isGit: true });
-        }
-      }
-    }
-
-    // Also include remaining session counts for any discovered repo whose subdirs/worktrees matched
-    for (const [cwdPath, count30d] of rawCwdCounts.entries()) {
-      if (count30d <= 0) continue;
-      for (const [repoRoot, meta] of candidateMap.entries()) {
-        if (cwdPath === repoRoot || cwdPath.startsWith(`${repoRoot}${path.sep}`)) {
-          if (!rankedCwds.some(([r]) => r === cwdPath)) {
-            meta.sessionCount30d += count30d;
-          }
-          break;
-        }
-      }
-    }
-
-    const orderedCandidates = [...candidateMap.entries()]
-      .toSorted((a, b) => {
-        if (b[1].sessionCount30d !== a[1].sessionCount30d) {
-          return b[1].sessionCount30d - a[1].sessionCount30d;
-        }
-        return a[0].localeCompare(b[0]);
-      })
-      .slice(0, MAX_PROJECTS);
 
     const inspected: Array<OnboardingScannedProject> = [];
-    await runPool(orderedCandidates, READ_CONCURRENCY, phaseBDeadline, async ([dirPath, meta]) => {
+    await runPool(discovery.candidates, READ_CONCURRENCY, phaseBDeadline, async (candidate) => {
       const res = await inspectProjectDir({
-        dirPath,
+        dirPath: candidate.dirPath,
         homeDir,
-        sessionCount30d: meta.sessionCount30d,
-        isGit: meta.isGit,
+        sessionCount30d: candidate.sessionCount30d,
+        isGit: candidate.isGit,
         redactor,
       });
       if (!res) return;

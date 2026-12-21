@@ -18,7 +18,11 @@ function setup(options: { destination?: SummonGestureDestination } = {}) {
   const timers: Array<{ at: number; fn: () => void; id: number }> = [];
   let nextId = 1;
   const pressHandlers = new Map<string, () => void>();
-  const executed: Array<{ command: SummonGestureCommand; botId: string | null }> = [];
+  const executed: Array<{
+    command: SummonGestureCommand;
+    botId: string | null;
+    targetKind: string | null;
+  }> = [];
   let monitorShortcuts: readonly string[] = [];
   let destination: SummonGestureDestination = options.destination ?? "pill";
   const driver = createSummonHotkeyDriver({
@@ -33,7 +37,8 @@ function setup(options: { destination?: SummonGestureDestination } = {}) {
       monitorShortcuts = shortcuts;
     },
     getDestination: () => destination,
-    execute: (command, context) => executed.push({ command, botId: context.botId }),
+    execute: (command, context) =>
+      executed.push({ command, botId: context.botId, targetKind: context.targetKind }),
     now: () => clock,
     setTimer: (fn, ms) => {
       const id = nextId++;
@@ -124,6 +129,16 @@ describe("summon hotkey driver", () => {
     t.advance(200);
     expect(commandTypes(t.executed)).toEqual(["start", "reveal"]);
     expect(t.executed[1]?.botId).toBe("uno");
+    expect(t.executed[1]?.targetKind).toBe("bot");
+  });
+
+  it("tells which kind of shortcut opened the bar (the toggle key for onboarding)", () => {
+    const t = setup();
+    t.driver.apply(CONFIG, { monitorActive: true });
+    t.driver.onMonitorEvent({ type: "down", shortcut: "right-option", ts: t.now() });
+    t.advance(200);
+    expect(t.executed.length).toBeGreaterThan(0);
+    expect(t.executed.every((entry) => entry.targetKind === "toggle")).toBe(true);
   });
 
   it("Uno Work focused + Cooper's hotkey → dictation in Cooper's chat, no Quick Bar", () => {

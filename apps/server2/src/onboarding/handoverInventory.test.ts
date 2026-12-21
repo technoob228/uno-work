@@ -1986,9 +1986,9 @@ describe("consent alias compatibility & request normalization", () => {
     expect(out.excerptBytes).toBeLessThanOrEqual(2048);
   });
 
-  it("exports both scan and inventory routes", () => {
+  it("exports the scan, setup-scan and inventory routes", () => {
     expect(ONBOARDING_SCAN_PATH).toBe("/api/manager/onboarding/scan");
     expect(ONBOARDING_INVENTORY_PATH).toBe("/api/manager/onboarding/inventory");
-    expect(onboardingRouteLayers).toHaveLength(2);
+    expect(onboardingRouteLayers).toHaveLength(3);
   });
 });

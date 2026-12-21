@@ -102,6 +102,7 @@ const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
 const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
 const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
+const SUMMON_SHOWN_CHANNEL = "desktop:summon-shown";
 const SUMMON_RUN_APP_COMMAND_CHANNEL = "desktop:summon-run-app-command";
 const SUMMON_APP_COMMAND_CHANNEL = "desktop:summon-app-command";
 const SUMMON_APP_COMMAND_RESULT_CHANNEL = "desktop:summon-app-command-result";
@@ -293,6 +294,32 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(SUMMON_WORK_DICTATION_CHANNEL, wrappedListener);
       return () => {
         ipcRenderer.removeListener(SUMMON_WORK_DICTATION_CHANNEL, wrappedListener);
+      };
+    },
+    onQuickBarShown: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        const { reason, shortcut, ts } = payload as {
+          reason?: unknown;
+          shortcut?: unknown;
+          ts?: unknown;
+        };
+        if (reason !== "hotkey" && reason !== "other") return;
+        if (typeof ts !== "number") return;
+        listener({
+          reason,
+          ...(shortcut === "toggle" ||
+          shortcut === "voice" ||
+          shortcut === "screen" ||
+          shortcut === "bot"
+            ? { shortcut }
+            : {}),
+          ts,
+        });
+      };
+      ipcRenderer.on(SUMMON_SHOWN_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_SHOWN_CHANNEL, wrappedListener);
       };
     },
   },

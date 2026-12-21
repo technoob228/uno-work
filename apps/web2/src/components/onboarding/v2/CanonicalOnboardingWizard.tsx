@@ -52,6 +52,7 @@ import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/us
 import { UnoIcon } from "../../Icons";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
 import { PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
+import { MagicOnboarding } from "../magic/MagicOnboarding";
 import { HandoverScreen } from "./HandoverScreen";
 import { StepAutoSetup } from "./StepAutoSetup";
 import { StepConnectAi } from "./StepConnectAi";
@@ -82,14 +83,18 @@ export function buildConnectedOnboardingEnvironments(
 
 export function CanonicalOnboardingWizard(props: {
   readonly rerun?: boolean;
-  readonly mode?: "handover" | "classic";
+  readonly mode?: "magic" | "handover" | "classic";
 }) {
-  const requestedMode = props.mode ?? "handover";
-  const [flowMode, setFlowMode] = useState<"handover" | "classic">(requestedMode);
+  const requestedMode = props.mode ?? "magic";
+  const [flowMode, setFlowMode] = useState<"magic" | "handover" | "classic">(requestedMode);
 
   useEffect(() => {
     setFlowMode(requestedMode);
   }, [requestedMode]);
+
+  if (flowMode === "magic") {
+    return <MagicOnboarding rerun={props.rerun === true} />;
+  }
 
   if (flowMode === "handover") {
     return (

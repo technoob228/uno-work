@@ -1112,6 +1112,16 @@ export type DesktopAppCommandResult =
       readonly message?: string;
     };
 
+/** Main window: the Quick Bar was just shown (onboarding waits for the person's own key press). */
+export interface DesktopQuickBarShownEvent {
+  /** "hotkey": a global summon shortcut opened it; "other": a click, a command, the app itself. */
+  readonly reason: "hotkey" | "other";
+  /** Which shortcut, when `reason === "hotkey"` ("toggle" is the main summon key). */
+  readonly shortcut?: "toggle" | "voice" | "screen" | "bot";
+  /** When it was shown (ms since epoch). */
+  readonly ts: number;
+}
+
 export interface DesktopSummonBridge {
   getState: () => Promise<DesktopSummonState>;
   setShortcuts: (config: DesktopSummonShortcutsConfig) => Promise<DesktopSummonState>;
@@ -1182,6 +1192,11 @@ export interface DesktopSummonBridge {
   onBotUpdated: (listener: (botId: string) => void) => () => void;
   /** Main window listener: a bot hotkey while Uno Work is focused (dictate in that chat). */
   onWorkDictation?: (listener: (command: DesktopWorkDictationCommand) => void) => () => void;
+  /**
+   * Main window listener: the Quick Bar was shown. Absent in web builds and desktop builds
+   * before the magic onboarding — check `typeof bridge.onQuickBarShown === "function"`.
+   */
+  onQuickBarShown?: (listener: (event: DesktopQuickBarShownEvent) => void) => () => void;
 }
 
 export interface DesktopUno2State {
