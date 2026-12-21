@@ -28,6 +28,12 @@ export const UNO_WORK_NOTE_PREFIX = "(Uno Work) ";
  */
 export const WORK_UPDATE_NOTICE_PREFIX = "[Uno Work — work update";
 
+/**
+ * ...and the same update for an ordinary chat about a chat it started
+ * (21.12). Begins like the assistant's, so an older client folds it too.
+ */
+export const WORK_UPDATE_CHAT_NOTICE_PREFIX = `${WORK_UPDATE_NOTICE_PREFIX} for this chat`;
+
 /** Starts the prompt of a scheduled assistant task (assistant_turn, no person in the chat). */
 export const SCHEDULED_TASK_PREFIX = "[Scheduled task ";
 
@@ -192,6 +198,13 @@ const WORK_UPDATE_ITEM = /^\d+\. («[^\n]*?») \(threadId [^)\n]*\) — ([^\n]*?
 
 function parseWorkUpdate(text: string): UnoWorkNote {
   const items = Array.from(text.matchAll(WORK_UPDATE_ITEM), (match) => `${match[1]} ${match[2]}`);
+  if (text.startsWith(WORK_UPDATE_CHAT_NOTICE_PREFIX)) {
+    return {
+      kind: "work-update",
+      text:
+        items.length === 0 ? "A chat started from here has news." : `${clip(items.join("; "))}.`,
+    };
+  }
   return {
     kind: "work-update",
     text:

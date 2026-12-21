@@ -4,9 +4,11 @@
  *
  * @module manager/Services/AssistantPush
  */
-import type { ProjectId, ThreadId } from "@t3tools/contracts";
+import type { ManagerRemoteChatStatus, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Context } from "effect";
 import type { Effect } from "effect";
+
+import type { SettledProbe } from "../threadSettlement.ts";
 
 export interface AssistantPushWatched {
   readonly threadId: ThreadId;
@@ -45,7 +47,28 @@ export interface AssistantPushServiceShape {
     readonly conversationThreadId: string;
     readonly boxId: number;
     readonly computerName: string;
+    /** An ordinary chat started it, not an assistant's conversation (`chatPush.ts`). */
+    readonly chat?: boolean;
   }) => Effect.Effect<void>;
+  /**
+   * An ordinary chat read a chat it started (`chat_status`): the outcome it
+   * saw there is not told again. `remoteStatus`: what the other computer
+   * answered. Absent in test wirings.
+   */
+  readonly noteRead?: (input: {
+    readonly threadId: string;
+    readonly conversationThreadId: string;
+    readonly remoteStatus?: ManagerRemoteChatStatus | undefined;
+  }) => Effect.Effect<void>;
+  /**
+   * How a chat of this computer stands, by the same probe the watches use
+   * (`settled` null: its turn runs), and whether it waits for chats it
+   * started. For the status another computer asks for. Null: unreadable.
+   */
+  readonly outcomeOf?: (threadId: ThreadId) => Effect.Effect<{
+    readonly settled: SettledProbe | null;
+    readonly awaitsChats: boolean;
+  } | null>;
   /**
    * The Telegram / Slack chat a conversation's current turn answers to (its
    * reply still in flight), or null: the desktop. Read it while the turn

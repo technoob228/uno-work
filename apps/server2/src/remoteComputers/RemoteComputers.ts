@@ -17,6 +17,7 @@ import * as os from "node:os";
 import type {
   AssistantPreset,
   ManagerRemoteChatCreateInput,
+  ManagerRemoteChatMessageInput,
   ManagerRemoteChatResult,
   ManagerRemoteChatStatus,
   RuntimeMode,
@@ -83,6 +84,16 @@ export interface RemoteChatStarted extends ManagerRemoteChatResult {
   readonly computer: { readonly boxId: number; readonly name: string };
 }
 
+/** Sent, or why that chat can't take a message now (its computer's own words). */
+export type RemoteMessageResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly error: string;
+      readonly message: string;
+    };
+
 export interface RemoteComputersServiceShape {
   /** `computerId` → this computer, or another computer of the account (or a plain-words error). */
   readonly resolveTarget: (computerId: unknown) => Effect.Effect<RemoteTarget, RemoteComputerError>;
@@ -94,6 +105,15 @@ export interface RemoteComputersServiceShape {
     readonly computerName: string;
     readonly threadId: string;
   }) => Effect.Effect<ManagerRemoteChatStatus, RemoteComputerError>;
+  /** Write into a chat started from here (`chat_message`); a busy one is refused. */
+  readonly sendMessage: (input: {
+    readonly boxId: number;
+    readonly computerName: string;
+    readonly threadId: string;
+    readonly text: string;
+    readonly fromThreadId: string;
+    readonly runtimeMode: RuntimeMode;
+  }) => Effect.Effect<RemoteMessageResult, RemoteComputerError>;
   /** Chats this computer's assistants started elsewhere (newest first). */
   readonly outgoing: Effect.Effect<ReadonlyArray<OutgoingRemoteChat>>;
   readonly noteStatus: (
@@ -350,7 +370,53 @@ export const makeRemoteComputersService = (options?: {
             typeof record["updatedAt"] === "string"
               ? record["updatedAt"]
               : new Date().toISOString(),
+          // Absent from an older Uno Work there.
+          ...(typeof record["turnId"] === "string" ? { turnId: record["turnId"] } : {}),
+          ...(typeof record["turnEndedAt"] === "string"
+            ? { turnEndedAt: record["turnEndedAt"] }
+            : {}),
+          ...(typeof record["error"] === "string" ? { error: record["error"] } : {}),
+          ...(record["notStarted"] === true ? { notStarted: true } : {}),
+          ...(record["stillWorking"] === true ? { stillWorking: true } : {}),
+          ...(record["byPerson"] === true ? { byPerson: true } : {}),
         } satisfies ManagerRemoteChatStatus;
+      });
+
+    const sendMessage: RemoteComputersServiceShape["sendMessage"] = (input) =>
+      Effect.gen(function* () {
+        const { credential } = yield* identity;
+        const client = clientFor(credential);
+        const body: ManagerRemoteChatMessageInput = {
+          text: input.text,
+          fromThreadId: input.fromThreadId,
+          runtimeMode: input.runtimeMode,
+        };
+        const reply = yield* fromPromise(() =>
+          client.request({
+            boxId: input.boxId,
+            computerName: input.computerName,
+            method: "POST",
+            path: `${REMOTE_CHATS_PATH}/${encodeURIComponent(input.threadId)}/messages`,
+            body,
+          }),
+        );
+        if (isOutdatedReply(reply, "threadId")) return yield* outdated(input.computerName);
+        const record = asRecord(reply.body);
+        if (reply.status !== 200) {
+          // The chat's own refusal (busy, closed to agents, gone) goes as it is.
+          return typeof record?.["error"] === "string" && typeof record["message"] === "string"
+            ? {
+                ok: false,
+                status: reply.status,
+                error: record["error"],
+                message: record["message"],
+              }
+            : yield* refusalFrom(reply, input.computerName);
+        }
+        yield* Effect.promise(() =>
+          updateOutgoingRemoteChat(config.stateDir, input.threadId, { state: "running" }),
+        ).pipe(Effect.ignoreCause({ log: true }));
+        return { ok: true } as const;
       });
 
     const outgoing: RemoteComputersServiceShape["outgoing"] = Effect.promise(() =>
@@ -400,6 +466,7 @@ export const makeRemoteComputersService = (options?: {
       resolveTarget,
       startChat,
       chatStatus,
+      sendMessage,
       outgoing,
       noteStatus,
       request,

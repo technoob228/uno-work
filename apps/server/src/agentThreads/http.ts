@@ -59,6 +59,13 @@ const makeRequestContext = Effect.gen(function* () {
       send: handedHost.sendFromHandler,
       status: handedHost.statusForHandler,
     },
+    outcomesComeBack: push !== null && push.enabled,
+    // Not waited for: the push may be busy with another computer.
+    ...(push?.noteRead
+      ? {
+          noteRead: (input) => push.noteRead!(input).pipe(Effect.forkDetach, Effect.asVoid),
+        }
+      : {}),
     ...(push?.tellRemoteHandler ? { toRemoteHandler: push.tellRemoteHandler } : {}),
     // Unreadable settings fall back to the narrow default.
     getAgentThreadsScope: serverSettings.getSettings.pipe(
@@ -111,6 +118,7 @@ const makeRequestContext = Effect.gen(function* () {
             startChat: remoteComputers.startChat,
             outgoing: remoteComputers.outgoing,
             chatStatus: remoteComputers.chatStatus,
+            sendMessage: remoteComputers.sendMessage,
             computerAwake: remoteComputers.computerAwake,
             assistantName: (projectId: string) =>
               Effect.gen(function* () {

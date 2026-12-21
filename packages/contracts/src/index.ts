@@ -31,6 +31,7 @@ export * from "./sourceControl.ts";
 export * from "./pullRequest.ts";
 export * from "./orchestration.ts";
 export * from "./manager.ts";
+export * from "./managerRemoteChats.ts";
 export * from "./assistantSandbox.ts";
 export * from "./plugins.ts";
 export * from "./transcription.ts";

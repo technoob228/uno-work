@@ -389,3 +389,17 @@ Spec: `reports/day_2026-11-02/night-wave/PARALLEL_CHATS.md` (uno-workspace). Cod
 - **Lines** (`chat.parallel-chats` activity, quiet centre line): joined / waiting / parked / kept-both. No branch/merge/copy words.
 - **Off / rollback:** off stops new copies; existing copies still join. A build without this code sees auto-copies as plain "Separate copy" chats (`branch: null`); `git --git-dir <folder>/.uno-git for-each-ref refs/uno/parallel` lists them. No migrations.
 - **Not yet:** own-git projects, folders without sync, moving old non-Claude chats, `app_register`/Recent files paths from a copy, removing idle joined copies (limit: 3 per project; a deleted chat's copy is saved to `refs/uno/saved/<chat>` and removed).
+
+## Results of started chats come back (21.12)
+
+A chat that started another one (`chat_create`, here or with `computerId`) ended its turn as the tool told it to and never woke: only assistants' hand-offs were watched. Now an ordinary chat hears the outcome too. Code: `apps/server/src/manager/chatPush.ts` (rules), watches and notices marked `chat` in `manager/assistantPush.ts`, delivery in `manager/Layers/AssistantPush.ts`; the same in `apps/server2`.
+
+- **What it gets:** one turn (system origin, the assistant's "work update" path) once it is free: finished, failed, stopped or waiting for the person, with the last answer (≤ 4000 characters, beginning and end). In the feed it is a quiet line (`WORK_UPDATE_CHAT_NOTICE_PREFIX`), no Inbox item of its own.
+- **When a watch starts:** `chat_create`, and `chat_message` into a chat it started. Peers answer with a message of their own, as before.
+- **Once per turn.** A clean finish ends the watch; a turn that left background work or its own chats running, a failure and a stop keep it for what follows by itself (2 days). The person writing there doesn't cancel an outcome still owed; after it is told, their next message ends the watch.
+- **Not told:** an outcome read with `chat_status`, or reported by the chat itself (`chat_message` to its starter within 2 minutes before the end). Failures, stops and questions are told only when they hold for a minute (restarts continue turns).
+- **Limits:** 20 notice turns an hour per chat (more wait and merge), an owed outcome is waited for 7 days (assistants: 12 h for other computers), polling 10 s → 3 min, up to 10 min for a computer that doesn't answer. A sleeping computer is read once, then left asleep. Remote reads run outside the push's lock, four at a time.
+- **Restart, sleep:** watches and undelivered notices live in `assistants/push-state.json`. Chats started before this version: the ones of the last 24 h never read are picked up from `remote-chats-out.json`; an outcome older than the starter's latest turn is marked read silently.
+- **Other computer:** `GET /api/manager/remote-chats/:id` also says `turnId`, `turnEndedAt`, `error`, `notStarted`, `stillWorking`, `byPerson` (an older Uno Work there: without them, at most one extra notice). New `POST /api/manager/remote-chats/:id/messages`: `chat_message` into a chat started from here, by the rules of a chat on this computer; an older Uno Work there answers "too old".
+- **Off:** `UNO_WORK_ASSISTANT_PUSH=0` (assistants' updates too); the tools then say to read the result.
+- **Live check:** `node apps/server/scripts/chat-result-live.mjs` (`APP=apps/server2` for the other): two real daemons, a stand-in console, a scripted agent; ~2 minutes.

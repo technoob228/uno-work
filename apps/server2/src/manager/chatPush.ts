@@ -1,0 +1,163 @@
+/**
+ * "Your chat is done" for ordinary chats — the rules on top of
+ * `manager/assistantPush.ts` (Misha 21.12: a chat on the Mac started one in
+ * the cloud, ended its turn as the tool told it to, and never woke).
+ *
+ * A chat that starts another one (`chat_create`, here or with a `computerId`)
+ * or writes into it (`chat_message`) hears how that turn ended as a new turn
+ * of its own, once it is free. What differs from an assistant's hand-off:
+ *
+ * - **Every turn that ends by itself counts, once.** A chat whose turn ended
+ *   while its background work or its own chats still run wakes again by
+ *   itself: the watch goes on until a turn ends with nothing left running.
+ *   A failure goes on too — a plan limit resets, an update continues it.
+ * - **The person there.** They may write into the chat while an outcome is
+ *   owed: it is still told. After that the chat is theirs: their next message
+ *   ends the watch, so their turns don't wake the starter.
+ * - **Already read.** An outcome the starter read itself (`chat_status`), or
+ *   that the chat wrote to its starter itself (`chat_message`) right before
+ *   it ended, is not told again.
+ * - **Trouble must hold.** A failure, a stop or a question is told only when
+ *   it is still there after {@link CHAT_TROUBLE_HOLD_MS}: a restart continues
+ *   the turn, the person answers.
+ * - **A sleeping computer** is read once after it fell asleep (reading wakes
+ *   it, and nothing runs on a computer that sleeps), then left alone.
+ *
+ * @module manager/chatPush
+ */
+import type { OutgoingRemoteChat } from "../remoteComputers/remoteChatStore.ts";
+import {
+  dropWatch,
+  rememberSent,
+  type PushNotice,
+  type PushState,
+  type PushWatch,
+} from "./assistantPush.ts";
+
+/** A failure, a stop or a question is told once it has held this long. */
+export const CHAT_TROUBLE_HOLD_MS = 60_000;
+/** A chat that wrote to its starter this shortly before its turn ended has reported itself. */
+export const CHAT_SELF_REPORT_MS = 2 * 60_000;
+/** Chats started before this version are picked up when they are at most this old. */
+export const CHAT_ADOPT_MAX_AGE_MS = 24 * 60 * 60_000;
+/** A computer that doesn't answer is asked at most this rarely. */
+export const CHAT_REMOTE_RETRY_MAX_MS = 10 * 60_000;
+
+const toMs = (iso: string | null | undefined): number => {
+  const ms = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(ms) ? ms : 0;
+};
+
+/**
+ * An outcome of a `chat` watch is dealt with: told (into the outbox) or
+ * `silent` (the starter knows it). The watch ends, or goes on for what
+ * follows by itself; a question leaves the outcome owed.
+ */
+export const settleChatWatch = (
+  state: PushState,
+  watch: PushWatch,
+  result: { readonly notice: PushNotice; readonly endsWatch: boolean },
+  input: { readonly nowMs: number; readonly silent: boolean },
+): PushState => {
+  const remembered = rememberSent(state, result.notice.key);
+  const queued = input.silent
+    ? remembered
+    : { ...remembered, outbox: [...remembered.outbox, result.notice] };
+  if (result.endsWatch) return dropWatch(queued, watch.threadId);
+  if (result.notice.outcome === "needs_you") return queued;
+  const toldAt = new Date(input.nowMs).toISOString();
+  return {
+    ...queued,
+    watches: queued.watches.map((entry) =>
+      entry.threadId === watch.threadId ? { ...entry, toldAt } : entry,
+    ),
+  };
+};
+
+/** The starter read the chat itself: what waits in the outbox about it is old news. */
+export const dropReadNotices = (
+  state: PushState,
+  input: { readonly threadId: string; readonly conversationThreadId: string },
+): PushState => {
+  const outbox = state.outbox.filter(
+    (notice) =>
+      notice.chat !== true ||
+      notice.threadId !== input.threadId ||
+      notice.conversationThreadId !== input.conversationThreadId,
+  );
+  return outbox.length === state.outbox.length ? state : { ...state, outbox };
+};
+
+/** The watched chat writes to its starter itself (`chat_message`). */
+export const noteWroteToStarter = (
+  state: PushState,
+  input: { readonly from: string; readonly to: string; readonly at: string },
+): PushState => {
+  const writes = (watch: PushWatch) =>
+    watch.chat === true && watch.threadId === input.from && watch.conversationThreadId === input.to;
+  if (!state.watches.some(writes)) return state;
+  return {
+    ...state,
+    watches: state.watches.map((watch) =>
+      writes(watch) ? { ...watch, wroteAt: input.at } : watch,
+    ),
+  };
+};
+
+/** Its finished turn was reported by the chat itself: written during it, right before its end. */
+export const reportedItself = (
+  watch: PushWatch,
+  turn: { readonly requestedAt: string; readonly completedAt: string | null } | null,
+): boolean => {
+  if (watch.wroteAt === undefined || turn === null) return false;
+  const wrote = toMs(watch.wroteAt);
+  return wrote >= toMs(turn.requestedAt) && toMs(turn.completedAt) - wrote < CHAT_SELF_REPORT_MS;
+};
+
+/** Whether `threadId` itself waits for chats it started (their outcome will wake it). */
+export const awaitsChats = (state: PushState, threadId: string): boolean =>
+  state.watches.some(
+    (watch) =>
+      watch.chat === true && watch.toldAt === undefined && watch.conversationThreadId === threadId,
+  ) ||
+  state.outbox.some((notice) => notice.chat === true && notice.conversationThreadId === threadId);
+
+/** How long to leave a computer alone after `failures` unanswered reads in a row. */
+export const remoteRetryMs = (everyMs: number, failures: number): number =>
+  Math.min(
+    Math.max(everyMs, CHAT_REMOTE_RETRY_MAX_MS),
+    everyMs * 2 ** Math.min(Math.max(0, failures), 10),
+  );
+
+/**
+ * Chats started on other computers before this version, whose outcome nobody
+ * waits for: recent, never read, not watched yet. Whose chats they are is
+ * checked by the caller.
+ */
+export const adoptableRemoteChats = (
+  ledger: ReadonlyArray<OutgoingRemoteChat>,
+  state: PushState,
+  nowMs: number,
+): ReadonlyArray<OutgoingRemoteChat> => {
+  const watched = new Set(state.watches.map((watch) => watch.threadId));
+  return ledger.filter(
+    (entry) =>
+      entry.checkedAt === null &&
+      entry.state === "running" &&
+      !watched.has(entry.threadId) &&
+      nowMs - toMs(entry.startedAt) < CHAT_ADOPT_MAX_AGE_MS,
+  );
+};
+
+/**
+ * An adopted chat that ended before its starter's latest turn: the person
+ * came back to that chat since, so its result is known there or old news.
+ */
+export const isOldNews = (
+  watch: PushWatch,
+  endedAt: string,
+  starterLatestTurnAt: string | null,
+): boolean =>
+  watch.adopted === true &&
+  starterLatestTurnAt !== null &&
+  toMs(endedAt) < toMs(starterLatestTurnAt);

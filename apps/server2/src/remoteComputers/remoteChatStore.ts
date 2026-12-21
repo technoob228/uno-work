@@ -37,6 +37,8 @@ export interface IncomingRemoteChat {
   /** The assistant's app levels there (absent: the person's chat, no limits). */
   readonly apps?: AppAccess | undefined;
   readonly preset?: AssistantPreset | undefined;
+  /** Messages the starting chat sent here: any other message there is the person's. */
+  readonly messageIds?: ReadonlyArray<string> | undefined;
 }
 
 /**

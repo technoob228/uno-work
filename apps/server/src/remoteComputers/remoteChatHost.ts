@@ -6,6 +6,8 @@
  *
  * - `POST /api/manager/remote-chats`          — start a chat here and its first turn;
  * - `GET  /api/manager/remote-chats/:threadId` — one status line of such a chat;
+ * - `POST /api/manager/remote-chats/:threadId/messages` — the chat that started
+ *   it writes into it again, by the rules of a chat here (`agentDeliveryBlock`);
  * - `GET  /api/manager/started-by`            — chats here an assistant started
  *   (this computer's assistants, and other computers' through the ledger),
  *   for the sidebar's "started by <name>".
@@ -30,34 +32,47 @@ import {
   CommandId,
   isAssistantProjectId,
   type ManagerRemoteChatCreateInput,
+  type ManagerRemoteChatMessageInput,
   type ManagerRemoteChatResult,
   type ManagerRemoteChatStatus,
   type ManagerStartedByEntry,
   MessageId,
   type ModelSelection,
+  type OrchestrationMessage,
   type OrchestrationProjectShell,
   type OrchestrationThreadShell,
   ProjectId,
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import { parseUnoWorkNote } from "@t3tools/shared/secretRequestCopy";
 import { Effect, Option } from "effect";
 import * as crypto from "node:crypto";
 
 import {
+  AGENTS_CLOSED_MESSAGE,
   defaultTitleFromText,
+  deriveAgentThreadStatus,
+  HUMAN_ACTIVE_MESSAGE,
+  isClosedToAgents,
   lastAssistantMessage,
   normalizeWorkspacePath,
   resolveProviderModelSelection,
+  TARGET_BUSY_MESSAGE,
 } from "../agentThreads/logic.ts";
 import { makeRegisterFolder } from "../agentThreads/registerFolder.ts";
 import { owningAssistant } from "../assistants/localAssistantStore.ts";
 import { selectAutoBootstrapModelSelection } from "../provider/autoBootstrapModelSelection.ts";
 import { clipMiddle, isAssistantConversationThread } from "../manager/assistantPush.ts";
+import type { AssistantPushServiceShape } from "../manager/Services/AssistantPush.ts";
 import { selectionNotReadyMessage } from "../manager/personRouting.ts";
 import { workStatusState } from "../manager/workStatus.ts";
 import { systemCommandOrigin } from "../orchestration/commandOrigin.ts";
-import { capRuntimeMode, inheritProjectThreadModes } from "../orchestration/projectThreadModes.ts";
+import {
+  capRuntimeMode,
+  inheritProjectThreadModes,
+  isRuntimeModeWider,
+} from "../orchestration/projectThreadModes.ts";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import type { IncomingRemoteChat } from "./remoteChatStore.ts";
@@ -72,6 +87,8 @@ export const REMOTE_CHAT_ORIGIN_COMPONENT = "remote-chat";
 export const REMOTE_CHAT_LAST_MESSAGE_CHARS = 4_000;
 const MAX_TEXT_CHARS = 20_000;
 const MAX_TITLE_CHARS = 120;
+/** Enough to tell the starting chat's messages from the person's: only the newest are asked about. */
+const MAX_KEPT_MESSAGE_IDS = 200;
 
 export interface RemoteChatHostReply {
   readonly status: number;
@@ -96,6 +113,11 @@ export interface RemoteChatHostDeps {
     readonly record: (entry: IncomingRemoteChat) => Effect.Effect<void>;
     readonly list: Effect.Effect<ReadonlyArray<IncomingRemoteChat>>;
   };
+  /**
+   * How a chat's turn stands by the push's own probe (it knows a turn that
+   * never started and an answer still landing). Absent: the shell's status.
+   */
+  readonly outcomeOf?: AssistantPushServiceShape["outcomeOf"];
   /** Which assistant of this computer started which chat (`create_thread` ledger). */
   readonly startedChats: Effect.Effect<ReadonlyMap<string, string>>;
   /** An assistant's name as the person sees it (team name, else its project title). */
@@ -163,6 +185,27 @@ export function remoteStateWord(state: ReturnType<typeof workStatusState>): stri
       return state;
   }
 }
+
+/** Verdicts of the push's probe as the words of {@link remoteStateWord}. */
+const STATE_OF_VERDICT = {
+  completed: "done",
+  error: "failed",
+  interrupted: "stopped",
+  needs_user: "waiting-for-you",
+  idle: "idle",
+} as const;
+
+/** The person wrote it there: not the starting chat, another agent or Uno Work itself. */
+export const isPersonsMessage = (
+  message: Pick<OrchestrationMessage, "id" | "role" | "text" | "sentByThreadId" | "createdAt">,
+  entry: IncomingRemoteChat,
+): boolean =>
+  message.role === "user" &&
+  (message.sentByThreadId ?? null) === null &&
+  !(entry.messageIds ?? []).includes(message.id) &&
+  // The first message of a chat started before ids were kept.
+  message.createdAt !== entry.startedAt &&
+  parseUnoWorkNote(message.text) === null;
 
 const isReply = (value: unknown): value is RemoteChatHostReply =>
   typeof value === "object" && value !== null && "status" in value && "body" in value;
@@ -368,7 +411,9 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
         },
         { origin },
       );
+      const messageId = MessageId.make(crypto.randomUUID());
       yield* deps.incoming.record({
+        messageIds: [messageId],
         threadId,
         assistantName: input.startedBy.assistantName,
         assistantProjectId: input.startedBy.assistantProjectId,
@@ -385,7 +430,7 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
           commandId: CommandId.make(`remote-chat:turn:${crypto.randomUUID()}`),
           threadId,
           message: {
-            messageId: MessageId.make(crypto.randomUUID()),
+            messageId,
             role: "user",
             text,
             attachments: [],
@@ -421,7 +466,8 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
     Effect.gen(function* () {
       const id = rawThreadId.trim();
       const incoming = yield* deps.incoming.list;
-      if (id.length === 0 || !incoming.some((entry) => entry.threadId === id)) {
+      const entry = incoming.find((candidate) => candidate.threadId === id);
+      if (id.length === 0 || entry === undefined) {
         return fail(404, "thread_not_found", "No such chat started from another computer here.");
       }
       const threadId = ThreadId.make(id);
@@ -435,10 +481,23 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
       // The whole answer, then its beginning and end: `lastAssistantText` is
       // a 600-character preview from the start, and the conclusion is at the end.
       const last = Option.isSome(detail) ? lastAssistantMessage(detail.value.messages) : null;
+      const outcome =
+        deps.outcomeOf === undefined || shell.value.archivedAt !== null
+          ? null
+          : yield* deps.outcomeOf(threadId);
+      const verdict = outcome?.settled?.verdict ?? null;
       const state =
         shell.value.archivedAt !== null
           ? "stopped"
-          : remoteStateWord(workStatusState(shell.value, turns));
+          : outcome === null
+            ? remoteStateWord(workStatusState(shell.value, turns))
+            : verdict === null
+              ? "running"
+              : STATE_OF_VERDICT[verdict.status];
+      const newestAsk = Option.isSome(detail)
+        ? detail.value.messages.findLast((message) => message.role === "user")
+        : undefined;
+      const turn = verdict?.turn ?? latest;
       return {
         status: 200,
         body: {
@@ -447,12 +506,96 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
           state,
           lastMessage: last === null ? null : clipMiddle(last, REMOTE_CHAT_LAST_MESSAGE_CHARS),
           updatedAt: shell.value.updatedAt,
+          turnId: turn?.turnId ?? null,
+          turnEndedAt: turn?.completedAt ?? null,
+          error: verdict?.error ?? null,
+          ...(verdict?.notStarted === true ? { notStarted: true } : {}),
+          ...((shell.value.backgroundWork ?? null) !== null || outcome?.awaitsChats === true
+            ? { stillWorking: true }
+            : {}),
+          ...(newestAsk !== undefined && isPersonsMessage(newestAsk, entry)
+            ? { byPerson: true }
+            : {}),
         } satisfies ManagerRemoteChatStatus,
       };
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("remote chat: status failed", { cause }).pipe(
           Effect.as(fail(500, "internal_error", "This computer couldn't read the chat.")),
+        ),
+      ),
+    );
+
+  /**
+   * The chat that started this one writes into it again. As a parent here:
+   * even mid-turn while nobody else wrote there, else when it is free; never
+   * into a chat closed to agents, waiting for the person, or allowed more
+   * than the writer.
+   */
+  const message = (
+    rawThreadId: string,
+    input: ManagerRemoteChatMessageInput,
+  ): Effect.Effect<RemoteChatHostReply> =>
+    Effect.gen(function* () {
+      const text = input.text.trim();
+      if (text.length === 0 || text.length > MAX_TEXT_CHARS) {
+        return fail(400, "invalid_payload", `"text" is 1–${MAX_TEXT_CHARS} characters.`);
+      }
+      const id = rawThreadId.trim();
+      const entry = (yield* deps.incoming.list).find((candidate) => candidate.threadId === id);
+      const shell =
+        entry === undefined || entry.fromThreadId !== input.fromThreadId
+          ? Option.none<OrchestrationThreadShell>()
+          : yield* deps.projections.getThreadShellById(ThreadId.make(id));
+      if (entry === undefined || Option.isNone(shell) || shell.value.archivedAt !== null) {
+        return fail(404, "thread_not_found", "That chat is gone from this computer.");
+      }
+      const target = shell.value;
+      if (isClosedToAgents(target)) return fail(409, "agents_closed", AGENTS_CLOSED_MESSAGE);
+      const status = deriveAgentThreadStatus(target);
+      if (status === "waiting") return fail(409, "human_active", HUMAN_ACTIVE_MESSAGE);
+      if (status === "running") {
+        const detail = yield* deps.projections.getThreadDetailById(target.id);
+        const personWrote =
+          Option.isNone(detail) ||
+          detail.value.messages.some((candidate) => isPersonsMessage(candidate, entry));
+        if (personWrote) return fail(409, "target_busy", TARGET_BUSY_MESSAGE);
+      }
+      if (isRuntimeModeWider(target.runtimeMode, input.runtimeMode)) {
+        return fail(
+          403,
+          "runtime_mode_escalation",
+          `That chat runs in "${target.runtimeMode}", wider than yours ("${input.runtimeMode}"): only the person may write there.`,
+        );
+      }
+      const messageId = MessageId.make(crypto.randomUUID());
+      // Before the turn: a status read in between must not take it for the person's.
+      yield* deps.incoming.record({
+        ...entry,
+        messageIds: [...(entry.messageIds ?? []), messageId].slice(-MAX_KEPT_MESSAGE_IDS),
+      });
+      yield* deps.engine.dispatch(
+        {
+          type: "thread.turn.start",
+          commandId: CommandId.make(`remote-chat:turn:${crypto.randomUUID()}`),
+          threadId: target.id,
+          message: { messageId, role: "user", text, attachments: [] },
+          runtimeMode: target.runtimeMode,
+          interactionMode: target.interactionMode,
+          createdAt: new Date(nowMs()).toISOString(),
+        },
+        {
+          origin: systemCommandOrigin(
+            REMOTE_CHAT_ORIGIN_COMPONENT,
+            `${entry.assistantName} on ${entry.fromComputerName}`,
+          ),
+        },
+      );
+      return { status: 200, body: { ok: true, threadId: target.id } };
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("remote chat: message failed", { cause }).pipe(
+          Effect.as(fail(500, "internal_error", "This computer couldn't take the message.")),
         ),
       ),
     );
@@ -513,7 +656,7 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
       ),
     );
 
-  return { create, status, startedBy };
+  return { create, status, message, startedBy };
 }
 
 /** An assistant's name as the person sees it — the same rule as `memberName` (assistantTeam.ts). */

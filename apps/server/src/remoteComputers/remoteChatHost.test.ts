@@ -17,6 +17,7 @@ import {
   lastUsedModel,
   makeRemoteChatHost,
   REMOTE_CHAT_LAST_MESSAGE_CHARS,
+  type RemoteChatHostDeps,
 } from "./remoteChatHost.ts";
 import type { IncomingRemoteChat } from "./remoteChatStore.ts";
 
@@ -64,6 +65,9 @@ function host(options: {
   /** The chat's last answer; the short default otherwise. */
   readonly answer?: string;
   readonly providers?: ReadonlyArray<ServerProvider>;
+  /** The chat's messages; one answer otherwise. */
+  readonly messages?: () => ReadonlyArray<Record<string, unknown>>;
+  readonly outcomeOf?: RemoteChatHostDeps["outcomeOf"];
 }) {
   const projects = options.projects ?? [project(SITE), project(UNO)];
   const threads = new Map((options.threads ?? []).map((entry) => [entry.id as string, entry]));
@@ -105,7 +109,9 @@ function host(options: {
           threads.has(id)
             ? Option.some({
                 ...threads.get(id),
-                messages: [{ role: "assistant", text: options.answer ?? "Fixed it, tests pass." }],
+                messages: options.messages?.() ?? [
+                  { role: "assistant", text: options.answer ?? "Fixed it, tests pass." },
+                ],
               } as unknown as OrchestrationThread)
             : Option.none(),
         ),
@@ -123,9 +129,15 @@ function host(options: {
     },
     getProviders: Effect.succeed(options.providers ?? []),
     incoming: {
-      record: (entry) => Effect.sync(() => void incoming.push(entry)),
+      record: (entry) =>
+        Effect.sync(() => {
+          const at = incoming.findIndex((known) => known.threadId === entry.threadId);
+          if (at === -1) incoming.push(entry);
+          else incoming[at] = entry;
+        }),
       list: Effect.sync(() => [...incoming]),
     },
+    ...(options.outcomeOf ? { outcomeOf: options.outcomeOf } : {}),
     startedChats: Effect.succeed(options.ledger ?? new Map()),
     assistantName: (projectId, title) => Effect.succeed(projectId === UNO ? "Uno" : title),
     home: "/home/uno",
@@ -296,6 +308,101 @@ describe("remote chat host", () => {
     });
     expect(items.some((item) => item["threadId"] === "person")).toBe(false);
     expect(items.some((item) => item["threadId"] === "uno-main")).toBe(false);
+  });
+});
+
+describe("a chat started from another computer goes on", () => {
+  const person = { id: "m-person", role: "user", text: "And the footer", createdAt: "later" };
+  const start = async (options: Parameters<typeof host>[0]) => {
+    const fixture = host({ threads: [thread("earlier")], ...options });
+    const created = await Effect.runPromise(
+      fixture.remoteHost.create({ text: "Fix", runtimeMode: "full-access", startedBy }),
+    );
+    const threadId = (created.body as { threadId: string }).threadId;
+    const say = (patch: Record<string, unknown> = {}) =>
+      Effect.runPromise(
+        fixture.remoteHost.message(threadId, {
+          text: "Now the header",
+          fromThreadId: "thread-ada",
+          runtimeMode: "full-access",
+          ...patch,
+        }),
+      );
+    const set = (patch: Partial<OrchestrationThreadShell>) =>
+      fixture.threads.set(threadId, { ...fixture.threads.get(threadId)!, ...patch });
+    const status = async () =>
+      (await Effect.runPromise(fixture.remoteHost.status(threadId))).body as Record<
+        string,
+        unknown
+      >;
+    return { ...fixture, threadId, say, set, status };
+  };
+  const running = { session: { status: "running", updatedAt: T0 } as never };
+
+  it("takes a message only from the chat that started it, and never wider than it runs", async () => {
+    const { say, set, dispatched } = await start({});
+    expect((await say({ fromThreadId: "someone" })).status).toBe(404);
+    expect(dispatched).toHaveLength(2);
+    expect(await say()).toMatchObject({ status: 200 });
+    expect(dispatched[2]).toMatchObject({
+      command: { type: "thread.turn.start", message: { text: "Now the header" } },
+      origin: { kind: "system", component: "remote-chat" },
+    });
+    set({ runtimeMode: "full-access" });
+    expect((await say({ runtimeMode: "approval-required" })).body).toMatchObject({
+      error: "runtime_mode_escalation",
+    });
+    set({ agentsClosedAt: T0 } as never);
+    expect((await say()).body).toMatchObject({ error: "agents_closed" });
+    set({ agentsClosedAt: null, archivedAt: T0 } as never);
+    expect((await say()).status).toBe(404);
+  });
+
+  it("mid-turn: taken while nobody else wrote there, busy once the person did", async () => {
+    let messages: Array<Record<string, unknown>> = [];
+    const { say, set, incoming } = await start({ messages: () => messages });
+    set(running);
+    messages = [{ id: incoming[0]!.messageIds![0], role: "user", text: "Fix", createdAt: "x" }];
+    expect((await say()).status).toBe(200);
+    messages = [...messages, person];
+    expect((await say()).body).toMatchObject({ error: "target_busy" });
+    set({ hasPendingApprovals: true });
+    expect((await say()).body).toMatchObject({ error: "human_active" });
+  });
+
+  it("the status says whose turn it was and whether more follows", async () => {
+    let messages: Array<Record<string, unknown>> = [];
+    let settled: unknown = null;
+    const { set, status, incoming } = await start({
+      messages: () => messages,
+      outcomeOf: () => Effect.succeed({ settled: settled as never, awaitsChats: false }),
+    });
+    expect(await status()).toMatchObject({ state: "running" });
+    messages = [{ id: incoming[0]!.messageIds![0], role: "user", text: "Fix", createdAt: "x" }];
+    settled = {
+      verdict: {
+        settled: true,
+        status: "completed",
+        turn: { turnId: "turn-7", completedAt: T0 },
+        error: null,
+      },
+    };
+    set({ backgroundWork: { count: 1, since: T0 } } as never);
+    const own = await status();
+    expect(own).toMatchObject({
+      state: "done",
+      turnId: "turn-7",
+      turnEndedAt: T0,
+      stillWorking: true,
+    });
+    expect(own["byPerson"]).toBeUndefined();
+    messages = [...messages, person];
+    expect(await status()).toMatchObject({ byPerson: true });
+    // It never started there: said at once, with the reason.
+    settled = {
+      verdict: { settled: true, status: "error", turn: null, error: "Sign in", notStarted: true },
+    };
+    expect(await status()).toMatchObject({ state: "failed", error: "Sign in", notStarted: true });
   });
 });
 

@@ -8,6 +8,7 @@ import {
   parseUnoWorkNote,
   SCHEDULED_TASK_PREFIX,
   secretHelp,
+  WORK_UPDATE_CHAT_NOTICE_PREFIX,
   WORK_UPDATE_NOTICE_PREFIX,
 } from "./secretRequestCopy.ts";
 
@@ -119,6 +120,19 @@ describe("parseUnoWorkNote: turns the daemon starts for the assistant", () => {
     expect(note).toEqual({
       kind: "scheduled-task",
       text: "Scheduled task “Morning digest”: Summarise my inbox",
+    });
+  });
+
+  it("an ordinary chat's update names the chat, not the assistant", () => {
+    const text = [
+      `${WORK_UPDATE_CHAT_NOTICE_PREFIX}: an automatic notice from Uno Work, not a message from the person.`,
+      "A chat you started has news.]",
+      "",
+      "1. «Fix login» (threadId t-1) — finished, after 4 min, on the computer uno-work.",
+    ].join("\n");
+    expect(parseUnoWorkNote(text)).toEqual({
+      kind: "work-update",
+      text: "«Fix login» finished, after 4 min, on the computer uno-work.",
     });
   });
 

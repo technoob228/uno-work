@@ -4,6 +4,7 @@
  *
  * - `POST /api/manager/remote-chats`           (`ManagerRemoteChatCreateInput` → `ManagerRemoteChatResult`)
  * - `GET  /api/manager/remote-chats/:threadId` (→ `ManagerRemoteChatStatus`)
+ * - `POST /api/manager/remote-chats/:threadId/messages` (`ManagerRemoteChatMessageInput`)
  * - `GET  /api/manager/started-by`             (→ `ManagerStartedByList`, read by the sidebar)
  *
  * The calling daemon is an owner session paired through the console's
@@ -11,7 +12,7 @@
  *
  * @module remoteComputers/http
  */
-import { ManagerRemoteChatCreateInput } from "@t3tools/contracts";
+import { ManagerRemoteChatCreateInput, ManagerRemoteChatMessageInput } from "@t3tools/contracts";
 import { Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
@@ -50,7 +51,9 @@ export const makeHost = Effect.gen(function* () {
   const providers = yield* ProviderRegistry;
   const settings = yield* ServerSettingsService;
   const { stateDir } = yield* ServerConfig;
+  const push = Option.getOrNull(yield* Effect.serviceOption(AssistantPushService));
   return makeRemoteChatHost({
+    ...(push?.outcomeOf ? { outcomeOf: push.outcomeOf } : {}),
     engine,
     projections,
     getProviders: providers.getProviders,
@@ -139,6 +142,21 @@ export const remoteChatStatusRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
 );
 
+export const remoteChatMessageRouteLayer = HttpRouter.add(
+  "POST",
+  `${REMOTE_CHATS_PATH}/:threadId/messages`,
+  Effect.gen(function* () {
+    yield* authenticateOwnerSession;
+    const params = yield* HttpRouter.params;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const body = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+    const input = Schema.decodeUnknownOption(ManagerRemoteChatMessageInput)(body);
+    if (Option.isNone(input)) return invalid("Expected {text, fromThreadId, runtimeMode}.");
+    const host = yield* makeHost;
+    return respond(yield* host.message(params["threadId"] ?? "", input.value));
+  }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
+);
+
 export const startedByRouteLayer = HttpRouter.add(
   "GET",
   STARTED_BY_PATH,
@@ -186,6 +204,7 @@ export const handedPullRouteLayer = HttpRouter.add(
 export const remoteComputersRouteLayers = [
   remoteChatCreateRouteLayer,
   remoteChatStatusRouteLayer,
+  remoteChatMessageRouteLayer,
   startedByRouteLayer,
   handedLetterRouteLayer,
   handedPullRouteLayer,
