@@ -13,8 +13,9 @@ import {
   PAIR_RETRY_MAX_MS,
   pairingIsDead,
   pairRetryDelayMs,
+  UNAVAILABLE_LINE,
   withOwnComputerSpecs,
-} from "./canonAddComputer";
+} from "./addComputer.logic";
 
 const PAIRING: MyComputerPairing = {
   code: "7KQ2-M9XF",
@@ -35,6 +36,7 @@ const base = {
   os: "mac" as const,
   connectedId: null,
   ranBefore: false,
+  off: false,
 };
 
 const run = (...events: AddComputerEvent[]) => events.reduce(addComputerFlow, ADD_COMPUTER_START);
@@ -91,10 +93,30 @@ describe("the Add your computer row", () => {
     expect(addComputerStatusLine({ kind: "connected", computerId: "pc-1" })).toBeNull();
   });
 
+  it("an account that can't add a computer gets one calm line, not a retry loop", () => {
+    const off = addComputerState({ ...base, commands: null, failures: 3, off: true });
+    expect(off).toEqual({ kind: "unavailable" });
+    expect(addComputerStatusLine(off)).toBe(UNAVAILABLE_LINE);
+    // Not pushed open by default; opened by hand it says so.
+    const start = ADD_COMPUTER_START;
+    expect(addComputerOpen(start, { openByDefault: true, hasOwnComputer: false, off: true })).toBe(
+      false,
+    );
+    const opened = addComputerFlow(start, { type: "open" });
+    expect(
+      addComputerOpen(opened, { openByDefault: false, hasOwnComputer: false, off: true }),
+    ).toBe(true);
+    // A computer already connected still shows as connected.
+    expect(addComputerState({ ...base, off: true, connectedId: "pc-1" })).toMatchObject({
+      kind: "connected",
+    });
+  });
+
   it("status lines are calm: no error words", () => {
     for (const state of [
       { kind: "preparing" },
       { kind: "not-ready" },
+      { kind: "unavailable" },
       { kind: "command", command: "x", wait: "waiting" },
       { kind: "command", command: "x", wait: "finishing" },
     ] as const) {
@@ -141,22 +163,34 @@ describe("asking for a code", () => {
     );
     expect(flow.connectedId).toBe("pc-1");
     expect(flow.code).toBeNull();
-    expect(addComputerOpen(flow, { openByDefault: true, hasOwnComputer: false })).toBe(false);
+    expect(addComputerOpen(flow, { openByDefault: true, hasOwnComputer: false, off: false })).toBe(
+      false,
+    );
 
     const another = addComputerFlow(flow, { type: "open" });
     expect(another.connectedId).toBeNull();
     expect(another.code).toBeNull();
-    expect(addComputerOpen(another, { openByDefault: false, hasOwnComputer: true })).toBe(true);
+    expect(
+      addComputerOpen(another, { openByDefault: false, hasOwnComputer: true, off: false }),
+    ).toBe(true);
   });
 
   it("open by itself in the browser until the person has a computer; hidden by hand stays hidden", () => {
     const start = ADD_COMPUTER_START;
-    expect(addComputerOpen(start, { openByDefault: true, hasOwnComputer: false })).toBe(true);
-    expect(addComputerOpen(start, { openByDefault: true, hasOwnComputer: true })).toBe(false);
+    expect(addComputerOpen(start, { openByDefault: true, hasOwnComputer: false, off: false })).toBe(
+      true,
+    );
+    expect(addComputerOpen(start, { openByDefault: true, hasOwnComputer: true, off: false })).toBe(
+      false,
+    );
     // The desktop app: only when asked for.
-    expect(addComputerOpen(start, { openByDefault: false, hasOwnComputer: false })).toBe(false);
+    expect(
+      addComputerOpen(start, { openByDefault: false, hasOwnComputer: false, off: false }),
+    ).toBe(false);
     const hidden = addComputerFlow(start, { type: "hide" });
-    expect(addComputerOpen(hidden, { openByDefault: true, hasOwnComputer: false })).toBe(false);
+    expect(
+      addComputerOpen(hidden, { openByDefault: true, hasOwnComputer: false, off: false }),
+    ).toBe(false);
   });
 });
 

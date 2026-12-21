@@ -25,6 +25,7 @@ import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUpdateSettings } from "../../../hooks/useSettings";
 import { connectGithubAccount, openAuthWindow, startConnector } from "../../../lib/setupApi";
 import { newCommandId, newProjectId } from "../../../lib/utils";
+import { useAddComputer } from "../../../localComputer/useAddComputer";
 import { useRefreshMyComputers } from "../../../localComputer/useMyComputers";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
@@ -60,9 +61,7 @@ import {
   readFailureText,
   subscriptionNudges,
 } from "../../../uno2/onboarding/canon/canonFlow";
-import { withOwnComputerSpecs } from "../../../uno2/onboarding/canon/canonAddComputer";
 import { launchCanonWorkspace } from "../../../uno2/onboarding/canon/canonLaunch";
-import { useCanonAddComputer } from "../../../uno2/onboarding/canon/useCanonAddComputer";
 import { useCanonSetup } from "../../../uno2/onboarding/canon/useCanonSetup";
 import { languageName, localUndoStorage } from "../../../uno2/onboarding/magic/importPlan";
 import {
@@ -98,6 +97,7 @@ import {
   computersQuery,
   subscriptionQuery,
 } from "../../myuno/myUnoQueries";
+import { withOwnComputerSpecs } from "../../localComputer/addComputer.logic";
 import { toastManager } from "../../ui/toast";
 import { AddAISourceDialog, type ConnectChoice } from "../../uno2/AddAISourceDialog";
 import { planStateLine, useNowTick } from "../../uno2/AISourcesView";
@@ -232,7 +232,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   }, [authorizing, own.hostId, queryClient, refreshMyComputers]);
   // The person's own Mac, Windows or Linux computer, with one command (open by
   // itself in the browser; the desktop app has "This Mac" in one click).
-  const addComputer = useCanonAddComputer({
+  const addComputer = useAddComputer({
     onScreen: step === "computers",
     openByDefault: !desktop,
   });

@@ -1,60 +1,60 @@
 /**
- * The live "Add your computer" row of step 2 (`canonAddComputer.ts`). The
- * pairing is the one of "Connect my computer": a code from the cloud computer
- * that answers for the person's own computers (`useMyComputersHostId`),
- * `usePairStatus` and the computers list watched until the new one is online
- * (`pairProgress`). Only the row's state lives here, for the setup page.
+ * The live "Add your computer" (`components/localComputer/addComputer.logic.ts`):
+ * the setup's row and the Add computer dialog. The pairing is the one of
+ * "Connect my computer": a code from the cloud computer that answers for the
+ * person's own computers (`useMyComputersHostId`), `usePairStatus` and the
+ * computers list watched until the new one is online (`pairProgress`).
  *
- * Nothing runs while the step is off screen or the row is closed. A failed ask
- * for a code is asked again on its own, slower each time (`pairRetryDelayMs`);
- * a code that expired is replaced.
+ * Nothing runs while the screen is away or the row is closed. A failed ask for
+ * a code is asked again on its own, slower each time (`pairRetryDelayMs`); a
+ * code that expired is replaced. An account that can't connect computers is
+ * not asked again.
  *
- * @module uno2/onboarding/canon/useCanonAddComputer
+ * @module localComputer/useAddComputer
  */
-import { useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 
-import {
-  type LocalOs,
-  pairProgress,
-} from "../../../components/localComputer/connectComputer.logic";
-import { useMyComputersHostId } from "../../../computersLifecycle/useComputers";
-import { ensureEnvironmentApi } from "../../../environmentApi";
-import { browserSystem } from "../../../localComputer/localComputerStore";
-import {
-  STATUS_POLL_PAIRING_MS,
-  useMyComputers,
-  usePairStatus,
-  useRefreshMyComputers,
-} from "../../../localComputer/useMyComputers";
 import {
   ADD_COMPUTER_START,
   addComputerFlow,
   addComputerOpen,
   addComputerState,
-  type CanonAddComputerState,
+  type AddComputerState,
   currentPairing,
   pairingIsDead,
   pairRetryDelayMs,
-} from "./canonAddComputer";
+} from "../components/localComputer/addComputer.logic";
+import { type LocalOs, pairProgress } from "../components/localComputer/connectComputer.logic";
+import { useMyComputersHostId } from "../computersLifecycle/useComputers";
+import { ensureEnvironmentApi } from "../environmentApi";
+import { browserSystem } from "./localComputerStore";
+import {
+  STATUS_POLL_PAIRING_MS,
+  useMyComputers,
+  usePairStatus,
+  useRefreshMyComputers,
+} from "./useMyComputers";
 
-export interface CanonAddComputer {
+export interface AddComputer {
   readonly open: boolean;
-  readonly state: CanonAddComputerState;
+  readonly state: AddComputerState;
   readonly os: LocalOs;
   /** A phone or tablet: the command runs on another computer. */
   readonly phone: boolean;
+  /** The connected computer's name, once there is one. */
+  readonly connectedName: string | null;
   readonly setOs: (os: LocalOs) => void;
-  /** Opens the row with a fresh code (another computer after one connected). */
+  /** Opens it with a fresh code (another computer after one connected). */
   readonly openRow: () => void;
   readonly hide: () => void;
 }
 
-export function useCanonAddComputer(options: {
-  /** Step 2 is on screen. */
+export function useAddComputer(options: {
+  /** The screen that shows it is up. */
   readonly onScreen: boolean;
-  /** The browser: the row starts open. The desktop app has "This Mac" instead. */
+  /** The setup's row in the browser starts open; a dialog opens it itself. */
   readonly openByDefault: boolean;
-}): CanonAddComputer {
+}): AddComputer {
   const hostId = useMyComputersHostId();
   const [system] = useState(browserSystem);
   const [os, setOs] = useState<LocalOs>(system.os);
@@ -65,11 +65,12 @@ export function useCanonAddComputer(options: {
   const open = addComputerOpen(flow, {
     openByDefault: options.openByDefault,
     hasOwnComputer: own.computers.length > 0,
+    off: own.off,
   });
   const active = options.onScreen && open;
 
   // A code for the command: once, and again after a failed ask.
-  const asking = active && hostId !== null && pairing === null;
+  const asking = active && hostId !== null && pairing === null && !own.off;
   useEffect(() => {
     if (!asking || hostId === null) return;
     let gone = false;
@@ -87,14 +88,15 @@ export function useCanonAddComputer(options: {
       gone = true;
     };
   }, [asking, flow.attempt, hostId]);
+  const retrying = active && !own.off && flow.failures > 0;
   useEffect(() => {
-    if (!active || flow.failures === 0) return;
+    if (!retrying) return;
     const timer = window.setTimeout(
       () => dispatch({ type: "retry" }),
       pairRetryDelayMs(flow.failures),
     );
     return () => window.clearTimeout(timer);
-  }, [active, flow.failures]);
+  }, [retrying, flow.failures]);
 
   // Watching for the computer while the command is on screen.
   const watching = active && pairing !== null;
@@ -126,21 +128,27 @@ export function useCanonAddComputer(options: {
     if (dead) dispatch({ type: "code-dead", failedRun });
   }, [dead, failedRun]);
 
+  const openRow = useCallback(() => dispatch({ type: "open" }), []);
+  const hide = useCallback(() => dispatch({ type: "hide" }), []);
+  const state = addComputerState({
+    hostId,
+    commands: pairing?.commands ?? null,
+    failures: flow.failures,
+    progress,
+    os,
+    connectedId: flow.connectedId,
+    ranBefore: flow.ranBefore,
+    off: own.off,
+  });
+  const connectedId = state.kind === "connected" ? state.computerId : null;
   return {
     open,
-    state: addComputerState({
-      hostId,
-      commands: pairing?.commands ?? null,
-      failures: flow.failures,
-      progress,
-      os,
-      connectedId: flow.connectedId,
-      ranBefore: flow.ranBefore,
-    }),
+    state,
     os,
     phone: system.phone,
+    connectedName: computers.find((one) => one.id === connectedId)?.name ?? null,
     setOs,
-    openRow: () => dispatch({ type: "open" }),
-    hide: () => dispatch({ type: "hide" }),
+    openRow,
+    hide,
   };
 }

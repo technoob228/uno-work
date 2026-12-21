@@ -6,7 +6,7 @@
  *   Free compute-hours. Token VM is strictly hidden.
  * - Lists existing visible computers (Macs & Uno Cloud machines via
  *   `useVisibleComputers()`) with checkboxes to include them in Step 4 scan,
- *   plus 1-click "Add another Mac / server" (`ConnectComputerDialog`).
+ *   plus 1-click "Add another Mac / server" (`AddComputerDialog`, one command).
  * - Collapsed `Advanced` disclosure (`aria-expanded=false` by default) for
  *   custom SSH servers (Direct IP + Uno Public Key & Via Connected Mac on Desktop).
  *
@@ -35,10 +35,10 @@ import {
 } from "../../../uno2/onboarding/onboardingClient";
 import type { ComputePoolState } from "../../../uno2/onboarding/onboardingContract";
 import { AddEnvModal } from "../../AddEnvModal";
+import { AddComputerDialog } from "../../localComputer/AddComputerPanel";
 import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
 import { toastManager } from "../../ui/toast";
-import { ConnectComputerDialog } from "../../uno2/ConnectComputerDialog";
 import { SegmentedTabs } from "../../uno2/unifiedSettingsLayout";
 import {
   PrimaryButton,
@@ -286,7 +286,7 @@ export function StepEnvironments(props: {
 
       <AdvancedSshServers />
 
-      <ConnectComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />
+      <AddComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />
     </div>
   );
 }

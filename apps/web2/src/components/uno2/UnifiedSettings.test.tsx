@@ -253,7 +253,7 @@ vi.mock("../settings/ChatRequestsSettings", () => ({ ChatRequestsSettingsSection
 vi.mock("../settings/UnoAgentAccessRow", () => ({ UnoAgentAccessRow: () => null }));
 vi.mock("../../hooks/useSwitchEnvironment", () => ({ useSwitchEnvironment: () => vi.fn() }));
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => "env-mac" }));
-vi.mock("./ConnectComputerDialog", () => ({ ConnectComputerDialog: () => null }));
+vi.mock("../localComputer/AddComputerPanel", () => ({ AddComputerDialog: () => null }));
 
 // Connectors: the list itself, stubbed — the page passes how it is worded.
 vi.mock("../setup/steps/ConnectorsStep", () => ({

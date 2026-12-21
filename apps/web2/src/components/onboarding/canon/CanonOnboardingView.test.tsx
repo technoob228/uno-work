@@ -57,9 +57,9 @@ describe("canonical setup screens", () => {
     expect(html).toContain("Paste into Terminal:");
     expect(html).toContain("Copy");
     // The browser's system first, the other two a click away.
-    expect(html).toMatch(/aria-selected="true"[^>]*data-testid="canon-add-os-mac"/);
-    expect(html).toContain('data-testid="canon-add-os-windows"');
-    expect(html).toContain('data-testid="canon-add-os-linux"');
+    expect(html).toMatch(/aria-selected="true"[^>]*data-testid="add-computer-os-mac"/);
+    expect(html).toContain('data-testid="add-computer-os-windows"');
+    expect(html).toContain('data-testid="add-computer-os-linux"');
     expect(html).toContain("Waiting for your computer…");
     // The row is the way to add: no second "Add a computer", no "No computers yet".
     expect(html).not.toContain('data-testid="canon-add-computer"');
@@ -71,12 +71,16 @@ describe("canonical setup screens", () => {
 
   it("while no code can be had, the row is calm and shows no command", () => {
     const props = canonFixture("computers-add", { desktop: false, advanced: null }).computers;
-    for (const state of [{ kind: "preparing" }, { kind: "not-ready" }] as const) {
+    for (const state of [
+      { kind: "preparing" },
+      { kind: "not-ready" },
+      { kind: "unavailable" },
+    ] as const) {
       const html = render(
         <CanonComputersStep {...props} addComputer={{ ...props.addComputer, state }} />,
       );
-      expect(html).toContain(`data-testid="canon-add-status-${state.kind}"`);
-      expect(html).not.toContain('data-testid="canon-add-command"');
+      expect(html).toContain(`data-testid="add-computer-status-${state.kind}"`);
+      expect(html).not.toContain('data-testid="add-computer-command"');
       expect(html).not.toContain('role="alert"');
       expect(html).not.toContain("text-destructive");
     }

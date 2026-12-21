@@ -58,6 +58,12 @@ export function useMyComputers(
     updatedAt: query.dataUpdatedAt,
     /** The first answer came (or failed), so an absent computer really is absent. */
     settled: !query.isPending,
+    /**
+     * The cloud computer answered that connecting computers is off here (the
+     * account doesn't have it, or this computer isn't linked to the console);
+     * a failed ask is not an answer.
+     */
+    off: query.data !== undefined && !query.data.enabled,
   };
 }
 

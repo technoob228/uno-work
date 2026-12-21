@@ -1,28 +1,29 @@
 /**
- * Step 2's "Add your computer" row (founder, 21.12): in the browser a person
- * adds their Mac, Windows or Linux computer with one terminal command, right in
- * the setup. The row asks the cloud computer for a pairing code (the same
- * `myComputer.pair` as "Connect my computer"), shows the command for the
- * system the browser runs on, and turns into the computer once it connects.
+ * "Add your computer" with one terminal command (founder, 21.12): the person's
+ * Mac, Windows or Linux computer, from the setup's step 2 (a row) and from the
+ * Computers page, Computers settings and the older setup (a dialog). It asks
+ * the cloud computer for a pairing code (the same `myComputer.pair` as
+ * "Connect my computer"), shows the command for the system the browser runs
+ * on, and turns into the computer once it connects.
  *
  * Never a dead command: while no code can be had (the cloud computer is still
- * starting, the console didn't answer), the row says so calmly and asks again
- * on its own; a code that expired or can't be used any more is replaced.
+ * starting, the console didn't answer), it says so calmly and asks again on
+ * its own; a code that expired or can't be used any more is replaced. An
+ * account that can't connect computers gets one calm line and no retries.
  *
- * @module uno2/onboarding/canon/canonAddComputer
+ * @module components/localComputer/addComputer.logic
  */
 import type { MyComputer, MyComputerPairCommands, MyComputerPairing } from "@t3tools/contracts";
 
-import type {
-  LocalOs,
-  PairProgress,
-} from "../../../components/localComputer/connectComputer.logic";
+import type { LocalOs, PairProgress } from "./connectComputer.logic";
 
-export type CanonAddComputerState =
+export type AddComputerState =
   /** The first code is on its way. */
   | { readonly kind: "preparing" }
   /** No code yet (the cloud computer isn't ready): asking again by itself. */
   | { readonly kind: "not-ready" }
+  /** The account can't connect computers: said once, nothing asked again. */
+  | { readonly kind: "unavailable" }
   | {
       readonly kind: "command";
       readonly command: string;
@@ -51,11 +52,14 @@ export function addComputerState(input: {
   readonly connectedId: string | null;
   /** A run before this code didn't finish. */
   readonly ranBefore: boolean;
-}): CanonAddComputerState {
+  /** The cloud computer answered that the account can't connect computers. */
+  readonly off: boolean;
+}): AddComputerState {
   if (input.connectedId !== null) return { kind: "connected", computerId: input.connectedId };
   if (input.progress?.kind === "connected") {
     return { kind: "connected", computerId: input.progress.computerId };
   }
+  if (input.off) return { kind: "unavailable" };
   if (input.hostId === null) return { kind: "not-ready" };
   // A dead code is being replaced: its command is never shown.
   if (input.commands === null || pairingIsDead(input.progress)) {
@@ -135,15 +139,20 @@ export function currentPairing(
 
 /**
  * Is the row open? In the browser it is, until the person has a computer of
- * their own; in the desktop app ("This Mac" is one click) only when asked
- * for. A computer that just connected closes it: its row is in the list.
+ * their own (or the account can't add one); in the desktop app ("This Mac" is
+ * one click) only when asked for. A computer that just connected closes it:
+ * its row is in the list.
  */
 export function addComputerOpen(
   flow: AddComputerFlow,
-  input: { readonly openByDefault: boolean; readonly hasOwnComputer: boolean },
+  input: {
+    readonly openByDefault: boolean;
+    readonly hasOwnComputer: boolean;
+    readonly off: boolean;
+  },
 ): boolean {
   if (flow.connectedId !== null) return false;
-  return flow.openChoice ?? (input.openByDefault && !input.hasOwnComputer);
+  return flow.openChoice ?? (input.openByDefault && !input.hasOwnComputer && !input.off);
 }
 
 const RETRY_STEPS_MS = [2_000, 4_000, 8_000, 15_000] as const;
@@ -156,13 +165,17 @@ export function pairRetryDelayMs(failures: number): number {
   return RETRY_STEPS_MS[failures - 1] ?? PAIR_RETRY_MAX_MS;
 }
 
+export const UNAVAILABLE_LINE = "Adding your own computer isn’t available on this account yet.";
+
 /** The one line under the command, for each state (null: nothing to say). */
-export function addComputerStatusLine(state: CanonAddComputerState): string | null {
+export function addComputerStatusLine(state: AddComputerState): string | null {
   switch (state.kind) {
     case "preparing":
       return "Getting your command…";
     case "not-ready":
       return "Your Uno computer is getting ready. The command shows up here in a moment.";
+    case "unavailable":
+      return UNAVAILABLE_LINE;
     case "connected":
       return null;
     case "command":
