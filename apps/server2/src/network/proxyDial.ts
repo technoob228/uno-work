@@ -262,8 +262,12 @@ export async function dialThroughProxy(
     return await Promise.race([
       (async () => {
         socket = await openToProxy(proxy);
-        // Too late: the caller has gone; don't leave the stream open.
-        if (timedOut) socket.destroy();
+        // Too late: the caller has gone; don't leave the stream open (nor
+        // talk on a closed one, waiting forever for an answer).
+        if (timedOut) {
+          socket.destroy();
+          throw new ProxyDialError("timeout", "proxy took too long");
+        }
         const rest =
           proxy.scheme === "socks5"
             ? await connectViaSocks(socket, proxy, host, port)

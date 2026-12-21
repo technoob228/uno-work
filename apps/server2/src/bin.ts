@@ -1,3 +1,4 @@
+import { installNetworkErrorGuard } from "./networkErrorGuard.ts";
 import { guardNodeStatsPrototype } from "./nodeStatsGuard.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,6 +12,9 @@ import packageJson from "../package.json" with { type: "json" };
 
 // Before anything can format an error that holds an fs.Stats (see the module).
 guardNodeStatsPrototype();
+// A connection that drops with nobody listening (after sleep, a Wi-Fi switch)
+// is logged, not fatal; real bugs still crash (see the module).
+installNetworkErrorGuard();
 
 const CliRuntimeLayer = Layer.mergeAll(NodeServices.layer, NetService.layer);
 
