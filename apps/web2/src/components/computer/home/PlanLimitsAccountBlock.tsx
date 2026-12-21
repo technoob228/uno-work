@@ -47,12 +47,12 @@ function PlanLimitRow({
         <span className={cn("truncate", scoped ? "text-muted-foreground" : "font-medium")}>
           {title ?? planWindowTitle(window)}
         </span>
-        {reset ? <span className="shrink-0 text-[11px] text-muted-foreground">{reset}</span> : null}
+        {reset ? <span className="shrink-0 text-2xs text-muted-foreground">{reset}</span> : null}
       </div>
       <div className="flex items-center gap-2">
         {/* The same bar and colors as Home's Resources (computerUi Meter). */}
         <Meter value={percent} tone={planUsageTone(window)} className={scoped ? "h-1" : undefined} />
-        <span className="w-16 shrink-0 whitespace-nowrap text-right text-[11px] tabular-nums text-muted-foreground">
+        <span className="w-16 shrink-0 whitespace-nowrap text-right text-2xs tabular-nums text-muted-foreground">
           {percent}% used
         </span>
       </div>
@@ -77,7 +77,7 @@ export function PlanLimitsAccountBlock({
         <Icon className="size-3.5 shrink-0" aria-hidden />
         <span className="shrink-0 text-sm font-medium">{planAccountTitle(account)}</span>
         {account.email ? (
-          <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+          <span className="min-w-0 truncate text-2xs text-muted-foreground">
             {account.email}
           </span>
         ) : null}
@@ -134,7 +134,7 @@ export function PlanLimitsHarnessBlock({
         />
         <span className="shrink-0 text-sm font-medium">{harness.name}</span>
         {subtitle ? (
-          <span className="min-w-0 truncate text-[11px] text-muted-foreground">{subtitle}</span>
+          <span className="min-w-0 truncate text-2xs text-muted-foreground">{subtitle}</span>
         ) : null}
       </div>
       {harness.windows.length > 0 ? (
