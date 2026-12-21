@@ -36,10 +36,7 @@ import {
   isZstdPath,
   resolveChatRoots,
 } from "../myComputer/import/chatPaths.ts";
-import {
-  extractClaudeExcerpts,
-  peekClaudeSession,
-} from "../myComputer/import/claudeSessions.ts";
+import { extractClaudeExcerpts, peekClaudeSession } from "../myComputer/import/claudeSessions.ts";
 import {
   extractCodexExcerpts,
   parseCodexIndex,

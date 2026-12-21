@@ -805,7 +805,7 @@ export function parseCodexConfigToml(text: string): CodexToml {
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-    const header = /^\[\s*([^\[\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
+    const header = /^\[\s*([^[\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
     if (header) {
       table = tomlTablePath(header[1]!);
       continue;

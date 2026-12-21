@@ -121,8 +121,8 @@ export function buildQuestion(
   switch (id) {
     case "focus": {
       if (!findings.projects) return "pending";
-      const top = [...findings.projects]
-        .sort((a, b) => b.recentChats - a.recentChats || a.name.localeCompare(b.name))
+      const top = findings.projects
+        .toSorted((a, b) => b.recentChats - a.recentChats || a.name.localeCompare(b.name))
         .slice(0, 3);
       if (top.length < 2) return null;
       return {

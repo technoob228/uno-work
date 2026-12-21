@@ -197,8 +197,8 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
     const source =
       flow.applied?.bots ??
       (flow.plan
-        ? [...flow.plan.bots]
-            .sort((a, b) => Number(b.is_main) - Number(a.is_main))
+        ? flow.plan.bots
+            .toSorted((a, b) => Number(b.is_main) - Number(a.is_main))
             .map((b) => ({ id: `pending:${b.bot_key}`, name: b.name }))
         : []);
     return source.slice(0, 9).map((b, i) => ({ ...b, keyLabel: botKeyLabel(i) }));

@@ -547,7 +547,7 @@ export async function undoMagicImport(input: {
   const keep: MagicUndoEntry[] = [];
   let undone = 0;
   let failed = 0;
-  for (const entry of [...journal.entries].reverse()) {
+  for (const entry of journal.entries.toReversed()) {
     if (input.rows && !input.rows.has(entry.row)) {
       keep.unshift(entry);
       continue;

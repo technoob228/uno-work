@@ -95,7 +95,7 @@ function Heading(props: { readonly children: ReactNode; readonly className?: str
 }
 
 function Quiet(props: { readonly children: ReactNode; readonly className?: string }) {
-  return <p className={cn("text-[15px] leading-relaxed text-muted-foreground", props.className)}>{props.children}</p>;
+  return <p className={cn("text-[0.9375rem] leading-relaxed text-muted-foreground", props.className)}>{props.children}</p>;
 }
 
 function Breathing(props: { readonly children: ReactNode; readonly testId?: string }) {
@@ -225,7 +225,7 @@ function QuestionScreen(props: {
       <div className="flex flex-col gap-3">
         <Heading>{question.prompt}</Heading>
         {question.evidence ? (
-          <p className="flex items-center gap-2 text-[13px] text-muted-foreground" data-testid="magic-evidence">
+          <p className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground" data-testid="magic-evidence">
             <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
             {question.evidence}
           </p>
@@ -251,7 +251,7 @@ function QuestionScreen(props: {
                 }}
                 placeholder="In a few words"
                 maxLength={120}
-                className="h-8 min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground/70"
+                className="h-8 min-w-0 flex-1 bg-transparent text-[0.9375rem] outline-none placeholder:text-muted-foreground/70"
                 data-testid="magic-other-input"
               />
               <PrimaryButton type="submit" disabled={!text.trim()} data-testid="magic-other-submit">
@@ -266,7 +266,7 @@ function QuestionScreen(props: {
                 option.kind === "text" ? setTextOpen(true) : props.onAnswer(question.id, option.id)
               }
               className={cn(
-                "group flex min-h-13 w-full cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-left text-[15px] transition-[background-color,border-color,transform] duration-150 active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "group flex min-h-13 w-full cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-left text-[0.9375rem] transition-[background-color,border-color,transform] duration-150 active:scale-[0.995] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 option.recommended
                   ? "border-primary/40 bg-primary/[0.06] hover:bg-primary/[0.1]"
                   : "border-border hover:bg-muted/60",
@@ -347,7 +347,7 @@ function SummaryScreen(
       {props.facts.length > 0 ? (
         <ul className="flex flex-col gap-2" data-testid="magic-facts" aria-label="What Uno learned">
           {props.facts.map((fact) => (
-            <li key={fact} className="uno-onb-enter flex gap-2.5 text-[15px] leading-snug text-foreground">
+            <li key={fact} className="uno-onb-enter flex gap-2.5 text-[0.9375rem] leading-snug text-foreground">
               <span className="select-none font-semibold text-primary" aria-hidden>
                 “
               </span>
@@ -611,7 +611,9 @@ export function MagicOnboardingView(props: MagicOnboardingViewProps) {
         </div>
       </main>
 
-      <Feed items={step === "hello" ? [] : props.feed} live={live && step !== "summary"} />
+      {step === "interview" || step === "pick" || step === "summary" ? (
+        <Feed items={props.feed} live={live && step !== "summary"} />
+      ) : null}
     </div>
   );
 }

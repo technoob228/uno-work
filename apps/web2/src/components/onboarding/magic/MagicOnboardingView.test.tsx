@@ -83,6 +83,7 @@ function visibleText(html: string): string {
     .replace(/<[^>]+>/g, " ")
     .replace(/&[a-z#0-9]+;/gi, " ")
     .replace(/\s+/g, " ")
+    .replace(/ ([.,])/g, "$1")
     .trim();
 }
 
