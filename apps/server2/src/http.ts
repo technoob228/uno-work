@@ -78,7 +78,7 @@ import { OrchestrationEngineService } from "./orchestration/Services/Orchestrati
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { resolveAttachmentPathById } from "./attachmentStore.ts";
 import { UNTRUSTED_FILE_HEADERS } from "./untrustedFileHeaders.ts";
-import { resolveStaticDir, ServerConfig } from "./config.ts";
+import { activeUiOverlayDir, resolveStaticDir, ServerConfig } from "./config.ts";
 import { OFFICE_ENGINE_ROUTE_PREFIX, resolveOfficeEngineFilePath } from "./officeEngine.ts";
 import {
   compressedOfficeAsset,
@@ -1092,7 +1092,10 @@ export const staticAndDevRouteLayer = HttpRouter.add(
       });
     }
 
-    const staticDir = config.staticDir ?? (config.devUrl ? yield* resolveStaticDir() : undefined);
+    const staticDir =
+      (yield* activeUiOverlayDir(config.uiOverlayDir)) ??
+      config.staticDir ??
+      (config.devUrl ? yield* resolveStaticDir() : undefined);
     if (!staticDir) {
       return HttpServerResponse.text("No static directory configured and no dev URL set.", {
         status: 503,

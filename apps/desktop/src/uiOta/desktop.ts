@@ -24,6 +24,7 @@ import {
   pruneUiCache,
   readUiOtaState,
   recordActiveUiVersion,
+  uiPointerTarget,
   versionDir,
   type UiRootChoice,
 } from "./cache.ts";
@@ -93,7 +94,7 @@ export function prepareUiForLaunch(input: {
       env: input.env,
       safeMode: input.safeMode,
     });
-    const staticDir = pointUiCurrent(input.root, choice.dir);
+    const staticDir = pointUiCurrent(input.root, uiPointerTarget(choice));
     recordActiveUiVersion(input.root, choice.source === "cache" ? choice.serial : undefined);
     pruneUiCache(input.root);
     input.log("[ui-ota] interface for this launch", {
@@ -114,7 +115,7 @@ export function prepareUiForLaunch(input: {
 
 /** Back to the built-in UI after a version was marked bad. */
 export function fallBackToBuiltinUi(root: string, builtinDir: string, log: Log): UiRootChoice {
-  pointUiCurrent(root, builtinDir);
+  pointUiCurrent(root, null);
   recordActiveUiVersion(root, undefined);
   log("[ui-ota] back on the built-in interface");
   return {
@@ -260,15 +261,21 @@ export async function checkForUiUpdate(input: {
 /**
  * Run in the page by the shell after a load: the real app shell sets
  * `data-uno-mounted` on <html> when it mounts (apps/web2 __root.tsx). A dead
- * bundle or the error screen never sets it.
+ * bundle or the error screen never sets it. Returns null until mounted, then
+ * the src of the page's module script — the shell checks it against the
+ * version's index.html, so another build mounting never proves this one.
  */
-export const UI_MOUNTED_PROBE = `document.documentElement.dataset.unoMounted === "1"`;
+export const UI_MOUNTED_PROBE = `(() => {
+  if (document.documentElement.dataset.unoMounted !== "1") return null;
+  const entry = document.querySelector('script[type="module"][src]');
+  return entry ? entry.getAttribute("src") || "" : "";
+})()`;
 
 /** Tells the page a new interface is live ("Updated · Reload", apps/web2 UiUpdatedNotice). */
 export const UI_UPDATED_EVENT_SCRIPT = `window.dispatchEvent(new CustomEvent("uno-ui-updated")); true`;
 
 /** Switch the live UI to `choice` (right before a main-window load). */
 export function activateUiChoice(root: string, choice: UiRootChoice): void {
-  pointUiCurrent(root, choice.dir);
+  pointUiCurrent(root, uiPointerTarget(choice));
   recordActiveUiVersion(root, choice.source === "cache" ? choice.serial : undefined);
 }

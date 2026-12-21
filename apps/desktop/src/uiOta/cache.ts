@@ -467,13 +467,20 @@ export function pruneUiCache(root: string, keep = 2): void {
 }
 
 /**
- * `<root>/current` → the UI dir the daemon serves (cached version or the
- * built-in one). Swapped atomically (new link + rename); on Windows a
- * junction (no admin rights needed).
+ * `<root>/current` → the cached UI dir the daemon serves. `null` (the built-in
+ * UI) removes the pointer: the daemon then serves its own built-in copy. The
+ * built-in UI is never a link target — in a packaged app it sits inside
+ * app.asar, which the OS cannot follow (only Electron's fs can read it).
+ * Swapped atomically (new link + rename); on Windows a junction (no admin
+ * rights needed).
  */
-export function pointUiCurrent(root: string, targetDir: string): string {
+export function pointUiCurrent(root: string, targetDir: string | null): string {
   FS.mkdirSync(root, { recursive: true });
   const link = Path.join(root, "current");
+  if (targetDir === null) {
+    FS.rmSync(link, { recursive: false, force: true });
+    return link;
+  }
   const tmp = Path.join(root, `current.new-${Crypto.randomUUID()}`);
   FS.symlinkSync(Path.resolve(targetDir), tmp, process.platform === "win32" ? "junction" : "dir");
   try {
@@ -484,6 +491,28 @@ export function pointUiCurrent(root: string, targetDir: string): string {
     FS.renameSync(tmp, link);
   }
   return link;
+}
+
+/** The pointer target for a choice: a cached version dir, or null for the built-in UI. */
+export function uiPointerTarget(choice: {
+  readonly source: string;
+  readonly dir: string;
+}): string | null {
+  return choice.source === "cache" ? choice.dir : null;
+}
+
+/**
+ * Is the page that just mounted the build in `dir`? `entrySrc` is the src of
+ * the page's module script (hashed per build). Unknown (no src, unreadable
+ * index.html) counts as yes; a different build counts as no.
+ */
+export function pageIsFromUiDir(dir: string, entrySrc: string): boolean {
+  if (!entrySrc) return true;
+  try {
+    return FS.readFileSync(Path.join(dir, "index.html"), "utf8").includes(entrySrc);
+  } catch {
+    return true;
+  }
 }
 
 export function uiCurrentTarget(root: string): string | null {

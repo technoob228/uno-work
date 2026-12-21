@@ -100,7 +100,14 @@ import {
   uiOtaEnabled,
   uiOtaRoot,
 } from "./uiOta/desktop.ts";
-import { recordUiLoad, type UiRootChoice } from "./uiOta/cache.ts";
+import {
+  markUiVersionBad,
+  pageIsFromUiDir,
+  readUiOtaState,
+  recordUiLoad,
+  writeUiOtaState,
+  type UiRootChoice,
+} from "./uiOta/cache.ts";
 import {
   resolveDesktopCoreAdvertisedEndpoints,
   resolveDesktopServerExposure,
@@ -444,11 +451,19 @@ function watchUiMount(window: BrowserWindow): void {
     if (!alive()) return;
     void window.webContents
       .executeJavaScript(UI_MOUNTED_PROBE, true)
-      .catch(() => false)
-      .then((mounted) => {
+      .catch(() => null)
+      .then((entrySrc: unknown) => {
         if (!alive()) return;
-        if (mounted === true) {
-          recordUiLoad(UI_OTA_ROOT, choice.serial, true);
+        if (typeof entrySrc === "string") {
+          if (pageIsFromUiDir(choice.dir, entrySrc)) {
+            recordUiLoad(UI_OTA_ROOT, choice.serial, true);
+          } else {
+            // Another build answered (daemon fallback): proves nothing.
+            console.warn("[ui-ota] the page is not from the chosen interface", {
+              serial: choice.serial,
+              entrySrc,
+            });
+          }
           return;
         }
         if (performance.now() - startedAt < timeoutMs) {
@@ -599,7 +614,56 @@ function finishCleanLaunch(): void {
 
 function failUno2Launch(reason: string): void {
   if (isQuitting || !uno2Lifetime) return;
+  if (rescueUno2LaunchFromCachedUi(reason)) return;
   recoverUno2Startup(reason, uno2Switch, disableUno2, restartForMode);
+}
+
+/**
+ * 2.0 did not open while a downloaded interface was live: blame the
+ * interface first, not 2.0. An unproven version is marked bad; either way
+ * this launch goes back to the built-in UI and gets one more cold-start
+ * window before the usual fallback to classic mode.
+ */
+let uiLaunchRescued = false;
+const UNO2_TOO_SLOW_REASON = "Uno Work 2.0 took too long to open.";
+function rescueUno2LaunchFromCachedUi(reason: string): boolean {
+  const choice = uiChoice;
+  if (
+    reason !== UNO2_TOO_SLOW_REASON ||
+    uiLaunchRescued ||
+    !launchTimer ||
+    !choice ||
+    choice.source !== "cache" ||
+    !uiBuiltinDir
+  ) {
+    return false;
+  }
+  uiLaunchRescued = true;
+  try {
+    const state = readUiOtaState(UI_OTA_ROOT);
+    if (!(state.proven ?? []).includes(choice.serial)) {
+      const { failStreak: _f, ...rest } = markUiVersionBad(state, choice.serial);
+      writeUiOtaState(UI_OTA_ROOT, rest);
+    }
+    uiPending = null;
+    uiMountGeneration += 1;
+    uiChoice = fallBackToBuiltinUi(UI_OTA_ROOT, uiBuiltinDir, uiLog);
+  } catch (error) {
+    console.warn("[ui-ota] rescue failed", { error: String(error) });
+    return false;
+  }
+  console.warn(
+    "[ui-ota] 2.0 did not open on a downloaded interface; retrying on the built-in one",
+    {
+      serial: choice.serial,
+      reason,
+    },
+  );
+  clearTimeout(launchTimer);
+  launchTimer = setTimeout(() => failUno2Launch(UNO2_TOO_SLOW_REASON), UNO2_COLD_START_TIMEOUT_MS);
+  const win = getNonSummonWindow();
+  if (win && !win.isDestroyed()) win.webContents.reload();
+  return true;
 }
 
 const CLIENT_SETTINGS_PATH = Path.join(STATE_DIR, "client-settings.json");
@@ -4174,7 +4238,7 @@ async function bootstrap(): Promise<void> {
   if (uno2Switch.running) {
     uno2Switch.beginLaunch();
     launchTimer = setTimeout(
-      () => failUno2Launch("Uno Work 2.0 took too long to open."),
+      () => failUno2Launch(UNO2_TOO_SLOW_REASON),
       UNO2_COLD_START_TIMEOUT_MS,
     );
     void uno2Switch.verify();
