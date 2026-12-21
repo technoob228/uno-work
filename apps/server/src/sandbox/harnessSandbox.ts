@@ -36,6 +36,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 
+import { AGENT_CLI_HOME_RELATIVE } from "../agentCli/agentCliStore.ts";
+
 /** What the assistant policy decided a chat's harness may see. */
 export interface HarnessSandboxPlan {
   /** The bubblewrap binary that passed the capability probe. */
@@ -136,6 +138,7 @@ export const SANDBOX_HOME_READ_ONLY = [
   ".local/lib",
   ".local/share/uv",
   ".local/share/claude",
+  AGENT_CLI_HOME_RELATIVE,
   ".nvm",
   ".bun/bin",
   ".uno/sdk",

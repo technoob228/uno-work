@@ -100,35 +100,16 @@ describe("ServerSettingsPatch.providerInstances", () => {
   });
 });
 
-describe("ServerSettings.agentAutoUpdate (21.12, quiet agent updates)", () => {
-  it("defaults to on, with no history yet", () => {
-    expect(DEFAULT_SERVER_SETTINGS.agentAutoUpdate).toEqual({
-      enabled: true,
-      lastGood: {},
-      blocked: {},
-    });
-    const decoded = decodeServerSettings({});
-    expect(decoded.agentAutoUpdate).toEqual({ enabled: true, lastGood: {}, blocked: {} });
+describe("ServerSettings.agentAutoUpdate (21.12)", () => {
+  it("is on unless somebody turned it off", () => {
+    expect(DEFAULT_SERVER_SETTINGS.agentAutoUpdate).toEqual({ enabled: true });
+    expect(decodeServerSettings({}).agentAutoUpdate).toEqual({ enabled: true });
+    expect(
+      decodeServerSettings({ agentAutoUpdate: { enabled: false } }).agentAutoUpdate.enabled,
+    ).toBe(false);
   });
 
-  it("patches one driver's history without touching the others (deepMerge, not replace)", () => {
-    const patch = decodeServerSettingsPatch({
-      agentAutoUpdate: {
-        blocked: {
-          claudeAgent: {
-            version: "2.1.360",
-            failedAt: "2026-12-21T00:00:00.000Z",
-            pausedUntil: "2026-12-21T06:00:00.000Z",
-          },
-        },
-      },
-    });
-    expect(patch.agentAutoUpdate?.blocked?.claudeAgent?.version).toBe("2.1.360");
-    expect(patch.agentAutoUpdate?.enabled).toBeUndefined();
-    expect(patch.agentAutoUpdate?.lastGood).toBeUndefined();
-  });
-
-  it("turning it off needs only the one key", () => {
+  it("is turned off with one key", () => {
     const patch = decodeServerSettingsPatch({ agentAutoUpdate: { enabled: false } });
     expect(patch.agentAutoUpdate).toEqual({ enabled: false });
   });

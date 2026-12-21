@@ -4,11 +4,13 @@ import { describe, expect, it } from "vitest";
 import {
   buildClaudeModelList,
   capabilitiesForListedModel,
+  CLAUDE_FALLBACK_MODELS,
   claudeModelsFromCli,
   getClaudeModelCapabilities,
   makeClaudeCliModelMemory,
   rememberClaudeModels,
 } from "./claudeModelCatalog.ts";
+import { normalizeClaudeCliEffort } from "./ClaudeProvider.ts";
 
 const EFFORT = ["low", "medium", "high", "xhigh", "max"];
 
@@ -387,5 +389,20 @@ describe("the CLI's last model list", () => {
     }
     expect(memory.recall("2.1.321", "own")).toBeUndefined();
     expect(memory.recall("2.1.325", "own")).toEqual([]);
+  });
+});
+
+describe("Extra High", () => {
+  it("reaches the CLI as xhigh on every built-in model that offers it", () => {
+    const offering = CLAUDE_FALLBACK_MODELS.filter((model) =>
+      JSON.stringify(model.capabilities).includes('"xhigh"'),
+    ).map((model) => model.slug);
+    expect(offering).toEqual(expect.arrayContaining(["claude-opus-5-6", "claude-sonnet-5-6"]));
+    // Opus 4.7 is the one exception, on purpose (ClaudeAdapter.test.ts).
+    for (const slug of offering.filter((candidate) => candidate !== "claude-opus-4-7")) {
+      expect(normalizeClaudeCliEffort("xhigh", slug)).toBe("xhigh");
+    }
+    // A model without that step gets the nearest one it has.
+    expect(normalizeClaudeCliEffort("xhigh", "claude-opus-4-6")).toBe("max");
   });
 });

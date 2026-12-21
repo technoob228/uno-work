@@ -614,11 +614,8 @@ const RuntimeCoreDependenciesLive = ReactorLayerLive.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       ProviderRuntimeLayerLive,
-      // Quietly keeps Claude/Codex/Gemini CLI/Grok at npm's `latest` through
-      // the same install job as the Update button — HarnessSetup, the
-      // provider registry and settings are all provided further down this
-      // pipe (same as HarnessSetupLive itself, just below); this step must
-      // sit above all three so their output flows back up to it.
+      // Keeps Claude Code and Codex current (agentAutoUpdate.ts). Above the
+      // provider registry, settings and network layers it reads.
       AgentAutoUpdateLive,
     ),
   ),

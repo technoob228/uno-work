@@ -29,6 +29,7 @@ import { BrowserBridge } from "../../browserBridge.ts";
 import { UnoAgentAccess } from "../../unoAgentAccess.ts";
 import { UnoGatewayKey } from "../../unoGatewayKey.ts";
 import { buildUnoWorkBrief } from "../../agentContext/unoWorkBrief.ts";
+import { agentCliUpdatesItself } from "../../agentCli/agentCliStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ProviderAdapterRequestError, ProviderDriverError } from "../Errors.ts";
@@ -363,6 +364,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
           ...(unoAvailable ? { available: () => Effect.promise(() => unoAvailable()) } : {}),
         },
         cliModelMemory,
+        serverSettings.getSettings.pipe(
+          Effect.map((settings) =>
+            agentCliUpdatesItself({
+              kind: "claude",
+              binaryPath: effectiveConfig.binaryPath,
+              enabled: settings.agentAutoUpdate.enabled,
+            }),
+          ),
+          Effect.orElseSucceed(() => false),
+        ),
       ).pipe(
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

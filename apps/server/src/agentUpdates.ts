@@ -13,10 +13,7 @@ import nodePath from "node:path";
 
 import {
   compareCliVersions,
-  defaultInstanceIdForDriver,
   extractNumericCliVersion,
-  ProviderDriverKind,
-  type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
 import {
@@ -25,11 +22,8 @@ import {
   type AgentUpdateStatus,
   type UpdatableAgentDriver,
 } from "@t3tools/shared/agentVersions";
-import { Effect } from "effect";
 
-import type { NetworkServiceShape } from "./network/NetworkService.ts";
 import { createProxiedFetch } from "./network/proxiedFetch.ts";
-import { mergeProviderInstanceEnvironment } from "./provider/ProviderInstanceEnvironment.ts";
 
 const LATEST_TTL_MS = 30 * 60_000;
 const LATEST_RETRY_MS = 5 * 60_000;
@@ -96,6 +90,8 @@ export function isNpmManagedPath(realPath: string | null): boolean {
 export interface AgentUpdateDeps {
   readonly latest: (npmPackage: string) => Promise<string | null>;
   readonly binPath: (bin: string) => string | null;
+  /** Work keeps this one current by itself (agentAutoUpdate.ts): nothing to press. */
+  readonly updatesItself?: (driver: UpdatableAgentDriver) => boolean;
 }
 
 const isBehind = (version: string | null, target: string | null): boolean => {
@@ -103,77 +99,6 @@ const isBehind = (version: string | null, target: string | null): boolean => {
   const installed = extractNumericCliVersion(version);
   return installed !== null && compareCliVersions(installed, target) < 0;
 };
-
-/**
- * Whatever {@link latestNpmVersion} last answered for this package, even
- * past its cache TTL — a provider's own probe (ClaudeProvider.ts and
- * friends) reads this to light "Update" without ever making its own network
- * call: the 30-minute background check ({@link agentUpdateStatuses}, run
- * from `agentAutoUpdate.ts` and from `GET /api/self-update/agents`) is what
- * keeps it warm. Null until the first check has run.
- */
-export function cachedNpmLatestVersion(npmPackage: string): string | null {
-  return latestCache.get(npmPackage)?.version ?? null;
-}
-
-/**
- * The npm-latest half of "Update" for a provider card: true once the
- * background check has ever seen this driver's CLI behind npm's `latest`,
- * even when the built-in model catalog doesn't know of a gap yet (a brand
- * new model this build hasn't heard of). OpenCode is pinned — never flagged.
- */
-export function behindNpmLatest(
-  driver: UpdatableAgentDriver,
-  installedVersion: string | null,
-): boolean {
-  if (driver === "opencode") return false;
-  const agent = UPDATABLE_AGENTS.find((entry) => entry.driver === driver);
-  return (
-    agent !== undefined && isBehind(installedVersion, cachedNpmLatestVersion(agent.npmPackage))
-  );
-}
-
-/**
- * `latest` for {@link agentUpdateStatuses}, through the network exit
- * configured for each driver's default instance (its own proxy / clean IP),
- * falling back to a direct lookup where none is set or there is no
- * `NetworkService` at all (tests, a build without it). Shared by
- * `GET /api/self-update/agents` and the quiet background updater
- * (agentAutoUpdate.ts) so both resolve the same version the same way.
- */
-export function makeNetworkAwareLatest(deps: {
-  readonly networkService: NetworkServiceShape | undefined;
-  readonly instances: Readonly<Record<string, ProviderInstanceConfig>> | null;
-  readonly runPromise: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
-}): (npmPackage: string) => Promise<string | null> {
-  return async (npmPackage: string): Promise<string | null> => {
-    const agent = UPDATABLE_AGENTS.find((entry) => entry.npmPackage === npmPackage);
-    const instance = agent
-      ? deps.instances?.[defaultInstanceIdForDriver(ProviderDriverKind.make(agent.driver))]
-      : undefined;
-    const networkService = deps.networkService;
-    if (!networkService || !instance?.networkExitId) {
-      return latestNpmVersion(npmPackage);
-    }
-    return deps.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const networkEnvironment = yield* networkService.acquireExitEnvironment(
-            instance.networkExitId!,
-          );
-          const env = mergeProviderInstanceEnvironment(
-            instance.environment,
-            process.env,
-            networkEnvironment,
-          );
-          return yield* Effect.promise(() =>
-            latestNpmVersion(npmPackage, { fetch: createProxiedFetch(() => env) }),
-          );
-        }),
-      ),
-    );
-  };
-}
 
 export async function agentUpdateStatuses(
   providers: ReadonlyArray<ServerProvider>,
@@ -198,7 +123,7 @@ export async function agentUpdateStatuses(
         version,
         target,
         managed,
-        behind: managed && isBehind(version, target),
+        behind: managed && isBehind(version, target) && deps.updatesItself?.(agent.driver) !== true,
       };
     }),
   );

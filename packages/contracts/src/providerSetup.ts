@@ -74,13 +74,6 @@ export class ProviderSetupRpcError extends Schema.TaggedErrorClass<ProviderSetup
 
 export const ProviderInstallStartInput = Schema.Struct({
   driver: ProviderDriverKind,
-  /**
-   * Install this exact version instead of the newest one — the background
-   * auto-updater's rollback after a build that failed its post-install
-   * probe (agentAutoUpdate.ts). Nothing in the UI sets this; a person's own
-   * "Install" / "Update" click always wants the newest.
-   */
-  pinVersion: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProviderInstallStartInput = typeof ProviderInstallStartInput.Type;
 

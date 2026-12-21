@@ -76,6 +76,7 @@ import {
   Stream,
 } from "effect";
 
+import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { isUnoGatewayBillingDetail, normalizeUnoBillingErrorMessage } from "../unoBilling.ts";
@@ -3091,7 +3092,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }),
         );
 
-      const claudeBinaryPath = claudeSettings.binaryPath;
+      const claudeBinaryPath = yield* Effect.promise(() =>
+        resolveAgentCli("claude", claudeSettings.binaryPath, claudeEnvironment),
+      );
       const extraArgs = parseCliArgs(claudeSettings.launchArgs).flags;
       // A restricted assistant's chat: Claude Code runs inside the sandbox
       // (sandbox/harnessSandbox.ts) with its own state and sign-in.

@@ -1044,36 +1044,12 @@ export const ParallelChatsMode = Schema.Literals(["off", "nogit", "all"]);
 export type ParallelChatsMode = typeof ParallelChatsMode.Type;
 
 /**
- * One driver's auto-update history (agentAutoUpdate.ts): the exact version
- * that failed its post-install probe and was rolled back, so the quiet
- * background updater never installs that same build again by itself. A
- * later npm `latest` (a different version) is tried again once `pausedUntil`
- * has passed — the pause is the "don't loop" brake, the version check is the
- * "don't repeat the one that broke" brake.
- */
-export const AgentAutoUpdateBlock = Schema.Struct({
-  version: TrimmedNonEmptyString,
-  failedAt: TrimmedNonEmptyString,
-  pausedUntil: TrimmedNonEmptyString,
-});
-export type AgentAutoUpdateBlock = typeof AgentAutoUpdateBlock.Type;
-
-/**
- * Settings → Agents "Keep Claude, Codex, Gemini CLI and Grok up to date by
- * themselves" (on by default, Misha 21.12: names should show up the day
- * they ship, with no action from anyone). `lastGood` is the last version the
- * background updater saw running cleanly for a driver — its rollback target
- * after a failed probe. `blocked` is per-driver auto-update history; manual
- * installs from Settings ignore it.
+ * Claude Code and Codex keep themselves at the newest version (Misha, 21.12);
+ * on by default. Which versions are on this computer, and what failed, is not
+ * a setting: apps/server agentCli/agentCliStore.ts keeps it beside the copies.
  */
 export const AgentAutoUpdateSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  lastGood: Schema.Record(Schema.String, TrimmedNonEmptyString).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
-  blocked: Schema.Record(Schema.String, AgentAutoUpdateBlock).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
 });
 export type AgentAutoUpdateSettings = typeof AgentAutoUpdateSettings.Type;
 
@@ -1407,11 +1383,7 @@ export const ServerSettingsPatch = Schema.Struct({
   // The web UI sends a fully-formed map every time it edits this field.
   providerInstances: Schema.optionalKey(Schema.Record(ProviderInstanceId, ProviderInstanceConfig)),
   agentAutoUpdate: Schema.optionalKey(
-    Schema.Struct({
-      enabled: Schema.optionalKey(Schema.Boolean),
-      lastGood: Schema.optionalKey(Schema.Record(Schema.String, TrimmedNonEmptyString)),
-      blocked: Schema.optionalKey(Schema.Record(Schema.String, AgentAutoUpdateBlock)),
-    }),
+    Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) }),
   ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;

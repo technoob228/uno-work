@@ -28,7 +28,7 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "../providerSnapshot.ts";
-import { behindNpmLatest } from "../../agentUpdates.ts";
+import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import {
   buildClaudeModelList,
@@ -53,16 +53,26 @@ const CLAUDE_PRESENTATION = {
   showInteractionModeToggle: true,
 } as const;
 
-/** Models whose Claude Code effort scale includes `xhigh`. */
-const CLAUDE_XHIGH_MODELS: ReadonlySet<string> = new Set([
-  "claude-opus-5-5",
-  "claude-fable-5-2",
-  "claude-fable-5-1",
-  "claude-opus-5",
-  "claude-sonnet-5",
-  "claude-fable-5",
-  "claude-opus-4-8",
-]);
+/** Offers "Extra High", but Claude Code runs its highest step as `max`. */
+const CLAUDE_XHIGH_AS_MAX = "claude-opus-4-7";
+
+/**
+ * Models whose Claude Code effort scale includes `xhigh`: the built-in ones
+ * that offer "Extra High". A list of its own went stale with every new
+ * model, and Extra High silently ran as Max.
+ */
+const CLAUDE_XHIGH_MODELS: ReadonlySet<string> = new Set(
+  CLAUDE_FALLBACK_MODELS.filter(
+    ({ slug, capabilities }) =>
+      slug !== CLAUDE_XHIGH_AS_MAX &&
+      capabilities?.optionDescriptors?.some(
+        (descriptor) =>
+          descriptor.type === "select" &&
+          descriptor.id === "effort" &&
+          descriptor.options.some((option) => option.id === "xhigh"),
+      ),
+  ).map((model) => model.slug),
+);
 
 export function resolveClaudeEffort(
   caps: ModelCapabilities,
@@ -357,6 +367,11 @@ const probeClaudeCapabilities = (
   return Effect.gen(function* () {
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
     return yield* Effect.tryPromise(async () => {
+      const executable = await resolveAgentCli(
+        "claude",
+        claudeSettings.binaryPath,
+        claudeEnvironment,
+      );
       const q = claudeQuery({
         // Never yield — we only need initialization data, not a conversation.
         // This prevents any prompt from reaching the Anthropic API.
@@ -366,7 +381,7 @@ const probeClaudeCapabilities = (
         })(),
         options: {
           persistSession: false,
-          pathToClaudeCodeExecutable: claudeSettings.binaryPath,
+          pathToClaudeCodeExecutable: executable,
           abortController: abort,
           settingSources: ["user", "project", "local"],
           allowedTools: [],
@@ -419,11 +434,14 @@ const runClaudeCommand = Effect.fn("runClaudeCommand")(function* (
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
-  const command = ChildProcess.make(claudeSettings.binaryPath, [...args], {
+  const executable = yield* Effect.promise(() =>
+    resolveAgentCli("claude", claudeSettings.binaryPath, claudeEnvironment),
+  );
+  const command = ChildProcess.make(executable, [...args], {
     env: claudeEnvironment,
     shell: process.platform === "win32",
   });
-  return yield* spawnAndCollect(claudeSettings.binaryPath, command);
+  return yield* spawnAndCollect(executable, command);
 });
 
 /**
@@ -541,6 +559,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   unoGateway?: ClaudeUnoGateway,
   /** The CLI's last model list per version + sign-in, for a probe that misses. */
   cliModelMemory?: ClaudeCliModelMemory,
+  /** Work keeps this CLI current itself (agentAutoUpdate.ts): then it asks nobody to. */
+  updatesItself?: Effect.Effect<boolean>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -670,9 +690,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     cliModels: capabilities?.models ?? cliModelMemory?.recall(parsedVersion, mode),
   });
   rememberClaudeModels(modelList.models);
-  const versionUpgradeMessage = modelList.upgradeMessage;
-  const updateAvailable =
-    versionUpgradeMessage !== undefined || behindNpmLatest("claudeAgent", parsedVersion);
+  const versionUpgradeMessage =
+    modelList.upgradeMessage !== undefined && updatesItself && (yield* updatesItself)
+      ? undefined
+      : modelList.upgradeMessage;
+  const updateAvailable = versionUpgradeMessage !== undefined;
   const models = providerModelsFromSettings(
     modelList.models,
     PROVIDER,

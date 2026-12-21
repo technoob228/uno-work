@@ -30,6 +30,7 @@ import {
   sessionMcpServers,
   type CustomMcpServersGetter,
 } from "../../mcp/customMcpServers.ts";
+import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
 import { CODEX_GUARD_INSTRUCTIONS, makeCodexCommandGuard } from "../../chatRequests/codexGuard.ts";
 import { codexWorkspaceOptions } from "../../myComputer/computerWorkspaceHarness.ts";
 import { Effect, Exit, Fiber, FileSystem, Queue, Schema, Scope, Stream } from "effect";
@@ -1445,7 +1446,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           threadId: input.threadId,
           providerInstanceId: boundInstanceId,
           cwd: sessionCwd,
-          binaryPath: codexConfig.binaryPath,
+          binaryPath: yield* Effect.promise(() =>
+            resolveAgentCli("codex", codexConfig.binaryPath, sessionEnvironment),
+          ),
           ...(Object.keys(sessionEnvironment).length > 0
             ? { environment: sessionEnvironment }
             : {}),

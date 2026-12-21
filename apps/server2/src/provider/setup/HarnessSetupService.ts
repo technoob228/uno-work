@@ -75,6 +75,7 @@ import {
 } from "@t3tools/contracts";
 import { Context, Effect, Exit, Layer, Option, Path, Schema, Scope } from "effect";
 
+import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
 import { NetworkService } from "../../network/NetworkService.ts";
 import { createProxiedFetch } from "../../network/proxiedFetch.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -357,8 +358,6 @@ export const GROK_LOGIN_ARGS: ReadonlyArray<string> = ["login", "--device-auth"]
 interface InstallExtra {
   readonly command: string;
   readonly help?: ProviderInstallHelp;
-  /** A rollback: install this exact version instead of the newest one. */
-  readonly pinVersion?: string;
 }
 
 interface AuthExtra {
@@ -549,7 +548,6 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
         npmGlobalWritable: npm?.globalWritable ?? true,
         uvAvailable,
         ...(npm ? { npmBin: npm.npm } : {}),
-        ...(job.extra.pinVersion ? { pinVersion: job.extra.pinVersion } : {}),
       });
       if (plan.kind === "unsupported") {
         installs.finish(job.jobId, { state: "failed", error: plan.reason });
@@ -631,7 +629,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     const started = installs.start({
       kind: "install",
       driver: input.driver,
-      extra: { command: "", ...(input.pinVersion ? { pinVersion: input.pinVersion } : {}) },
+      extra: { command: "" },
     });
     if (!started.ok) {
       throw fail("conflict", `An install for ${input.driver} is already running.`);
@@ -1434,7 +1432,9 @@ export const HarnessSetupLive = Layer.effect(
           // A shadow home holds that account's auth.json: `codex login` writes it there.
           const { effectiveHomePath } = yield* resolveCodexHomeLayout(config);
           return withNetworkMeta({
-            binaryPath: config.binaryPath,
+            binaryPath: yield* Effect.promise(() =>
+              resolveAgentCli("codex", config.binaryPath, instanceEnv),
+            ),
             env: {
               ...instanceEnv,
               ...(effectiveHomePath ? { CODEX_HOME: effectiveHomePath } : {}),
@@ -1483,7 +1483,10 @@ export const HarnessSetupLive = Layer.effect(
         }
         const config = decodeClaudeSettings(instance?.config ?? {});
         const env = yield* makeClaudeEnvironment(config, instanceEnv);
-        return withNetworkMeta({ binaryPath: config.binaryPath, env });
+        const binaryPath = yield* Effect.promise(() =>
+          resolveAgentCli("claude", config.binaryPath, env),
+        );
+        return withNetworkMeta({ binaryPath, env });
       }).pipe(Effect.provideService(Path.Path, path));
 
     /** A key into the target (or default) instance's environment, stored as sensitive. */

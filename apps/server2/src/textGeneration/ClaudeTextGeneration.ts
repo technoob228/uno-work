@@ -14,6 +14,7 @@ import { type ClaudeSettings, type ModelSelection } from "@t3tools/contracts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 
 import { TextGenerationError } from "@t3tools/contracts";
+import { resolveAgentCli } from "../agentCli/agentCliStore.ts";
 import { type TextGenerationShape } from "./TextGeneration.ts";
 import {
   buildBranchNamePrompt,
@@ -120,8 +121,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     };
 
     const runClaudeCommand = Effect.fn("runClaudeJson.runClaudeCommand")(function* () {
+      const executable = yield* Effect.promise(() =>
+        resolveAgentCli("claude", claudeSettings.binaryPath, claudeEnvironment),
+      );
       const command = ChildProcess.make(
-        claudeSettings.binaryPath || "claude",
+        executable,
         [
           "-p",
           "--output-format",

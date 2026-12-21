@@ -18,9 +18,9 @@
  *
  * A new Anthropic model release needs two things here: a `CLAUDE_FALLBACK_MODELS`
  * entry (newest first) and, if an older installed CLI wouldn't know it, a
- * `MINIMUM_VERSION_BY_MODEL` floor — everything else (routing, "strongest
- * model", the npm-latest "Update" light) already generalizes by itself
- * (modelStrength.ts, agentUpdates.ts).
+ * `MINIMUM_VERSION_BY_MODEL` floor. Routing ("strongest model",
+ * modelStrength.ts), Extra High (ClaudeProvider.ts) and a CLI that knows the
+ * model (agentAutoUpdate.ts) follow by themselves.
  */
 import type { ModelCapabilities, ServerProviderModel } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";

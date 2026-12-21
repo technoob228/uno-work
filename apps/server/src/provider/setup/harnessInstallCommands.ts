@@ -110,8 +110,6 @@ export interface InstallPlanContext {
   readonly uvAvailable: boolean;
   /** The npm the install runs (an absolute path when it was looked up); default "npm". */
   readonly npmBin?: string;
-  /** This exact version instead of `@latest` — a rollback after a bad auto-update. */
-  readonly pinVersion?: string;
 }
 
 export type InstallPlan =
@@ -155,12 +153,6 @@ export function isNpmInstalledDriver(driver: string): boolean {
   return Object.hasOwn(NPM_SPEC_BY_DRIVER, driver);
 }
 
-/** `@anthropic-ai/claude-code@latest` → `@anthropic-ai/claude-code` (the `@` of a scope stays). */
-function npmPackageNameFromSpec(spec: string): string {
-  const at = spec.lastIndexOf("@");
-  return at > 0 ? spec.slice(0, at) : spec;
-}
-
 export function isInstallableDriver(driver: ProviderDriverKind): boolean {
   return (INSTALLABLE_PROVIDER_DRIVERS as ReadonlyArray<string>).includes(driver);
 }
@@ -181,11 +173,7 @@ export function resolveInstallPlan(
     };
   }
 
-  const baseNpmSpec = NPM_SPEC_BY_DRIVER[driver];
-  const npmSpec =
-    baseNpmSpec && context.pinVersion
-      ? `${npmPackageNameFromSpec(baseNpmSpec)}@${context.pinVersion}`
-      : baseNpmSpec;
+  const npmSpec = NPM_SPEC_BY_DRIVER[driver];
   if (npmSpec) {
     const env = {
       ...(context.npmGlobalWritable

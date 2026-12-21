@@ -4,11 +4,13 @@ import { describe, expect, it } from "vitest";
 import {
   buildClaudeModelList,
   capabilitiesForListedModel,
+  CLAUDE_FALLBACK_MODELS,
   claudeModelsFromCli,
   getClaudeModelCapabilities,
   makeClaudeCliModelMemory,
   rememberClaudeModels,
 } from "./claudeModelCatalog.ts";
+import { normalizeClaudeCliEffort } from "./ClaudeProvider.ts";
 
 const EFFORT = ["low", "medium", "high", "xhigh", "max"];
 
@@ -209,7 +211,10 @@ describe("the Claude model list follows the installed CLI", () => {
     expect(find(list.models, "claude-sonnet-5-5")?.aliases).toEqual(["sonnet"]);
     expect(find(list.models, "claude-sonnet-5-5")?.name).toBe("Claude Sonnet 5.5");
     expect(find(list.models, "claude-sonnet-5")?.aliases).toBeUndefined();
-    expect(list.upgradeMessage).toBeUndefined();
+    // Opus 5.6 needs 2.1.354 and isn't in this CLI's list (09.11 fixture) — "Update" fires.
+    expect(list.upgradeMessage).toBe(
+      "Claude Code v2.1.321 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
+    );
   });
 
   it('marks the CLI\'s "Default (recommended)" — the strongest pick comes from the CLI (14.11)', () => {
@@ -241,7 +246,10 @@ describe("the Claude model list follows the installed CLI", () => {
   it("falls back to the built-ins by version when the CLI didn't answer", () => {
     const current = buildClaudeModelList({ version: "2.1.321", cliModels: undefined });
     expect(slugs(current.models)).toContain("claude-fable-5-2");
-    expect(current.upgradeMessage).toBeUndefined();
+    // Current for Fable 5.2 (2.1.321), still behind Opus 5.6's floor (2.1.354).
+    expect(current.upgradeMessage).toBe(
+      "Claude Code v2.1.321 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
+    );
 
     // Canary 2534 on 09.11: Claude Code 2.1.316 — no Fable 5.2, "Update" instead.
     const older = buildClaudeModelList({ version: "2.1.316", cliModels: undefined });
@@ -287,10 +295,13 @@ describe("the Claude model list follows the installed CLI", () => {
         },
       ],
     });
-    // A family this build doesn't know first, Opus 6 before Opus 5.5, the rest as it was.
-    expect(slugs(list.models).slice(0, 3)).toEqual([
+    // A family this build doesn't know first, Opus 6 before Opus 5.6 and Sonnet 5.6
+    // (2.1.400 meets their 2.1.354 floor) before Opus 5.5, the rest as it was.
+    expect(slugs(list.models).slice(0, 5)).toEqual([
       "claude-mythos-1",
       "claude-opus-6",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-opus-5-5",
     ]);
     const opus6 = find(list.models, "claude-opus-6");
@@ -378,5 +389,20 @@ describe("the CLI's last model list", () => {
     }
     expect(memory.recall("2.1.321", "own")).toBeUndefined();
     expect(memory.recall("2.1.325", "own")).toEqual([]);
+  });
+});
+
+describe("Extra High", () => {
+  it("reaches the CLI as xhigh on every built-in model that offers it", () => {
+    const offering = CLAUDE_FALLBACK_MODELS.filter((model) =>
+      JSON.stringify(model.capabilities).includes('"xhigh"'),
+    ).map((model) => model.slug);
+    expect(offering).toEqual(expect.arrayContaining(["claude-opus-5-6", "claude-sonnet-5-6"]));
+    // Opus 4.7 is the one exception, on purpose (ClaudeAdapter.test.ts).
+    for (const slug of offering.filter((candidate) => candidate !== "claude-opus-4-7")) {
+      expect(normalizeClaudeCliEffort("xhigh", slug)).toBe("xhigh");
+    }
+    // A model without that step gets the nearest one it has.
+    expect(normalizeClaudeCliEffort("xhigh", "claude-opus-4-6")).toBe("max");
   });
 });

@@ -85,15 +85,15 @@ function AgentAutoUpdateRow() {
   const { updateSettings } = useUpdateSettings();
   return (
     <SettingsRow
-      title="Keep agents up to date"
-      description="Claude, Codex, Gemini CLI and Grok update themselves when a newer build is out — new models show up here without you touching this page. OpenCode stays pinned."
+      title="Keep Claude and Codex up to date"
+      description="New versions, and the new models in them, arrive on their own. On Mac and Linux; on Windows, use Update."
       control={
         <Switch
           checked={agentAutoUpdate.enabled}
           onCheckedChange={(checked) =>
-            updateSettings({ agentAutoUpdate: { ...agentAutoUpdate, enabled: Boolean(checked) } })
+            updateSettings({ agentAutoUpdate: { enabled: Boolean(checked) } })
           }
-          aria-label="Keep agents up to date automatically"
+          aria-label="Keep Claude and Codex up to date"
         />
       }
     />
