@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { memo, type ComponentType, type ReactNode } from "react";
 
-import { APP_VERSION } from "../../branding";
+import { VERSION_LABEL } from "../../branding";
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { useChatRequestsWaitingCount } from "../../chatRequests/chatRequestsStore";
@@ -175,7 +175,7 @@ export const NavRail = memo(function NavRail({ isElectron }: { isElectron: boole
           {letter}
         </TooltipTrigger>
         <TooltipPopup side="right">
-          {machineLabel ?? "The computer"} · version {APP_VERSION}
+          {machineLabel ?? "The computer"} · version {VERSION_LABEL}
         </TooltipPopup>
       </Tooltip>
       <RailButton

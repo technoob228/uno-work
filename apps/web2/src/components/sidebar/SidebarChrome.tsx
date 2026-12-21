@@ -10,7 +10,7 @@
 import { SquarePenIcon } from "lucide-react";
 import { memo } from "react";
 import { Link } from "@tanstack/react-router";
-import { APP_BASE_NAME, APP_VERSION } from "../../branding";
+import { APP_BASE_NAME, VERSION_LABEL } from "../../branding";
 import { useServerKeybindings } from "../../rpc/serverState";
 import { sidebarToggleLabel } from "./sidebarShortcut";
 import { cn } from "../../lib/utils";
@@ -59,7 +59,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           }
         />
         <TooltipPopup side="bottom" sideOffset={2}>
-          Start screen · version {APP_VERSION}
+          Start screen · version {VERSION_LABEL}
         </TooltipPopup>
       </Tooltip>
     </div>

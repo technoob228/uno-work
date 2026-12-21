@@ -119,6 +119,8 @@ export default defineConfig(({ mode }) => {
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
       "import.meta.env.APP_VERSION": JSON.stringify(appVersion),
+      // Set by the over-the-air publish build (deploy-work-ui.sh --version).
+      "import.meta.env.UNO_UI_VERSION": JSON.stringify(process.env.UNO_UI_VERSION?.trim() ?? ""),
       "import.meta.env.VITE_UNO_WORK_LITE": JSON.stringify(lite ? "1" : ""),
     },
     resolve: {
