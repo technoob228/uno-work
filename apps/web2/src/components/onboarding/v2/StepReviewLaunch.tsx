@@ -155,6 +155,8 @@ function ProposedBotCard(props: {
   readonly aiPlans: readonly YourAiPlan[];
   readonly showDesktopShortcuts: boolean;
   readonly hasShortcutConflict: boolean;
+  /** Names of the computers this bot may use (its environments). */
+  readonly computerNames?: readonly string[];
   readonly onUpdate: (patch: Partial<OnboardingBotReviewOverride>) => void;
   readonly onPickModel: (pick: AiPick | null) => void;
 }) {
@@ -261,8 +263,16 @@ function ProposedBotCard(props: {
               {slug}
             </span>
           ))}
+          {(props.computerNames ?? []).map((name) => (
+            <span
+              key={`computer:${name}`}
+              className="rounded-full border border-border bg-background px-2 py-0.5"
+            >
+              {name}
+            </span>
+          ))}
           <span className="rounded-full border border-border bg-muted/35 px-2 py-0.5">
-            Uno cloud (temporary VMs)
+            Temporary cloud computers
           </span>
           {override.connectors.map((conn) => (
             <span
@@ -499,6 +509,14 @@ export function StepReviewLaunch(props: {
               aiPlans={props.aiPlans}
               showDesktopShortcuts={showDesktopShortcuts}
               hasShortcutConflict={Boolean(props.shortcutConflicts[bot.temp_id]?.length)}
+              computerNames={[
+                ...new Set(
+                  override.allowed_computers.flatMap((id) => {
+                    const label = computerLabelById.get(id.trim());
+                    return label ? [label] : [];
+                  }),
+                ),
+              ]}
               onUpdate={(patch) => props.onUpdateBot(bot.temp_id, patch)}
               onPickModel={(pick) => props.onPickBotModel(bot.temp_id, pick)}
             />

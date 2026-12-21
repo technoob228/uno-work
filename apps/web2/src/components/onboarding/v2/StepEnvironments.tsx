@@ -50,7 +50,7 @@ import {
   Uno2Section,
 } from "../../uno2/uno2Layout";
 
-function ComputePoolBar(props: { readonly pool: ComputePoolState }) {
+export function ComputePoolBar(props: { readonly pool: ComputePoolState }) {
   const { pool } = props;
   const total = Math.max(1, pool.monthly_cu_hours);
   const reservedPct = Math.min(100, Math.round((pool.always_on_reserved_cu_hours / total) * 100));
@@ -139,25 +139,6 @@ export function StepEnvironments(props: {
   });
 
   const [connectOpen, setConnectOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [sshTab, setSshTab] = useState<"direct" | "via_mac">("direct");
-  const [viaMacModalOpen, setViaMacModalOpen] = useState(false);
-
-  // Direct SSH server state
-  const sshKeyQuery = useQuery({
-    queryKey: ["uno2", "onboarding", "ssh-public-key"],
-    queryFn: fetchUnoSshPublicKey,
-    enabled: advancedOpen,
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
-  const [copiedKey, setCopiedKey] = useState(false);
-  const [sshHost, setSshHost] = useState("");
-  const [sshUser, setSshUser] = useState("root");
-  const [sshPort, setSshPort] = useState("22");
-  const [sshLabel, setSshLabel] = useState("");
-  const [sshBusy, setSshBusy] = useState(false);
-  const [sshAdded, setSshAdded] = useState<readonly string[]>([]);
 
   const effectiveSelected =
     props.selectedScanEnvIds ??
@@ -168,44 +149,6 @@ export function StepEnvironments(props: {
       ? Array.from(new Set([...effectiveSelected, computerId]))
       : effectiveSelected.filter((id) => id !== computerId);
     props.onChangeScanEnvIds(next);
-  };
-
-  const handleCopyCommand = async () => {
-    const cmd = sshKeyQuery.data?.install_command;
-    if (!cmd) return;
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedKey(true);
-      window.setTimeout(() => setCopiedKey(false), 1800);
-    } catch {
-      toastManager.add({ type: "error", title: "Couldn't copy the command" });
-    }
-  };
-
-  const handleAddSsh = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!sshHost.trim() || sshBusy) return;
-    setSshBusy(true);
-    try {
-      const res = await registerCustomSshComputer({
-        host: sshHost,
-        user: sshUser || "root",
-        port: Number.parseInt(sshPort, 10) || 22,
-        label: sshLabel || sshHost,
-      });
-      setSshAdded((prev) => [...prev, `${res.label} (${res.host})`]);
-      setSshHost("");
-      setSshLabel("");
-      toastManager.add({ type: "success", title: `Server ${res.label} connected` });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn't connect the server",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setSshBusy(false);
-    }
   };
 
   const macComputers = computers.filter((c) => c.kind === "mac");
@@ -341,6 +284,77 @@ export function StepEnvironments(props: {
         )}
       </Uno2Section>
 
+      <AdvancedSshServers />
+
+      <ConnectComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />
+    </div>
+  );
+}
+
+/**
+ * Collapsed "Advanced: your own SSH servers": the Uno public key + IP form,
+ * and on the desktop app hosts from the Mac's SSH config. Shared by both setups.
+ */
+export function AdvancedSshServers() {
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [sshTab, setSshTab] = useState<"direct" | "via_mac">("direct");
+  const [viaMacModalOpen, setViaMacModalOpen] = useState(false);
+
+  const sshKeyQuery = useQuery({
+    queryKey: ["uno2", "onboarding", "ssh-public-key"],
+    queryFn: fetchUnoSshPublicKey,
+    enabled: advancedOpen,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [sshHost, setSshHost] = useState("");
+  const [sshUser, setSshUser] = useState("root");
+  const [sshPort, setSshPort] = useState("22");
+  const [sshLabel, setSshLabel] = useState("");
+  const [sshBusy, setSshBusy] = useState(false);
+  const [sshAdded, setSshAdded] = useState<readonly string[]>([]);
+
+  const handleCopyCommand = async () => {
+    const cmd = sshKeyQuery.data?.install_command;
+    if (!cmd) return;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedKey(true);
+      window.setTimeout(() => setCopiedKey(false), 1800);
+    } catch {
+      toastManager.add({ type: "error", title: "Couldn't copy the command" });
+    }
+  };
+
+  const handleAddSsh = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!sshHost.trim() || sshBusy) return;
+    setSshBusy(true);
+    try {
+      const res = await registerCustomSshComputer({
+        host: sshHost,
+        user: sshUser || "root",
+        port: Number.parseInt(sshPort, 10) || 22,
+        label: sshLabel || sshHost,
+      });
+      setSshAdded((prev) => [...prev, `${res.label} (${res.host})`]);
+      setSshHost("");
+      setSshLabel("");
+      toastManager.add({ type: "success", title: `Server ${res.label} connected` });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't connect the server",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setSshBusy(false);
+    }
+  };
+
+  return (
+    <>
       {/* Collapsed Advanced disclosure: Custom SSH servers */}
       <div className="flex flex-col gap-3" data-testid="onboarding-advanced-ssh">
         <TextAction
@@ -465,8 +479,6 @@ export function StepEnvironments(props: {
           </Uno2Section>
         ) : null}
       </div>
-
-      <ConnectComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />
       {viaMacModalOpen ? (
         <AddEnvModal
           open={viaMacModalOpen}
@@ -474,6 +486,6 @@ export function StepEnvironments(props: {
           initialStep="custom"
         />
       ) : null}
-    </div>
+    </>
   );
 }

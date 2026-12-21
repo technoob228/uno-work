@@ -1,0 +1,780 @@
+/**
+ * Pure logic of the canonical Work 2.0 first-run setup
+ * (UNO_WORK_2_CANONICAL_SCENARIO.md §2): five screens, AI → Computers →
+ * Connectors → Auto-setup (with a live quiz) → Review.
+ *
+ * Nothing here talks to the network or React: rows, gates, honest read
+ * states, the personal quiz and how its answers land in the setup.
+ *
+ * @module uno2/onboarding/canon/canonFlow
+ */
+import type { AiFamily } from "../../aiSetup.logic";
+import type { WorkingStyle } from "../magic/importPlan";
+import type { SetupAgentId, SetupScanV1 } from "../magic/setupScanTypes";
+import {
+  aggregateProviderUsage,
+  MISSING_SUBSCRIPTION_THRESHOLD_30D,
+  mergeScanAudits,
+  type MorningBriefTimeOption,
+  type OnboardingProposalV1,
+  type OnboardingQuizAnswers,
+  type OnboardingScanManifestV1,
+  type OnboardingScannedProject,
+} from "../onboardingContract";
+
+// ── Steps ────────────────────────────────────────────────────────────────────
+
+export type CanonStepId = "ai" | "computers" | "connectors" | "setup" | "review";
+
+export const CANON_STEPS: readonly { readonly id: CanonStepId; readonly label: string }[] = [
+  { id: "ai", label: "AI" },
+  { id: "computers", label: "Computers" },
+  { id: "connectors", label: "Apps" },
+  { id: "setup", label: "Setup" },
+  { id: "review", label: "Review" },
+];
+
+export function canonStepIndex(step: CanonStepId): number {
+  return CANON_STEPS.findIndex((s) => s.id === step);
+}
+
+export interface CanonGateInput {
+  /** At least one working AI source: Uno AI in the plan, a subscription or a key. */
+  readonly aiReady: boolean;
+  /** Auto-setup produced a proposal to review. */
+  readonly proposalReady: boolean;
+}
+
+/** Can the person move past `step`? Only AI is mandatory; Review needs a proposal. */
+export function canLeaveStep(step: CanonStepId, gate: CanonGateInput): boolean {
+  if (step === "ai") return gate.aiReady;
+  if (step === "setup") return gate.proposalReady;
+  return true;
+}
+
+/** Can the person jump to `target` from the stepper (never past a closed gate). */
+export function canReachStep(target: CanonStepId, gate: CanonGateInput): boolean {
+  const idx = canonStepIndex(target);
+  for (const step of CANON_STEPS.slice(0, Math.max(0, idx))) {
+    if (!canLeaveStep(step.id, gate)) return false;
+  }
+  return true;
+}
+
+// ── Step 1: AI ───────────────────────────────────────────────────────────────
+
+export type CanonAiFamily = "claude" | "chatgpt" | "gemini";
+
+export const CANON_AI_FAMILIES: readonly {
+  readonly family: CanonAiFamily;
+  readonly title: string;
+  readonly pitch: string;
+}[] = [
+  { family: "claude", title: "Claude", pitch: "Pro or Max · best for code and writing" },
+  { family: "chatgpt", title: "ChatGPT", pitch: "Plus or Pro · Codex and quick reviews" },
+  { family: "gemini", title: "Antigravity", pitch: "Google AI · long context and media" },
+];
+
+export type CanonAiRowState = "ready" | "signin" | "resting" | "starting" | "paused" | "missing";
+
+export interface CanonAiSourceRow {
+  readonly key: string;
+  readonly family: AiFamily | "key";
+  readonly title: string;
+  readonly account: string | null;
+  readonly state: CanonAiRowState;
+  readonly line: string;
+}
+
+export function canonAiReady(input: {
+  readonly unoAiReady: boolean;
+  readonly sources: readonly Pick<CanonAiSourceRow, "state">[];
+}): boolean {
+  return input.unoAiReady || input.sources.some((s) => s.state === "ready");
+}
+
+/** Subscription families still missing (the row shows a Connect button). */
+export function missingAiFamilies(
+  sources: readonly Pick<CanonAiSourceRow, "family" | "state">[],
+): readonly CanonAiFamily[] {
+  const have = new Set(sources.filter((s) => s.state !== "missing").map((s) => s.family));
+  return CANON_AI_FAMILIES.map((f) => f.family).filter((family) => !have.has(family));
+}
+
+// ── Step 2: Computers ────────────────────────────────────────────────────────
+
+export interface CanonComputerInput {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "mac" | "vps" | "cloud_vm" | "device";
+  readonly status: "online" | "idle" | "offline";
+  readonly environmentId?: string | null | undefined;
+  readonly boxId?: number | null | undefined;
+  readonly alwaysOn?: boolean | undefined;
+  readonly detail?: string | undefined;
+}
+
+export interface CanonAccountBoxInput {
+  readonly id: number;
+  readonly name: string;
+  readonly vcpu: number;
+  readonly ramMb: number;
+  readonly diskGb: number;
+  readonly alwaysOn: boolean;
+  readonly status: string;
+}
+
+export interface CanonComputerRow {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "mac" | "cloud" | "server";
+  readonly state: "online" | "asleep" | "offline";
+  /** `4 vCPU · 8 GB · 80 GB disk`, `Mac`, or the daemon's detail. */
+  readonly specs: string;
+  readonly alwaysOn: boolean;
+  /** Setup can read it now (online and reachable). */
+  readonly readable: boolean;
+  readonly environmentId: string | null;
+}
+
+export function formatBoxSpecs(
+  box: Pick<CanonAccountBoxInput, "vcpu" | "ramMb" | "diskGb">,
+): string {
+  const parts: string[] = [];
+  if (box.vcpu > 0) parts.push(`${box.vcpu} vCPU`);
+  if (box.ramMb > 0) parts.push(`${Math.max(1, Math.round(box.ramMb / 1024))} GB`);
+  if (box.diskGb > 0) parts.push(`${box.diskGb} GB disk`);
+  return parts.join(" · ");
+}
+
+const SLEEPING_BOX = /^(stopped|sleep|sleeping|suspended|paused|hibernated)$/i;
+
+/**
+ * The person's computers with their resources: connected computers first
+ * (Macs, then cloud), plus account cloud computers not connected yet
+ * (asleep). Never invents a computer; the service host is already filtered
+ * by `useVisibleComputers`.
+ */
+export function buildComputerRows(
+  computers: readonly CanonComputerInput[],
+  boxes: readonly CanonAccountBoxInput[],
+): readonly CanonComputerRow[] {
+  const boxById = new Map(boxes.map((b) => [b.id, b]));
+  const seenBoxIds = new Set<number>();
+  const rows: CanonComputerRow[] = [];
+  for (const c of computers) {
+    if (c.kind === "device") continue;
+    const box = typeof c.boxId === "number" ? boxById.get(c.boxId) : undefined;
+    if (typeof c.boxId === "number") seenBoxIds.add(c.boxId);
+    const kind: CanonComputerRow["kind"] =
+      c.kind === "mac" ? "mac" : c.kind === "vps" ? "server" : "cloud";
+    const specs = box ? formatBoxSpecs(box) : "";
+    rows.push({
+      id: c.id,
+      name: c.name,
+      kind,
+      state: c.status === "online" ? "online" : c.status === "idle" ? "asleep" : "offline",
+      specs: specs || c.detail?.trim() || (kind === "mac" ? "Mac" : "Uno cloud computer"),
+      alwaysOn: c.alwaysOn === true || box?.alwaysOn === true,
+      readable: c.status === "online" && Boolean(c.environmentId),
+      environmentId: c.environmentId ?? null,
+    });
+  }
+  for (const box of boxes) {
+    if (seenBoxIds.has(box.id)) continue;
+    rows.push({
+      id: `box:${box.id}`,
+      name: box.name,
+      kind: "cloud",
+      state: SLEEPING_BOX.test(box.status) || !box.status ? "asleep" : "offline",
+      specs: formatBoxSpecs(box) || "Uno cloud computer",
+      alwaysOn: box.alwaysOn,
+      readable: false,
+      environmentId: null,
+    });
+  }
+  const order = { mac: 0, cloud: 1, server: 2 } as const;
+  return rows.toSorted((a, b) => order[a.kind] - order[b.kind]);
+}
+
+export interface CanonComputeHours {
+  readonly freeHours: number;
+  readonly monthlyHours: number;
+  readonly reservedHours: number;
+  readonly usedHours: number;
+  readonly parallel: number;
+}
+
+/** One line under "Temporary computers: On". */
+export function computeHoursLine(hours: CanonComputeHours | null): string {
+  if (!hours) return "Bots start a clean cloud computer for each task and turn it off after.";
+  const free = Math.max(0, Math.round(hours.freeHours));
+  return `${free} free compute hours left this month · up to ${hours.parallel} at once`;
+}
+
+// ── Step 3: Connectors ───────────────────────────────────────────────────────
+
+export type CanonConnectorId = "gmail" | "google-drive" | "notion" | "github" | "microsoft";
+
+export const CANON_CONNECTORS: readonly {
+  readonly id: CanonConnectorId;
+  readonly title: string;
+  readonly pitch: string;
+}[] = [
+  { id: "gmail", title: "Gmail & Calendar", pitch: "Mail, meetings and reply drafts" },
+  { id: "google-drive", title: "Google Drive", pitch: "Docs and sheets" },
+  { id: "notion", title: "Notion", pitch: "Notes and wiki" },
+  { id: "github", title: "GitHub", pitch: "Repos and pull requests" },
+  { id: "microsoft", title: "Microsoft 365", pitch: "Outlook, Teams and OneDrive" },
+];
+
+export interface CanonConnectorInput {
+  readonly provider: string;
+  readonly connected: boolean;
+  readonly available?: boolean | undefined;
+  readonly account: string | null;
+  readonly label?: string | undefined;
+}
+
+export interface CanonConnectorRow {
+  readonly id: CanonConnectorId;
+  readonly title: string;
+  readonly pitch: string;
+  /** Every connected account (multi-account). */
+  readonly accounts: readonly string[];
+  readonly connected: boolean;
+}
+
+/**
+ * Connected first, then the rest in the canonical order. Microsoft shows
+ * only when the account offers it (or one is already connected).
+ */
+export function buildConnectorRows(
+  connectors: readonly CanonConnectorInput[],
+): readonly CanonConnectorRow[] {
+  const rows = CANON_CONNECTORS.flatMap((spec): CanonConnectorRow[] => {
+    const mine = connectors.filter((c) => c.provider.toLowerCase() === spec.id);
+    const connected = mine.filter((c) => c.connected);
+    const offered = mine.some((c) => c.available !== false);
+    if (spec.id === "microsoft" && connected.length === 0 && !offered) return [];
+    const accounts = [
+      ...new Set(connected.map((c) => (c.account ?? c.label ?? "").trim()).filter(Boolean)),
+    ];
+    return [
+      {
+        id: spec.id,
+        title: spec.title,
+        pitch: spec.pitch,
+        accounts,
+        connected: connected.length > 0,
+      },
+    ];
+  });
+  return rows.toSorted((a, b) => Number(b.connected) - Number(a.connected));
+}
+
+// ── Step 4: reading the setup ────────────────────────────────────────────────
+
+/** How one read on one computer went. `unsupported` = its Uno service has no such route. */
+export type CanonReadStatus = "reading" | "ok" | "unsupported" | "timeout" | "error";
+
+export interface CanonComputerRead {
+  readonly computerId: string;
+  readonly label: string;
+  /** Agent setup: rules, skills, connections, memory, sign-ins. */
+  readonly setup: CanonReadStatus;
+  /** Agent history and key project folders. */
+  readonly projects: CanonReadStatus;
+}
+
+export const isReadFailure = (s: CanonReadStatus): boolean =>
+  s === "unsupported" || s === "timeout" || s === "error";
+
+export function readsSettled(reads: readonly CanonComputerRead[]): boolean {
+  return reads.every((r) => r.setup !== "reading" && r.projects !== "reading");
+}
+
+export function failedReads(reads: readonly CanonComputerRead[]): readonly CanonComputerRead[] {
+  return reads.filter((r) => isReadFailure(r.setup) || isReadFailure(r.projects));
+}
+
+/** At least one computer answered both reads. */
+export function someReadSucceeded(reads: readonly CanonComputerRead[]): boolean {
+  return reads.some((r) => r.setup === "ok" || r.projects === "ok");
+}
+
+/**
+ * The honest sentence for a computer that couldn't be read. Never "nothing
+ * to bring over": a failed read is a failure, shown with Try again.
+ */
+export function readFailureText(read: CanonComputerRead): string | null {
+  const statuses = [read.setup, read.projects].filter(isReadFailure);
+  if (statuses.length === 0) return null;
+  if (statuses.includes("unsupported")) {
+    return `Couldn’t read ${read.label}: its Uno service didn’t answer this request. It may be restarting or need an update.`;
+  }
+  if (statuses.includes("timeout")) {
+    return `Reading ${read.label} took too long.`;
+  }
+  return `Couldn’t read ${read.label}.`;
+}
+
+/** Merges agent setup reads from several computers into one view. */
+export function mergeSetupScans(scans: readonly SetupScanV1[]): SetupScanV1 | null {
+  if (scans.length === 0) return null;
+  if (scans.length === 1) return scans[0]!;
+  const agents = new Map<SetupAgentId, SetupScanV1["agents"][number]>();
+  for (const scan of scans) {
+    for (const a of scan.agents) {
+      const prev = agents.get(a.id);
+      agents.set(
+        a.id,
+        prev
+          ? {
+              ...prev,
+              installed: prev.installed || a.installed,
+              signed_in: prev.signed_in || a.signed_in,
+              sessions_30d: prev.sessions_30d + a.sessions_30d,
+            }
+          : a,
+      );
+    }
+  }
+  const best = scans
+    .flatMap((s) => (s.language_hint ? [s.language_hint] : []))
+    .toSorted((a, b) => b.sampled * b.confidence - a.sampled * a.confidence)[0];
+  return {
+    schema_version: 1,
+    scanned_at:
+      scans
+        .map((s) => s.scanned_at)
+        .toSorted()
+        .at(-1) ?? "",
+    duration_ms: Math.max(...scans.map((s) => s.duration_ms)),
+    agents: [...agents.values()],
+    rules: scans.flatMap((s) => s.rules),
+    skills: scans.flatMap((s) => s.skills),
+    mcp_servers: scans.flatMap((s) => s.mcp_servers),
+    memory: scans.flatMap((s) => s.memory),
+    permissions: Object.assign({}, ...scans.map((s) => s.permissions)),
+    ...(best ? { language_hint: best } : {}),
+    sample_messages: scans.flatMap((s) => s.sample_messages).slice(0, 20),
+    audit: {
+      files_read: scans.reduce((n, s) => n + s.audit.files_read, 0),
+      sensitive_skipped: scans.reduce((n, s) => n + s.audit.sensitive_skipped, 0),
+      secrets_redacted: scans.reduce((n, s) => n + s.audit.secrets_redacted, 0),
+      payload_bytes: scans.reduce((n, s) => n + s.audit.payload_bytes, 0),
+    },
+  };
+}
+
+const AGENT_NAME: Readonly<Record<SetupAgentId | "codex", string>> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  gemini: "Gemini CLI",
+  antigravity: "Antigravity",
+};
+
+export interface AgentUsage {
+  readonly agent: SetupAgentId;
+  readonly name: string;
+  readonly sessions30d: number;
+}
+
+/** Sessions per agent in the last 30 days, the larger of both reads (they overlap). */
+export function agentUsage(
+  scan: SetupScanV1 | null,
+  manifests: readonly OnboardingScanManifestV1[],
+): readonly AgentUsage[] {
+  const fromHistory = aggregateProviderUsage(manifests);
+  const counts = new Map<SetupAgentId, number>();
+  for (const a of scan?.agents ?? []) counts.set(a.id, a.sessions_30d);
+  counts.set("claude", Math.max(counts.get("claude") ?? 0, fromHistory.claude));
+  counts.set("codex", Math.max(counts.get("codex") ?? 0, fromHistory.codex));
+  counts.set("antigravity", Math.max(counts.get("antigravity") ?? 0, fromHistory.antigravity));
+  return [...counts.entries()]
+    .filter(([, n]) => n > 0)
+    .map(([agent, n]) => ({ agent, name: AGENT_NAME[agent], sessions30d: n }))
+    .toSorted((a, b) => b.sessions30d - a.sessions30d);
+}
+
+const AGENT_FAMILY: Readonly<Record<SetupAgentId, CanonAiFamily>> = {
+  claude: "claude",
+  codex: "chatgpt",
+  gemini: "gemini",
+  antigravity: "gemini",
+};
+
+export interface SubscriptionNudge {
+  readonly family: CanonAiFamily;
+  readonly agentName: string;
+  readonly sessions30d: number;
+  readonly text: string;
+}
+
+/**
+ * "You use Codex a lot, connect ChatGPT": an agent with real recent use
+ * whose subscription isn't connected in Step 1.
+ */
+export function subscriptionNudges(input: {
+  readonly usage: readonly AgentUsage[];
+  readonly connected: ReadonlySet<string>;
+  readonly dismissed: ReadonlySet<CanonAiFamily>;
+}): readonly SubscriptionNudge[] {
+  const out = new Map<CanonAiFamily, SubscriptionNudge>();
+  for (const u of input.usage) {
+    if (u.sessions30d < MISSING_SUBSCRIPTION_THRESHOLD_30D) continue;
+    const family = AGENT_FAMILY[u.agent];
+    if (input.connected.has(family) || input.dismissed.has(family) || out.has(family)) continue;
+    const title = CANON_AI_FAMILIES.find((f) => f.family === family)?.title ?? family;
+    out.set(family, {
+      family,
+      agentName: u.name,
+      sessions30d: u.sessions30d,
+      text: `You ran ${u.name} ${u.sessions30d} times this month. Connect ${title} so your bots can use it too.`,
+    });
+  }
+  return [...out.values()];
+}
+
+/** Projects worth suggesting as this week's focus, most active first. */
+export function focusCandidates(
+  manifests: readonly OnboardingScanManifestV1[],
+  max = 3,
+): readonly Pick<OnboardingScannedProject, "slug" | "name">[] {
+  const bySlug = new Map<string, OnboardingScannedProject>();
+  for (const m of manifests) {
+    for (const p of m.projects) {
+      const prev = bySlug.get(p.slug);
+      if (!prev || p.session_count_30d > prev.session_count_30d) bySlug.set(p.slug, p);
+    }
+  }
+  return [...bySlug.values()]
+    .toSorted((a, b) => b.session_count_30d - a.session_count_30d)
+    .slice(0, max)
+    .map((p) => ({ slug: p.slug, name: p.name }));
+}
+
+// ── Step 4: progress rail ────────────────────────────────────────────────────
+
+export type CanonPhaseState = "waiting" | "running" | "done" | "attention";
+
+export interface CanonPhase {
+  readonly id: "history" | "projects" | "bots" | "workspace";
+  readonly title: string;
+  readonly state: CanonPhaseState;
+  readonly detail: string;
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export interface CanonPhasesInput {
+  readonly reads: readonly CanonComputerRead[];
+  readonly scan: SetupScanV1 | null;
+  readonly manifests: readonly OnboardingScanManifestV1[];
+  readonly designing: boolean;
+  readonly proposal: OnboardingProposalV1 | null;
+  readonly designError: string | null;
+  /** No computer could be read at all (none online, or the person has none). */
+  readonly nothingToRead: boolean;
+}
+
+/** The four lines of the progress rail, each with what was really found. */
+export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[] {
+  const settled = readsSettled(input.reads);
+  const failed = failedReads(input.reads);
+  const readState = (parts: readonly ("setup" | "projects")[]): CanonPhaseState => {
+    if (input.nothingToRead) return "done";
+    if (input.reads.some((r) => parts.some((part) => r[part] === "reading"))) return "running";
+    const allFailed =
+      input.reads.length > 0 &&
+      input.reads.every((r) => parts.every((part) => isReadFailure(r[part])));
+    return allFailed ? "attention" : "done";
+  };
+
+  const usage = agentUsage(input.scan, input.manifests);
+  const historyDetail = input.nothingToRead
+    ? "No computer online to read, so setup uses your answers"
+    : !settled && usage.length === 0
+      ? "Reading recent sessions of Claude Code, Codex and Antigravity"
+      : usage.length > 0
+        ? usage
+            .slice(0, 3)
+            .map((u) => `${u.name} · ${u.sessions30d}`)
+            .join(", ")
+        : failed.length > 0
+          ? "Couldn’t read the history yet"
+          : "No agent sessions in the last 30 days";
+
+  const projectCount = new Set(input.manifests.flatMap((m) => m.projects.map((p) => p.slug))).size;
+  const syncable = input.proposal
+    ? input.proposal.projects.filter((p) => p.auto_unigit).length
+    : null;
+  const projectsDetail = input.nothingToRead
+    ? "Add projects later from any computer"
+    : projectCount > 0
+      ? syncable !== null && syncable > 0
+        ? `${plural(projectCount, "project", "projects")} found · ${syncable} to sync, without secrets`
+        : `${plural(projectCount, "project", "projects")} found`
+      : !settled
+        ? "Looking only in project folders, never the whole disk"
+        : failed.length > 0
+          ? "Couldn’t read the project folders yet"
+          : "No project folders found";
+
+  const specialists = input.proposal ? input.proposal.bots.filter((b) => !b.is_main).length : 0;
+  const botsState: CanonPhaseState = input.designError
+    ? "attention"
+    : input.proposal
+      ? "done"
+      : input.designing
+        ? "running"
+        : "waiting";
+  const botsDetail = input.designError
+    ? input.designError
+    : input.proposal
+      ? `1 main bot + ${plural(specialists, "specialist", "specialists")}`
+      : "A main bot and up to 5 specialists";
+
+  const widgets = input.proposal?.workspace_ui.starter_widgets.length ?? 0;
+  const pins = input.proposal?.workspace_ui.pinned_items.length ?? 0;
+  const workspaceDetail = input.proposal
+    ? [
+        input.proposal.first_dialog.starter_doc.title,
+        widgets > 0 ? plural(widgets, "widget", "widgets") : null,
+        pins > 0 ? plural(pins, "pin", "pins") : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "First chat, pinned docs and widgets";
+
+  return [
+    {
+      id: "history",
+      title: "Reading your agents’ history",
+      state: readState(["setup", "projects"]),
+      detail: historyDetail,
+    },
+    {
+      id: "projects",
+      title: "Picking key projects",
+      state: readState(["projects"]),
+      detail: projectsDetail,
+    },
+    { id: "bots", title: "Designing your bots", state: botsState, detail: botsDetail },
+    {
+      id: "workspace",
+      title: "Building your workspace",
+      state: input.proposal ? "done" : input.designing ? "running" : "waiting",
+      detail: workspaceDetail,
+    },
+  ];
+}
+
+// ── Step 4: the personal quiz ────────────────────────────────────────────────
+
+/**
+ * Personal only: what matters, how to talk, when the day starts. Nothing
+ * here can make the product worse (no autonomy or permission questions:
+ * bots always run with the best default).
+ */
+export type CanonQuizId = "focus" | "replies" | "day";
+
+export interface CanonQuizAnswers {
+  readonly focus?: { readonly slug?: string | undefined; readonly text?: string | undefined };
+  readonly replies?: "brief" | "detailed";
+  readonly day?: MorningBriefTimeOption;
+}
+
+export interface CanonQuizOption {
+  readonly id: string;
+  readonly label: string;
+  readonly hint?: string | undefined;
+}
+
+export interface CanonQuizQuestion {
+  readonly id: CanonQuizId;
+  readonly title: string;
+  readonly options: readonly CanonQuizOption[];
+  /** Free text in addition to the options. */
+  readonly allowText: boolean;
+}
+
+export const CANON_QUIZ_ORDER: readonly CanonQuizId[] = ["focus", "replies", "day"];
+
+export function buildQuizQuestion(
+  id: CanonQuizId,
+  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
+): CanonQuizQuestion {
+  if (id === "focus") {
+    return {
+      id,
+      title: "What matters most this week?",
+      options: projects.map((p) => ({ id: `project:${p.slug}`, label: p.name })),
+      allowText: true,
+    };
+  }
+  if (id === "replies") {
+    return {
+      id,
+      title: "How should your bots reply?",
+      options: [
+        { id: "brief", label: "Short and direct", hint: "Result first, no filler" },
+        { id: "detailed", label: "Detailed", hint: "With reasoning and options" },
+      ],
+      allowText: false,
+    };
+  }
+  return {
+    id,
+    title: "When does your day start?",
+    options: [
+      { id: "08:00", label: "8:00" },
+      { id: "09:00", label: "9:00" },
+      { id: "10:00", label: "10:00" },
+      { id: "off", label: "No morning brief" },
+    ],
+    allowText: false,
+  };
+}
+
+export function quizAnswered(id: CanonQuizId, answers: CanonQuizAnswers): boolean {
+  if (id === "focus") return Boolean(answers.focus?.slug || answers.focus?.text?.trim());
+  if (id === "replies") return answers.replies !== undefined;
+  return answers.day !== undefined;
+}
+
+export function nextQuizQuestion(answers: CanonQuizAnswers): CanonQuizId | null {
+  return CANON_QUIZ_ORDER.find((id) => !quizAnswered(id, answers)) ?? null;
+}
+
+export function applyQuizAnswer(
+  answers: CanonQuizAnswers,
+  id: CanonQuizId,
+  optionId: string | null,
+  text?: string,
+): CanonQuizAnswers {
+  if (id === "focus") {
+    const slug = optionId?.startsWith("project:") ? optionId.slice("project:".length) : undefined;
+    const clean = text?.trim();
+    return { ...answers, focus: { ...(slug ? { slug } : {}), ...(clean ? { text: clean } : {}) } };
+  }
+  if (id === "replies") {
+    return optionId === "brief" || optionId === "detailed"
+      ? { ...answers, replies: optionId }
+      : answers;
+  }
+  return optionId === "08:00" || optionId === "09:00" || optionId === "10:00" || optionId === "off"
+    ? { ...answers, day: optionId }
+    : answers;
+}
+
+export function focusName(
+  answers: CanonQuizAnswers,
+  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
+): string | undefined {
+  if (answers.focus?.slug) {
+    return projects.find((p) => p.slug === answers.focus?.slug)?.name ?? answers.focus.slug;
+  }
+  return answers.focus?.text?.trim() || undefined;
+}
+
+/** The quiz in the shape the setup service and apply already read. */
+export function quizToOnboardingAnswers(
+  base: OnboardingQuizAnswers,
+  answers: CanonQuizAnswers,
+  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
+  languageCode: string | undefined,
+): OnboardingQuizAnswers {
+  const day = answers.day ?? base.morning_brief_time;
+  const goal = focusName(answers, projects);
+  return {
+    ...base,
+    communication_style:
+      answers.replies === "detailed"
+        ? "detailed"
+        : answers.replies === "brief"
+          ? "direct_brief"
+          : base.communication_style,
+    morning_brief_time: day,
+    enable_morning_brief: day !== "off",
+    weekly_goal: goal ?? base.weekly_goal ?? "",
+    lang: languageCode === "ru" ? "ru" : "en",
+  };
+}
+
+/** How bots work with the person: always the best default (do the work, ask only at real forks). */
+export function canonWorkingStyle(
+  answers: CanonQuizAnswers,
+  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
+  languageName: string,
+): WorkingStyle {
+  const focus = focusName(answers, projects);
+  return {
+    ...(focus ? { focusProject: focus } : {}),
+    reach: "here",
+    freedom: "forks",
+    ...(answers.replies ? { replies: answers.replies } : {}),
+    languageName,
+  };
+}
+
+/** The bot whose projects include the focus project: it goes right after the main bot. */
+export function focusBotTempId(
+  proposal: OnboardingProposalV1,
+  answers: CanonQuizAnswers,
+): string | undefined {
+  const slug = answers.focus?.slug;
+  if (!slug) return undefined;
+  return proposal.bots.find((b) => !b.is_main && b.projects.includes(slug))?.temp_id;
+}
+
+// ── Step 4: small view models ────────────────────────────────────────────────
+
+/** One chip under the progress rail: still reading, read, or couldn't be read. */
+export function readChipState(read: CanonComputerRead): "reading" | "read" | "failed" {
+  if (read.setup === "reading" || read.projects === "reading") return "reading";
+  return isReadFailure(read.setup) || isReadFailure(read.projects) ? "failed" : "read";
+}
+
+/** The option already picked for this question (so it shows selected after Change). */
+export function quizPicked(id: CanonQuizId, answers: CanonQuizAnswers): string | null {
+  if (id === "focus") return answers.focus?.slug ? `project:${answers.focus.slug}` : null;
+  if (id === "replies") return answers.replies ?? null;
+  return answers.day ?? null;
+}
+
+const DAY_LABEL: Readonly<Record<MorningBriefTimeOption, string>> = {
+  "08:00": "8:00",
+  "09:00": "9:00",
+  "10:00": "10:00",
+  off: "No morning brief",
+};
+
+/** "Your bots will work this way": the answers in words, each with Change. */
+export function quizSummary(
+  answers: CanonQuizAnswers,
+  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
+): readonly { readonly id: CanonQuizId; readonly label: string; readonly value: string }[] {
+  return [
+    { id: "focus", label: "This week", value: focusName(answers, projects) ?? "Not set" },
+    {
+      id: "replies",
+      label: "Replies",
+      value: answers.replies === "detailed" ? "Detailed" : "Short and direct",
+    },
+    { id: "day", label: "Day starts", value: DAY_LABEL[answers.day ?? "09:00"] },
+  ];
+}
+
+/** What this run really read, for the privacy line. null until something was read. */
+export function readAuditLine(manifests: readonly OnboardingScanManifestV1[]): string | null {
+  if (manifests.length === 0) return null;
+  const audit = mergeScanAudits(manifests);
+  const read = `This time: ${plural(audit.totalProjectsInspected, "project folder", "project folders")} and ${plural(audit.totalSessionFilesPeeked, "session", "sessions")}`;
+  return audit.totalSensitiveSkipped > 0
+    ? `${read}, ${plural(audit.totalSensitiveSkipped, "sensitive file", "sensitive files")} skipped.`
+    : `${read}.`;
+}

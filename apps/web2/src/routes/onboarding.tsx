@@ -33,7 +33,7 @@ import { isWebApp } from "~/webMode";
 
 export interface OnboardingRouteSearch {
   readonly rerun?: "1";
-  readonly mode?: "magic" | "handover" | "classic";
+  readonly mode?: "canon" | "magic" | "handover" | "classic";
 }
 
 export function parseOnboardingRouteSearch(search: Record<string, unknown>): OnboardingRouteSearch {
@@ -42,7 +42,10 @@ export function parseOnboardingRouteSearch(search: Record<string, unknown>): Onb
       ? ("1" as const)
       : undefined;
   const mode =
-    search["mode"] === "magic" || search["mode"] === "handover" || search["mode"] === "classic"
+    search["mode"] === "canon" ||
+    search["mode"] === "magic" ||
+    search["mode"] === "handover" ||
+    search["mode"] === "classic"
       ? search["mode"]
       : undefined;
   return {

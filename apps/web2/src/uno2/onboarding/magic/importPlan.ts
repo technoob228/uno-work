@@ -361,6 +361,8 @@ export interface WorkingStyle {
   readonly focusProject?: string | undefined;
   readonly reach: "here" | "here_and_telegram" | "add_telegram";
   readonly freedom: "forks" | "ask_first";
+  /** How replies read; unset = the bot's own default. */
+  readonly replies?: "brief" | "detailed" | undefined;
   /** Human language name for "Reply in …", e.g. "Russian". */
   readonly languageName: string;
 }
@@ -392,6 +394,11 @@ export function workingStyleSection(style: WorkingStyle): string {
       ? "- Do the work yourself. Ask me only at real forks: product choices, money, or risk."
       : "- Ask me before changing files, running commands that change things, or sending anything.",
   );
+  if (style.replies === "brief") {
+    lines.push("- Keep replies short and direct: the result first, no filler.");
+  } else if (style.replies === "detailed") {
+    lines.push("- Give detailed replies: your reasoning and the options you considered.");
+  }
   lines.push(`- Reply to me in ${style.languageName}.`);
   return lines.join("\n");
 }
