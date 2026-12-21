@@ -8,7 +8,9 @@
  * purpose, a CLI without a sign-in passes.
  *
  * Three answers: "ok"; "bad" — this build doesn't work, don't install it
- * again; "unclear" — the computer was too busy or out of memory to tell.
+ * again; "unclear" — the computer couldn't tell: too busy, out of memory or
+ * disk, or something killed it. When in doubt it is "unclear": that costs a
+ * later try, "bad" costs the version.
  *
  * @module agentCli/agentCliProbe
  */
@@ -21,6 +23,7 @@ import * as readline from "node:readline";
 import { query as claudeQuery, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { extractNumericCliVersion } from "@t3tools/contracts";
 
+import { errorText, isComputerFault, isCrashSignal } from "./agentCliFaults.ts";
 import type { AgentCliKind } from "./agentCliStore.ts";
 
 export type AgentCliVerdict =
@@ -36,6 +39,8 @@ export type AgentCliProbe = (input: {
 }) => Promise<AgentCliVerdict>;
 
 const STEP_TIMEOUT_MS = 60_000;
+/** With less than this in the temp folder, what a CLI answers proves nothing. */
+const PROBE_FREE_BYTES = 50 * 1024 * 1024;
 
 const PASSED_ENV = [
   "PATH",
@@ -72,9 +77,6 @@ export function probeEnvironment(env: NodeJS.ProcessEnv, home: string): NodeJS.P
 
 class Unclear extends Error {}
 
-/** Out of memory, processes, files or disk: about this computer, not about the build. */
-const BUSY_ERRORS = new Set(["EAGAIN", "ENOMEM", "EMFILE", "ENFILE", "ENOSPC", "ETXTBSY"]);
-
 interface Finished {
   readonly code: number | null;
   readonly output: string;
@@ -100,11 +102,14 @@ function run(
         const output = `${String(stdout)}\n${String(stderr)}`;
         if (error === null) return resolve({ code: 0, output });
         const { code } = error as { readonly code?: unknown };
-        if (typeof code === "string" && BUSY_ERRORS.has(code)) return reject(new Unclear(code));
-        // Our timeout, or the system's out-of-memory killer.
-        if (error.signal === "SIGKILL") return reject(new Unclear("killed or timed out"));
+        if (error.signal) {
+          // Our timeout, the out-of-memory killer, a shutdown — or its own crash.
+          const reason = `ended by ${error.signal}`;
+          return reject(isCrashSignal(error.signal) ? new Error(reason) : new Unclear(reason));
+        }
+        if (isComputerFault(output)) return reject(new Unclear(firstLine(output)));
         if (typeof code === "number") return resolve({ code, output });
-        reject(new Error(error.signal ? `died with ${error.signal}` : error.message));
+        reject(error);
       },
     );
     child.stdin?.on("error", () => undefined);
@@ -223,14 +228,14 @@ function probeCodexAppServer(executable: string, home: string, env: NodeJS.Proce
     child.stderr.on("data", (chunk: Buffer) => {
       stderr = `${stderr}${chunk.toString("utf8")}`.slice(-2_000);
     });
-    child.on("error", (error: NodeJS.ErrnoException) =>
-      finish(BUSY_ERRORS.has(error.code ?? "") ? new Unclear(error.message) : error),
-    );
+    child.on("error", (error) => finish(error));
     child.on("exit", (code, signal) =>
       finish(
-        signal === "SIGKILL"
-          ? new Unclear("app-server was killed")
-          : new Error(`app-server exited with ${signal ?? code}: ${firstLine(stderr)}`),
+        signal !== null && !isCrashSignal(signal)
+          ? new Unclear(`app-server was ended by ${signal}`)
+          : isComputerFault(stderr)
+            ? new Unclear(firstLine(stderr))
+            : new Error(`app-server exited with ${signal ?? code}: ${firstLine(stderr)}`),
       ),
     );
     readline.createInterface({ input: child.stdout }).on("line", (line) => {
@@ -301,6 +306,15 @@ async function probeCodexExec(executable: string, home: string, env: NodeJS.Proc
   if (code !== 0) throw new Error(`exec: ${firstLine(output)}`);
 }
 
+async function outOfDisk(): Promise<boolean> {
+  try {
+    const { bavail, bsize } = await fs.promises.statfs(os.tmpdir());
+    return bavail * bsize < PROBE_FREE_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 export const probeAgentCli: AgentCliProbe = async ({ kind, executable, version, env }) => {
   const attempt = async (): Promise<AgentCliVerdict> => {
     const home = fs.mkdtempSync(nodePath.join(os.tmpdir(), "uno-work-cli-probe-"));
@@ -318,8 +332,10 @@ export const probeAgentCli: AgentCliProbe = async ({ kind, executable, version, 
       }
       return { kind: "ok" };
     } catch (error) {
+      const unclear =
+        error instanceof Unclear || isComputerFault(errorText(error)) || (await outOfDisk());
       return {
-        kind: error instanceof Unclear ? "unclear" : "bad",
+        kind: unclear ? "unclear" : "bad",
         reason: (error instanceof Error ? error.message : String(error)).slice(0, 300),
       };
     } finally {

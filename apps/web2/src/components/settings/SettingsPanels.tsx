@@ -86,7 +86,7 @@ function AgentAutoUpdateRow() {
   return (
     <SettingsRow
       title="Keep Claude and Codex up to date"
-      description="New versions, and the new models in them, arrive on their own. On Mac and Linux; on Windows, use Update."
+      description="New versions, and the new models in them, arrive on their own. Off, chats run the versions you installed. On Mac and Linux; on Windows, use Update."
       control={
         <Switch
           checked={agentAutoUpdate.enabled}

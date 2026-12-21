@@ -10,18 +10,22 @@ import { acquireAgentCliLock, LOCK_STALE_MS } from "./agentCliLock.ts";
 import type { AgentCliVerdict } from "./agentCliProbe.ts";
 import {
   activeOwnCli,
+  agentCliRoot,
   agentCliUpdatesItself,
   readAgentCliState,
   resetInstalledCliCacheForTest,
   resolveAgentCli,
+  setOwnAgentClisEnabled,
   writeAgentCliState,
 } from "./agentCliStore.ts";
 import {
   type AgentCliUpdaterDeps,
   defaultVersionInUse,
+  machineArch,
   npmRegistry,
   pauseAfter,
   platformPackage,
+  runsFrom,
   updateAgentCli,
 } from "./agentCliUpdater.ts";
 
@@ -43,6 +47,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setOwnAgentClisEnabled(true);
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -155,6 +160,23 @@ describe("resolveAgentCli", () => {
     expect(await at(20)).toBe("claude");
   });
 
+  it("runs the person's CLI while the switch is off, and the copy again once it is on", async () => {
+    const file = install("2.1.0");
+    await updateAgentCli("claude", deps(npmWithBody("2.2.0")));
+    setOwnAgentClisEnabled(false);
+    expect(await resolveAgentCli("claude", "claude", env, { root })).toBe("claude");
+    // Also a version Work itself wouldn't take: off means theirs.
+    writeAgentCliState(dir(), { ...readAgentCliState(dir()), bad: { "2.1.0": "no models" } });
+    expect(await resolveAgentCli("claude", "claude", env, { root })).toBe("claude");
+    // With no CLI of their own the copy is better than nothing, however long it is gone.
+    fs.rmSync(file);
+    resetInstalledCliCacheForTest();
+    expect(await resolveAgentCli("claude", "claude", env, { root })).toBe(ownPath("2.2.0"));
+    install("2.1.0");
+    setOwnAgentClisEnabled(true);
+    expect(await resolveAgentCli("claude", "claude", env, { root })).toBe(ownPath("2.2.0"));
+  });
+
   it("does not run a copy that was cut short, and falls back to the previous one", async () => {
     install("2.1.0");
     await updateAgentCli("claude", deps(npmWithBody("2.2.0")));
@@ -232,18 +254,64 @@ describe("updateAgentCli", () => {
     expect(readAgentCliState(dir()).pause).toBeUndefined();
   });
 
-  it("gives a check without an answer three tries", async () => {
+  it("never turns a version down for a check without an answer: after three, once a day", async () => {
     install("2.1.0");
     let now = 1_000_000_000_000;
     const fake = npmWithBody("2.2.0");
-    const unclear = { kind: "unclear", reason: "timed out" } as const;
+    const unclear = { kind: "unclear", reason: "ended by SIGKILL" } as const;
     const outcomes: string[] = [];
-    for (let attempt = 0; attempt < 4; attempt += 1) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       const result = await updateAgentCli("claude", deps(fake, unclear, { now: () => now }));
       outcomes.push(result.outcome);
       now += 7 * 60 * MINUTE;
     }
-    expect(outcomes).toEqual(["failed", "failed", "rejected", "current"]);
+    expect(outcomes).toEqual(["failed", "failed", "failed", "current", "current"]);
+    expect(fake.downloads).toBe(3);
+    expect(readAgentCliState(dir()).bad).toBeUndefined();
+    // A newer release doesn't wait for it, and the day over, neither does this one.
+    now += 24 * 60 * MINUTE;
+    expect(
+      await updateAgentCli("claude", deps(fake, { kind: "ok" }, { now: () => now })),
+    ).toMatchObject({ outcome: "updated", version: "2.2.0" });
+    expect(readAgentCliState(dir()).unclear).toBeUndefined();
+  });
+
+  it("removes the copies a day after the person removed their CLI, but not one in use", async () => {
+    const file = install("2.1.0");
+    await updateAgentCli("claude", deps(npmWithBody("2.2.0")));
+    const fake = npmWithBody("2.3.0");
+    await updateAgentCli("claude", deps(fake));
+    const start = Date.now();
+    let busy = true;
+    const at = (hours: number) =>
+      updateAgentCli(
+        "claude",
+        deps(
+          fake,
+          { kind: "ok" },
+          {
+            now: () => start + hours * 60 * MINUTE,
+            versionInUse: async (path) => busy && path.endsWith("2.3.0"),
+          },
+        ),
+      );
+    const versions = () => fs.readdirSync(nodePath.join(dir(), "versions")).toSorted();
+    fs.rmSync(file);
+    expect(await at(0)).toEqual({ outcome: "not-installed" });
+    // Back in between: the count starts over.
+    install("2.1.0");
+    await at(20);
+    fs.rmSync(file);
+    await at(21);
+    await at(44);
+    expect(versions()).toEqual(["2.2.0", "2.3.0"]);
+    await at(46);
+    expect(versions()).toEqual(["2.3.0"]);
+    expect(activeOwnCli("claude", dir())).toBeNull();
+    busy = false;
+    await at(47);
+    expect(versions()).toEqual([]);
+    expect(readAgentCliState(dir())).toEqual({});
   });
 
   it("recovers from a daemon killed anywhere in the middle", async () => {
@@ -296,6 +364,28 @@ describe("updateAgentCli", () => {
     chat.kill("SIGKILL");
     await new Promise((resolve) => chat.once("exit", resolve));
     expect(await defaultVersionInUse(version)).toBe(false);
+  });
+
+  it("takes a process that won't say what it runs for one that runs it", () => {
+    const proc = nodePath.join(base, "proc");
+    const process_ = (pid: string, cmdline: string) => {
+      fs.mkdirSync(nodePath.join(proc, pid), { recursive: true });
+      // Not a link: reading it fails, as it does when access is denied.
+      fs.writeFileSync(nodePath.join(proc, pid, "exe"), "");
+      fs.writeFileSync(nodePath.join(proc, pid, "cmdline"), cmdline);
+    };
+    const me = fs.statSync(base).uid;
+    expect(runsFrom("/own/2.2.0/", proc, me)).toBe(true); // no /proc at all
+    // Plainly something else: every login has a few of these for good.
+    process_("10", "/usr/lib/systemd/systemd\0--user");
+    expect(runsFrom("/own/2.2.0/", proc, me)).toBe(false);
+    for (const silent of ["", "claude"]) {
+      process_("11", silent);
+      expect(runsFrom("/own/2.2.0/", proc, me)).toBe(true);
+      expect(runsFrom("/own/2.2.0/", proc, me + 1)).toBe(false);
+    }
+    process_("11", "/own/2.2.0/claude\0-p");
+    expect(runsFrom("/own/2.2.0/", proc, me + 1)).toBe(true);
   });
 
   it("downloads once when two daemons look at the same moment", async () => {
@@ -394,6 +484,25 @@ describe("where the package comes from", () => {
     ]);
     expect(at("win32", "x64")).toEqual([null, null]);
     expect(at("linux", "arm")).toEqual([null, null]);
+  });
+
+  it("is the arm64 build on Apple Silicon also when Work itself is the x64 one", () => {
+    expect(machineArch("darwin", "x64", () => "1\n")).toBe("arm64");
+    expect(machineArch("darwin", "x64", () => "0\n")).toBe("x64");
+    expect(machineArch("darwin", "x64", () => "")).toBe("x64");
+    const none = () => {
+      throw new Error("not asked");
+    };
+    expect(machineArch("darwin", "x64", none)).toBe("x64");
+    expect(machineArch("darwin", "arm64", none)).toBe("arm64");
+    expect(machineArch("linux", "x64", none)).toBe("x64");
+  });
+
+  it("is kept under XDG_DATA_HOME when that is a full path", () => {
+    expect(agentCliRoot({ XDG_DATA_HOME: "/data" }, "/home/me")).toBe("/data/uno-work/agent-cli");
+    for (const env of [{}, { XDG_DATA_HOME: "data" }]) {
+      expect(agentCliRoot(env, "/home/me")).toBe("/home/me/.local/share/uno-work/agent-cli");
+    }
   });
 
   it("is npm, or a mirror over https or on this computer", () => {

@@ -18,6 +18,10 @@
  * custom path is always run as is. Only the executable changes — HOME,
  * sign-in and settings are the ones the CLI had before.
  *
+ * The switch ({@link setOwnAgentClisEnabled}) is the way out of a version
+ * that turned out bad: off, everything started from then on is the person's
+ * own CLI. The copies stay on disk for when it is on again.
+ *
  * Updating is agentCliUpdater.ts.
  *
  * @module agentCli/agentCliStore
@@ -58,7 +62,8 @@ export function agentCliRoot(
   home: string = os.homedir(),
 ): string {
   const dataHome = env.XDG_DATA_HOME?.trim();
-  return dataHome
+  // The XDG rule: a relative path there is no path.
+  return dataHome && nodePath.isAbsolute(dataHome)
     ? nodePath.join(dataHome, "uno-work", "agent-cli")
     : nodePath.join(home, AGENT_CLI_HOME_RELATIVE);
 }
@@ -123,8 +128,17 @@ export interface AgentCliState {
   readonly previous?: AgentCliVersionRecord;
   /** Builds that failed the probe: never installed again. Version → why. */
   readonly bad?: Readonly<Record<string, string>>;
-  /** Probes of one version that ended without a verdict (a timeout, no memory). */
-  readonly unclear?: { readonly version: string; readonly count: number };
+  /**
+   * Probes of one version that ended without a verdict (a timeout, no
+   * memory). `until`: after several, epoch ms before which it isn't tried.
+   */
+  readonly unclear?: {
+    readonly version: string;
+    readonly count: number;
+    readonly until?: number;
+  };
+  /** Epoch ms since when the person has no CLI of their own (see agentCliUpdater.ts). */
+  readonly goneSince?: number;
   /** The network, the disk or the registry failed: wait, then look again. */
   readonly pause?: AgentCliPause;
 }
@@ -163,7 +177,11 @@ export function readAgentCliState(dir: string): AgentCliState {
     isRecord(raw.unclear) &&
     typeof raw.unclear.version === "string" &&
     typeof raw.unclear.count === "number"
-      ? { version: raw.unclear.version, count: raw.unclear.count }
+      ? {
+          version: raw.unclear.version,
+          count: raw.unclear.count,
+          ...(typeof raw.unclear.until === "number" ? { until: raw.unclear.until } : {}),
+        }
       : undefined;
   const pause =
     isRecord(raw.pause) &&
@@ -182,8 +200,22 @@ export function readAgentCliState(dir: string): AgentCliState {
     ...(previous ? { previous } : {}),
     ...(Object.keys(bad).length > 0 ? { bad } : {}),
     ...(unclear ? { unclear } : {}),
+    ...(typeof raw.goneSince === "number" ? { goneSince: raw.goneSince } : {}),
     ...(pause ? { pause } : {}),
   };
+}
+
+const KEEP_BAD_VERSIONS = 10;
+
+export function rememberBad(
+  bad: AgentCliState["bad"],
+  version: string,
+  reason: string,
+): Readonly<Record<string, string>> {
+  const newest = Object.entries({ ...bad, [version]: reason })
+    .toSorted(([a], [b]) => compareCliVersions(b, a))
+    .slice(0, KEEP_BAD_VERSIONS);
+  return Object.fromEntries(newest);
 }
 
 /** One rename, so a reader sees the old state or the new one; nothing is written when nothing changed. */
@@ -310,6 +342,21 @@ export async function installedAgentCli(
  * Which one runs
  * ------------------------------------------------------------------ */
 
+let ownClisEnabled = true;
+
+/**
+ * Settings → About → "Keep Claude and Codex up to date", told by
+ * serverSettings.ts whenever it reads or changes the settings: before the
+ * first launch, and in time for the next one after the person flips it.
+ */
+export function setOwnAgentClisEnabled(enabled: boolean): void {
+  ownClisEnabled = enabled;
+}
+
+export function ownAgentClisEnabled(): boolean {
+  return ownClisEnabled;
+}
+
 /** Settings → AI left at its default ("claude" / "codex"), not a path the person chose. */
 export function isDefaultAgentCli(kind: AgentCliKind, binaryPath: string | undefined): boolean {
   const configured = binaryPath?.trim() ?? "";
@@ -336,6 +383,10 @@ export async function resolveAgentCli(
     const own = activeOwnCli(kind, dir, state);
     if (own === null) return configured;
     const now = options.now ?? Date.now();
+    if (!ownClisEnabled) {
+      // Theirs, whatever it is; ours only where there is nothing else to run.
+      return findOnPath(kind, env) === null ? own.path : configured;
+    }
     const installed = await installedAgentCli(kind, env, now);
     if (installed === null) {
       // Gone a moment ago: an npm update is replacing it. Gone for good: the

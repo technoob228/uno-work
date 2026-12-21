@@ -1,7 +1,12 @@
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
-import { autoUpdatedConnections, isLookDue, nextLookAfter } from "./agentAutoUpdate.ts";
+import {
+  autoUpdatedConnections,
+  connectionEnvironment,
+  isLookDue,
+  nextLookAfter,
+} from "./agentAutoUpdate.ts";
 
 const MINUTE = 60_000;
 
@@ -35,6 +40,17 @@ describe("autoUpdatedConnections", () => {
         }),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("connectionEnvironment", () => {
+  it("looks for the CLI where the chats do: the daemon's PATH as it is, or the connection's own", () => {
+    const [main] = autoUpdatedConnections("claude", DEFAULT_SERVER_SETTINGS);
+    expect(connectionEnvironment(main!.instance).PATH).toBe(process.env.PATH);
+    const own = { name: "PATH", value: "/opt/mine/bin", sensitive: false };
+    expect(connectionEnvironment({ ...main!.instance, environment: [own] }).PATH).toBe(
+      "/opt/mine/bin",
+    );
   });
 });
 

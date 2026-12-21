@@ -76,6 +76,7 @@ import {
   Stream,
 } from "effect";
 
+import { buildFault, noteAgentCliLaunch } from "../../agentCli/agentCliFaults.ts";
 import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
@@ -238,6 +239,16 @@ interface ClaudeSessionContext {
   lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
   lastAssistantUuid: string | undefined;
   lastThreadStartedId: string | undefined;
+  /** Until the session begins: whether this CLI starts at all (agentCli/agentCliFaults.ts). */
+  readonly launch: {
+    readonly executable: string;
+    /** Their arguments differ (`--session-id`, `--resume`). */
+    readonly mode: "new" | "resume";
+    readonly personFlags: ReadonlyArray<string>;
+    started: boolean;
+    /** In the sandbox the SDK doesn't see it. */
+    stderr: string;
+  };
   stopped: boolean;
 }
 
@@ -298,6 +309,15 @@ function hasDurableClaudeSessionId(message: SDKMessage): boolean {
     message.subtype !== "hook_started" &&
     message.subtype !== "hook_progress" &&
     message.subtype !== "hook_response"
+  );
+}
+
+/** The CLI is at work. An error result alone ("No conversation found") is not that. */
+function isSessionBegun(message: SDKMessage): boolean {
+  return (
+    (message.type === "system" && message.subtype === "init") ||
+    message.type === "assistant" ||
+    message.type === "stream_event"
   );
 }
 
@@ -2553,8 +2573,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       toError(cause, "Claude runtime stream failed."),
     ).pipe(
       Stream.takeWhile(() => !context.stopped),
+      Stream.tap((message) =>
+        Effect.sync(() => {
+          const { launch } = context;
+          if (launch.started || !isSessionBegun(message)) return;
+          launch.started = true;
+          noteAgentCliLaunch("claude", launch.executable, null, { mode: launch.mode });
+        }),
+      ),
       Stream.runForEach((message) => handleSdkMessage(context, message)),
     );
+
+  /** Ended before the session began: this build's fault, or not? */
+  const noteFailedLaunch = (context: ClaudeSessionContext, message: string) =>
+    Effect.suspend(() => {
+      const { executable, mode, personFlags, started, stderr } = context.launch;
+      const fault = started ? null : buildFault(`${message}\n${stderr}`, personFlags);
+      if (fault === null) return Effect.void;
+      const left = noteAgentCliLaunch("claude", executable, fault, { mode });
+      return Effect.logWarning(
+        left === null
+          ? "agent CLI: Claude Code did not start"
+          : "agent CLI: this version does not start in chats, going back",
+        { kind: "claude", executable, fault },
+      );
+    });
 
   const handleStreamExit = Effect.fn("handleStreamExit")(function* (
     context: ClaudeSessionContext,
@@ -2575,6 +2618,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         }
       } else {
         const message = messageFromClaudeStreamCause(exit.cause, "Claude runtime stream failed.");
+        yield* noteFailedLaunch(context, message);
         yield* emitRuntimeError(context, message, Cause.pretty(exit.cause));
         yield* completeTurn(context, "failed", message);
       }
@@ -3096,6 +3140,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         resolveAgentCli("claude", claudeSettings.binaryPath, claudeEnvironment),
       );
       const extraArgs = parseCliArgs(claudeSettings.launchArgs).flags;
+      const launch: ClaudeSessionContext["launch"] = {
+        executable: claudeBinaryPath,
+        mode: existingResumeSessionId === undefined ? "new" : "resume",
+        personFlags: Object.keys(extraArgs),
+        started: false,
+        stderr: "",
+      };
       // A restricted assistant's chat: Claude Code runs inside the sandbox
       // (sandbox/harnessSandbox.ts) with its own state and sign-in.
       const sandboxSpec: HarnessSandboxSpec | undefined = input.harnessSandbox
@@ -3250,6 +3301,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 spawnSandboxedProcess(sandboxSpec, {
                   ...spawnOptions,
                   onExit: (code, stderrTail) => {
+                    launch.stderr = stderrTail;
                     if (code === 0 || code === null) return;
                     runFork(
                       Effect.logWarning("claude.sandbox.exit", {
@@ -3345,6 +3397,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         lastKnownTokenUsage: undefined,
         lastAssistantUuid: resumeState?.resumeSessionAt,
         lastThreadStartedId: undefined,
+        launch,
         stopped: false,
       };
       yield* Ref.set(contextRef, context);

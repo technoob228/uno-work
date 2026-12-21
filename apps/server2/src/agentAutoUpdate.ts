@@ -8,8 +8,8 @@
  * once it passed a check without tokens (agentCli/agentCliUpdater.ts); every
  * launch picks the newer of the two (agentCli/agentCliStore.ts). One switch,
  * Settings → About → "Keep Claude and Codex up to date"
- * (`agentAutoUpdate.enabled`, on by default); off, Work stays on the copy it
- * has and looks for no other.
+ * (`agentAutoUpdate.enabled`, on by default); off, it looks for nothing and
+ * new launches are the person's own CLI again.
  *
  * Not here: Gemini CLI and Grok (the Update button, as before) — each needs a
  * check without a sign-in of its own (ACP) and its launches routed through the
@@ -27,8 +27,6 @@
  *
  * @module agentAutoUpdate
  */
-import * as os from "node:os";
-
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -46,15 +44,14 @@ import {
   agentCliSupported,
   agentCliUpdatesItself,
   isDefaultAgentCli,
+  ownAgentClisEnabled,
 } from "./agentCli/agentCliStore.ts";
 import { type AgentCliUpdateResult, updateAgentCli } from "./agentCli/agentCliUpdater.ts";
-import { NetworkService } from "./network/NetworkService.ts";
+import { type NetworkExitEnvironment, NetworkService } from "./network/NetworkService.ts";
 import { createProxiedFetch } from "./network/proxiedFetch.ts";
 import { deriveProviderInstanceConfigMap } from "./provider/Layers/ProviderInstanceRegistryHydration.ts";
 import { mergeProviderInstanceEnvironment } from "./provider/ProviderInstanceEnvironment.ts";
 import { ProviderRegistry } from "./provider/Services/ProviderRegistry.ts";
-import { withUserLocalBinOnPath } from "./provider/setup/harnessProcess.ts";
-import { withManagedNodeOnPath } from "./provider/setup/npmRuntime.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
 
 /** The start of the daemon is busy enough: providers are checked, chats reopen. */
@@ -123,6 +120,14 @@ export function nextLookAfter(outcome: AgentCliUpdateResult["outcome"], now: num
   return now + (outcome === "busy" || outcome === "paused" ? LOOK_AGAIN_MS : LOOK_EVERY_MS);
 }
 
+/** Where a chat of this connection looks for its CLI (ClaudeDriver.ts, CodexDriver.ts): PATH, exit, own variables. */
+export function connectionEnvironment(
+  instance: ProviderInstanceConfig,
+  networkEnvironment?: NetworkExitEnvironment,
+): NodeJS.ProcessEnv {
+  return mergeProviderInstanceEnvironment(instance.environment, undefined, networkEnvironment);
+}
+
 const lookFor = (kind: AgentCliKind, { instance }: AutoUpdatedConnection) =>
   Effect.gen(function* () {
     const networkService = Option.getOrUndefined(yield* Effect.serviceOption(NetworkService));
@@ -130,12 +135,7 @@ const lookFor = (kind: AgentCliKind, { instance }: AutoUpdatedConnection) =>
       networkService && instance.networkExitId
         ? yield* networkService.acquireExitEnvironment(instance.networkExitId)
         : undefined;
-    const home = os.homedir();
-    const env = mergeProviderInstanceEnvironment(
-      instance.environment,
-      withManagedNodeOnPath(withUserLocalBinOnPath(process.env, home), home),
-      networkEnvironment,
-    );
+    const env = connectionEnvironment(instance, networkEnvironment);
     return yield* Effect.tryPromise(() =>
       updateAgentCli(kind, { env, fetch: createProxiedFetch(() => env), probe: probeAgentCli }),
     );
@@ -167,7 +167,9 @@ export const AgentAutoUpdateLive = Layer.effectDiscard(
       claude: startedAt + FIRST_LOOK_MS,
       codex: startedAt + FIRST_LOOK_MS,
     };
-    const activeVersion = (kind: AgentCliKind) => activeOwnCli(kind)?.version;
+    // What new launches run; the switch changes it like an update does.
+    const activeVersion = (kind: AgentCliKind) =>
+      ownAgentClisEnabled() ? activeOwnCli(kind)?.version : undefined;
     const seenVersion: Record<AgentCliKind, string | undefined> = {
       claude: activeVersion("claude"),
       codex: activeVersion("codex"),

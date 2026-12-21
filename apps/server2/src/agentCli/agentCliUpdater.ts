@@ -14,16 +14,18 @@
  *
  * What a failure means:
  *   - the probe said no      → that version is never installed again;
- *   - the probe couldn't say → tried again later, three times at most;
+ *   - the probe couldn't say → tried again later; after three times, once a day;
  *   - network, registry, disk, checksum → nothing about the version: a pause
  *     (10 minutes, doubling to 6 hours), then another look.
+ *
+ * When the person removed their own CLI and a day has passed, the copies go too.
  *
  * The packages are the native builds npm itself installs for this platform;
  * none of their scripts run.
  *
  * @module agentCli/agentCliUpdater
  */
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
@@ -33,6 +35,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 
 import { compareCliVersions } from "@t3tools/contracts";
 
+import { errorText, isComputerFault, isCrashSignal } from "./agentCliFaults.ts";
 import { acquireAgentCliLock, type AgentCliLock } from "./agentCliLock.ts";
 import type { AgentCliProbe } from "./agentCliProbe.ts";
 import {
@@ -46,6 +49,7 @@ import {
   installedAgentCli,
   listDir,
   readAgentCliState,
+  rememberBad,
   writeAgentCliState,
 } from "./agentCliStore.ts";
 
@@ -67,8 +71,10 @@ const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const DISK_RESERVE_BYTES = 1024 * 1024 * 1024;
 const PAUSE_MIN_MS = 10 * 60_000;
 const PAUSE_MAX_MS = 6 * 60 * 60_000;
-const MAX_UNCLEAR_PROBES = 3;
-const KEEP_BAD_VERSIONS = 10;
+const UNCLEAR_PROBES_IN_A_ROW = 3;
+const UNCLEAR_AGAIN_MS = 24 * 60 * 60_000;
+/** The person's CLI is missing for this long: removed, not being replaced or off PATH for a moment. */
+const GONE_FOR_GOOD_MS = 24 * 60 * 60_000;
 
 export interface AgentCliUpdaterDeps {
   readonly root?: string;
@@ -138,6 +144,27 @@ function detectMusl(): boolean {
   return report?.header !== undefined && !report.header.glibcVersionRuntime;
 }
 
+/**
+ * An x64 Uno Work on Apple Silicon runs under Rosetta and is told "x64"; the
+ * computer is arm64, and so are its CLIs. An Intel Mac has no such setting.
+ */
+export function machineArch(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  translated: () => string = () =>
+    execFileSync("/usr/sbin/sysctl", ["-in", "sysctl.proc_translated"], {
+      encoding: "utf8",
+      timeout: 5_000,
+    }),
+): string {
+  if (platform !== "darwin" || arch !== "x64") return arch;
+  try {
+    return translated().trim() === "1" ? "arm64" : arch;
+  } catch {
+    return arch;
+  }
+}
+
 async function defaultFreeBytes(dir: string): Promise<number> {
   const info = await fs.promises.statfs(dir);
   return info.bavail * info.bsize;
@@ -150,16 +177,7 @@ async function defaultFreeBytes(dir: string): Promise<number> {
  */
 export async function defaultVersionInUse(dir: string): Promise<boolean> {
   const inside = `${fs.realpathSync(dir)}${nodePath.sep}`;
-  if (process.platform === "linux") {
-    return listDir("/proc").some((pid) => {
-      if (!/^\d+$/u.test(pid)) return false;
-      try {
-        return fs.readlinkSync(`/proc/${pid}/exe`).startsWith(inside);
-      } catch {
-        return false; // gone, or another user's
-      }
-    });
-  }
+  if (process.platform === "linux") return runsFrom(inside);
   return new Promise((resolve) => {
     execFile(
       "ps",
@@ -167,6 +185,40 @@ export async function defaultVersionInUse(dir: string): Promise<boolean> {
       { timeout: 10_000, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout) => resolve(error !== null || String(stdout).includes(inside)),
     );
+  });
+}
+
+/**
+ * Linux: does a process run from `inside`? One that won't say (access denied)
+ * counts as yes, unless its command line shows another program: every login
+ * has a few of those for good (`systemd --user`, sshd), and nothing would ever
+ * be removed. Another user's process counts only when it names our folder.
+ */
+export function runsFrom(
+  inside: string,
+  proc = "/proc",
+  uid: number | undefined = process.getuid?.(),
+): boolean {
+  const pids = listDir(proc).filter((name) => /^\d+$/u.test(name));
+  if (pids.length === 0) return true;
+  return pids.some((pid) => {
+    const of = nodePath.join(proc, pid);
+    try {
+      return fs.readlinkSync(nodePath.join(of, "exe")).startsWith(inside);
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT" || code === "ESRCH") return false; // ended, or the kernel's own
+    }
+    const ours = fs.statSync(of, { throwIfNoEntry: false })?.uid === uid;
+    try {
+      const command = fs.readFileSync(nodePath.join(of, "cmdline"), "utf8");
+      // The CLIs may rewrite theirs to a bare "claude".
+      return (
+        command.includes(inside) || (ours && (command === "" || /claude|codex/iu.test(command)))
+      );
+    } catch {
+      return ours;
+    }
   });
 }
 
@@ -181,7 +233,10 @@ export async function updateAgentCli(
   // Nothing to keep current when the person doesn't have this CLI — or has
   // one that doesn't start: that is theirs to see and repair.
   const installed = await installedAgentCli(kind, deps.env, now());
-  if (installed === null) return { outcome: "not-installed" };
+  if (installed === null) {
+    await dropCopiesWhenGone(kind, dir, now(), deps.versionInUse ?? defaultVersionInUse);
+    return { outcome: "not-installed" };
+  }
   if (installed.version === null && activeOwnCli(kind, dir) === null) {
     return { outcome: "not-installed" };
   }
@@ -231,6 +286,7 @@ async function lookOnce(
   };
 
   sweepLeftovers(dir);
+  commit(({ goneSince: _goneSince, ...state }) => state);
   await dropDamagedActive(kind, dir, deps.env, commit);
 
   const registry = deps.registry ?? npmRegistry();
@@ -248,6 +304,12 @@ async function lookOnce(
     await sweepVersions(dir, readAgentCliState(dir), deps.versionInUse ?? defaultVersionInUse);
     return { outcome: "current", version: running };
   }
+  const now = deps.now ?? Date.now;
+  const retryAt = before.unclear?.version === target ? (before.unclear.until ?? 0) : 0;
+  if (retryAt > now() && retryAt - now() <= UNCLEAR_AGAIN_MS) {
+    commit(({ pause: _pause, ...state }) => state);
+    return { outcome: "current", version: running };
+  }
 
   const work = fs.mkdtempSync(nodePath.join(dir, "tmp-"));
   try {
@@ -260,9 +322,19 @@ async function lookOnce(
     if (verdict.kind !== "ok" || executable === null) {
       const reason = verdict.kind === "ok" ? "" : verdict.reason;
       const tries = before.unclear?.version === target ? before.unclear.count + 1 : 1;
-      if (verdict.kind === "unclear" && tries < MAX_UNCLEAR_PROBES) {
-        commit((state) => ({ ...state, unclear: { version: target, count: tries } }));
-        throw new Error(`the check of ${target} gave no answer: ${reason}`);
+      if (verdict.kind === "unclear") {
+        const noAnswer = `the check of ${target} gave no answer: ${reason}`;
+        if (tries < UNCLEAR_PROBES_IN_A_ROW) {
+          commit((state) => ({ ...state, unclear: { version: target, count: tries } }));
+          throw new Error(noAnswer);
+        }
+        // Never held against the version, but not downloaded every few hours
+        // either. A newer release is not held back.
+        commit(({ pause: _pause, ...state }) => ({
+          ...state,
+          unclear: { version: target, count: tries, until: now() + UNCLEAR_AGAIN_MS },
+        }));
+        return { outcome: "failed", reason: noAnswer };
       }
       commit(({ unclear: _unclear, pause: _pause, ...state }) => ({
         ...state,
@@ -296,15 +368,34 @@ async function lookOnce(
   return { outcome: "updated", version: target, from: running };
 }
 
-function rememberBad(
-  bad: AgentCliState["bad"],
-  version: string,
-  reason: string,
-): Readonly<Record<string, string>> {
-  const newest = Object.entries({ ...bad, [version]: reason })
-    .toSorted(([a], [b]) => compareCliVersions(b, a))
-    .slice(0, KEEP_BAD_VERSIONS);
-  return Object.fromEntries(newest);
+/** The person removed their CLI: a day later our copies of it go too, except one still running. */
+async function dropCopiesWhenGone(
+  kind: AgentCliKind,
+  dir: string,
+  now: number,
+  inUse: (dir: string) => Promise<boolean>,
+): Promise<void> {
+  const versions = nodePath.join(dir, "versions");
+  if (listDir(versions).length === 0) return;
+  const lock = acquireAgentCliLock(dir);
+  if (lock === null) return;
+  try {
+    const { active: _active, previous: _previous, ...state } = readAgentCliState(dir);
+    const since = state.goneSince !== undefined && state.goneSince <= now ? state.goneSince : now;
+    if (now - since < GONE_FOR_GOOD_MS) {
+      writeAgentCliState(dir, { ...readAgentCliState(dir), goneSince: since });
+      return;
+    }
+    const bad = state.bad ? { bad: state.bad } : {};
+    writeAgentCliState(dir, { ...bad, goneSince: since });
+    sweepLeftovers(dir);
+    await sweepVersions(dir, {}, inUse);
+    if (listDir(versions).length === 0) writeAgentCliState(dir, bad);
+  } catch {
+    // Next look.
+  } finally {
+    lock.release();
+  }
 }
 
 /** An active copy that no longer starts goes, so that it can come again whole. */
@@ -330,14 +421,11 @@ async function dropDamagedActive(
 function starts(executable: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   return new Promise((resolve) => {
     execFile(executable, ["--version"], { env, timeout: 20_000 }, (error) => {
-      const code = (error as { readonly code?: unknown } | null)?.code;
       resolve(
         error === null ||
           error.killed === true ||
-          error.signal === "SIGKILL" ||
-          code === "EAGAIN" ||
-          code === "ENOMEM" ||
-          code === "EMFILE",
+          (typeof error.signal === "string" && !isCrashSignal(error.signal)) ||
+          isComputerFault(errorText(error)),
       );
     });
   });
@@ -387,7 +475,7 @@ async function downloadPackage(
 ): Promise<string> {
   const wanted = platformPackage(kind, version, {
     platform: deps.platform ?? process.platform,
-    arch: deps.arch ?? process.arch,
+    arch: deps.arch ?? machineArch(),
     musl: deps.musl ?? detectMusl(),
   });
   if (wanted === null) throw new Error("no build for this computer");

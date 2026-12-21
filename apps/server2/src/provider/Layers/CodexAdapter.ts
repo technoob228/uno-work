@@ -30,6 +30,12 @@ import {
   sessionMcpServers,
   type CustomMcpServersGetter,
 } from "../../mcp/customMcpServers.ts";
+import {
+  buildFault,
+  errorText,
+  noteAgentCliLaunch,
+  ownVersionOf,
+} from "../../agentCli/agentCliFaults.ts";
 import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
 import { CODEX_GUARD_INSTRUCTIONS, makeCodexCommandGuard } from "../../chatRequests/codexGuard.ts";
 import { codexWorkspaceOptions } from "../../myComputer/computerWorkspaceHarness.ts";
@@ -1395,6 +1401,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   const runtimeEventQueue = yield* Queue.unbounded<ProviderRuntimeEvent>();
   const sessions = new Map<ThreadId, CodexAdapterSessionContext>();
 
+  /** `codex app-server` ended before a thread was open: this build's fault, or not? */
+  const noteFailedLaunch = (executable: string, text: string) =>
+    Effect.suspend(() => {
+      const fault = buildFault(text);
+      if (fault === null) return Effect.void;
+      const left = noteAgentCliLaunch("codex", executable, fault);
+      return Effect.logWarning(
+        left === null
+          ? "agent CLI: Codex did not start"
+          : "agent CLI: this version does not start in chats, going back",
+        { kind: "codex", executable, fault },
+      );
+    });
+
   const startSession: CodexAdapterShape["startSession"] = (input) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1442,13 +1462,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ]
             .filter((part): part is string => part !== undefined && part.length > 0)
             .join("\n\n") || undefined;
+        const executable = yield* Effect.promise(() =>
+          resolveAgentCli("codex", codexConfig.binaryPath, sessionEnvironment),
+        );
         const runtimeInput: CodexSessionRuntimeOptions = {
           threadId: input.threadId,
           providerInstanceId: boundInstanceId,
           cwd: sessionCwd,
-          binaryPath: yield* Effect.promise(() =>
-            resolveAgentCli("codex", codexConfig.binaryPath, sessionEnvironment),
-          ),
+          binaryPath: executable,
           ...(Object.keys(sessionEnvironment).length > 0
             ? { environment: sessionEnvironment }
             : {}),
@@ -1488,6 +1509,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const runtime = yield* createRuntime(runtimeInput).pipe(
           Effect.provideService(Scope.Scope, sessionScope),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+          Effect.tapError((cause) => noteFailedLaunch(executable, errorText(cause))),
           Effect.mapError(
             (cause) =>
               new ProviderAdapterProcessError({
@@ -1499,8 +1521,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ),
         );
 
+        // Only while it starts: why it didn't is on stderr, not in the error.
+        let startStderr: string | null = "";
         const eventFiber = yield* Stream.runForEach(runtime.events, (event) =>
           Effect.gen(function* () {
+            if (startStderr !== null && event.method === "process/stderr") {
+              startStderr = `${startStderr}\n${event.message ?? ""}`.slice(-4_000);
+            }
             yield* writeNativeEvent(event);
             const runtimeEvents = mapToRuntimeEvents(event, event.threadId);
             if (runtimeEvents.length === 0) {
@@ -1517,6 +1544,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ).pipe(Effect.forkChild);
 
         const started = yield* runtime.start().pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              startStderr = null;
+              noteAgentCliLaunch("codex", executable, null);
+            }),
+          ),
+          Effect.tapError((cause) =>
+            // The last lines of stderr come a moment after the exit.
+            (ownVersionOf("codex", executable) === undefined
+              ? Effect.void
+              : Effect.sleep(200)
+            ).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  noteFailedLaunch(executable, `${errorText(cause)}\n${startStderr ?? ""}`),
+                ),
+              ),
+            ),
+          ),
           Effect.mapError(
             (cause) =>
               new ProviderAdapterProcessError({
