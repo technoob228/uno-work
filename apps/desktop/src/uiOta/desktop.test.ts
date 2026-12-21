@@ -124,8 +124,8 @@ describe("checkForUiUpdate", () => {
     expect(never).not.toHaveBeenCalled();
   });
 
-  it("refuses a signed-looking manifest when no keys are built in", async () => {
-    expect(uiPublicKeysConfigured()).toBe(false);
+  it("refuses a manifest not signed by the built-in keys, before any download", async () => {
+    expect(uiPublicKeysConfigured()).toBe(true);
     const root = tmp();
     const fetch = vi.fn(async (url: string) => {
       if (url.includes("/ui/blobs/")) throw new Error("must not download");
