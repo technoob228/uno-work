@@ -521,6 +521,7 @@ export function SummonBar() {
       rawText: string,
       options?: {
         readonly cardId?: string;
+        readonly shownText?: string;
         readonly includeScreen?: boolean;
         readonly forceBotDirect?: boolean;
         /** What a failed take had seen: its Retry says the same words about the same things. */
@@ -579,6 +580,7 @@ export function SummonBar() {
         camera,
         pointed,
         ...(options?.cardId ? { cardId: options.cardId } : {}),
+        ...(options?.shownText ? { shownText: options.shownText } : {}),
         ...(options?.forceBotDirect ? { forceBotDirect: true } : {}),
       });
     },
@@ -1275,7 +1277,11 @@ export function SummonBar() {
 
   const handleChooseCardOption = useCallback(
     async (card: BotChoiceCard, option: BotChoiceOption) => {
-      await sendToBot(choiceAnswer(option), { cardId: card.id, includeScreen: false });
+      await sendToBot(choiceAnswer(option), {
+        cardId: card.id,
+        shownText: option.label,
+        includeScreen: false,
+      });
     },
     [sendToBot],
   );

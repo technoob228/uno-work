@@ -56,6 +56,7 @@ import {
   resolveDelegatedBot,
   streamJarvisRequest,
 } from "./jarvisContract";
+import { CREATE_BOT_CARD } from "./preparedBot.logic";
 import {
   detectPillLang,
   type PillLoopResult,
@@ -248,6 +249,7 @@ export function useSummonTurn(deps: {
       finalText: string,
       options?: {
         readonly cardId?: string;
+        readonly shownText?: string;
         readonly activePanel?: ReturnType<typeof buildPillActivePanel>;
         readonly switchBot?: boolean;
         readonly mirror?: boolean;
@@ -265,7 +267,7 @@ export function useSummonTurn(deps: {
         setSessionBaselineSeq((prev) => (prev === null ? currentMaxSeq : prev));
         setOptimisticUser({
           id: `summon-opt-${Date.now()}`,
-          text: finalText,
+          text: options?.shownText ?? finalText,
           created_at: new Date().toISOString(),
           baselineMaxSeq: currentMaxSeq,
         });
@@ -279,6 +281,8 @@ export function useSummonTurn(deps: {
         {
           text: finalText,
           surface: "quick",
+          // The reply pane draws the same card as the chat; without this the bot answers "make it yourself".
+          ui_can: [CREATE_BOT_CARD],
           ...(options?.cardId ? { card_id: options.cardId } : {}),
           ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
         },
@@ -390,6 +394,8 @@ export function useSummonTurn(deps: {
       readonly pointed?: boolean;
       readonly forceBotDirect?: boolean;
       readonly cardId?: string;
+      /** The words on the pressed button: a card's answer goes out as a code ("create_bot"). */
+      readonly shownText?: string;
     }): Promise<boolean> => {
       const typed = input.text?.trim() ?? "";
       const screen = input.screen ?? null;
@@ -454,11 +460,12 @@ export function useSummonTurn(deps: {
           setSending(false);
           return false;
         }
-        setDirectReply({ ...emptyReply(), prompt: typed, streaming: true });
+        setDirectReply({ ...emptyReply(), prompt: input.shownText ?? typed, streaming: true });
         try {
           const activePanel = await panelFor(journalBefore);
           await dispatchToFluidBot(activeBotId, typed || "What's on my screen right now?", {
             ...(input.cardId ? { cardId: input.cardId } : {}),
+            ...(input.shownText ? { shownText: input.shownText } : {}),
             ...(activePanel ? { activePanel } : {}),
           });
           return true;
