@@ -61,6 +61,9 @@ describe("filters", () => {
     expect(toggleFilter(["landing"], "landing", all)).toBeNull();
     expect(toggleFilter(["landing", "fishcode"], "home-folder", all)).toBeNull();
   });
+  it("keeps a saved pick that is not in the list right now", () => {
+    expect(toggleFilter(["away"], "landing", all)).toEqual(["landing", "away"]);
+  });
   it("forgets picks that are gone", () => {
     expect(livePicks(["gone"], all)).toBeNull();
     expect(livePicks(["gone", "landing"], all)).toEqual(["landing"]);

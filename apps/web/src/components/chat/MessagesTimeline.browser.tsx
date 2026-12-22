@@ -74,6 +74,7 @@ function buildProps() {
     markdownCwd: undefined,
     resolvedTheme: "dark" as const,
     timestampFormat: "24-hour" as const,
+    sidebarViewState: {},
     workspaceRoot: undefined,
     onIsAtEndChange: vi.fn(),
   };

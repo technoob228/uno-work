@@ -20,6 +20,9 @@ import {
 } from "@t3tools/contracts/settings";
 import { groupProjectsAcrossComputersOnce, resetOldSidebarsOnce } from "~/featureFlags";
 import { ensureLocalApi } from "~/localApi";
+import { CLIENT_SETTINGS_STORAGE_KEY, readBrowserClientSettings } from "~/clientPersistenceStorage";
+import { isViewStateKey, readViewValue, reconcileViewState } from "~/viewStatePersistence";
+import { dispatchLocalStorageChange, LOCAL_STORAGE_CHANGE_EVENT } from "./useLocalStorage";
 import { Struct } from "effect";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import {
@@ -35,6 +38,13 @@ const clientSettingsListeners = new Set<() => void>();
 let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
 let clientSettingsHydrated = false;
 let clientSettingsHydrationPromise: Promise<void> | null = null;
+/**
+ * Changes made before the stored settings arrived. They are laid over what is
+ * stored; written straight away they would save the defaults over everything.
+ */
+let pendingClientPatch: ClientSettingsPatch = {};
+/** View values (filters, folds) changed before the stored settings arrived. */
+const pendingViewKeys = new Set<string>();
 
 function emitClientSettingsChange() {
   for (const listener of clientSettingsListeners) {
@@ -73,20 +83,27 @@ async function hydrateClientSettings(): Promise<void> {
       const loaded = persistedSettings
         ? { ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings }
         : clientSettingsSnapshot;
-      const reset = resetOldSidebarsOnce(loaded, DEFAULT_CLIENT_SETTINGS.sidebarEnvironmentScope);
+      const pending = pendingClientPatch;
+      pendingClientPatch = {};
+      const view = restoreViewState(loaded.sidebarViewState);
+      const reset = resetOldSidebarsOnce(
+        { ...loaded, ...pending, sidebarViewState: view.next },
+        DEFAULT_CLIENT_SETTINGS.sidebarEnvironmentScope,
+      );
       const grouped = groupProjectsAcrossComputersOnce(
         reset.settings,
         DEFAULT_CLIENT_SETTINGS.sidebarProjectGroupingMode,
       );
-      if (reset.changed || grouped.changed) {
-        persistClientSettings(grouped.settings);
+      clientSettingsHydrated = true;
+      if (reset.changed || grouped.changed || view.changed || Object.keys(pending).length > 0) {
+        writeClientSettings(grouped.settings);
       } else if (persistedSettings) {
         replaceClientSettingsSnapshot(loaded);
       }
     } catch (error) {
+      // Stays not loaded: the next read or change tries again, and nothing is
+      // written over settings nobody has seen.
       console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} hydrate failed`, error);
-    } finally {
-      clientSettingsHydrated = true;
     }
   })();
 
@@ -100,7 +117,56 @@ async function hydrateClientSettings(): Promise<void> {
   return clientSettingsHydrationPromise;
 }
 
-function persistClientSettings(settings: ClientSettings): void {
+/** Puts saved filters and folds back into storage and tells the sidebar. */
+function restoreViewState(saved: ClientSettings["sidebarViewState"]) {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return { next: saved, changed: false };
+  }
+  const view = reconcileViewState(saved, window.localStorage, pendingViewKeys);
+  pendingViewKeys.clear();
+  for (const key of view.restored) dispatchLocalStorageChange(key);
+  return view;
+}
+
+function persistClientPatch(patch: ClientSettingsPatch): void {
+  const next = { ...getClientSettingsSnapshot(), ...patch };
+  if (clientSettingsHydrated) {
+    writeClientSettings(next);
+    return;
+  }
+  pendingClientPatch = { ...pendingClientPatch, ...patch };
+  replaceClientSettingsSnapshot(next);
+  void hydrateClientSettings();
+}
+
+/** A filter or fold changed: keep a copy next to the other settings. */
+function mirrorViewValue(event: Event): void {
+  const key = (event as CustomEvent<{ key: string }>).detail?.key;
+  if (!key || !isViewStateKey(key)) return;
+  if (!clientSettingsHydrated) {
+    pendingViewKeys.add(key);
+    void hydrateClientSettings();
+    return;
+  }
+  const value = readViewValue(window.localStorage, key);
+  const saved = getClientSettingsSnapshot().sidebarViewState;
+  if (saved[key] === value) return;
+  persistClientPatch({ sidebarViewState: { ...saved, [key]: value } });
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, mirrorViewValue);
+  // Another tab saved settings: take them, or this tab's next change would put
+  // its older copy back over theirs.
+  window.addEventListener("storage", (event) => {
+    if (event.key !== CLIENT_SETTINGS_STORAGE_KEY || !clientSettingsHydrated) return;
+    if (window.desktopBridge) return;
+    const stored = readBrowserClientSettings();
+    if (stored) replaceClientSettingsSnapshot(stored);
+  });
+}
+
+function writeClientSettings(settings: ClientSettings): void {
   replaceClientSettingsSnapshot(settings);
   void ensureLocalApi()
     .persistence.setClientSettings(settings)
@@ -150,7 +216,7 @@ export function getClientSettings(): ClientSettings {
 
 /** Non-hook writer for client settings, next to `getClientSettings`. */
 export function updateClientSettings(patch: ClientSettingsPatch): void {
-  persistClientSettings({ ...getClientSettingsSnapshot(), ...patch });
+  persistClientPatch(patch);
 }
 
 /**
@@ -197,10 +263,7 @@ export function useUpdateSettings() {
     // person waiting on the machine's round trip for its own local flag — the
     // root guard reads `onboardingCompleted` from here.
     if (Object.keys(clientPatch).length > 0) {
-      persistClientSettings({
-        ...getClientSettingsSnapshot(),
-        ...clientPatch,
-      });
+      persistClientPatch(clientPatch);
     }
     const work = (async () => {
       if (Object.keys(serverPatch).length > 0) {
@@ -239,5 +302,7 @@ export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
   clientSettingsHydrated = false;
   clientSettingsHydrationPromise = null;
+  pendingClientPatch = {};
+  pendingViewKeys.clear();
   clientSettingsListeners.clear();
 }

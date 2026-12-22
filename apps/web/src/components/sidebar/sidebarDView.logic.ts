@@ -144,9 +144,12 @@ export function toggleFilter(
   all: ReadonlyArray<string>,
 ): string[] | null {
   const current = picked === null ? [] : picked.filter((item) => all.includes(item));
+  // Picks not in the list right now (a computer still connecting after an
+  // update) stay saved.
+  const absent = picked === null ? [] : picked.filter((item) => !all.includes(item));
   const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
   if (next.length === 0 || all.every((item) => next.includes(item))) return null;
-  return all.filter((item) => next.includes(item));
+  return [...all.filter((item) => next.includes(item)), ...absent];
 }
 
 /** The picks that still exist; none left = all. */

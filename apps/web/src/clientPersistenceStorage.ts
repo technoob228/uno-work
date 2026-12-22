@@ -1,5 +1,6 @@
 import {
   ClientSettingsSchema,
+  decodeStoredClientSettings,
   EnvironmentId,
   type ClientSettings,
   type EnvironmentId as EnvironmentIdValue,
@@ -77,8 +78,16 @@ export function readBrowserClientSettings(): ClientSettings | null {
     return null;
   }
 
+  return decodeStoredClientSettings(readStoredClientSettings());
+}
+
+function readStoredClientSettings(): Record<string, unknown> | null {
   try {
-    return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+    const raw = window.localStorage.getItem(CLIENT_SETTINGS_STORAGE_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
@@ -89,7 +98,13 @@ export function writeBrowserClientSettings(settings: ClientSettings): void {
     return;
   }
 
-  setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
+  // Keys this version does not know (saved by a newer one, or by a newer tab)
+  // stay: a tab left open across an update must not erase them.
+  const encoded = Schema.encodeSync(ClientSettingsSchema)(settings);
+  window.localStorage.setItem(
+    CLIENT_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ ...readStoredClientSettings(), ...encoded }),
+  );
 }
 
 function readBrowserSavedEnvironmentRegistryDocument(): BrowserSavedEnvironmentRegistryDocument {

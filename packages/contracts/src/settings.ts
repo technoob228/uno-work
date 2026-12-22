@@ -303,10 +303,38 @@ export const ClientSettingsSchema = Schema.Struct({
   timestampFormat: TimestampFormat.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TIMESTAMP_FORMAT)),
   ),
+  // The chat list's filters and folds, by storage key, as stored (the web's
+  // viewStatePersistence.ts) — kept here so they outlive the page's storage.
+  sidebarViewState: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = Schema.decodeSync(ClientSettingsSchema)({});
+
+/**
+ * Reads stored client settings field by field: a value this version cannot
+ * read (written by a newer or an older one) falls back to its own default and
+ * leaves every other choice alone. Null: not a settings object at all.
+ */
+export function decodeStoredClientSettings(raw: unknown): ClientSettings | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const readable: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(ClientSettingsSchema.fields)) {
+    if (!Object.hasOwn(raw, key)) continue;
+    const value = (raw as Record<string, unknown>)[key];
+    try {
+      Schema.decodeUnknownSync(Schema.Struct({ [key]: field as Schema.Codec<unknown> }))({
+        [key]: value,
+      });
+      readable[key] = value;
+    } catch {
+      // Unreadable: this one setting starts from its default.
+    }
+  }
+  return Schema.decodeUnknownSync(ClientSettingsSchema)(readable);
+}
 
 // ── Server Settings (server-authoritative) ────────────────────
 
@@ -1445,5 +1473,6 @@ export const ClientSettingsPatch = Schema.Struct({
   sidebarProjectSortOrder: Schema.optionalKey(SidebarProjectSortOrder),
   sidebarThreadSortOrder: Schema.optionalKey(SidebarThreadSortOrder),
   timestampFormat: Schema.optionalKey(TimestampFormat),
+  sidebarViewState: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

@@ -2,12 +2,11 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 
 import {
-  ClientSettingsSchema,
+  decodeStoredClientSettings,
   type ClientSettings,
   type PersistedSavedEnvironmentRecord,
 } from "@t3tools/contracts";
 import { Predicate } from "effect";
-import * as Schema from "effect/Schema";
 
 interface ClientSettingsDocument {
   readonly settings: ClientSettings;
@@ -115,15 +114,15 @@ export function readClientSettings(settingsPath: string): ClientSettings | null 
   if (!raw) {
     return null;
   }
-  try {
-    return Schema.decodeUnknownSync(ClientSettingsSchema)(raw);
-  } catch {
-    return null;
-  }
+  return decodeStoredClientSettings(raw);
 }
 
 export function writeClientSettings(settingsPath: string, settings: ClientSettings): void {
-  writeJsonFile(settingsPath, { settings } satisfies ClientSettingsDocument);
+  // Keys this version does not know (saved by a newer one) stay in the file.
+  const stored = readJsonFile<ClientSettingsDocument>(settingsPath)?.settings;
+  writeJsonFile(settingsPath, {
+    settings: { ...stored, ...settings },
+  } satisfies ClientSettingsDocument);
 }
 
 export function readSavedEnvironmentRegistry(
