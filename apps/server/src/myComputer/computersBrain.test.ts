@@ -40,7 +40,8 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), "computers-brain-"));
 });
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+  // The brain may still be writing its last file: a folder that isn't empty yet is tried again.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 const sh = (command: string, env: Record<string, string> = {}) =>
