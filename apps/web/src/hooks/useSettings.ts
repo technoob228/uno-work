@@ -18,7 +18,11 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   UnifiedSettings,
 } from "@t3tools/contracts/settings";
-import { groupProjectsAcrossComputersOnce, resetOldSidebarsOnce } from "~/featureFlags";
+import {
+  groupProjectsAcrossComputersOnce,
+  resetOldSidebarsOnce,
+  showAllComputersChatsOnce,
+} from "~/featureFlags";
 import { ensureLocalApi } from "~/localApi";
 import { CLIENT_SETTINGS_STORAGE_KEY, readBrowserClientSettings } from "~/clientPersistenceStorage";
 import { isViewStateKey, readViewValue, reconcileViewState } from "~/viewStatePersistence";
@@ -94,9 +98,20 @@ async function hydrateClientSettings(): Promise<void> {
         reset.settings,
         DEFAULT_CLIENT_SETTINGS.sidebarProjectGroupingMode,
       );
+      const allComputers = showAllComputersChatsOnce(
+        grouped.settings,
+        // A choice made before the stored settings arrived is the person's.
+        pending.sidebarEnvironmentScope ?? DEFAULT_CLIENT_SETTINGS.sidebarEnvironmentScope,
+      );
       clientSettingsHydrated = true;
-      if (reset.changed || grouped.changed || view.changed || Object.keys(pending).length > 0) {
-        writeClientSettings(grouped.settings);
+      if (
+        reset.changed ||
+        grouped.changed ||
+        allComputers.changed ||
+        view.changed ||
+        Object.keys(pending).length > 0
+      ) {
+        writeClientSettings(allComputers.settings);
       } else if (persistedSettings) {
         replaceClientSettingsSnapshot(loaded);
       }

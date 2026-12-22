@@ -52,10 +52,14 @@ export type SidebarGroupLevel = typeof SidebarGroupLevel.Type;
  * "Sidebar view menu" is on — Settings → "Chats from all computers".
  * Otherwise (and in the Labs rail layout) only the `allMachinesSidebar` Labs
  * flag makes it count; without it the sidebar behaves as `active`.
+ *
+ * `"all"` is the default (Misha 28.10: one space, every computer's chats
+ * together; separate spaces are the option, `computerSpaces`). With `"active"`
+ * the desktop app always opened on the Mac's own, often empty, list.
  */
 export const SidebarEnvironmentScope = Schema.Literals(["active", "all"]);
 export type SidebarEnvironmentScope = typeof SidebarEnvironmentScope.Type;
-export const DEFAULT_SIDEBAR_ENVIRONMENT_SCOPE: SidebarEnvironmentScope = "active";
+export const DEFAULT_SIDEBAR_ENVIRONMENT_SCOPE: SidebarEnvironmentScope = "all";
 
 /**
  * How the sidebar tree is built out of the two things a chat belongs to: a

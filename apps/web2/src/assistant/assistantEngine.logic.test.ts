@@ -69,6 +69,15 @@ describe("assistant engine notice", () => {
     expect(assistantEngineNotice(status({ gatewayConfigured: false }))?.id).toBe("gateway-missing");
   });
 
+  it("never tells a signed-in person to sign in", () => {
+    const noKey = status({ gatewayConfigured: false });
+    expect(assistantEngineNotice(noKey, { signedIn: null })).toBeNull();
+    const notice = assistantEngineNotice(noKey, { signedIn: true });
+    expect(notice).toMatchObject({ id: "gateway-missing", variant: "info", action: "settings" });
+    expect(notice?.description).not.toMatch(/^Sign in/);
+    expect(assistantEngineNotice(noKey, { signedIn: false })?.description).toMatch(/^Sign in/);
+  });
+
   it("stays calm while a fresh computer's key is on its way, and lets the message go", () => {
     const pending = status({ gatewayConfigured: false, gatewayPending: true });
     expect(assistantEngineNotice(pending)).toMatchObject({

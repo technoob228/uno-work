@@ -247,6 +247,72 @@ describe("renewing a cloud computer's expired access", () => {
     await resetEnvironmentServiceForTests();
   });
 
+  it("asks the interface's own Uno account on the desktop, never the local daemon first", async () => {
+    // 22.12: a signed-in person was told "Not signed in to Uno" because the
+    // daemon on their Mac, which has no account, was asked for the link.
+    const request = vi.fn(async () => ({
+      status: 200,
+      body: { url: "https://remote.example.com/pair#token=one-time-link-token" },
+    }));
+    vi.stubGlobal("window", { desktopBridge: { unoAccount: { request } } });
+    mockConnectBox.mockRejectedValue(new Error("Connect your Uno account first."));
+    mockFetchRemoteSessionState.mockRejectedValueOnce(AUTH_ERROR);
+
+    const { reconnectSavedEnvironment, resetEnvironmentServiceForTests } =
+      await import("./service");
+
+    await expect(reconnectSavedEnvironment(BOX_ENVIRONMENT_ID)).resolves.toBeUndefined();
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ method: "POST", path: "/api/v1/boxes/2507/work/session" }),
+    );
+    expect(mockConnectBox).not.toHaveBeenCalled();
+    expect(mockWriteSavedEnvironmentBearerToken).toHaveBeenCalledWith(
+      BOX_ENVIRONMENT_ID,
+      "fresh-token",
+    );
+
+    await resetEnvironmentServiceForTests();
+  });
+
+  it("shows the account's own refusal, not the daemon's, when signed in", async () => {
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        unoAccount: {
+          request: vi.fn(async () => ({ status: 403, body: { error: "ACCOUNT_BLOCKED" } })),
+        },
+      },
+    });
+    mockConnectBox.mockRejectedValue(new Error("Connect your Uno account first."));
+    mockFetchRemoteSessionState.mockRejectedValueOnce(AUTH_ERROR);
+
+    const { reconnectSavedEnvironment, resetEnvironmentServiceForTests } =
+      await import("./service");
+
+    await expect(reconnectSavedEnvironment(BOX_ENVIRONMENT_ID)).rejects.toThrow("ACCOUNT_BLOCKED");
+    expect(mockConnectBox).not.toHaveBeenCalled();
+
+    await resetEnvironmentServiceForTests();
+  });
+
+  it("signed out here: the daemon's own account key may still do it", async () => {
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        unoAccount: {
+          request: vi.fn(async () => ({ status: 401, body: { error: "NOT_SIGNED_IN" } })),
+        },
+      },
+    });
+    mockFetchRemoteSessionState.mockRejectedValueOnce(AUTH_ERROR);
+
+    const { reconnectSavedEnvironment, resetEnvironmentServiceForTests } =
+      await import("./service");
+
+    await expect(reconnectSavedEnvironment(BOX_ENVIRONMENT_ID)).resolves.toBeUndefined();
+    expect(mockConnectBox).toHaveBeenCalledTimes(1);
+
+    await resetEnvironmentServiceForTests();
+  });
+
   it("renews in the background when a live connection is refused a ws token", async () => {
     const { reconnectSavedEnvironment, resetEnvironmentServiceForTests } =
       await import("./service");

@@ -130,7 +130,7 @@ import {
 } from "../keybindings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useGitStatus } from "../lib/gitStatusState";
-import { useFirstSnapshotPending } from "../lib/firstSnapshot";
+import { useFirstSnapshotPending, useOtherComputersPending } from "../lib/firstSnapshot";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { cn, isMacPlatform, newCommandId } from "../lib/utils";
 import { getProjectOrderKey } from "../logicalProject";
@@ -1987,7 +1987,8 @@ export default function Sidebar() {
   // the empty state with its "New chat" button.
   // S6 29.10: one rule with "/" (lib/firstSnapshot) — also while the active
   // computer isn't picked yet, which drew "Add a project" before the grey rows.
-  const chatsLoading = useFirstSnapshotPending();
+  const firstSnapshotPending = useFirstSnapshotPending();
+  const otherComputersPending = useOtherComputersPending();
   // The setup's project being made shows in the empty list (SidebarEmptyProjects).
   const setupPreviewName = useSetupProjectPreview((state) => state.name);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -2022,6 +2023,8 @@ export default function Sidebar() {
       sidebarViewMenu,
     ],
   );
+  const chatsLoading =
+    firstSnapshotPending || (machineScope.kind === "all-environments" && otherComputersPending);
   const projects = useStore(
     useShallow((store) =>
       machineScope.kind === "all-environments"

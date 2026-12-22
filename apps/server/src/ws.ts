@@ -84,6 +84,7 @@ import { normalizeDispatchCommand } from "./orchestration/Normalizer.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { buildThreadTranscript, threadTitleSource } from "./orchestration/threadTranscript.ts";
+import { toWireThread, toWireThreadEvent } from "./orchestration/wireActivities.ts";
 import { ThreadGoal } from "./goal/ThreadGoalService.ts";
 import { ThreadSearch } from "./search/ThreadSearch.ts";
 import { TextGeneration } from "./textGeneration/TextGeneration.ts";
@@ -1457,7 +1458,7 @@ const makeWsRpcLayer = (
                       Stream.map(
                         (event): OrchestrationThreadStreamItem => ({
                           kind: "event" as const,
-                          event,
+                          event: toWireThreadEvent(event),
                         }),
                       ),
                     );
@@ -1498,7 +1499,10 @@ const makeWsRpcLayer = (
                   if (plan.kind === "replay") {
                     return Stream.concat(
                       Stream.fromIterable<OrchestrationThreadStreamItem>([
-                        ...plan.items.map((event) => ({ kind: "event" as const, event })),
+                        ...plan.items.map((event) => ({
+                          kind: "event" as const,
+                          event: toWireThreadEvent(event),
+                        })),
                         { kind: "resumed", sequence: plan.lastSequence },
                       ]),
                       toThreadItems(plan.lastSequence),
@@ -1554,7 +1558,7 @@ const makeWsRpcLayer = (
                       kind: "snapshot" as const,
                       snapshot: {
                         snapshotSequence,
-                        thread: threadDetail.value,
+                        thread: toWireThread(threadDetail.value),
                       },
                     }),
                     toThreadItems(snapshotSequence),

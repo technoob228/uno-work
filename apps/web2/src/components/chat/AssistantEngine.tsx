@@ -34,8 +34,10 @@ import { useEffect, useMemo, useState } from "react";
 import { assistantEngineNotice } from "../../assistant/assistantEngine.logic";
 import { useAccountDefaultAi } from "../../assistant/useAccountDefaultAi";
 import { useAssistantLlm } from "../../assistant/useAssistantLlm";
+import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { listAssistantLlmModels, pushAccountDefaultAi } from "../../lib/assistantLlmApi";
 import { cn } from "../../lib/utils";
+import { unoCloudStateQueryOptions } from "../../lib/workspaceReactQuery";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -359,7 +361,10 @@ export function AssistantEngineBanner(props: { readonly environmentId: Environme
       () => undefined,
     );
   }, [defaultAi, llm.supported, props.environmentId]);
-  const notice = assistantEngineNotice(llm.status, { defaultAi, byokHintDismissed });
+  const cloud = useQuery(unoCloudStateQueryOptions(usePrimaryEnvironmentId())).data;
+  // An error is "couldn't ask", not "signed out".
+  const signedIn = cloud === undefined ? null : cloud.connected || cloud.error !== null;
+  const notice = assistantEngineNotice(llm.status, { defaultAi, byokHintDismissed, signedIn });
   if (!llm.supported || notice === null) return null;
 
   const dismiss = () => {

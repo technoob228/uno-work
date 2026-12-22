@@ -36,6 +36,12 @@ export interface AssistantEngineContext {
   readonly defaultAi?: string | null;
   /** The person closed the "use your key" hint. */
   readonly byokHintDismissed?: boolean;
+  /**
+   * Is the person signed in to Uno in this interface; null while it isn't
+   * known yet. The desktop's sign-in stays in the interface and gives the
+   * local daemon no AI key, so "no key" doesn't mean "not signed in".
+   */
+  readonly signedIn?: boolean | null;
 }
 
 export function assistantEngineNotice(
@@ -150,6 +156,20 @@ export function assistantEngineNotice(
       busy: true,
     };
   } else if (!status.gatewayConfigured) {
+    // Never ask to sign in before it's known that the person isn't.
+    if (context.signedIn === null) return null;
+    if (context.signedIn === true) {
+      return {
+        id: "gateway-missing",
+        variant: "info",
+        title: "Uno can't reply on the computer yet",
+        description:
+          "You're signed in. Choose which AI Uno uses here in Settings, or write to Uno on your cloud computer.",
+        detail: null,
+        action: "settings",
+        busy: false,
+      };
+    }
     return {
       id: "gateway-missing",
       variant: "warning",
