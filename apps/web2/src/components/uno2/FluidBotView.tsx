@@ -1033,7 +1033,7 @@ export function FluidBotView(props: {
         const stream = await getSharedFluidBotsClient()
           .getStream(targetBotId, { limit: 50 })
           .catch(() => null);
-        if (stream && messageLanded(stream.messages, { ...optimistic, text })) {
+        if (stream && messageLanded(stream.messages, { ...optimistic, text }, options?.displayText)) {
           queryClient.setQueryData(uno2QueryKeys.botStream(targetBotId), stream);
           if (maxBotMessageSeq(stream.messages) <= baselineBotSeq) {
             markBotAwaitingReply(targetBotId, { baselineBotSeq, startedAt });
