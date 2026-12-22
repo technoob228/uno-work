@@ -36,6 +36,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 
+import { AGENT_CLI_HOME_RELATIVE, agentCliRoot } from "../agentCli/agentCliStore.ts";
+
 /** What the assistant policy decided a chat's harness may see. */
 export interface HarnessSandboxPlan {
   /** The bubblewrap binary that passed the capability probe. */
@@ -136,6 +138,7 @@ export const SANDBOX_HOME_READ_ONLY = [
   ".local/lib",
   ".local/share/uv",
   ".local/share/claude",
+  AGENT_CLI_HOME_RELATIVE,
   ".nvm",
   ".bun/bin",
   ".uno/sdk",
@@ -268,11 +271,20 @@ export function commandMounts(
     readonly home: string;
     readonly pathEnv: string | undefined;
     readonly resolve?: (command: string, pathEnv: string | undefined) => string | null;
+    /** Work's own copies of the CLIs; elsewhere than usual with XDG_DATA_HOME set. */
+    readonly agentCliRoot?: string;
   },
 ): HarnessSandboxMount[] {
   const resolved = (input.resolve ?? resolveExecutable)(command, input.pathEnv);
   if (resolved === null) return [];
   const home = normalize(input.home);
+  const ownClis = normalize(input.agentCliRoot ?? agentCliRoot());
+  if (isStrictlyInside(resolved, ownClis)) {
+    // Whole: Codex keeps its helpers (rg) beside its `bin`.
+    return ownClis === nodePath.join(home, AGENT_CLI_HOME_RELATIVE)
+      ? []
+      : [{ kind: "ro", path: ownClis }];
+  }
   const mounts: HarnessSandboxMount[] = [];
   for (const file of new Set([resolved, realpathOr(resolved)])) {
     const dir = nodePath.dirname(file);

@@ -100,6 +100,21 @@ describe("ServerSettingsPatch.providerInstances", () => {
   });
 });
 
+describe("ServerSettings.agentAutoUpdate (21.12)", () => {
+  it("is on unless somebody turned it off", () => {
+    expect(DEFAULT_SERVER_SETTINGS.agentAutoUpdate).toEqual({ enabled: true });
+    expect(decodeServerSettings({}).agentAutoUpdate).toEqual({ enabled: true });
+    expect(
+      decodeServerSettings({ agentAutoUpdate: { enabled: false } }).agentAutoUpdate.enabled,
+    ).toBe(false);
+  });
+
+  it("is turned off with one key", () => {
+    const patch = decodeServerSettingsPatch({ agentAutoUpdate: { enabled: false } });
+    expect(patch.agentAutoUpdate).toEqual({ enabled: false });
+  });
+});
+
 describe("ClientSettingsSchema.sidebarGroupLevels (0.0.138, additive)", () => {
   const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
   // 0.0.137's schema: the same struct without the new key.

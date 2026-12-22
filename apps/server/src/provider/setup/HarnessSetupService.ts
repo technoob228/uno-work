@@ -75,6 +75,7 @@ import {
 } from "@t3tools/contracts";
 import { Context, Effect, Exit, Layer, Option, Path, Schema, Scope } from "effect";
 
+import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
 import { NetworkService } from "../../network/NetworkService.ts";
 import { createProxiedFetch } from "../../network/proxiedFetch.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -1431,7 +1432,9 @@ export const HarnessSetupLive = Layer.effect(
           // A shadow home holds that account's auth.json: `codex login` writes it there.
           const { effectiveHomePath } = yield* resolveCodexHomeLayout(config);
           return withNetworkMeta({
-            binaryPath: config.binaryPath,
+            binaryPath: yield* Effect.promise(() =>
+              resolveAgentCli("codex", config.binaryPath, instanceEnv),
+            ),
             env: {
               ...instanceEnv,
               ...(effectiveHomePath ? { CODEX_HOME: effectiveHomePath } : {}),
@@ -1480,7 +1483,10 @@ export const HarnessSetupLive = Layer.effect(
         }
         const config = decodeClaudeSettings(instance?.config ?? {});
         const env = yield* makeClaudeEnvironment(config, instanceEnv);
-        return withNetworkMeta({ binaryPath: config.binaryPath, env });
+        const binaryPath = yield* Effect.promise(() =>
+          resolveAgentCli("claude", config.binaryPath, env),
+        );
+        return withNetworkMeta({ binaryPath, env });
       }).pipe(Effect.provideService(Path.Path, path));
 
     /** A key into the target (or default) instance's environment, stored as sensitive. */

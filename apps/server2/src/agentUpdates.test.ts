@@ -31,6 +31,17 @@ describe("agentUpdateStatuses", () => {
     ]);
   });
 
+  it("asks nobody to update an agent that updates itself", async () => {
+    const statuses = await agentUpdateStatuses(
+      [provider("claudeAgent", "2.1.284"), provider("gemini", "0.1.0")],
+      { ...deps, updatesItself: (driver) => driver === "claudeAgent" },
+    );
+    expect(statuses.map(({ driver, behind }) => [driver, behind])).toEqual([
+      ["claudeAgent", false],
+      ["gemini", true],
+    ]);
+  });
+
   it("holds OpenCode at the pin, also when it is ahead of it", async () => {
     const [ahead] = await agentUpdateStatuses([provider("opencode", "9.0.0")], deps);
     expect(ahead).toMatchObject({ target: UNO_OPENCODE_VERSION, behind: false });

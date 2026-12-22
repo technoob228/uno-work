@@ -20,6 +20,7 @@ import {
   UNO_OPENCODE_VERSION,
   UPDATABLE_AGENTS,
   type AgentUpdateStatus,
+  type UpdatableAgentDriver,
 } from "@t3tools/shared/agentVersions";
 
 import { createProxiedFetch } from "./network/proxiedFetch.ts";
@@ -89,6 +90,8 @@ export function isNpmManagedPath(realPath: string | null): boolean {
 export interface AgentUpdateDeps {
   readonly latest: (npmPackage: string) => Promise<string | null>;
   readonly binPath: (bin: string) => string | null;
+  /** Work keeps this one current by itself (agentAutoUpdate.ts): nothing to press. */
+  readonly updatesItself?: (driver: UpdatableAgentDriver) => boolean;
 }
 
 const isBehind = (version: string | null, target: string | null): boolean => {
@@ -120,7 +123,7 @@ export async function agentUpdateStatuses(
         version,
         target,
         managed,
-        behind: managed && isBehind(version, target),
+        behind: managed && isBehind(version, target) && deps.updatesItself?.(agent.driver) !== true,
       };
     }),
   );

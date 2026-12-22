@@ -322,6 +322,20 @@ describe("commandMounts", () => {
     }
     expect(commandMounts("x", { home: HOME, pathEnv: "", resolve: resolveTo(null) })).toEqual([]);
   });
+
+  it("binds Work's own CLIs whole where XDG_DATA_HOME put them, in the home or outside it", () => {
+    for (const root of ["/data/uno-work/agent-cli", `${HOME}/data/uno-work/agent-cli`]) {
+      const resolve = resolveTo(`${root}/codex/versions/1.2.3/vendor/x/bin/codex`);
+      expect(commandMounts("x", { home: HOME, pathEnv: "", resolve, agentCliRoot: root })).toEqual([
+        { kind: "ro", path: root },
+      ]);
+    }
+    const root = `${HOME}/.local/share/uno-work/agent-cli`;
+    const resolve = resolveTo(`${root}/claude/versions/1.2.3/claude`);
+    expect(commandMounts("x", { home: HOME, pathEnv: "", resolve, agentCliRoot: root })).toEqual(
+      [],
+    );
+  });
 });
 
 describe("path helpers", () => {

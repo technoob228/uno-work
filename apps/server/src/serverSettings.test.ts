@@ -10,6 +10,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Ref, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
+import { ownAgentClisEnabled, setOwnAgentClisEnabled } from "./agentCli/agentCliStore.ts";
 import { ServerConfig } from "./config.ts";
 import { ServerSettingsLive, ServerSettingsService } from "./serverSettings.ts";
 
@@ -612,6 +613,26 @@ it.layer(NodeServices.layer)("server settings", (it) => {
         roundTripped.providerInstances[instanceId]?.environment?.[0]?.value,
         "sk-or-secret",
       );
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("tells the CLI launches about the switch as soon as settings are read or changed", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsService;
+      const serverConfig = yield* ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      setOwnAgentClisEnabled(true);
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({ agentAutoUpdate: { enabled: false } }),
+      );
+      yield* serverSettings.getSettings;
+      assert.isFalse(ownAgentClisEnabled());
+      yield* serverSettings.updateSettings({ agentAutoUpdate: { enabled: true } });
+      assert.isTrue(ownAgentClisEnabled());
+      yield* serverSettings.updateSettings({ agentAutoUpdate: { enabled: false } });
+      assert.isFalse(ownAgentClisEnabled());
+      setOwnAgentClisEnabled(true);
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 });

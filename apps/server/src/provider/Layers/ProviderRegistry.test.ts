@@ -1337,7 +1337,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
           );
           assert.strictEqual(
             status.message,
-            "Claude Code v2.1.218 is too old for Claude Fable 5.2. Upgrade to v2.1.321 or newer to access it.",
+            "Claude Code v2.1.218 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
           );
         }).pipe(
           Effect.provide(
@@ -1367,8 +1367,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
           );
           assert.strictEqual(
             status.message,
-            "Claude Code v2.1.196 is too old for Claude Fable 5.2. Upgrade to v2.1.321 or newer to access it.",
+            "Claude Code v2.1.196 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
           );
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "2.1.196\n", stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
+      );
+
+      it.effect("says nothing about an old Claude Code that Work updates by itself", () =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities(),
+            undefined,
+            undefined,
+            undefined,
+            Effect.succeed(true),
+          );
+          assert.strictEqual(status.message, undefined);
+          assert.strictEqual(status.updateAvailable, undefined);
         }).pipe(
           Effect.provide(
             mockSpawnerLayer((args) => {
@@ -1392,7 +1415,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
           );
           assert.strictEqual(
             status.message,
-            "Claude Code v2.1.110 is too old for Claude Fable 5.2. Upgrade to v2.1.321 or newer to access it.",
+            "Claude Code v2.1.110 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
           );
         }).pipe(
           Effect.provide(
@@ -1412,7 +1435,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
       );
 
       it.effect(
-        "lists Claude Opus 5.5 and Fable 5.2 from Claude Code 2.1.321, no update needed",
+        // 21.12: 2.1.321 lists Opus 5.5 / Fable 5.2 fine, but now needs an
+        // update of its own — Opus 5.6 needs 2.1.354.
+        "lists Claude Opus 5.5 and Fable 5.2 from Claude Code 2.1.321, update offered for Opus 5.6",
         () =>
           Effect.gen(function* () {
             const status = yield* checkClaudeProviderStatus(
@@ -1428,8 +1453,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
               status.models.find((model) => model.slug === "claude-opus-5-5")?.name,
               "Claude Opus 5.5",
             );
-            assert.strictEqual(status.message, undefined);
-            assert.strictEqual(status.updateAvailable, undefined);
+            assert.strictEqual(
+              status.message,
+              "Claude Code v2.1.321 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
+            );
+            assert.strictEqual(status.updateAvailable, true);
           }).pipe(
             Effect.provide(
               mockSpawnerLayer((args) => {
@@ -1441,30 +1469,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
           ),
       );
 
-      it.effect("offers an update for Fable 5.2 on Claude Code 2.1.280 (Opus 5.5 stays)", () =>
-        Effect.gen(function* () {
-          const status = yield* checkClaudeProviderStatus(
-            defaultClaudeSettings,
-            claudeCapabilities(),
-          );
-          const slugs = new Set(status.models.map((model) => model.slug));
-          assert.strictEqual(slugs.has("claude-opus-5-5"), true);
-          assert.strictEqual(slugs.has("claude-fable-5-1"), true);
-          assert.strictEqual(slugs.has("claude-fable-5-2"), false);
-          assert.strictEqual(status.updateAvailable, true);
-          assert.strictEqual(
-            status.message,
-            "Claude Code v2.1.280 is too old for Claude Fable 5.2. Upgrade to v2.1.321 or newer to access it.",
-          );
-        }).pipe(
-          Effect.provide(
-            mockSpawnerLayer((args) => {
-              const joined = args.join(" ");
-              if (joined === "--version") return { stdout: "2.1.280\n", stderr: "", code: 0 };
-              throw new Error(`Unexpected args: ${joined}`);
-            }),
+      it.effect(
+        "hides Fable 5.2 on Claude Code 2.1.280 (Opus 5.5 stays), message points at Opus 5.6",
+        () =>
+          Effect.gen(function* () {
+            const status = yield* checkClaudeProviderStatus(
+              defaultClaudeSettings,
+              claudeCapabilities(),
+            );
+            const slugs = new Set(status.models.map((model) => model.slug));
+            assert.strictEqual(slugs.has("claude-opus-5-5"), true);
+            assert.strictEqual(slugs.has("claude-fable-5-1"), true);
+            assert.strictEqual(slugs.has("claude-fable-5-2"), false);
+            assert.strictEqual(status.updateAvailable, true);
+            assert.strictEqual(
+              status.message,
+              "Claude Code v2.1.280 is too old for Claude Opus 5.6. Upgrade to v2.1.354 or newer to access it.",
+            );
+          }).pipe(
+            Effect.provide(
+              mockSpawnerLayer((args) => {
+                const joined = args.join(" ");
+                if (joined === "--version") return { stdout: "2.1.280\n", stderr: "", code: 0 };
+                throw new Error(`Unexpected args: ${joined}`);
+              }),
+            ),
           ),
-        ),
       );
 
       // A crashed or hung probe answers nothing (ClaudeProvider.probe.test.ts).
@@ -1638,7 +1668,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
           Effect.provide(
             mockSpawnerLayer((args) => {
               const joined = args.join(" ");
-              if (joined === "--version") return { stdout: "2.1.321\n", stderr: "", code: 0 };
+              if (joined === "--version") return { stdout: "2.1.354\n", stderr: "", code: 0 };
               if (joined === "auth status --json")
                 return { stdout: '{"loggedIn":false,"authMethod":"none"}\n', stderr: "", code: 0 };
               throw new Error(`Unexpected args: ${joined}`);
@@ -2054,7 +2084,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
           Effect.provide(
             mockSpawnerLayer((args) => {
               const joined = args.join(" ");
-              if (joined === "--version") return { stdout: "2.1.321\n", stderr: "", code: 0 };
+              if (joined === "--version") return { stdout: "2.1.354\n", stderr: "", code: 0 };
               if (joined === "auth status --json")
                 return {
                   stdout:
@@ -2081,7 +2111,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
           Effect.provide(
             mockSpawnerLayer((args) => {
               const joined = args.join(" ");
-              if (joined === "--version") return { stdout: "2.1.321\n", stderr: "", code: 0 };
+              if (joined === "--version") return { stdout: "2.1.354\n", stderr: "", code: 0 };
               if (joined === "auth status --json") return { stdout: "", stderr: "busy", code: 1 };
               throw new Error(`Unexpected args: ${joined}`);
             }),
