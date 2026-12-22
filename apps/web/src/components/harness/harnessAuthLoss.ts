@@ -149,6 +149,9 @@ const AUTH_LOSS_PATTERNS: Readonly<Record<string, ReadonlyArray<RegExp>>> = {
     UNAUTHORIZED,
     /codex login/i,
     /refresh token/i,
+    // "Your access token could not be refreshed. Please log out and sign in again."
+    /token could not be refreshed/i,
+    /log ?out and sign in again/i,
     /token (has )?expired/i,
   ],
   claudeAgent: [

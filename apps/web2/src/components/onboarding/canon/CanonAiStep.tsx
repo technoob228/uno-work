@@ -101,6 +101,14 @@ export function CanonAiStep(props: {
               trailing={
                 source.state === "ready" ? (
                   <ReadyMark />
+                ) : source.state === "local" ? (
+                  <QuietButton
+                    onClick={() => props.onConnect(spec.family)}
+                    data-testid={`canon-ai-add-${spec.family}`}
+                  >
+                    <PlusIcon />
+                    Add for bots
+                  </QuietButton>
                 ) : source.state === "signin" ? (
                   <QuietButton
                     onClick={() => props.onConnect(spec.family)}

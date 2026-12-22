@@ -31,6 +31,7 @@ import { Meter } from "../computer/computerUi";
 import { accountReachable, balanceQuery } from "../myuno/myUnoQueries";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
+import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { AddAISourceDialog, type ConnectChoice } from "./AddAISourceDialog";
 import { MoreMenuTrigger, TextAction, Uno2Page, Uno2PageHeader, Uno2Row } from "./uno2Layout";
@@ -84,6 +85,8 @@ export function planStateLine(plan: YourAiPlan, nowMs: number): string {
   switch (plan.state) {
     case "ready":
       return `Ready · ${where}`;
+    case "local":
+      return `Only on ${plan.place.kind === "computer" ? plan.place.name : "your computer"} · not added for bots`;
     case "signin":
       return "Sign in needed";
     case "starting":
@@ -95,6 +98,31 @@ export function planStateLine(plan: YourAiPlan, nowMs: number): string {
       return until ? `Resting until ${until}` : "Resting";
     }
   }
+}
+
+/** The plan "Add AI plan" opens on for a family; Grok has none yet. */
+const CONNECT_CHOICE: Readonly<Partial<Record<AiFamily, ConnectChoice>>> = {
+  claude: "claude",
+  chatgpt: "chatgpt",
+  gemini: "gemini",
+};
+
+/** Holds a plan's place until the account's list is here. */
+export function PlansLoadingRow() {
+  return (
+    <div
+      className="flex items-center gap-3.5 px-5 py-3.5"
+      aria-busy="true"
+      aria-label="Loading your AI plans"
+      data-testid="your-ai-loading"
+    >
+      <Skeleton className="size-8 rounded-lg" />
+      <div className="flex flex-col gap-1.5">
+        <Skeleton className="h-4 w-32 rounded" />
+        <Skeleton className="h-3 w-48 rounded" />
+      </div>
+    </div>
+  );
 }
 
 /** The plan's limits, as small meters: `5-hour 46%`, `Weekly 71%`. */
@@ -155,6 +183,14 @@ function PlanRow(props: {
           ) : (
             <PlanLimits plan={plan} />
           )}
+          {plan.state === "local" && CONNECT_CHOICE[plan.family] ? (
+            <TextAction
+              onClick={() => props.onSignIn(plan.family)}
+              data-testid={`your-ai-add-for-bots-${plan.key}`}
+            >
+              Add for bots
+            </TextAction>
+          ) : null}
           {plan.sourceId ? (
             <Menu>
               <MoreMenuTrigger label={`${plan.title} options`} />
@@ -259,6 +295,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
       <SettingsSection title="Your AI">
         <div className="divide-y divide-border/60">
           <UnoAiRow />
+          {yourAi.isLoading ? <PlansLoadingRow /> : null}
           {yourAi.plans.map((plan) => (
             <PlanRow
               key={plan.key}
@@ -266,9 +303,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
               nowMs={nowMs}
               busy={busy}
               onSignIn={(family) =>
-                props.onAdd(
-                  family === "chatgpt" ? "chatgpt" : family === "gemini" ? "gemini" : "claude",
-                )
+                props.onAdd(CONNECT_CHOICE[family] ?? "claude")
               }
               onPause={(paused) => plan.sourceId && pause(plan.sourceId, paused)}
               onRemove={() => plan.sourceId && remove(plan.sourceId, plan.title)}

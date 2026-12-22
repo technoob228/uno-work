@@ -182,7 +182,11 @@ export function familyCatalog(
 
 // ── Your AI ──────────────────────────────────────────────────────────────────
 
-export type YourAiState = "ready" | "signin" | "starting" | "resting" | "paused";
+/**
+ * `local` — signed in only on the person's own Mac or PC, not saved for bots:
+ * chats on that computer run on it, bots can't.
+ */
+export type YourAiState = "ready" | "local" | "signin" | "starting" | "resting" | "paused";
 
 /** A plan signed in on a computer, from that computer's provider snapshot. */
 export interface ComputerSignIn {
@@ -499,6 +503,14 @@ export function buildYourAi(input: {
   const keys: YourAiKey[] = [];
   const usedNumbers = new Set<string>();
   const covered: { family: AiFamily; environmentId: string | null; email: string | null }[] = [];
+  // Bots reach a cloud computer by themselves; a laptop's own sign-in they don't.
+  const botsReach = (environmentId: string | null) =>
+    input.computers.some(
+      (computer) =>
+        environmentId !== null &&
+        computer.environmentId === environmentId &&
+        (computer.kind === "cloud_vm" || computer.kind === "vps"),
+    );
   const catalog = familyCatalog(input.signIns);
 
   for (const source of input.sources.toSorted(
@@ -589,6 +601,7 @@ export function buildYourAi(input: {
         place: { kind: "computer", name: signIn.computerName, environmentId: signIn.environmentId },
         numbers: plan,
         models: familyModels(family, signIn.models),
+        forBots: botsReach(signIn.environmentId),
       }),
     );
   }
@@ -617,6 +630,7 @@ export function buildYourAi(input: {
         },
         numbers: entry,
         models: familyModels(family, catalog[family]),
+        forBots: entry.environmentIds.some((id) => botsReach(id)),
       }),
     );
   }
@@ -664,6 +678,8 @@ function foundPlan(input: {
   readonly place: YourAiPlace;
   readonly numbers: PlanNumbers | null;
   readonly models: readonly AiModelOption[];
+  /** Bots can work where it is signed in. */
+  readonly forBots: boolean;
 }): YourAiPlan {
   const full = input.numbers?.fullUntil !== undefined && input.numbers !== null;
   return {
@@ -674,7 +690,7 @@ function foundPlan(input: {
       : AI_FAMILY_NAME[input.family],
     account: input.email,
     email: input.email,
-    state: full ? "resting" : "ready",
+    state: !input.forBots ? "local" : full ? "resting" : "ready",
     restingUntil: full ? (input.numbers?.fullUntil ?? null) : null,
     place: input.place,
     sourceId: null,
@@ -955,6 +971,7 @@ export interface ModelGroup {
 
 const STATE_WORDS: Readonly<Record<YourAiState, string | null>> = {
   ready: null,
+  local: "Not added for bots",
   signin: "Sign in needed",
   starting: "Starting",
   resting: "Resting",
