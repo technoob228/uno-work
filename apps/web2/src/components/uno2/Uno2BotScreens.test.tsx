@@ -683,7 +683,7 @@ describe("BotOnboardingSetupCard", () => {
     expect(html).toContain('data-testid="bot-onboarding-setup-card"');
   });
 
-  it("folds to one line once the person talks to the bot (night QA 18.12)", async () => {
+  it("is gone once the person talks to the bot", async () => {
     const { bots, queryClient } = await seededClient();
     const bot = bots[0]!;
     queryClient.setQueryData(uno2QueryKeys.botStream(bot.id), {
@@ -691,7 +691,7 @@ describe("BotOnboardingSetupCard", () => {
       active_tasks: [],
     });
     const html = render(queryClient, card(bot));
-    expect(html).toContain('data-testid="bot-onboarding-setup-card-folded"');
-    expect(html).not.toContain('data-testid="bot-onboarding-setup-card"');
+    expect(html).not.toContain("bot-onboarding-setup-card");
+    expect(html).not.toContain("Skip setup");
   });
 });

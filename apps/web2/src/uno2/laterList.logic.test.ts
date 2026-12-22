@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   addLater,
+  isAsk,
   isWish,
   type LaterItem,
   parseLater,
@@ -73,6 +74,12 @@ describe("wishesWithoutTask: what was said and nobody started", () => {
     expect(ids(message("user", "Fix the login page please", { created_at: at(1) }))).toEqual([]);
   });
 
+  it("skips a question the bot answered, keeps one it never did", () => {
+    const asked = message("user", "Что сейчас в проекте Лендинг? Скажи одной фразой.");
+    expect(ids(asked, message("bot", "Готовы две страницы из трёх."))).toEqual([]);
+    expect(ids(asked)).toEqual([asked.text]);
+  });
+
   it("skips what the Quick Bar already did", () => {
     const quick = { surface: "quick" } as const;
     const said = message("user", "Open the mail and archive the newsletters", quick);
@@ -95,4 +102,18 @@ describe("wishesWithoutTask: what was said and nobody started", () => {
 it("isWish knows Russian small talk", () => {
   expect(isWish("спасибо, отлично получилось")).toBe(false);
   expect(isWish("перенеси кнопку записи наверх, к микрофону")).toBe(true);
+});
+
+it("isAsk: only when nothing in it is work", () => {
+  expect(isAsk("Посмотри проект лендинга и скажи, что там сейчас")).toBe(true);
+  expect(isAsk("расскажи, что ты умеешь")).toBe(true);
+  expect(isAsk("Когда сеять лён? Ответь одной фразой.")).toBe(true);
+  expect(isAsk("Посмотри проект и скажи, на чём он написан. Ничего не меняй.")).toBe(true);
+  expect(isAsk("Ничего не меняй.")).toBe(false);
+  expect(isAsk("почему вчера не пришла сводка")).toBe(true);
+  expect(isAsk("Tell me what changed. Why is it slow?")).toBe(true);
+  expect(isAsk("Что с кнопкой? Перенеси её наверх.")).toBe(false);
+  expect(isAsk("что-то сломалось в кнопке записи, почини")).toBe(false);
+  expect(isAsk("как закончишь, перенеси кнопку наверх")).toBe(false);
+  expect(isAsk("проверь кнопку записи и почини её")).toBe(false);
 });
