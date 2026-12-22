@@ -219,6 +219,11 @@ describe("sidebar2.logic", () => {
     expect(resolveWorkbenchExpanded({ userChoice: false, pathname: "/env-1/thread-99" })).toBe(
       false,
     );
+    // Bots clicked from a thread, or no bots at all: the list stays in sight.
+    const onBots = { userChoice: null, pathname: "/bots" } as const;
+    expect(resolveWorkbenchExpanded({ ...onBots, threadWasOpen: true })).toBe(true);
+    expect(resolveWorkbenchExpanded({ ...onBots, noBots: true })).toBe(true);
+    expect(resolveWorkbenchExpanded({ ...onBots, userChoice: false, noBots: true })).toBe(false);
   });
 });
 

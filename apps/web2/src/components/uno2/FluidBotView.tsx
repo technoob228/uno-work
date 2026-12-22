@@ -1647,6 +1647,13 @@ export function FluidBotView(props: {
                     <PlusIcon />
                     New bot
                   </PrimaryButton>
+                  {/* Setup shows by itself only once; with no bots this is the way back to it. */}
+                  <TextAction
+                    onClick={() => void navigate({ to: "/onboarding", search: { rerun: "1" } })}
+                    data-testid="bots-empty-setup"
+                  >
+                    Set up bots for my projects
+                  </TextAction>
                 </div>
               ) : streamQuery.isLoading && displayMessages.length === 0 ? (
                 <div

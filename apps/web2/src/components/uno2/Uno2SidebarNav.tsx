@@ -549,6 +549,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const openFullscreenFiles = useOpenFullscreenFiles();
 
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
+  const [threadWasOpen, setThreadWasOpen] = useState(false);
   const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
   const [overBotId, setOverBotId] = useState<string | null>(null);
   const [draggingSectionId, setDraggingSectionId] = useState<string | null>(null);
@@ -592,13 +593,17 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const setEditingSidebar = useWorkspaceUiStore((state) => state.setEditingSidebar);
 
   const onThreadPath = isManualWorkbenchThreadPath(pathname);
+  useEffect(() => {
+    if (onThreadPath) setThreadWasOpen(true);
+  }, [onThreadPath]);
   const isUntouchedDefault =
     uiVersion <= 1 && matchingSidebarPreset(sidebarBlocks) === "default";
   // Keep an untouched default sidebar calm when Dev Mode is off, but always
   // honor an explicit Threads block in a customized sidebar, Dev Mode, Edit
   // mode, or any active/started Direct thread so threads never vanish.
+  const noBots = botsQuery.isSuccess && bots.length === 0;
   const allowThreadsBlock =
-    devMode || onThreadPath || editingSidebar || directThreadUsed || !isUntouchedDefault;
+    noBots || devMode || onThreadPath || editingSidebar || directThreadUsed || !isUntouchedDefault;
 
   const activeEntity = activeUno2EntityForPath(pathname);
 
@@ -677,6 +682,8 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const workbenchExpanded = resolveWorkbenchExpanded({
     userChoice: workbenchChoice ?? (preset === "developer" ? true : null),
     pathname,
+    threadWasOpen,
+    noBots,
   });
 
   // One row of icons, as v1's top row (Misha 14.12: "как у нас было до этого").
