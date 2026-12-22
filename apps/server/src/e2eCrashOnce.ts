@@ -4,26 +4,41 @@
  * binary — there is only one server entry now, so the old trick of swapping
  * in a stub `apps/server2/dist/bin.mjs` no longer works.
  *
- * A no-op unless `UNO_E2E_CRASH_ONCE_FLAG` points at a file that exists: no
- * real launch ever sets it. When it does, this consumes (deletes) the flag
- * file and exits — once. The next launch (e.g. the desktop shell's fallback
- * restart into classic mode) finds no flag and starts normally.
+ * A no-op unless `UNO_E2E_CRASH_ONCE_FLAG` points at a file that exists and
+ * holds a positive integer: no real launch ever sets it. Each read decrements
+ * the count and exits; once the count reaches zero the flag file is removed
+ * and the next launch starts for real. The count lets a test outlast the
+ * desktop shell's own retry-before-fallback logic
+ * (`UNO2_SERVER_RESTART_LIMIT` in `apps/desktop/src/uno2Restart.ts`), which
+ * silently restarts a 2.0 backend that stops on its own — a single simulated
+ * crash gets absorbed by that retry and the server just starts cleanly next
+ * time, never exercising the "gave up on 2.0, fell back to classic" path.
  */
-import { readFileSync, unlinkSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 
 /** Returns `true` when it simulated a crash — the caller must not run the real CLI. */
 export function maybeSimulateE2ECrashOnce(): boolean {
   const flagPath = process.env.UNO_E2E_CRASH_ONCE_FLAG;
   if (!flagPath) return false;
+  let remaining: number;
   try {
-    readFileSync(flagPath);
+    remaining = Number.parseInt(readFileSync(flagPath, "utf8"), 10);
   } catch {
     return false;
   }
+  if (!Number.isFinite(remaining) || remaining <= 0) {
+    try {
+      unlinkSync(flagPath);
+    } catch {
+      // Already gone, or never held a usable count; nothing left to simulate.
+    }
+    return false;
+  }
   try {
-    unlinkSync(flagPath);
+    if (remaining > 1) writeFileSync(flagPath, String(remaining - 1), "utf8");
+    else unlinkSync(flagPath);
   } catch {
-    // Best effort: still simulate the crash even if the flag could not be removed.
+    // Best effort: still simulate the crash even if the flag could not be updated.
   }
 
   if (process.env.UNO_E2E_CRASH_AFTER_FD3 === "1") {

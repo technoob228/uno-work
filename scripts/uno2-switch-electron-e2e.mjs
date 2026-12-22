@@ -16,10 +16,12 @@
  *        `uno2First=1`), the same one `apps/server` process now serving 2.0.
  *   (c)  Return to classic: `setEnabled(false)` -> restart -> classic mode with
  *        summon IPC removed and chat created before enabling still intact.
- *   (d1) The 2.0 launch's backend fails to start (crashes AFTER draining
- *        bootstrap fd 3 — simulated via a one-shot flag file the real
- *        bin.mjs consumes, apps/server/src/e2eCrashOnce.ts): restarts into
- *        classic mode, window opens, switch OFF, `lastError` persisted,
+ *   (d1) The 2.0 launch's backend keeps failing to start (crashes AFTER
+ *        draining bootstrap fd 3, repeatedly — simulated via a counting flag
+ *        file the real bin.mjs consumes on each attempt,
+ *        apps/server/src/e2eCrashOnce.ts) until it exhausts the desktop
+ *        shell's own retry budget (apps/desktop/src/uno2Restart.ts): restarts
+ *        into classic mode, window opens, switch OFF, `lastError` persisted,
  *        subsequent launch does not loop.
  *   (d2) Same, but the backend crashes BEFORE reading bootstrap fd 3: same
  *        recovery expectations as (d1).
@@ -113,7 +115,12 @@ const electronExecutablePath = resolveElectronExecutable();
 
 const GLOBAL_TIMEOUT_MS = 10 * 60_000;
 const WINDOW_READY_TIMEOUT_MS = 60_000;
-const PROCESS_EXIT_TIMEOUT_MS = 25_000;
+// (d1)/(d2) must crash enough times in one Electron session to exhaust the
+// desktop shell's own retry-before-fallback budget (UNO2_SERVER_RESTART_LIMIT
+// in apps/desktop/src/uno2Restart.ts = 3, plus the initial attempt = 4) before
+// it gives up on 2.0; its built-in restart delays alone total 1s+5s+15s=21s,
+// so this must stay comfortably above that.
+const PROCESS_EXIT_TIMEOUT_MS = 45_000;
 const RELAUNCH_DETECT_TIMEOUT_MS = 18_000;
 const STABILITY_WAIT_MS = 5_000;
 const UNO2_GRANT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1210,11 +1217,19 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
   seedEnabledUno2Settings(workspace, accountId);
 
   // One server now, so a crashing "server2" cannot be a separate stub binary.
-  // Instead: a one-shot flag file the real bin.mjs consumes on its very
-  // first read and self-destructs (apps/server/src/e2eCrashOnce.ts) — the
-  // classic-mode relaunch that follows finds no flag and starts for real.
+  // Instead: a flag file the real bin.mjs consumes on each read
+  // (apps/server/src/e2eCrashOnce.ts), decrementing a count until it hits
+  // zero. The desktop shell retries a 2.0 backend that stops on its own
+  // before giving up (UNO2_SERVER_RESTART_LIMIT in
+  // apps/desktop/src/uno2Restart.ts = 3 retries, so 1 initial attempt + 3 =
+  // 4 crashes needed to exhaust it) — a single crash would just get absorbed
+  // by that retry and the server would start cleanly on attempt 2. Once the
+  // count is exhausted the flag file is gone, so the eventual classic-mode
+  // relaunch starts for real.
+  const UNO2_SERVER_RESTART_LIMIT_MIRROR = 3; // apps/desktop/src/uno2Restart.ts
+  const requiredCrashes = UNO2_SERVER_RESTART_LIMIT_MIRROR + 1;
   const crashOnceFlag = join(workspace.tempRoot, "crash-once.flag");
-  writeFileSync(crashOnceFlag, "", "utf8");
+  writeFileSync(crashOnceFlag, String(requiredCrashes), "utf8");
   const port1 = await pickFreePort();
   const port2 = await pickFreePort();
   let handle1 = null;
