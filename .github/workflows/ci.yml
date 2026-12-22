@@ -264,7 +264,7 @@ jobs:
       - name: Install Xvfb and Electron runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb
+          sudo apt-get install -y --no-install-recommends xvfb xdotool
           cd apps/web && bunx playwright install-deps chromium
       - name: Build desktop (apps/desktop, apps/server, apps/server2)
         run: bun run build:desktop
@@ -274,6 +274,12 @@ jobs:
         env:
           UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-e2e-logs
         run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node scripts/uno2-switch-electron-e2e.mjs
+      - name: Click Done on the recording bar with a real pointer (Linux)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-e2e-logs
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node scripts/recording-bar-electron-e2e.mjs
       - name: Force-stop any leftover E2E processes
         if: always()
         run: |
@@ -324,6 +330,12 @@ jobs:
           UNO_REQUIRE_HOTKEY_HELPER: "1"
           UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-e2e-logs
         run: node scripts/uno2-switch-electron-e2e.mjs
+      - name: Click Done on the recording bar with a real pointer (macOS)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-e2e-logs
+        run: node scripts/recording-bar-electron-e2e.mjs
       - name: Force-stop any leftover E2E processes
         if: always()
         run: |
