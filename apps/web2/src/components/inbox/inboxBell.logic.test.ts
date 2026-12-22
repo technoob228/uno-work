@@ -47,6 +47,13 @@ describe("bellSections", () => {
     ]);
   });
 
+  it("takes what waits from the caller, by id: the store hands out copies", () => {
+    const copy = { ...items[2]! };
+    const sections = bellSections(items, "all", NOW, [copy]);
+    expect(sections[0]!.items.map((item) => item.id)).toEqual(["done-today"]);
+    expect(sections[1]!.items.map((item) => item.id)).toContain("approval");
+  });
+
   it("filters by chip", () => {
     const ids = (filter: Parameters<typeof bellSections>[1]) =>
       bellSections(items, filter, NOW).flatMap((section) => section.items.map((item) => item.id));

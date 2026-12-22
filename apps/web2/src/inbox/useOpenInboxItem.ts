@@ -44,7 +44,8 @@ export function useOpenInboxItem() {
 
   return useCallback(
     async (item: InboxEntry) => {
-      if (item.readAt === null) {
+      // Looking at an approval answers nothing: it waits until Allow or Decline.
+      if (item.readAt === null && item.kind !== "agent.approval") {
         void updateInbox(item.environmentId, { action: "read", ids: [item.id] }).catch(
           () => undefined,
         );

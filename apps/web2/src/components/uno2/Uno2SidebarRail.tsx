@@ -42,7 +42,6 @@ import {
   resolveDefaultBotId,
 } from "../../uno2/sidebar2.logic";
 import type { PinnedItem } from "../../uno2/types";
-import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import {
   selectBotOrder,
@@ -51,6 +50,7 @@ import {
 } from "../../uno2/workspaceUiStore";
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFullscreenFiles } from "../files/filesPanelTab";
+import { InboxBell } from "../inbox/InboxBell";
 import { SidebarDAccountMenu, useSidebarDComputerName } from "../sidebar/SidebarDParts";
 import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -124,7 +124,6 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
   const openPalette = useCommandPaletteStore((store) => store.setOpen);
   const { setOpen } = useSidebar();
   const activeEntity = activeUno2EntityForPath(pathname);
-  const waiting = useUnifiedNeedsYouCount();
   const openFullscreenFiles = useOpenFullscreenFiles();
   const { openHere } = useOpenApp();
   const openPinnedItem = useOpenPinnedItem();
@@ -182,19 +181,12 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
     >
       <div className="no-drag flex shrink-0 flex-col items-center gap-1">
         <Uno2RailButton
-          label={waiting > 0 ? `Home · ${waiting} waiting` : "Home"}
+          label="Home"
           active={activeEntity === "home"}
           onClick={() => void navigate({ to: "/" })}
           testId="uno2-rail-home"
         >
           <HouseIcon />
-          {waiting > 0 ? (
-            <span
-              aria-hidden
-              data-testid="uno2-rail-home-waiting"
-              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground"
-            />
-          ) : null}
         </Uno2RailButton>
         <Uno2RailButton
           label="Apps"
@@ -219,6 +211,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
         >
           <SearchIcon />
         </Uno2RailButton>
+        <InboxBell variant="rail" />
       </div>
 
       <div className="no-drag scrollbar-hide flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-0.5">

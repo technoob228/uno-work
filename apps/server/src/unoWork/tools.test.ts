@@ -1860,6 +1860,12 @@ describe("account safety", () => {
       expiresInS: 3600,
     });
     expect(inPool.recorded.inbox.some((i) => i.title.includes("hand-1"))).toBe(true);
+    // Made by the dozen: they fold into one line per chat.
+    const madeKey = inPool.recorded.inbox.at(-1)?.groupKey;
+    expect(madeKey).toMatch(/:temporary-computers$/);
+    const kept = makeDeps({ agentAccess: "read" });
+    await run("computer_create", kept.deps, { name: "keeper" });
+    expect(kept.recorded.inbox.at(-1)?.groupKey).toBeNull();
 
     // Explicitly turning Agent access off still blocks creation without prompting.
     const turnedOff = makeDeps({ agentAccess: "off" });
@@ -1961,6 +1967,7 @@ describe("account safety", () => {
     expect(env.recorded.deletedBoxIds).toEqual([701]);
     expect(env.recorded.deletedBoxInputs).toEqual([{ boxId: 701, agentTempOnly: true }]);
     expect(env.recorded.inbox.some((i) => i.title.includes("701"))).toBe(true);
+    expect(env.recorded.inbox.at(-1)?.groupKey).toMatch(/:temporary-computers$/);
 
     // Human-created or persistent machine -> refused without calling deleteBox.
     const refusedForeign = await run("computer_delete", env.deps, { computerId: 702 });

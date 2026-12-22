@@ -37,11 +37,16 @@ import {
   skippedQuestionThreadKeys,
 } from "../../../inbox/inboxActions.logic";
 import { markChatDone, markInboxItemDone } from "../../../inbox/inboxDone";
-import { updateInbox, useInboxEntries } from "../../../inbox/inboxStore";
+import { type InboxEntry, updateInbox, useInboxEntries } from "../../../inbox/inboxStore";
 import { chatOpenRequests } from "../../../inbox/openRequests.logic";
+import {
+  itemsBesideThreads,
+  waitingInboxItems,
+} from "../../../inbox/inboxNeedsYou.logic";
 import { useOpenInboxItem } from "../../../inbox/useOpenInboxItem";
 import { useUiStateStore } from "../../../uiStateStore";
 import { SkipForNowMenu } from "../../inbox/InboxItemActions";
+import { InboxItemRow } from "../../inbox/InboxItemRow";
 import { ItemIcon } from "../../inbox/InboxPanel";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { Button } from "../../ui/button";
@@ -58,6 +63,7 @@ import {
   threadActivityAt,
   type HomeThread,
 } from "./homeModel";
+import { isAgentStartedChat, isPersonCallPending } from "../../Sidebar.owner";
 import { threadDisplayTitle } from "../../sidebar/threadDisplayTitle";
 
 /** Every chat summary, with when the person last opened it. */
@@ -288,6 +294,27 @@ export function useSkippedQuestionThreads(now: number): ReadonlySet<string> {
   return useMemo(() => skippedQuestionThreadKeys(inbox, now), [inbox, now]);
 }
 
+/** The Inbox's requests that still wait (`inboxNeedsYou.logic.ts`), by what became of their chats. */
+export function useWaitingInboxItems(
+  threads: ReadonlyArray<HomeThread>,
+  now: number,
+): ReadonlyArray<InboxEntry> {
+  const entries = useInboxEntries();
+  return useMemo(() => {
+    const putAway = new Set<string>();
+    const ledByAgent = new Set<string>();
+    for (const thread of threads) {
+      const key = `${thread.environmentId}:${thread.id}`;
+      const snoozed = thread.snoozedUntil ? Date.parse(thread.snoozedUntil) > now : false;
+      if (thread.archivedAt !== null || thread.settledOverride === "settled" || snoozed) {
+        putAway.add(key);
+      }
+      if (isAgentStartedChat(thread) && !isPersonCallPending(thread)) ledByAgent.add(key);
+    }
+    return waitingInboxItems(entries, now, { putAway, ledByAgent });
+  }, [entries, now, threads]);
+}
+
 /** Needs you on Home: waiting chats, without questions skipped for now. */
 function useAttentionThreads(threads: HomeThread[], now: number): HomeThread[] {
   const skipped = useSkippedQuestionThreads(now);
@@ -446,11 +473,23 @@ export function NeedsYouWidget({ threads, now }: { threads: HomeThread[]; now: n
   const attention = useAttentionThreads(threads, now);
   const waiting = v2 ? attention : attention.slice(0, 4);
   const botItems = useBotNeedsYouItems(v2);
+  // What waits only in the Inbox: a request no chat above shows.
+  const waitingItems = useWaitingInboxItems(threads, now);
+  const inboxItems = useMemo(
+    () => (v2 ? itemsBesideThreads(waitingItems, attention) : []),
+    [attention, v2, waitingItems],
+  );
   // Deploy-window requests and open windows (deployApprovals/): on top.
   const deployLive = useDeployLiveCount();
   // Chat requests from the cloud (chatRequests/), first: they wait at most 2 h.
   const chatRequests = useChatRequestsWaitingCount();
-  if (waiting.length === 0 && botItems.length === 0 && deployLive === 0 && chatRequests === 0) {
+  if (
+    waiting.length === 0 &&
+    botItems.length === 0 &&
+    inboxItems.length === 0 &&
+    deployLive === 0 &&
+    chatRequests === 0
+  ) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <span className="size-2 rounded-full bg-success" aria-hidden />
@@ -464,20 +503,37 @@ export function NeedsYouWidget({ threads, now }: { threads: HomeThread[]; now: n
       <ChatRequestCards className="-mx-1 px-0" />
       <DeployApprovalCards liveOnly className="-mx-1 px-0" />
       <BotNeedsYouRows items={botItems} now={now} />
-      {waiting.length > 0 ? (
-        <ul className="-mx-2 flex flex-col">
-          {waiting.map((thread) => (
-            <li key={`${thread.environmentId}:${thread.id}`}>
-              {thread.hasPendingApprovals ? (
-                <ApprovalRow thread={thread} onOpen={() => open(thread)} />
-              ) : (
-                <QuestionRow thread={thread} now={now} onOpen={() => open(thread)} />
-              )}
-            </li>
+      <WaitingThreadRows threads={waiting} now={now} onOpen={open} />
+      {inboxItems.length > 0 ? (
+        <ul className="-mx-3 flex flex-col" data-testid="home-inbox-needs-you">
+          {inboxItems.map((item) => (
+            <InboxItemRow key={`${item.environmentId}:${item.id}`} item={item} />
           ))}
         </ul>
       ) : null}
     </>
+  );
+}
+
+/** Waiting chats as rows: an approval answered in place, a question to open or skip. */
+export function WaitingThreadRows(props: {
+  threads: ReadonlyArray<HomeThread>;
+  now: number;
+  onOpen: (thread: HomeThread) => void;
+}) {
+  if (props.threads.length === 0) return null;
+  return (
+    <ul className="-mx-2 flex flex-col">
+      {props.threads.map((thread) => (
+        <li key={`${thread.environmentId}:${thread.id}`}>
+          {thread.hasPendingApprovals ? (
+            <ApprovalRow thread={thread} onOpen={() => props.onOpen(thread)} />
+          ) : (
+            <QuestionRow thread={thread} now={props.now} onOpen={() => props.onOpen(thread)} />
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

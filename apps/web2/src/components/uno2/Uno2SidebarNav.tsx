@@ -1,9 +1,10 @@
 /**
  * Uno Work 2.0 sidebar body (WORK_V2_SIMPLIFICATION.md), calm like Settings:
  *
- *   ⌂  ▦  ▢              •2     ← Home · Apps · Files as one row of icons (the
+ *   ⌂  ▦  ▢              ◔ 2  ← Home · Apps · Files as one row of icons (the
  *                                 name grows on hover, as v1's top row); the
- *                                 count is everything that needs you. Files
+ *                                 bell opens the Inbox, its number is
+ *                                 everything that waits for you. Files
  *                                 beside a bot or a thread opens in the panel.
  *
  *   BOTS                 +      ← `+`: New bot (a name, Create)
@@ -114,7 +115,6 @@ import {
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
 import { matchingSidebarPreset } from "../../uno2/workspaceUiModel";
-import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import {
@@ -125,6 +125,7 @@ import {
 import { formatSummonShortcutLabel } from "./summonBar.logic";
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFullscreenFiles } from "../files/filesPanelTab";
+import { InboxBell } from "../inbox/InboxBell";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
 import { useBotChatDrop } from "../sidebar/useSidebarChatDrag";
@@ -518,13 +519,6 @@ function TopBarPinnedApps(props: {
   );
 }
 
-/** Brings a Needs you block into view (the sidebar's or Home's). */
-function scrollToTestId(testId: string): void {
-  document
-    .querySelector(`[data-testid="${testId}"]`)
-    ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-}
-
 export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   readonly workbenchSlot: ReactNode;
   readonly onNewThread: () => void;
@@ -545,7 +539,6 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const { state: summonState } = useSummonShortcuts();
   const { bots } = botsQuery;
   const tasksQuery = useAllBotTasksMap(bots);
-  const needsYouCount = useUnifiedNeedsYouCount();
   const openFullscreenFiles = useOpenFullscreenFiles();
 
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
@@ -575,16 +568,10 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const homeHasNeedsYou = useWorkspaceUiStore((state) =>
     homeSectionShown(state.ui.home, "needs-you"),
   );
-  // The count is a door to Needs you, so it shows only where Needs you does
-  // (Misha 14.12: hidden by default); a bare number that opens nothing is noise.
-  const needsYouBlockShown =
-    homeHasNeedsYou ||
-    sidebarBlocks.some((block) => block.type === "needs-you" && block.hidden !== true);
-  const shownNeedsYouCount = needsYouBlockShown ? needsYouCount : 0;
   const placesRow = useRef<HTMLElement>(null);
   const placeNameFits = usePlaceNamesFit(
     placesRow,
-    `${NAV_ITEMS.map((item) => item.id).join(" ")}:${pinnedAppItems.length}:${shownNeedsYouCount > 0 ? 1 : 0}`,
+    `${NAV_ITEMS.map((item) => item.id).join(" ")}:${pinnedAppItems.length}`,
   );
   const preset = useWorkspaceUiStore((state) => state.ui.preset);
   const uiVersion = useWorkspaceUiStore((state) => state.ui.version);
@@ -712,37 +699,18 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       <TopBarPinnedApps
         pins={pinnedAppItems}
         apps={connectedApps}
-        maxInline={shownNeedsYouCount > 0 ? 3 : 4}
+        maxInline={3}
         onOpen={(pin) => {
           closeOverlay();
           openPinnedItem(pin);
         }}
         onUnpin={unpinItem}
       />
-      {shownNeedsYouCount > 0 ? (
-        <button
-          type="button"
-          onClick={() => {
-            closeOverlay();
-            // To the Needs you that is on: Home's section, else the sidebar's block.
-            if (homeHasNeedsYou) {
-              void navigate({ to: "/" }).then(() =>
-                requestAnimationFrame(() => scrollToTestId("home-needs-you-section")),
-              );
-            } else {
-              scrollToTestId("block-needs-you");
-            }
-          }}
-          // On hover it steps aside for the reorder dots instead of fading out: it
-          // stays a button you can click (it was see-through and dead under the mouse).
-          className="ms-auto inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums text-foreground transition-[margin] hover:bg-sidebar-row-hover group-hover/sec:me-7 group-focus-within/sec:me-7"
-          data-testid="uno2-home-needs-you-count"
-          title={`${shownNeedsYouCount} waiting for you`}
-        >
-          <span aria-hidden className="size-1.5 rounded-full bg-foreground" />
-          {shownNeedsYouCount}
-        </button>
-      ) : null}
+      {/* On hover it steps aside for the reorder dots and stays a button you can click. */}
+      <InboxBell
+        variant="row"
+        className="ms-auto transition-[margin] group-hover/sec:me-7 group-focus-within/sec:me-7"
+      />
     </nav>
   );
 

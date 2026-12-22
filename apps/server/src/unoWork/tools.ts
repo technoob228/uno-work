@@ -5592,7 +5592,8 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             title: `${launch.state === "created" ? "Created" : "Creating"} ${isTemporary ? "temporary " : ""}computer “${name}”`,
             body: `Started by ${deps.caller.threadTitle} (${shapeParts}).${paidHours ? " The plan's cloud hours are used up: this one is paid by the hour." : ""}`,
             open: { kind: "thread", threadId: deps.caller.threadId },
-            groupKey: null,
+            // A chat makes temporary computers by the dozen: one line per chat, with a count.
+            groupKey: isTemporary ? `agent:${deps.caller.threadId}:temporary-computers` : null,
           })
           .pipe(Effect.orElseSucceed(() => null));
         return { ...created, ...(isTemporary ? { temporary: true } : {}) };
@@ -5670,7 +5671,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             title: `Deleted temporary computer #${computerId}`,
             body: `Removed by ${deps.caller.threadTitle}.`,
             open: { kind: "thread", threadId: deps.caller.threadId },
-            groupKey: null,
+            groupKey: `agent:${deps.caller.threadId}:temporary-computers`,
           })
           .pipe(Effect.orElseSucceed(() => null));
         return { deleted: true, computerId };

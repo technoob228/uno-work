@@ -49,7 +49,10 @@ vi.mock("../files/filesPanelTab", () => ({
   useOpenFullscreenFiles: () => vi.fn(),
 }));
 
+const inboxState = vi.hoisted(() => ({ waiting: [] as unknown[] }));
 vi.mock("../computer/home/HomeThreads", () => ({
+  useWaitingInboxItems: () => inboxState.waiting,
+  WaitingThreadRows: () => null,
   useHomeThreads: () => ({ threads: [], now: Date.parse("2026-12-10T14:00:00Z") }),
   useSkippedQuestionThreads: () => new Set<string>(),
   useOpenThread: () => vi.fn(),
@@ -247,6 +250,38 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(html).toContain('data-testid="sidebar-needs-you-bot-task_cooper_rollout"');
     expect(html).not.toContain('data-testid="uno2-workbench-section"');
     expect(html).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("lists in Needs you what waits only in the Inbox, and counts it on the bell", async () => {
+    const founder = workspacePresetTemplate("founder");
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        sidebar: [{ id: "needs-you", type: "needs-you" as const, label: "Needs you" }, ...founder.sidebar],
+        home: founder.home.filter((block) => block.type !== "needs-you"),
+      },
+    }));
+    const client = await seededClient();
+    const countOf = (html: string) => Number(html.match(/Inbox · (\d+) waiting for you/)?.[1] ?? 0);
+    const before = countOf(renderSidebar(client));
+    inboxState.waiting = [
+      {
+        environmentId: "env",
+        id: "inb_1",
+        kind: "agent.approval",
+        title: "Create a new Uno computer “stand”",
+        body: "Over your plan limit",
+        open: { kind: "thread", threadId: "t1" },
+      },
+    ];
+    try {
+      const html = renderSidebar(client);
+      expect(html).toContain('data-testid="sidebar-needs-you-inbox-inb_1"');
+      expect(html).toContain("Create a new Uno computer");
+      expect(countOf(html)).toBe(before + 1);
+    } finally {
+      inboxState.waiting = [];
+    }
   });
 
   it("on Home, leaves Needs you to Home's own block: one copy on the page", async () => {
@@ -659,6 +694,7 @@ describe("the sidebar's apps", () => {
     expect(webHtml).toContain('data-testid="uno2-rail-home"');
     expect(webHtml).toContain('data-testid="uno2-rail-search"');
     expect(webHtml).toContain('data-testid="uno2-rail-files"');
+    expect(webHtml).toContain('data-testid="inbox-bell"');
     expect(webHtml).toContain('data-testid="uno2-rail-bot-seersite"');
     expect(webHtml).toContain('data-testid="uno2-rail-bot-cooper"');
     expect(webHtml).toContain('data-testid="uno2-rail-pin-f1"');
@@ -673,20 +709,19 @@ describe("the sidebar's apps", () => {
     expect(elecHtml).toContain("pt-[60px]");
   });
 
-  it("shows no bare needs-you count while Needs you is hidden (night QA 18.12)", async () => {
+  it("always has a way into the Inbox, a bell that says what waits", async () => {
+    // 22.12: agents say "it's in your Inbox", and 2.0 had no Inbox to open.
     const html = renderSidebar(await seededClient());
-    expect(html).not.toContain('data-testid="uno2-home-needs-you-count"');
+    const bell = html.match(/<button[^>]*data-testid="inbox-bell"[^>]*>/);
+    expect(bell).not.toBeNull();
+    // Cooper's waiting question is in the number, whether or not a Needs you block is on.
+    expect(bell![0]).toMatch(/aria-label="Inbox · \d+ waiting for you"/);
+    expect(html).toContain('data-testid="inbox-bell-count"');
   });
 
-  it("moves the needs-you count aside on section hover (still clickable) so it never overlaps the reorder dots button", async () => {
-    setWorkspaceState((state) => ({
-      ui: {
-        ...state.ui,
-        home: [{ id: "home-needs-you", type: "needs-you" as const, label: "Needs you" }, ...state.ui.home],
-      },
-    }));
+  it("moves the bell aside on section hover (still clickable) so it never overlaps the reorder dots button", async () => {
     const html = renderSidebar(await seededClient());
-    const match = html.match(/<button[^>]*data-testid="uno2-home-needs-you-count"[^>]*>/);
+    const match = html.match(/<button[^>]*data-testid="inbox-bell"[^>]*>/);
     expect(match).not.toBeNull();
     expect(match![0]).toContain("group-hover/sec:me-7");
     expect(match![0]).toContain("group-focus-within/sec:me-7");
