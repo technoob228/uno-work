@@ -157,10 +157,17 @@ def fetch(request, env):
 
 ### A Telegram bot on Spark
 1. FIRST, before code: \`request_secret\` for \`TELEGRAM_BOT_TOKEN\` with \`wait: false\` (in the project folder).
-2. The bot answers Telegram's POST: read the update (\`await request.json()\`), reply with \`fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", …)\` and return 200 fast. Keep what it must remember in \`env.KV\`.
+2. The address is public, so \`fetch\` first turns away everyone but Telegram. Uno Work makes \`TG_WEBHOOK_SECRET\` itself (in \`.env\`, on deploy) and Telegram sends it in a header; an empty secret means closed, never open:
+\`\`\`js
+const secret = env.TG_WEBHOOK_SECRET;
+if (!secret || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== secret) {
+  return new Response("forbidden", { status: 403 });
+}
+\`\`\`
+   Then read the update (\`await request.json()\`), reply with \`fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", …)\` and return 200 fast. Keep what it must remember in \`env.KV\`.
 3. \`spark_deploy\` with \`secrets: [{"name": "TELEGRAM_BOT_TOKEN", "hosts": ["api.telegram.org"]}]\`.
-4. Point the bot's webhook at the app address once (\`setWebhook\`; the deploy result has the command — it reads \`.env\` and never prints the token). Then write to the bot to check, and \`spark_logs\` if it is silent.
-A bot that writes on its own (reminders, "every morning"): a timer calls the app, \`env.TIMERS.cron("0 9 * * *", { path: "/remind" })\`, and the app sends the message.
+4. Point the bot's webhook at the app address once (\`setWebhook\`; the deploy result has the command — it sends the secret too, reads \`.env\` and prints neither). Then write to the bot to check, and \`spark_logs\` if it is silent.
+A bot that writes on its own (reminders, "every morning"): a timer calls the app, \`env.TIMERS.cron("0 9 * * *", { path: "/remind" })\`, and the app sends the message. That call has no Telegram header: let it in before the check by \`x-uno-spark-timer\` (Spark removes it from outside requests).
 
 ### When it doesn't fit
 Say in one sentence what stops it, then the next step — no long explanation, no workaround that breaks the limits:
