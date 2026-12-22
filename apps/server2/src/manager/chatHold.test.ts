@@ -1,7 +1,10 @@
 import type { OrchestrationEvent, OrchestrationThreadShell } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
-import { systemCommandOrigin } from "../orchestration/commandOrigin.ts";
+import {
+  SESSION_REAPER_ORIGIN_COMPONENT,
+  systemCommandOrigin,
+} from "../orchestration/commandOrigin.ts";
 import {
   batchTurnId,
   dueBatches,
@@ -11,7 +14,13 @@ import {
   type PushNotice,
   type PushState,
 } from "./assistantPush.ts";
-import { CHAT_SELF_TURNS_MAX, countSelfTurn, holdReason, noteHoldEvent } from "./chatHold.ts";
+import {
+  CHAT_SELF_TURNS_MAX,
+  countSelfTurn,
+  holdReason,
+  noteHoldEvent,
+  noteStarterAsk,
+} from "./chatHold.ts";
 
 const T0 = Date.parse("2026-12-21T10:00:00.000Z");
 const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
@@ -25,12 +34,14 @@ const reason = (input: {
   turns?: ReadonlyArray<never>;
   state?: PushState;
   planLimited?: boolean;
+  now?: number;
 }) =>
   holdReason({
     shell: input.shell ?? shell(),
     turns: input.turns ?? [turn("completed", 0)],
     hold: input.state?.hold,
     planLimited: input.planLimited ?? false,
+    nowMs: T0 + (input.now ?? 60) * 60_000,
   });
 const event = (type: string, payload: Record<string, unknown>, origin?: unknown) =>
   ({
@@ -78,6 +89,49 @@ describe("what holds an outcome back", () => {
     // The person presses Done on it too: now it is theirs (same `settledAt`).
     const thenTheirs = noteHoldEvent(byMerge, event("thread.settled", { settledAt: at(4) }));
     expect(reason({ shell: settled, state: thenTheirs })).toBe("settled");
+  });
+
+  it("put off: until that time, not longer (no event says that it passed)", () => {
+    const until = shell({ snoozedUntil: at(30) });
+    expect(reason({ shell: until, now: 29 })).toBe("snoozed");
+    expect(reason({ shell: until, now: 31 })).toBeNull();
+  });
+
+  it("a hung turn that Uno Work stopped by itself is not a Stop; the person's own still is", () => {
+    const reaped = noteHoldEvent(
+      EMPTY_PUSH_STATE,
+      event(
+        "thread.turn-interrupt-requested",
+        { createdAt: at(3), turnId: "turn-3" },
+        systemCommandOrigin(SESSION_REAPER_ORIGIN_COMPONENT, "turn timed out"),
+      ),
+    );
+    expect(reason({ state: reaped, turns: [turn("interrupted", 3)] })).toBeNull();
+    // They stop a later turn, or pressed Stop on the hung one before.
+    expect(reason({ state: reaped, turns: [turn("interrupted", 9)] })).toBe("stopped");
+    const theirs = noteHoldEvent(
+      reaped,
+      event("thread.turn-interrupt-requested", { createdAt: at(2), turnId: "turn-3" }),
+    );
+    expect(reason({ state: theirs, turns: [turn("interrupted", 3)] })).toBe("stopped");
+  });
+
+  it("the chat that started this one leads it: its message lifts Stop and counts anew", () => {
+    let state = noteHoldEvent(
+      EMPTY_PUSH_STATE,
+      event("thread.turn-interrupt-requested", { createdAt: at(3) }),
+    );
+    expect(reason({ state })).toBe("stopped");
+    state = noteStarterAsk(state, "parent", at(5));
+    expect(reason({ state })).toBeNull();
+    for (let count = 0; count < CHAT_SELF_TURNS_MAX; count += 1) {
+      state = countSelfTurn(state, shell());
+    }
+    expect(reason({ state })).toBe("self-turns");
+    expect(reason({ state: noteStarterAsk(state, "another", at(50)) })).toBe("self-turns");
+    state = noteStarterAsk(state, "parent", at(50));
+    expect(reason({ state })).toBeNull();
+    expect(countSelfTurn(state, shell()).hold?.selfTurns["parent"]?.count).toBe(1);
   });
 
   it("its plan's limit", () => {

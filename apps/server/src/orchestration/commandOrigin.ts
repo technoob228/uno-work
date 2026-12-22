@@ -62,6 +62,9 @@ export const systemCommandOrigin = (
   };
 };
 
+/** The daemon stops a turn that hangs, by itself (`ProviderSessionReaper`): nobody's Stop. */
+export const SESSION_REAPER_ORIGIN_COMPONENT = "session-reaper";
+
 /** The person did it: here (no origin) or through Telegram / Slack. */
 export const isPersonOrigin = (origin: OrchestrationCommandOrigin | undefined): boolean =>
   origin === undefined || origin.kind === "connector";

@@ -87,6 +87,9 @@ export function boxesFailureMessage(
  */
 const CACHE_TTL_MS = 20_000;
 
+/** Each of the two requests of one read: a console that hangs must not hold up who asks. */
+export const ACCOUNT_READ_TIMEOUT_MS = 12_000;
+
 /** Finished create jobs are kept this long so a client that reconnects can still read the outcome. */
 const FINISHED_JOB_RETENTION_MS = 60 * 60 * 1000;
 
@@ -248,12 +251,16 @@ const makeUnoCloudService = Effect.gen(function* () {
     // Account and boxes are fetched independently: a boxes call that fails
     // (scoped token, control-plane hiccup) should still leave the panel able to
     // say which account it is looking at.
-    const accountResult = yield* Effect.result(fetchJson("/auth/me", apiKey));
+    const accountResult = yield* Effect.result(
+      fetchJson("/auth/me", apiKey, { signal: AbortSignal.timeout(ACCOUNT_READ_TIMEOUT_MS) }),
+    );
     if (accountResult._tag === "Failure") {
       return disconnectedState(humanizeControlPlaneError(accountResult.failure.cause));
     }
     const accountRecord = accountResult.success as Record<string, unknown>;
-    const boxesResult = yield* Effect.result(fetchJson("/api/v1/boxes", apiKey));
+    const boxesResult = yield* Effect.result(
+      fetchJson("/api/v1/boxes", apiKey, { signal: AbortSignal.timeout(ACCOUNT_READ_TIMEOUT_MS) }),
+    );
 
     return {
       connected: true,

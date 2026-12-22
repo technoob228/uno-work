@@ -11,6 +11,7 @@ import {
   ask,
   byParent,
   childId,
+  clockAt,
   heard,
   makeShell,
   notices,
@@ -24,7 +25,7 @@ import {
   watchRemote,
   world,
 } from "./chatPushTestkit.ts";
-import { iso, MINUTE, real } from "./connectorRepliesTestkit.ts";
+import { iso, MINUTE, real, virtualNow } from "./connectorRepliesTestkit.ts";
 
 beforeEach(resetWorld);
 
@@ -94,7 +95,10 @@ it.live("done and put off by the person hold it; done after a merge doesn't", ()
       world.there = () => status("done");
       yield* pause(real(3 * MINUTE));
       expect(notices()).toHaveLength(0);
-      parentIs({ settledOverride: null, snoozedUntil: iso() });
+      parentIs({
+        settledOverride: null,
+        snoozedUntil: new Date(virtualNow() + 60 * MINUTE).toISOString(),
+      });
       yield* pause(real(2 * MINUTE));
       expect(notices()).toHaveLength(0);
       parentIs({ settledOverride: "settled", settledAt, snoozedUntil: null });
@@ -163,4 +167,61 @@ it.live("a crash between the turn and the note about it starts no second turn", 
     expect(notices()[1]?.text).toContain("«Write tests»");
     expect(notices()[1]?.text).not.toContain("Fix the build");
   }),
+);
+
+it.live("put off for a while: told once that time has passed", () =>
+  run(
+    Effect.gen(function* () {
+      parentIs({ snoozedUntil: new Date(virtualNow() + 4 * MINUTE).toISOString() });
+      yield* watchRemote;
+      world.there = () => status("done");
+      yield* pause(real(2 * MINUTE));
+      expect(notices()).toHaveLength(0);
+      expect(yield* heard(1)).toBe(true);
+    }),
+  ),
+);
+
+it.live(
+  "a lead that another chat runs hears the 31st outcome, and the person is called once",
+  () => {
+    const { now, clock, wait } = clockAt(3600);
+    world.now = now;
+    parentIs({ spawnedByThreadId: "boss", latestPersonMessageAt: null });
+    const at = () => new Date(now()).toISOString();
+    const byBoss = { kind: "agent", threadId: "boss" } as unknown as typeof byParent;
+    /** Its chat finishes again; true: the lead was woken for it. */
+    const next = (count: number, minutes: number) =>
+      Effect.gen(function* () {
+        yield* watchRemote;
+        world.there = () => status("done", { turnId: `turn-${count}` });
+        for (let waited = 0; waited < minutes && notices().length < count; waited += 1) {
+          yield* wait(MINUTE);
+        }
+        return notices().length >= count;
+      });
+    return run(
+      Effect.gen(function* () {
+        yield* ask(parentId, byBoss, at());
+        for (let count = 1; count <= 30; count += 1) expect(yield* next(count, 90)).toBe(true);
+        expect(world.calls).toHaveLength(0);
+        expect(yield* next(31, 180)).toBe(false);
+        expect(world.calls).toEqual([
+          { threadId: parentId, reason: expect.stringContaining("Write here to let it continue") },
+        ]);
+        // Not any chat's message: only the one that started it leads it.
+        const other = { kind: "agent", threadId: childId } as const;
+        yield* ask(parentId, other, at());
+        yield* wait(30 * MINUTE);
+        expect(notices()).toHaveLength(30);
+        expect(world.calls).toHaveLength(1);
+        yield* ask(parentId, byBoss, at());
+        expect(yield* next(31, 90)).toBe(true);
+        expect(notices()[30]?.text).toContain("Fixed, tests pass.");
+        expect(world.calls).toHaveLength(1);
+      }),
+      clock,
+    );
+  },
+  40_000,
 );

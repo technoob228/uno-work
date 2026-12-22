@@ -15,8 +15,8 @@
  *
  * - Ordinary chats hear the outcome of chats they started the same way
  *   (`manager/chatPush.ts`).
- * - Chats on other computers are read by a loop of their own, several at
- *   once and outside the state lock: one that doesn't answer holds nobody.
+ * - Chats on other computers are read by a loop of their own, each computer
+ *   apart and outside the state lock: one that doesn't answer holds nobody.
  *
  * State (watches, outbox, dedupe keys) is persisted in the daemon's state dir
  * (`assistants/push-state.json`), so a restart loses nothing.
@@ -42,9 +42,7 @@ import {
 } from "@t3tools/shared/handedChat";
 import { Clock, Duration, Effect, Layer, Option, Ref, Semaphore, Stream } from "effect";
 import * as crypto from "node:crypto";
-import * as fsp from "node:fs/promises";
 import * as os from "node:os";
-import * as nodePath from "node:path";
 
 import { readReports, reportOfThread } from "../../sites/reports.ts";
 
@@ -122,8 +120,10 @@ import {
   reportedItself,
   settleChatWatch,
 } from "../chatPush.ts";
-import { countSelfTurn, makeChatHold, noteHoldEvent } from "../chatHold.ts";
+import { countSelfTurn, makeChatHold, noteHoldEvent, noteStarterAsk } from "../chatHold.ts";
 import { makeChatReads } from "../chatReads.ts";
+import { makeIsStarter } from "../chatStarter.ts";
+import { pushStateFile, readPushState, writePushState } from "../pushStateFile.ts";
 import { makeRemoteWatches, makeTroubleHold } from "../remoteWatches.ts";
 import { isThreadBusyForNewTurn, SYSTEM_TURN_ORIGIN_COMPONENT } from "../connectorReplies.ts";
 import { detectReplyLanguage } from "../connectorReplyText.ts";
@@ -170,40 +170,6 @@ interface LaunchWatch {
   readonly sinceMs: number;
 }
 
-const stateFile = (stateDir: string) => nodePath.join(stateDir, "assistants", "push-state.json");
-
-const isRecord = (value: unknown): value is Record<string, never> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-async function readState(file: string): Promise<PushState> {
-  try {
-    const parsed = JSON.parse(await fsp.readFile(file, "utf8")) as Partial<PushState>;
-    return {
-      watches: Array.isArray(parsed.watches) ? parsed.watches : [],
-      outbox: Array.isArray(parsed.outbox) ? parsed.outbox : [],
-      sentKeys: Array.isArray(parsed.sentKeys) ? parsed.sentKeys : [],
-      turns: isRecord(parsed.turns) ? parsed.turns : {},
-      letters: Array.isArray(parsed.letters) ? parsed.letters : [],
-      ...(isRecord(parsed.sending) ? { sending: parsed.sending } : {}),
-      ...(isRecord(parsed.hold) &&
-      isRecord(parsed.hold.stops) &&
-      isRecord(parsed.hold.autoSettled) &&
-      isRecord(parsed.hold.selfTurns)
-        ? { hold: parsed.hold }
-        : {}),
-    };
-  } catch {
-    return EMPTY_PUSH_STATE;
-  }
-}
-
-async function writeState(file: string, state: PushState): Promise<void> {
-  await fsp.mkdir(nodePath.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  await fsp.writeFile(temporary, `${JSON.stringify(state)}\n`, { encoding: "utf8", mode: 0o600 });
-  await fsp.rename(temporary, file);
-}
-
 const toPushShell = (shell: OrchestrationThreadShell): PushThreadShell => ({
   id: shell.id,
   projectId: shell.projectId,
@@ -239,7 +205,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const serverConfig = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
     const serverEnvironment = Option.getOrNull(yield* Effect.serviceOption(ServerEnvironment));
     const serverSettings = Option.getOrNull(yield* Effect.serviceOption(ServerSettingsService));
-    const file = serverConfig === null ? null : stateFile(serverConfig.stateDir);
+    const file = serverConfig === null ? null : pushStateFile(serverConfig.stateDir);
     const botHandedHost = makeBotHandedHost({ engine, projections });
     const lastBotPullAtRef = yield* Ref.make<number>(0);
     const botEventsInFlightRef = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -317,7 +283,8 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         }),
       );
 
-    const initial = file === null ? EMPTY_PUSH_STATE : yield* Effect.promise(() => readState(file));
+    const initial =
+      file === null ? EMPTY_PUSH_STATE : yield* Effect.promise(() => readPushState(file));
     const stateRef = yield* Ref.make<PushState>(initial);
     const dirtyRef = yield* Ref.make<ReadonlySet<string>>(new Set());
     const probedAtRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
@@ -339,7 +306,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const persist = (state: PushState) =>
       file === null
         ? Effect.void
-        : Effect.tryPromise(() => writeState(file, state)).pipe(
+        : Effect.tryPromise(() => writePushState(file, state)).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("assistant push: state not saved").pipe(
                 Effect.annotateLogs({ cause: String(cause) }),
@@ -394,6 +361,8 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
 
     const chatHold = yield* makeChatHold({
       getState: Ref.get(stateRef),
+      commit,
+      engine,
       shellOf,
       turnsOf: (threadId) =>
         turnRepository.listByThreadId({ threadId }).pipe(Effect.orElseSucceed(() => [])),
@@ -401,6 +370,11 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     });
 
     // ── watches ──
+
+    const isStarter = makeIsStarter({
+      assistantOfToken,
+      stateDir: serverConfig?.stateDir ?? null,
+    });
 
     const onTurnStart = (
       event: Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>,
@@ -416,6 +390,11 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             at: event.payload.createdAt,
           });
           if (next !== state) yield* commit(next);
+        }
+        if (yield* isStarter(target, event.metadata.origin)) {
+          yield* commit(
+            noteStarterAsk(yield* Ref.get(stateRef), threadId, event.payload.createdAt),
+          );
         }
         // A chat handed to someone (T63) or a Bot 2.0 handler: every turn there is theirs to hear.
         if (target !== null && (target.handler ?? null) !== null) {
@@ -1849,7 +1828,9 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                   ...(input.chat === true ? { chat: true as const } : {}),
                 }),
               );
-              if (remoteWatches !== null) yield* remoteWatches.askedAnew(input.threadId, nowMs);
+              if (remoteWatches !== null) {
+                yield* remoteWatches.askedAnew(input.threadId, input.boxId, nowMs);
+              }
             }),
           )
         : Effect.void;

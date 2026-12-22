@@ -4,11 +4,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   decideTurnStart,
+  dueBatches,
   EMPTY_PUSH_STATE,
   formatPushNotice,
   noticeFromProbe,
   noticeFromRemoteStatus,
   pruneWatches,
+  PUSH_CHAT_TURN_CHARS,
+  type PushNotice,
   type PushState,
   type PushWatch,
 } from "./assistantPush.ts";
@@ -384,5 +387,46 @@ describe("what is read", () => {
     ]);
     expect(text).toContain("THE END");
     expect(text.length).toBeLessThan(6_000);
+  });
+});
+
+describe("many outcomes at once", () => {
+  const answered = (count: number, chars: number) =>
+    Array.from({ length: count }, (_, index): PushNotice => {
+      const watch: PushWatch = Object.assign({}, remote, { threadId: `child-${index}` });
+      const status = done({ lastMessage: `ANSWER-${index} ${"x".repeat(chars)}` });
+      return read(watch, status)!.notice;
+    });
+
+  it("one turn has a limit: past it a chat is named, with how to read it whole", () => {
+    const text = formatPushNotice(answered(30, 10_000));
+    expect(text.length).toBeLessThan(PUSH_CHAT_TURN_CHARS + 12_000);
+    expect(text).toContain("ANSWER-0 ");
+    expect(text).not.toContain("ANSWER-29 ");
+    // Named all the same, each by the id it is read with.
+    for (let index = 0; index < 30; index += 1) expect(text).toContain(`(threadId child-${index})`);
+    expect(text).toContain("read each one you need with chat_status");
+  });
+
+  it("short ones all fit, and nothing is said of a limit", () => {
+    const text = formatPushNotice(answered(20, 50));
+    expect(text).toContain("ANSWER-19 ");
+    expect(text).not.toContain("chat_status");
+  });
+
+  it("two hundred go in several turns, none lost", () => {
+    const all = answered(200, 4_000);
+    const told = new Set<string>();
+    const left = () => {
+      const outbox = all.filter((notice) => !told.has(notice.key));
+      return dueBatches({ ...EMPTY_PUSH_STATE, outbox }, ms(60));
+    };
+    for (let turn = 0; turn < 4; turn += 1) {
+      const { notices } = left()[0]!;
+      expect(formatPushNotice(notices).length).toBeLessThan(45_000);
+      for (const notice of notices) told.add(notice.key);
+    }
+    expect(told.size).toBe(200);
+    expect(left()).toHaveLength(0);
   });
 });

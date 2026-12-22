@@ -34,14 +34,17 @@ it.live("a sleeping computer is woken once in a day, and a computer turned off n
       expect(notices()).toHaveLength(1);
       expect(notices()[0]?.text).toContain("needs the person");
       yield* wait(12 * HOUR);
-      expect({ reads: world.reads, wakes: world.wakes }).toEqual({ reads: 1, wakes: 1 });
+      expect(world.wakes).toBe(1);
+      // The read that woke it, and what fits into the ten minutes it was up.
+      expect(world.reads).toBeLessThanOrEqual(6);
 
-      // Someone works there: read hourly at most while it is up.
+      // Someone works there: read every few minutes while it is up.
       world.sleepsAfterMs = null;
       world.power = "awake";
-      yield* wait(5 * HOUR);
-      expect(world.reads).toBeGreaterThan(3);
-      expect(world.reads).toBeLessThan(8);
+      const idle = world.reads;
+      yield* wait(2 * HOUR);
+      expect(world.reads - idle).toBeGreaterThan(20);
+      expect(world.reads - idle).toBeLessThan(48);
 
       // A turn runs there again: followed closely, and its end is told.
       world.there = () => status("running");

@@ -81,7 +81,11 @@ interface World {
   asked: number;
   /** Called on every ask: a crash, a refusal. */
   onAsk: () => Effect.Effect<void, never>;
-  there: () => Effect.Effect<ManagerRemoteChatStatus, ReturnType<typeof remoteError>>;
+  /** Times the person was called into a chat, and why. */
+  calls: Array<{ threadId: string; reason: string | null }>;
+  there: (
+    threadId: string,
+  ) => Effect.Effect<ManagerRemoteChatStatus, ReturnType<typeof remoteError>>;
   reads: number;
   /** Whole chats read on this computer. */
   detailReads: number;
@@ -89,6 +93,10 @@ interface World {
   /** An economy computer sleeps this long after its last use; null: it stays as it is. */
   sleepsAfterMs: number | null;
   usedAtMs: number;
+  /** The console says when it was last used (an older one doesn't). */
+  saysLastUse: boolean;
+  /** This daemon has a session there: the console isn't asked, and a read is no use. */
+  paired: boolean;
   /** Times a read found it not awake: it is up from then on, as the console does it. */
   wakes: number;
   ledger: OutgoingRemoteChat[];
@@ -100,7 +108,7 @@ interface World {
 export const world = {} as World;
 
 /** Uno's list, asked now: an idle economy computer is asleep. */
-const powerNow = () => {
+export const powerNow = () => {
   if (
     world.power === "awake" &&
     world.sleepsAfterMs !== null &&
@@ -135,6 +143,8 @@ export const run = <A, E>(
   body: Effect.Effect<A, E, AssistantPushService | ProjectionTurnRepository | SqlClient.SqlClient>,
   clock: Clock.Clock = fastClock,
 ): Effect.Effect<A, E> => {
+  // A daemon that just started has no sessions.
+  world.paired = false;
   const persistence = makeSqlitePersistenceLive(nodePath.join(world.dir, "state.sqlite"));
   const layer = AssistantPushServiceLive.pipe(
     Layer.provideMerge(
@@ -151,6 +161,9 @@ export const run = <A, E>(
           },
           dispatch: (command: OrchestrationCommand, options) =>
             Effect.sync(() => {
+              if (command.type === "thread.person.call") {
+                world.calls.push({ threadId: command.threadId, reason: command.reason });
+              }
               if (command.type === "thread.turn.start") {
                 expect(command.threadId).toBe(parentId);
                 world.asked += 1;
@@ -199,17 +212,26 @@ export const run = <A, E>(
         Layer.mock(ManagerTelegramService)({}),
         Layer.mock(ManagerSlackService)({}),
         Layer.mock(RemoteComputersService)({
-          chatStatus: () =>
+          chatStatus: (input) =>
             Effect.suspend(() => {
               // Turned off by the person: Uno would start it for a read.
               expect(powerNow()).not.toBe("off");
               world.reads += 1;
-              if (powerNow() !== "awake") world.wakes += 1;
+              const asleep = powerNow() !== "awake";
+              if (asleep) world.wakes += 1;
+              // As the console counts: a pairing and a wake are use, a read over a session is not.
+              if (asleep || !world.paired) world.usedAtMs = world.now();
+              world.paired = true;
               world.power = "awake";
-              world.usedAtMs = world.now();
-              return world.there();
+              return world.there(input.threadId);
             }),
-          computerPower: () => Effect.sync(powerNow),
+          computers: Effect.sync(() => {
+            const seen = {
+              power: powerNow(),
+              lastActiveAt: world.saysLastUse ? new Date(world.usedAtMs).toISOString() : null,
+            };
+            return { known: world.power !== "unknown", of: () => seen };
+          }),
           outgoing: Effect.sync(() => world.ledger),
           noteStatus: (threadId, seen) =>
             Effect.sync(() => {
@@ -237,17 +259,25 @@ export const run = <A, E>(
 export const pause = (realMs: number) =>
   Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, realMs)));
 
-export const watchRemote = Effect.gen(function* () {
-  const push = yield* AssistantPushService;
-  yield* push.watchRemote({
-    threadId: REMOTE,
-    assistantProjectId: "",
-    conversationThreadId: parentId,
-    boxId: 395,
-    computerName: "uno-work",
-    chat: true,
+export const watchRemoteChat = (threadId: string) =>
+  Effect.gen(function* () {
+    const push = yield* AssistantPushService;
+    yield* push.watchRemote({
+      threadId,
+      assistantProjectId: "",
+      conversationThreadId: parentId,
+      boxId: 395,
+      computerName: "uno-work",
+      chat: true,
+    });
   });
-});
+export const watchRemote = watchRemoteChat(REMOTE);
+
+/** The person (or a plan's reset) made the chat's computer work just now. */
+export const useThere = () => {
+  world.power = "awake";
+  world.usedAtMs = world.now();
+};
 
 let sequence = 0;
 export const publish = (event: Record<string, unknown>) =>
@@ -337,12 +367,15 @@ export const resetWorld = () => {
     started: [],
     asked: 0,
     onAsk: () => Effect.void,
+    calls: [],
     there: () => status("running"),
     reads: 0,
     detailReads: 0,
     power: "awake",
     sleepsAfterMs: null,
     usedAtMs: 0,
+    saysLastUse: true,
+    paired: false,
     wakes: 0,
     ledger: [],
     dir: fs.mkdtempSync(nodePath.join(os.tmpdir(), "uno-chat-push-")),

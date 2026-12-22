@@ -86,6 +86,17 @@ export interface RemoteDaemonClientDeps {
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
+/**
+ * May a request connect anew? Connecting goes through the console, which wakes
+ * a sleeping computer and starts one that is turned off.
+ *
+ * - `wait` (default): yes, and a computer that is still starting is waited for,
+ *   up to twenty requests to the console;
+ * - `once`: yes, with one try (a watch: it asks again later anyway);
+ * - `never`: only over a session there is already.
+ */
+export type RemotePairing = "wait" | "once" | "never";
+
 export interface RemoteDaemonReply {
   readonly status: number;
   readonly body: unknown;
@@ -179,9 +190,16 @@ export function makeRemoteDaemonClient(deps: RemoteDaemonClientDeps) {
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now;
   const sessions = new Map<number, CachedSession>();
-  const pairing = new Map<number, Promise<CachedSession>>();
+  const pairing = new Map<
+    number,
+    { readonly once: boolean; readonly session: Promise<CachedSession> }
+  >();
 
-  const pair = async (boxId: number, computerName: string): Promise<CachedSession> => {
+  const pair = async (
+    boxId: number,
+    computerName: string,
+    once: boolean,
+  ): Promise<CachedSession> => {
     const controlPlane = deps.controlPlane;
     if (controlPlane === null || deps.keyKind === "none") {
       throw remoteError(
@@ -196,15 +214,15 @@ export function makeRemoteDaemonClient(deps: RemoteDaemonClientDeps) {
         )
       : null;
     let raw: unknown;
+    const ask = () =>
+      controlPlane(`/api/v1/boxes/${boxId}/work/session`, {
+        method: "POST",
+        body: JSON.stringify(label === null ? {} : { label }),
+      });
     try {
-      raw = await retryWhileWorkMachineStarts(
-        () =>
-          controlPlane(`/api/v1/boxes/${boxId}/work/session`, {
-            method: "POST",
-            body: JSON.stringify(label === null ? {} : { label }),
-          }),
-        deps.sleep ? { sleep: deps.sleep, now } : { now },
-      );
+      raw = once
+        ? await ask()
+        : await retryWhileWorkMachineStarts(ask, deps.sleep ? { sleep: deps.sleep, now } : { now });
     } catch (cause) {
       throw pairingFailure(cause, { computerName, keyKind: deps.keyKind });
     }
@@ -222,8 +240,9 @@ export function makeRemoteDaemonClient(deps: RemoteDaemonClientDeps) {
     const body = asRecord(reply.body);
     const token = typeof body?.["sessionToken"] === "string" ? body["sessionToken"] : "";
     if (reply.status !== 200 || token.length === 0) {
+      // Not "refused": that is an answer about the chat asked for, this is none.
       throw remoteError(
-        "refused",
+        "unreachable",
         `${computerName} didn't accept the connection (HTTP ${reply.status}). Try again in a minute.`,
         reply.status,
       );
@@ -240,16 +259,23 @@ export function makeRemoteDaemonClient(deps: RemoteDaemonClientDeps) {
   };
 
   /** One pairing at a time per computer: two chats started at once share it. */
-  const sessionFor = (boxId: number, computerName: string): Promise<CachedSession> => {
+  const sessionFor = (
+    boxId: number,
+    computerName: string,
+    once: boolean,
+  ): Promise<CachedSession> => {
     const cached = sessions.get(boxId);
     if (cached !== undefined && cached.expiresAtMs - SESSION_REFRESH_MARGIN_MS > now()) {
       return Promise.resolve(cached);
     }
     const inflight = pairing.get(boxId);
-    if (inflight !== undefined) return inflight;
-    const next = pair(boxId, computerName).finally(() => pairing.delete(boxId));
-    pairing.set(boxId, next);
-    return next;
+    // One that waits for a starting computer doesn't settle for one that won't.
+    if (inflight !== undefined && (once || !inflight.once)) return inflight.session;
+    const session = pair(boxId, computerName, once).finally(() => {
+      if (pairing.get(boxId)?.session === session) pairing.delete(boxId);
+    });
+    pairing.set(boxId, { once, session });
+    return session;
   };
 
   async function send(
@@ -298,9 +324,17 @@ export function makeRemoteDaemonClient(deps: RemoteDaemonClientDeps) {
     readonly body?: unknown;
     /** A big request (an assistant's bundle) gets longer than the default 20 s. */
     readonly timeoutMs?: number;
+    readonly pairing?: RemotePairing;
   }): Promise<RemoteDaemonReply> => {
+    const how = input.pairing ?? "wait";
     for (let attempt = 0; ; attempt += 1) {
-      const session = await sessionFor(input.boxId, input.computerName);
+      const session =
+        how === "never"
+          ? sessions.get(input.boxId)
+          : await sessionFor(input.boxId, input.computerName, how === "once");
+      if (session === undefined) {
+        throw remoteError("unreachable", `${input.computerName} isn't connected right now.`);
+      }
       const reply = await send(
         session.baseUrl,
         input.method,
@@ -321,6 +355,9 @@ export function makeRemoteDaemonClient(deps: RemoteDaemonClientDeps) {
         return reply;
       }
       sessions.delete(input.boxId);
+      if (how === "never") {
+        throw remoteError("unreachable", `${input.computerName} isn't connected right now.`);
+      }
     }
   };
 

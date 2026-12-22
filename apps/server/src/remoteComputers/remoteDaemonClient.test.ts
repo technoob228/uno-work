@@ -114,6 +114,58 @@ describe("remote daemon client", () => {
     expect(sessions).toBe(2);
   });
 
+  it("`never`: over the session there is, and no connecting when it is gone", async () => {
+    let up = true;
+    let connects = 0;
+    const daemon = fakeDaemon((call) =>
+      call.url.endsWith("/api/auth/bootstrap/bearer")
+        ? { status: 200, body: { sessionToken: "s1" } }
+        : { status: up ? 200 : 502, body: {} },
+    );
+    const client = makeRemoteDaemonClient({
+      controlPlane: async () => {
+        connects += 1;
+        return pairingOk;
+      },
+      keyKind: "account",
+      fetch: daemon.fetchImpl,
+    });
+    const ask = (pairing: "never" | "once") =>
+      client.request({ boxId: 1, computerName: "b", method: "GET", path: "/z", pairing });
+    await expect(ask("never")).rejects.toMatchObject({ code: "unreachable" });
+    expect(connects).toBe(0);
+    await ask("once");
+    expect((await ask("never")).status).toBe(200);
+    up = false;
+    await expect(ask("never")).rejects.toMatchObject({ code: "unreachable" });
+    expect(connects).toBe(1);
+  });
+
+  it("`once`: a computer still starting is not waited for; one that waits still does", async () => {
+    const daemon = fakeDaemon((call) =>
+      call.url.endsWith("/api/auth/bootstrap/bearer")
+        ? { status: 200, body: { sessionToken: "s1" } }
+        : { status: 200, body: {} },
+    );
+    let asked = 0;
+    const client = makeRemoteDaemonClient({
+      controlPlane: async () => {
+        asked += 1;
+        if (asked < 4) throw new ControlPlaneHttpError(409, "409: WORK_MACHINE_STARTING");
+        return pairingOk;
+      },
+      keyKind: "account",
+      sleep: async () => undefined,
+      fetch: daemon.fetchImpl,
+    });
+    const input = { boxId: 1, computerName: "b", method: "GET", path: "/z" } as const;
+    const once = client.request({ ...input, pairing: "once" });
+    const patient = client.request(input);
+    await expect(once).rejects.toMatchObject({ code: "starting" });
+    expect((await patient).status).toBe(200);
+    expect(asked).toBe(4);
+  });
+
   it("no key: not linked, without calling anyone", async () => {
     const client = makeRemoteDaemonClient({ controlPlane: null, keyKind: "none" });
     await expect(

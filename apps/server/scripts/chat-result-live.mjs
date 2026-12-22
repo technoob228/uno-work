@@ -10,9 +10,10 @@
  * Computer A ("MacBook", an account key) starts chats on computer B
  * ("cloud-b") and on itself; A is stopped and started again in the middle.
  * B is also reached as "cloud-sleepy" (an economy computer: asleep soon after
- * its last use, any request wakes it) and "cloud-off" (the person turns it off
+ * its last use, any request wakes it), "cloud-idle" (the same, with a longer
+ * timer: a question is answered there) and "cloud-off" (the person turns it off
  * while its chat works), each through a small gate that counts what it costs.
- * Takes about three minutes. Exit 0: every scenario passed.
+ * Takes about six minutes: a chat at rest is read every three. Exit 0: every scenario passed.
  * SLEEP_WATCH_S=3600 watches the sleeping computer that long at the end.
  */
 import { execFile, spawn } from "node:child_process";
@@ -29,7 +30,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ── The scripted agent ────────────────────────────────────────────────────
 
-/** Its orders, one per line: `work <s> <answer>`, `fail`, `limit`, `chat <json>`, `say <id> <json>`, `read <id>`. */
+/** Its orders, one per line: `work <s> <answer>`, `fail`, `limit`, `chat <json>`, `say <id> <json>`, `read <id>`, `allow` (asks the person). */
 async function runAgent() {
   const send = (message) =>
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -46,6 +47,8 @@ async function runAgent() {
   };
   /** Stop pressed: the running prompt ends as cancelled. */
   const stops = new Map();
+  /** Requests to the person that wait for an answer, by id. */
+  const asked = new Map();
   const prompt = async (id, params) => {
     const stopped = new Promise((resolve) => stops.set(params.sessionId, resolve));
     const work = async (seconds) => {
@@ -69,6 +72,28 @@ async function runAgent() {
           await work(Number(first));
           if (cancelled) return send({ id, result: { stopReason: "cancelled" } });
           out.push(more.join(" "));
+        } else if (order === "allow") {
+          const requestId = `ask-${randomUUID()}`;
+          const answer = new Promise((resolve) => asked.set(requestId, resolve));
+          send({
+            id: requestId,
+            method: "session/request_permission",
+            params: {
+              sessionId: params.sessionId,
+              toolCall: {
+                toolCallId: requestId,
+                title: "rm -rf build",
+                kind: "execute",
+                status: "pending",
+                rawInput: { command: "rm -rf build" },
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+          });
+          await answer;
         } else if (order === "fail") failed = true;
         else if (order === "limit") out.push("You've hit your limit \u00b7 resets 3pm");
         else if (order === "chat") out.push(await bridge("POST", "", rest));
@@ -95,7 +120,8 @@ async function runAgent() {
   };
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params = {} } = JSON.parse(line);
-    if (method === "initialize") {
+    if (method === undefined) asked.get(id)?.();
+    else if (method === "initialize") {
       send({
         id,
         result: {
@@ -129,8 +155,11 @@ const PORT = Number(process.env.PORT ?? 13900);
 const BOX_B = 902;
 const BOX_SLEEPY = 903;
 const BOX_OFF = 904;
+const BOX_IDLE = 905;
 /** The economy computer sleeps this long after its last request. */
 const SLEEPS_AFTER_MS = 15_000;
+/** ...and the one with a question: longer than the three minutes between two reads. */
+const IDLE_AFTER_MS = 215_000;
 const SLEEP_WATCH_S = Number(process.env.SLEEP_WATCH_S ?? 45);
 
 const run = (args, env) =>
@@ -215,11 +244,16 @@ class Computer {
     this.token = (await reply.json()).sessionToken;
   }
   async pairing() {
-    const out = await run(
-      ["auth", "pairing", "create", "--json", ...this.base, "--role", "owner"],
-      this.env,
-    );
-    return JSON.parse(out).credential;
+    const args = ["auth", "pairing", "create", "--json", ...this.base, "--role", "owner"];
+    // The command opens the daemon's own database: busy for a moment, it fails.
+    for (let left = 4; ; left -= 1) {
+      const out = await run(args, this.env).catch((error) => {
+        if (left === 0) throw error;
+        return null;
+      });
+      if (out !== null) return JSON.parse(out).credential;
+      await sleep(1000);
+    }
   }
   async stop() {
     const ended = new Promise((resolve) => this.process.once("exit", resolve));
@@ -245,9 +279,9 @@ class Computer {
     return (await this.threads()).find((thread) => thread.id === id);
   }
   /** The person's message; a new chat when `threadId` is null. */
-  async say(threadId, text, title = "chat") {
+  async say(threadId, text, title = "chat", runtimeMode = "full-access") {
     const createdAt = new Date().toISOString();
-    const modes = { runtimeMode: "full-access", interactionMode: "default" };
+    const modes = { runtimeMode, interactionMode: "default" };
     const id = threadId ?? randomUUID();
     if (threadId === null) {
       const { projects } = await this.api("GET", "/api/orchestration/snapshot");
@@ -277,7 +311,12 @@ class Computer {
   }
 }
 
-/** Computer B behind a gate of its own: what is asked of it wakes it, and is counted. */
+/**
+ * Computer B behind a gate of its own, counted. As on Uno: a request wakes it
+ * when it sleeps; the console's pairing is use of the computer, a request to
+ * its own address while it is up is not (`touch`: the person or a turn is).
+ * Turned off, its address answers 404, and only the console starts it.
+ */
 class Gate {
   constructor(computer, port, sleepsAfterMs) {
     Object.assign(this, { computer, port, sleepsAfterMs, usedAt: Date.now() });
@@ -290,7 +329,9 @@ class Gate {
       // Both computers are this machine: the app scan of the daemons (GET / on
       // every local port) meets the gate too. Not a way another computer is reached.
       if (request.url === "/") return response.writeHead(404).end();
-      this.use(`${request.method} ${request.url}`);
+      if (!this.asked(`${request.method} ${request.url}`, false)) {
+        return response.writeHead(404).end("no such address");
+      }
       const body = [];
       for await (const chunk of request) body.push(chunk);
       const { host: _host, connection: _connection, ...headers } = request.headers;
@@ -308,11 +349,17 @@ class Gate {
     const idle = Date.now() - this.usedAt;
     return this.sleepsAfterMs !== null && idle > this.sleepsAfterMs ? "sleeping" : "running";
   }
-  use(what) {
+  asked(what, isUse) {
     this.requests += 1;
     this.log.push(`${new Date().toISOString().slice(11, 19)} ${this.status} ${what}`);
-    if (this.status !== "running") this.wakes += 1;
+    if (this.off && !isUse) return false;
+    const slept = this.status !== "running";
+    if (slept) this.wakes += 1;
     this.off = false;
+    if (slept || isUse) this.touch();
+    return true;
+  }
+  touch() {
     this.usedAt = Date.now();
   }
   listen() {
@@ -321,8 +368,9 @@ class Gate {
 }
 
 const startConsole = (port, computerB, gates) => {
-  const calls = { session: 0 };
+  const calls = { session: 0, total: 0 };
   const server = http.createServer(async (request, response) => {
+    calls.total += 1;
     const send = (status, body) => {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
@@ -336,13 +384,14 @@ const startConsole = (port, computerB, gates) => {
             id: Number(id),
             name: gate.name,
             status: gate.status,
+            economy: { enabled: true, last_active_at: new Date(gate.usedAt).toISOString() },
           })),
         ],
       });
     }
     const gated = /^\/api\/v1\/boxes\/(\d+)\/work\/session$/.exec(request.url)?.[1];
     if (gates[gated] !== undefined && request.method === "POST") {
-      gates[gated].use("console: work/session");
+      gates[gated].asked("console: work/session", true);
       const url = `http://127.0.0.1:${gates[gated].port}/pair#token=${await computerB.pairing()}`;
       return send(200, { url, hostname: gates[gated].name, expires_at: null });
     }
@@ -387,8 +436,10 @@ async function main() {
   const b = new Computer(root, "b", PORT + 1, PORT + 2);
   const sleepy = Object.assign(new Gate(b, PORT + 3, SLEEPS_AFTER_MS), { name: "cloud-sleepy" });
   const turnedOff = Object.assign(new Gate(b, PORT + 4, null), { name: "cloud-off" });
-  await Promise.all([sleepy.listen(), turnedOff.listen()]);
-  const { server } = await startConsole(PORT + 2, b, {
+  const idle = Object.assign(new Gate(b, PORT + 5, IDLE_AFTER_MS), { name: "cloud-idle" });
+  await Promise.all([sleepy.listen(), turnedOff.listen(), idle.listen()]);
+  const { server, calls } = await startConsole(PORT + 2, b, {
+    [BOX_IDLE]: idle,
     [BOX_SLEEPY]: sleepy,
     [BOX_OFF]: turnedOff,
   });
@@ -491,6 +542,56 @@ async function main() {
       second[1].text.includes("RESULT-TWO"),
     );
 
+    // Two that wait for the person's Allow: answered while this computer is
+    // up, and while it is away. The first one's computer has a longer timer.
+    const asking = (computerId, answer) =>
+      `ORDER chat ${JSON.stringify({ computerId, text: `ORDER allow\nORDER work 5 ${answer}`, title: answer, ...provider })}`;
+    const [question, questionAway] = await Promise.all([
+      a.say(null, asking("cloud-idle", "RESULT-ALLOWED"), "question", "approval-required"),
+      a.say(null, asking("cloud-b", "RESULT-ALLOWED-AWAY"), "question away", "approval-required"),
+    ]);
+    /** The person presses Allow in that chat on computer B. */
+    const allow = async (id) => {
+      const thread = await b.thread(id);
+      const request = thread.activities.findLast((entry) => entry.kind === "approval.requested");
+      await b.api("POST", "/api/orchestration/dispatch", {
+        type: "thread.approval.respond",
+        commandId: randomUUID(),
+        threadId: id,
+        requestId: request.payload.requestId,
+        decision: "accept",
+        createdAt: new Date().toISOString(),
+      });
+    };
+    // A lead: the chat "boss" started it, and the person never writes there.
+    const boss = await a.say(
+      null,
+      `ORDER chat ${JSON.stringify({
+        text: [
+          order({ text: "ORDER work 1 LED-ONE", title: "Led one", ...provider }),
+          order({ text: "ORDER work 100 LED-31", title: "Led 31", ...provider }),
+        ].join("\n"),
+        title: "Lead",
+        ...provider,
+      })}`,
+      "boss",
+    );
+    const lead = await childOf(boss);
+    await hears(lead, 1, 60);
+    const asks = await hears(question, 1, 120);
+    const askedAway = await hears(questionAway, 1, 120);
+    check(
+      "a cloud chat that waits for Allow: told after a minute",
+      [asks, askedAway].every(([first]) => first.text.includes("needs the person")),
+    );
+    // A question already told; the person answers some time later.
+    const questionChild = await childOf(question);
+    const awayChild = await childOf(questionAway);
+    await allow(questionChild);
+    idle.touch();
+    const answeredAt = Date.now();
+    const wakesBefore = idle.wakes;
+
     // Three long ones, then this computer goes away while they finish.
     const long = await a.say(
       null,
@@ -547,7 +648,10 @@ async function main() {
       (watch) => ![beforeChild, knownChild].includes(watch.threadId),
     );
     push.outbox = push.outbox.filter((notice) => notice.threadId !== knownChild);
+    // The lead has woken 30 times by itself since its boss wrote.
+    push.hold.selfTurns[lead].count = 30;
     fs.writeFileSync(pushFile, JSON.stringify(push));
+    await allow(awayChild);
     const ledgerFile = path.join(a.state, "assistants/remote-chats-out.json");
     const ledger = JSON.parse(fs.readFileSync(ledgerFile, "utf8"));
     for (const id of [beforeChild, knownChild]) {
@@ -575,6 +679,27 @@ async function main() {
     check("a sleeping computer: its outcome is told", /failed/.test(sleptNews[0].text));
     const old = await hears(before, 1, 90);
     check("started before the update, still working: told", old[0].text.includes("RESULT-OLD"));
+
+    const allowedAway = await hears(questionAway, 2, 60);
+    check(
+      "answered and finished while this computer was off: told after the start",
+      allowedAway[1].text.includes("RESULT-ALLOWED-AWAY"),
+    );
+    const called = await until("the person is called into the lead", 120, async () => {
+      const thread = await a.thread(lead);
+      return thread.personCalledAt ? thread : null;
+    });
+    check(
+      "a lead over 30 turns of its own: held, and the person is called",
+      updatesOf(called).length === 1 && /Write here/.test(called.personCallReason ?? ""),
+      called.personCallReason,
+    );
+    await a.say(boss, `ORDER say ${lead} ${JSON.stringify({ text: "ORDER work 0 go on" })}`);
+    const led = await hears(lead, 2, 40);
+    check(
+      "...the chat that started it wrote: the 31st outcome is told",
+      led[1].text.includes("LED-31"),
+    );
 
     const bad = await hears(failed, 1, 60);
     check(
@@ -626,10 +751,25 @@ async function main() {
       `${JSON.stringify(cost)} ${sleepy.log.slice(sleepyBefore.requests).join("; ")}`,
     );
     check(
-      "the computer turned off: not started, nothing asked of it",
-      turnedOff.off && turnedOff.requests === requestsWhenOff && (await updates(off)).length === 0,
+      "the computer turned off: not started, asked at most once more by an old list",
+      turnedOff.off &&
+        turnedOff.requests <= requestsWhenOff + 1 &&
+        (await updates(off)).length === 0,
       turnedOff.log.slice(requestsWhenOff).join("; "),
     );
+    const allowed = await hears(question, 2, 240);
+    const tookS = Math.round((Date.now() - answeredAt) / 1000);
+    check(
+      "answered there, finished: told before its computer fell asleep, which nothing woke",
+      allowed[1].text.includes("RESULT-ALLOWED") && idle.wakes === wakesBefore && tookS < 215,
+      `${tookS} s after the answer, ${idle.status}`,
+    );
+    await until(
+      "that computer falls asleep in spite of the reads",
+      240,
+      async () => idle.status === "sleeping",
+    );
+    check("...and it does fall asleep", idle.wakes === wakesBefore);
     turnedOff.off = false;
     const on = await hears(off, 1, 240);
     check("...turned on again: told", on[0].text.includes("RESULT-OFF"));
@@ -648,6 +788,9 @@ async function main() {
           busy,
           slept,
           off,
+          question,
+          questionAway,
+          lead,
         }).map(async ([name, id]) => [name, (await updates(id)).length]),
       ),
     );
@@ -663,7 +806,10 @@ async function main() {
         counts.limited === 1 &&
         counts.busy === 2 &&
         counts.slept === 1 &&
-        counts.off === 1,
+        counts.off === 1 &&
+        counts.question === 2 &&
+        counts.questionAway === 2 &&
+        counts.lead === 2,
       JSON.stringify(counts),
     );
     const knownAfter = JSON.parse(fs.readFileSync(ledgerFile, "utf8"))[knownChild];
@@ -671,13 +817,14 @@ async function main() {
       "started before the update and over by the first look: not told",
       counts.known === knownTold && knownBefore.checkedAt === null && knownAfter.checkedAt !== null,
     );
+    console.log(`      requests to the console in all: ${calls.total}`);
     const readBack = (await a.thread(waited)).messages.at(-1).text;
     check("...and it did read the result", readBack.includes("RESULT-READ"));
   } catch (error) {
     check("run", false, String(error));
   } finally {
     for (const computer of [a, b]) if (computer.process?.exitCode === null) await computer.stop();
-    for (const open of [server, sleepy.server, turnedOff.server]) open.close();
+    for (const open of [server, sleepy.server, turnedOff.server, idle.server]) open.close();
     if (results.every(Boolean)) fs.rmSync(root, { recursive: true, force: true });
     else console.log(`logs: ${root}`);
   }

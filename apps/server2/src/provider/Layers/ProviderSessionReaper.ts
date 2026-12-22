@@ -3,6 +3,10 @@ import * as Crypto from "node:crypto";
 import { CommandId, isAssistantProjectId } from "@t3tools/contracts";
 import { Duration, Effect, Layer, Option, Schedule } from "effect";
 
+import {
+  SESSION_REAPER_ORIGIN_COMPONENT,
+  systemCommandOrigin,
+} from "../../orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProviderSessionDirectory } from "../Services/ProviderSessionDirectory.ts";
@@ -131,13 +135,17 @@ const makeProviderSessionReaper = (options?: ProviderSessionReaperLiveOptions) =
             ),
           );
           yield* orchestrationEngine
-            .dispatch({
-              type: "thread.turn.interrupt",
-              commandId: serverCommandId("provider-active-turn-timeout-interrupt"),
-              threadId: binding.threadId,
-              turnId: activeTurnId,
-              createdAt,
-            })
+            .dispatch(
+              {
+                type: "thread.turn.interrupt",
+                commandId: serverCommandId("provider-active-turn-timeout-interrupt"),
+                threadId: binding.threadId,
+                turnId: activeTurnId,
+                createdAt,
+              },
+              // Without it this reads as the person pressing Stop.
+              { origin: systemCommandOrigin(SESSION_REAPER_ORIGIN_COMPONENT, "turn timed out") },
+            )
             .pipe(
               Effect.catch((error) =>
                 Effect.logWarning("provider.session.reaper.active-turn-interrupt-dispatch-failed", {
