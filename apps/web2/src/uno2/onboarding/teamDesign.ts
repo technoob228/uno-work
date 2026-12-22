@@ -66,7 +66,8 @@ export function rankProjects(
 export interface ExistingBotRef {
   readonly id: string;
   readonly name: string;
-  readonly role?: string | undefined;
+  /** Its face, so a new bot gets a different one. */
+  readonly emoji?: string | undefined;
   readonly projects: readonly string[];
 }
 
@@ -160,7 +161,7 @@ export function botReason(
   const found = rankProjects(manifests);
   if (bot.is_main) {
     if (found.length > 1) {
-      return `You have ${found.length} projects. This bot sees them all and hands work to the others.`;
+      return `You have ${found.length} projects. This bot sees them all.`;
     }
     return "Start any task here. It suggests more bots when you need them.";
   }

@@ -7,7 +7,7 @@
  * @module components/onboarding/canon/CanonTeamStep
  */
 import { CheckIcon, CloudIcon, PlusIcon, ZapIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { isElectron } from "../../../env";
 import { cn } from "../../../lib/utils";
@@ -276,6 +276,12 @@ export interface CanonTeamStepProps {
 
 export function CanonTeamStep(props: CanonTeamStepProps) {
   const [auditOpen, setAuditOpen] = useState(false);
+  // Right above the button that was pressed, and scrolled to if it is off screen.
+  const error = props.launching ? null : props.applyError;
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   const bots = newBotsIn(props.proposal.bots, props.existingBotNames);
   const { projects } = props.proposal;
   const nameBySlug = new Map(projects.map((p) => [p.slug, p.name] as const));
@@ -297,17 +303,6 @@ export function CanonTeamStep(props: CanonTeamStepProps) {
           </>
         }
       />
-
-      {props.applyError && !props.launching ? (
-        <div
-          className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-4 py-3 text-[0.8125rem] text-foreground"
-          role="alert"
-          data-testid="team-apply-error"
-        >
-          <span>{props.applyError}</span>
-          <QuietButton onClick={props.onLaunch}>Try again</QuietButton>
-        </div>
-      ) : null}
 
       {props.existingBotNames.length > 0 ? (
         <p className="text-sm text-foreground" data-testid="team-kept">
@@ -385,6 +380,18 @@ export function CanonTeamStep(props: CanonTeamStepProps) {
           </div>
         ) : null}
       </div>
+
+      {error ? (
+        <div
+          ref={errorRef}
+          className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-4 py-3 text-[0.8125rem] text-foreground"
+          role="alert"
+          data-testid="team-apply-error"
+        >
+          <span>{error}</span>
+          <QuietButton onClick={props.onLaunch}>Try again</QuietButton>
+        </div>
+      ) : null}
 
       <ScanAuditDialog open={auditOpen} onOpenChange={setAuditOpen} manifests={props.manifests} />
     </div>

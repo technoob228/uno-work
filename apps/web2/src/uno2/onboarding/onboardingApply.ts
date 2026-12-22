@@ -180,8 +180,12 @@ function resolveBotRoutingRules(
 ): readonly BotRoutingRule[] | undefined {
   if (modelPick && accountSetup && plans) {
     const workSlot = withPick(accountSetup, "work", modelPick, plans).work;
-    const chatSlot = withPick(accountSetup, "chat", modelPick, plans).chat;
     const withWork = botRulesWithRow([], "work", workSlot, accountSetup, plans);
+    // A plan the bot service can't reach yet (signed in only on a computer) can't talk:
+    // the row stays on Default, as for any new bot. Never pinned to Uno AI behind the
+    // back of the card, so talking moves to the plan as soon as it is saved.
+    const talk = withPick(accountSetup, "chat", modelPick, plans).chat;
+    const chatSlot = talk.source === modelPick.source ? talk : null;
     return botRulesWithRow(withWork, "chat", chatSlot, accountSetup, plans);
   }
   const rec = bot.model_recommendation;

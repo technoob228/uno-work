@@ -9,6 +9,7 @@
  * @module uno2/onboarding/onboardingContract
  */
 
+import { newBotAvatar } from "../../components/uno2/botProfile.logic";
 import {
   normalizeOnboardingProjectPath,
   onboardingProjectComparisonPath,
@@ -553,6 +554,42 @@ export function resolveConnectedEnvBotHandId(env: OnboardingConnectedEnvRef): st
   return null;
 }
 
+/** The card the main bot greets with. */
+export function welcomeCardHtml(bots: readonly { readonly name: string }[], goal: string): string {
+  const botChipsHtml = bots
+    .map(
+      (b) =>
+        `<button type="button" onclick="window.uno && window.uno.send('How do I best start working with the ' + this.textContent.trim() + ' bot?')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:var(--uno-card,#ffffff);color:var(--uno-fg,#18181b);font-size:12px;cursor:pointer;"><span>${escapeHtml(b.name)}</span></button>`,
+    )
+    .join("");
+
+  return `<!doctype html>
+<html>
+<body style="margin:0;padding:14px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
+  <div style="display:flex;flex-direction:column;gap:10px;">
+    <div style="font-size:13px;font-weight:600;">Workspace ready · ${bots.length} ${bots.length === 1 ? "bot" : "bots"}</div>
+    <div style="font-size:12px;opacity:0.78;line-height:1.45;">${escapeHtml(goal || "Your weekly plan is open on the right. You can edit it together with the bot.")}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;">${botChipsHtml}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;">
+      <button type="button" onclick="window.uno && window.uno.send('Summarize my projects and suggest 3 next steps')" style="padding:7px 12px;border-radius:8px;border:none;background:var(--uno-primary,#18181b);color:var(--uno-primary-fg,#ffffff);font-size:12px;font-weight:500;cursor:pointer;">Summarize my projects</button>
+      <button type="button" onclick="window.uno && window.uno.send('Show which apps and projects the bots can use now')" style="padding:7px 12px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:transparent;color:inherit;font-size:12px;cursor:pointer;">Check access</button>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+/** The small "This week" widget. */
+export function weekWidgetHtml(goal: string): string {
+  return `<!doctype html>
+<html>
+<body style="margin:0;padding:12px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
+  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">This week</div>
+  <div style="font-size:12px;opacity:0.8;line-height:1.45;">${escapeHtml(goal || "All bots are ready. Start a task or check finished work.")}</div>
+</body>
+</html>`;
+}
+
 /**
  * Deterministic local/fallback proposal generator used when the backend
  * `/api/v1/work/onboarding/synthesize` endpoint isn't deployed yet or fails.
@@ -593,7 +630,7 @@ export function buildFallbackOnboardingProposal(
       secrets_deferred: true,
       reason:
         proj.session_count_30d > 0
-          ? `${proj.session_count_30d} sessions in the last 30 days`
+          ? `${proj.session_count_30d} chats in the last 30 days`
           : proj.stack_hints.length > 0
             ? `Stack: ${proj.stack_hints.slice(0, 3).join(", ")}`
             : "Active project in your work folder",
@@ -676,13 +713,20 @@ export function buildFallbackOnboardingProposal(
 
   // The person's own main bot stays the main one: Launch finds it by name and leaves it as it is.
   const currentMain = existingMainBot(req.existing_bots ?? []);
+  // Every new bot gets a drawn face none of the others has.
+  const faces = (req.existing_bots ?? []).map((bot) => ({ id: bot.id, emoji: bot.emoji ?? "" }));
+  const nextFace = (): string => {
+    const face = newBotAvatar(() => 0, faces);
+    faces.push({ id: face, emoji: face });
+    return face;
+  };
   const bots: OnboardingProposedBot[] = [
     {
       temp_id: mainTempId,
       is_main: true,
       name: currentMain?.name ?? "Uno",
-      emoji: "🧭",
-      role: "Your main bot: takes any task, keeps track and hands work to the others",
+      emoji: auto ? nextFace() : "🧭",
+      role: "Takes any task, keeps track and hands work to the others",
       character,
       instruction:
         "You are the main bot of this workspace. Keep the big picture across all projects, put together the morning summary, route narrow tasks to the specialist bots, and respect quiet hours.",
@@ -721,7 +765,7 @@ export function buildFallbackOnboardingProposal(
       connectors: req.connected_connectors,
       existingBots: req.existing_bots,
     });
-    for (const spec of team) specialistBlueprints.push({ ...spec, emoji: "🤖" });
+    for (const spec of team) specialistBlueprints.push({ ...spec, emoji: nextFace() });
   } else if (req.quiz.team_split === "by_project" && proposedProjects.length > 0) {
     const seenBotSlugs = new Set<string>();
     for (const proj of proposedProjects) {
@@ -780,6 +824,11 @@ export function buildFallbackOnboardingProposal(
         ),
       });
     }
+  }
+
+  // With no other bots, now or already there, the main one has nobody to hand work to.
+  if (specialistBlueprints.length === 0 && (req.existing_bots ?? []).length === 0) {
+    bots[0] = { ...bots[0]!, role: "Takes any task and keeps track of it" };
   }
 
   specialistBlueprints.slice(0, 5).forEach((spec, idx) => {
@@ -850,35 +899,9 @@ export function buildFallbackOnboardingProposal(
       : "- Morning brief is off. You can turn it on in Settings.",
   ].join("\n");
 
-  const botChipsHtml = bots
-    .map(
-      (b) =>
-        `<button type="button" onclick="window.uno && window.uno.send('How do I best start working with the ${escapeHtml(b.name)} bot?')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:var(--uno-card,#ffffff);color:var(--uno-fg,#18181b);font-size:12px;cursor:pointer;"><span>${escapeHtml(b.name)}</span></button>`,
-    )
-    .join("");
-
-  const welcomeHtml = `<!doctype html>
-<html>
-<body style="margin:0;padding:14px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
-  <div style="display:flex;flex-direction:column;gap:10px;">
-    <div style="font-size:13px;font-weight:600;">Workspace ready · ${bots.length} ${bots.length === 1 ? "bot" : "bots"}</div>
-    <div style="font-size:12px;opacity:0.78;line-height:1.45;">${escapeHtml(req.quiz.weekly_goal?.trim() || "Your weekly plan is open on the right. You can edit it together with the bot.")}</div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px;">${botChipsHtml}</div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;">
-      <button type="button" onclick="window.uno && window.uno.send('Summarize my projects and suggest 3 next steps')" style="padding:7px 12px;border-radius:8px;border:none;background:var(--uno-primary,#18181b);color:var(--uno-primary-fg,#ffffff);font-size:12px;font-weight:500;cursor:pointer;">Summarize my projects</button>
-      <button type="button" onclick="window.uno && window.uno.send('Show which connectors and projects the bots can use now')" style="padding:7px 12px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:transparent;color:inherit;font-size:12px;cursor:pointer;">Check access</button>
-    </div>
-  </div>
-</body>
-</html>`;
-
-  const miniWidgetHtml = `<!doctype html>
-<html>
-<body style="margin:0;padding:12px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
-  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">This week</div>
-  <div style="font-size:12px;opacity:0.8;line-height:1.45;">${escapeHtml(req.quiz.weekly_goal?.trim() || "All bots are ready. Start a task or check finished work.")}</div>
-</body>
-</html>`;
+  const goal = req.quiz.weekly_goal?.trim() ?? "";
+  const welcomeHtml = welcomeCardHtml(bots, goal);
+  const miniWidgetHtml = weekWidgetHtml(goal);
 
   const runId = `onb_${Date.now().toString(36)}`;
   const preset =

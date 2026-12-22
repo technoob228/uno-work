@@ -128,6 +128,46 @@ describe("default picks on the review selections", () => {
     );
   });
 
+  /** The rows Launch writes on the main bot, with every model left on its default. */
+  const rowsAfterLaunch = async (plans: readonly YourAiPlan[]) => {
+    const demo = createDemoFluidBotsStore();
+    for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);
+    const botsClient = { ...demo, requestEndpoint: vi.fn(async () => ({ ok: true })) as never };
+    const createBot = vi.spyOn(botsClient, "createBot");
+    await applyOnboardingProposal({
+      proposal,
+      selections: withDefaultModelPicks(
+        buildInitialReviewSelections(proposal),
+        proposal,
+        plans,
+        new Set(),
+      ),
+      quiz: createDefaultQuizAnswers(),
+      deps: {
+        botsClient,
+        accountAiSetup: autoSetup(plans, DEFAULT_ACCOUNT_AI_PREFS),
+        aiPlans: plans,
+        completeOnboardingSettings: async () => undefined,
+        refreshUi: async () => undefined,
+      },
+    });
+    return createBot.mock.calls.find((call) => call[0]?.name === main!.name)?.[0]?.routing_rules;
+  };
+
+  it("talks on the signed-in plan too", async () => {
+    const chat = (await rowsAfterLaunch([CLAUDE]))?.find((rule) => rule.task_type === "chat");
+    expect(chat).toMatchObject({ executor: "native_harness", source_id: "s-claude" });
+  });
+
+  it("a plan signed in only on a computer: talking stays on Default, never pinned to Uno AI", async () => {
+    const rows = await rowsAfterLaunch([plan({ key: "on:claude:me@x.com", family: "claude" })]);
+    expect(rows?.find((rule) => rule.task_type === "chat")).toBeUndefined();
+    expect(rows?.find((rule) => rule.task_type === "work")).toMatchObject({
+      executor: "native_harness",
+      harness: "claude",
+    });
+  });
+
   it("the card shows exactly the model Launch applies", async () => {
     const plans = [CHATGPT];
     const account = autoSetup(plans, DEFAULT_ACCOUNT_AI_PREFS);

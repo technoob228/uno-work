@@ -60,6 +60,7 @@ import {
   subscriptionNudges,
 } from "../../../uno2/onboarding/canon/canonFlow";
 import { launchCanonWorkspace } from "../../../uno2/onboarding/canon/canonLaunch";
+import { joinNames } from "../../../uno2/onboarding/teamDesign";
 import { useCanonSetup } from "../../../uno2/onboarding/canon/useCanonSetup";
 import { languageName, localUndoStorage } from "../../../uno2/onboarding/magic/importPlan";
 import {
@@ -504,7 +505,12 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
       await queryClient.invalidateQueries({ queryKey: SUMMON_STATE_QUERY_KEY });
 
       if (!apply.completed) {
-        setApplyError("Some setup steps didn’t finish. Launch again to complete them.");
+        // The bots are there; a project that can't move must never hold the person here.
+        setApplyError(
+          apply.skippedProjects.length > 0
+            ? `${joinNames([...new Set(apply.skippedProjects)])} didn’t move to the cloud. Try again, or take ${new Set(apply.skippedProjects).size === 1 ? "it" : "them"} out above.`
+            : "Some setup steps didn’t finish. Try again to complete them.",
+        );
         return;
       }
       if (importWarnings.length > 0) {

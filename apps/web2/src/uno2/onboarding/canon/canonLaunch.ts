@@ -7,6 +7,7 @@
  *
  * @module uno2/onboarding/canon/canonLaunch
  */
+import { withFirstDesk } from "./canonFirstDesk";
 import {
   applyMagicImport,
   type ImportRowId,
@@ -67,7 +68,7 @@ export interface CanonLaunchResult {
 export async function launchCanonWorkspace(input: CanonLaunchInput): Promise<CanonLaunchResult> {
   const apply = input.apply ?? applyOnboardingProposal;
   const result = await apply({
-    proposal: input.proposal,
+    proposal: withFirstDesk(input.proposal, input.selections, input.quiz),
     selections: input.selections,
     quiz: input.quiz,
     manifests: input.manifests,
