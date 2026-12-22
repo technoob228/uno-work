@@ -57,7 +57,7 @@ function UserAttachmentChip(props: { readonly file: ParsedUserAttachment }) {
         )}
       </button>
       {open ? (
-        <pre className="max-h-64 overflow-auto border-t border-border bg-muted px-3 py-2 font-mono text-[11.5px] leading-relaxed text-foreground">
+        <pre className="max-h-64 overflow-auto border-t border-border bg-muted px-3 py-2 font-mono text-[0.71875rem] leading-relaxed text-foreground">
           <code>{file.content}</code>
         </pre>
       ) : null}
@@ -97,7 +97,7 @@ export function UserMessageBubble(props: {
 
   return (
     <div className="group flex flex-col items-end" data-testid={`user-message-${message.id}`}>
-      <div className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[15px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
+      <div className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[0.9375rem] leading-relaxed text-foreground [overflow-wrap:anywhere]">
         {quotes.length > 0 ? <SentQuotes quotes={quotes} /> : null}
         {recordingPart.recording ? (
           <RecordingMessageCard
