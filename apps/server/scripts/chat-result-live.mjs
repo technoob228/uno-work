@@ -447,14 +447,14 @@ const until = async (what, seconds, check) => {
 
 /**
  * A chat that its own computer's restart cuts off in the middle, after it has
- * already written something: a clean restart of the desktop app lets it go on
- * by itself, a crash doesn't.
+ * already written something: after an update or restart of the desktop app it
+ * goes on by itself, after a crash it doesn't.
  */
 async function restarts(c, check) {
   await c.addProject();
   await c.start("desktop");
   await sleep(6000);
-  const cutOff = async (title, signal) => {
+  const cutOff = async (title, byApp) => {
     const text = `ORDER tell Let me look at the files first.\nORDER work 600 never`;
     const starter = await c.say(
       null,
@@ -469,7 +469,12 @@ async function restarts(c, check) {
       ),
     );
     await sleep(3000);
-    await c.stop(signal);
+    if (byApp) {
+      // As the desktop does before it restarts or updates (desktopRestartIntent.ts).
+      const note = path.join(c.state, "desktop-restart-intent.json");
+      fs.writeFileSync(note, JSON.stringify({ at: new Date().toISOString() }));
+    }
+    await c.stop("SIGKILL");
     await c.start("desktop");
     return starter;
   };
@@ -479,13 +484,13 @@ async function restarts(c, check) {
     await sleep(20_000);
     return update();
   };
-  const cut = await heardBy(await cutOff("Cut", "SIGTERM"), 90);
+  const cut = await heardBy(await cutOff("Cut", true), 90);
   check(
     "cut off by a restart, went on by itself: told once, with its real result",
     cut.length === 1 && cut[0].text.includes("RESULT-WENT-ON") && /— finished/.test(cut[0].text),
     cut.map((update) => update.text.split("\n").at(4)).join(" | "),
   );
-  const crashed = await heardBy(await cutOff("Crashed", "SIGKILL"), 400);
+  const crashed = await heardBy(await cutOff("Crashed", false), 400);
   check(
     "cut off by a crash: told once, as failed",
     crashed.length === 1 && /— failed/.test(crashed[0].text),
