@@ -7,7 +7,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckIcon } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 
 import { type AiRole, botRulesFromSetup, isTalkRole } from "../../uno2/aiSetup.logic";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
@@ -20,7 +20,6 @@ import { newBotAvatar } from "./botProfile.logic";
 import {
   botNamed,
   CARD_TEXT,
-  computersLine,
   CREATE_BOT_CARD,
   type CreateProblem,
   createInputOf,
@@ -28,10 +27,10 @@ import {
   type PreparedBot,
   projectsOf,
 } from "./preparedBot.logic";
+import { OwnComputersChoice, useWaitedEnough } from "./OwnComputersChoice";
 import { PrimaryButton, QuietButton, TextAction } from "./uno2Layout";
 
-/** A busy account answers the project list for up to two minutes; the card doesn't hold Create that long. */
-const PROJECTS_WAIT_MS = 8_000;
+const NONE_OFF: ReadonlySet<string> = new Set();
 
 export function PreparedBotCard(props: {
   readonly card: BotChoiceCard;
@@ -57,15 +56,12 @@ export function PreparedBotCard(props: {
   const [shown, setShown] = useState(false);
 
   const projects = projectsOf(bot, cloud.projects);
-  const [waitedEnough, setWaitedEnough] = useState(false);
-  const checkingProjects = cloud.isPending && !waitedEnough && bot.askedProjects.length > 0;
+  // A busy account answers for up to two minutes; the card doesn't hold Create that long.
+  const waitingProjects = cloud.isPending && bot.askedProjects.length > 0;
+  const waitedEnough = useWaitedEnough(waitingProjects || own.isLoading);
+  const checkingProjects = waitingProjects && !waitedEnough;
   const checkingComputers = own.isLoading && !waitedEnough;
-  const checking = checkingProjects || checkingComputers;
-  useEffect(() => {
-    if (!checking) return;
-    const timer = setTimeout(() => setWaitedEnough(true), PROJECTS_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [checking]);
+  const [off, setOff] = useState(NONE_OFF);
   const selected = card.selected ?? answered;
   const there = botNamed(bots, bot.name);
   const openId = createdId ?? there?.id ?? null;
@@ -88,13 +84,19 @@ export function PreparedBotCard(props: {
       queryClient.setQueryData(uno2QueryKeys.bots, now);
       if (botNamed(now, bot.name)) return;
       const made = await createBot.mutateAsync(
-        createInputOf(card, bot, projects, {
-          emoji: newBotAvatar(Math.random, now),
-          // As New bot does: the account's work rows; talking stays on Default.
-          routing_rules: botRulesFromSetup(accountAi.setup, accountAi.plans, {
-            followsAccount: true,
-          }).filter((rule) => !isTalkRole(rule.task_type as AiRole)),
-        }, own.computers),
+        createInputOf(
+          card,
+          bot,
+          projects,
+          {
+            emoji: newBotAvatar(Math.random, now),
+            // As New bot does: the account's work rows; talking stays on Default.
+            routing_rules: botRulesFromSetup(accountAi.setup, accountAi.plans, {
+              followsAccount: true,
+            }).filter((rule) => !isTalkRole(rule.task_type as AiRole)),
+          },
+          own.computers.filter((computer) => !off.has(computer.id)),
+        ),
       );
       setCreatedId(made.id);
       // The bot is there whatever happens to this line; it only closes the card in the conversation.
@@ -163,10 +165,11 @@ export function PreparedBotCard(props: {
       text.projects,
       checkingProjects
         ? text.checking
-        : projects.found.map(({ ref, title }) => (title === ref ? ref : `${title} (${ref})`)).join(", ") ||
-          text.noProjects,
+        : projects.found
+            .map(({ ref, title }) => (title === ref ? ref : `${title} (${ref})`))
+            .join(", ") || text.noProjects,
     ],
-    [text.computers, checkingComputers ? text.checking : computersLine(bot.lang, own.computers)],
+    [text.computers, checkingComputers ? text.checking : text.cloud],
     [text.connections, text.noConnections],
   ] as const;
 
@@ -192,6 +195,17 @@ export function PreparedBotCard(props: {
           </Fragment>
         ))}
       </dl>
+      {own.computers.length > 0 ? (
+        <div className="mt-2.5">
+          <OwnComputersChoice
+            lang={bot.lang}
+            computers={own.computers}
+            off={off}
+            onChange={setOff}
+            disabled={busy}
+          />
+        </div>
+      ) : null}
       {!checkingProjects && projects.unknown.length > 0 ? (
         <p className="mt-1 break-words text-xs text-muted-foreground">
           {(cloud.projects === null ? text.uncheckedProject : text.unknownProject)(

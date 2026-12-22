@@ -4,7 +4,7 @@ import { FluidBotsConnectingError } from "../../uno2/fluidBotsClient";
 import type { BotChoiceCard } from "../../uno2/types";
 import {
   botNamed,
-  computersLine,
+  computerText,
   createInputOf,
   createProblem,
   preparedBot,
@@ -48,12 +48,18 @@ describe("preparedBot", () => {
     const input = createInputOf(c, bot, projectsOf(bot, account), defaults, [laptop]);
     expect(input.allowed_computers).toEqual(["ephemeral", "spark", "computer:7"]);
     expect(input.personal_mac_ids).toEqual(["computer:7"]);
-    expect(computersLine("en", [])).toBe("Uno cloud");
-    expect(computersLine("en", [laptop])).toBe(
-      "Uno cloud, Laptop. The bot will ask for folders separately",
+    expect(createInputOf(c, bot, projectsOf(bot, account), defaults, []).allowed_computers).toEqual(
+      ["ephemeral", "spark"],
     );
-    expect(computersLine("en", [{ ...laptop, botAllowedFolders: ["~/work"] }])).toBe(
-      "Uno cloud, Laptop. Open folders: ~/work",
+    expect(computerText("en", laptop)).toEqual({
+      label: "Reads on Laptop",
+      folders: "No open folders yet. The bot asks for each one.",
+    });
+    const opened = { ...laptop, botAllowedFolders: ["~/work"] };
+    expect(computerText("en", opened).folders).toBe("Open folders: ~/work");
+    // Bots are switched off there: nothing is open, whatever is written.
+    expect(computerText("ru", { ...opened, botExecEnabled: false }).folders).toBe(
+      "Открытых папок нет. К каждой бот попросит доступ.",
     );
   });
 

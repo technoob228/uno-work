@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
 import type { BotChoiceCard, BotTask, TaskTraceEntry } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
+import { WORK_COMPUTERS_POLICY_KEY } from "../../uno2/workComputersPolicy";
 import { cloudQueryKeys } from "../files2/useCloudProjects";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -45,7 +46,7 @@ vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () =>
 const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
 const { botSettingsPartOf, parseBotSettingsTab } = await import("./BotSettingsView");
 const { BotSettingsBody } = await import("./BotSettingsSheet");
-const { NEW_BOT_ACCESS, NewBotForm } = await import("./BotDialogs");
+const { NEW_BOT_ACCESS, newBotAccess, NewBotForm } = await import("./BotDialogs");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
 const { ActiveTasksBar, TraceSteps, traceStepTitle } = await import("./BotTaskTrace");
 const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./BotMemoryDrawer");
@@ -162,6 +163,41 @@ describe("Bot settings", () => {
     expect(NEW_BOT_ACCESS.projects).toEqual([]);
   });
 
+  const laptops = [
+    {
+      id: "7",
+      name: "Laptop",
+      botExecEnabled: true,
+      botAllowedFolders: ["~/work", "~/notes"],
+      localPolicy: null,
+    },
+    { id: "8", name: "Studio", botExecEnabled: true, botAllowedFolders: [], localPolicy: null },
+  ];
+
+  it("New bot names the person's computers and the folders open there, each ticked", async () => {
+    const { queryClient } = await seededClient();
+    queryClient.setQueryData(WORK_COMPUTERS_POLICY_KEY, laptops);
+    const html = render(queryClient, <NewBotForm enabled onCreated={() => undefined} />);
+    expect(html).toContain("Reads on Laptop");
+    expect(html).toContain("Open folders: ~/work, ~/notes");
+    expect(html).toContain("Reads on Studio");
+    expect(html).toContain("No open folders yet. The bot asks for each one.");
+    expect(html.match(/role="checkbox"[^>]*aria-checked="true"/g)).toHaveLength(2);
+  });
+
+  it("a computer taken off is not given, and the bot service hears it", () => {
+    expect(newBotAccess(laptops)).toMatchObject({
+      allowed_computers: ["*", "computer:7", "computer:8"],
+      personal_mac_ids: ["computer:7", "computer:8"],
+    });
+    expect(newBotAccess(laptops.slice(1))).toMatchObject({
+      allowed_computers: ["*", "computer:8"],
+      personal_mac_ids: ["computer:8"],
+    });
+    // An empty list is an answer; a missing one would let the service add them all.
+    expect(newBotAccess([])).toMatchObject({ allowed_computers: ["*"], personal_mac_ids: [] });
+  });
+
   describe("a bot prepared by another bot", () => {
     const cardOf = (bot: object, rest: object = {}) =>
       ({
@@ -194,6 +230,23 @@ describe("Bot settings", () => {
       expect(html).toContain("Family money (family-money)");
       expect(html).toContain("Нет среди твоих проектов: nope");
       expect(html.indexOf("Family money")).toBeLessThan(html.indexOf("Погода."));
+    });
+
+    it("names the person's computers and open folders, each ticked, before the bot's words", async () => {
+      const { queryClient } = await seededClient();
+      queryClient.setQueryData(WORK_COMPUTERS_POLICY_KEY, laptops);
+      const html = render(
+        queryClient,
+        <BotCards
+          cards={[cardOf({ name: "Shadow", role: "Погода", instruction: "Слова бота." })]}
+          onChoose={async () => undefined}
+        />,
+      );
+      expect(html).toContain("Читает на Laptop");
+      expect(html).toContain("Открыты папки: ~/work, ~/notes");
+      expect(html).toContain("Открытых папок нет. К каждой бот попросит доступ.");
+      expect(html.match(/role="checkbox"[^>]*aria-checked="true"/g)).toHaveLength(2);
+      expect(html.indexOf("Читает на Studio")).toBeLessThan(html.indexOf("Слова бота."));
     });
 
     it("offers no second bot of the same name, and says when none was made", async () => {
