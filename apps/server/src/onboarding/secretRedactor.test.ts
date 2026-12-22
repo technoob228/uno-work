@@ -58,6 +58,42 @@ describe("secretRedactor", () => {
     }
   });
 
+  it("masks what a command, a header or a note gives away", () => {
+    for (const [line, kept] of [
+      ["mysql -u root --password hunter2 shop", "mysql -u root --password [redacted] shop"],
+      ["tool --password=x1", "tool --password=[redacted]"],
+      ["tool --token 'a b' run", "tool --token [redacted] run"],
+      ["tool --api-key k1 run", "tool --api-key [redacted] run"],
+      ["mysql -uroot -phunter2 shop", "mysql -uroot -p[redacted] shop"],
+      ["mysqldump -p'hunter 2' shop", "mysqldump -p[redacted] shop"],
+      ["sshpass -p hunter2 ssh a@b", "sshpass -p [redacted] ssh a@b"],
+      ["curl -u admin:hunter2 https://a.example", "curl -u admin:[redacted] https://a.example"],
+      ["curl --user admin:hunter2 https://a.example", "curl --user admin:[redacted] https://a.example"],
+      ["Authorization: Basic YTpi", "Authorization: Basic [redacted]"],
+      ['"authorization": "Token abc"', '"authorization": "Token [redacted]"'],
+      ["X-Api-Key: abc", "X-Api-Key: [redacted]"],
+      ["passphrase=opensesame", "passphrase=[redacted]"],
+      ["passphrase: 'open sesame'", "passphrase: [redacted]"],
+      ["password=abc", "password=[redacted]"],
+      ["пароль: котик", "пароль: [redacted]"],
+      ["Пароль от почты - котик1", "Пароль от почты - [redacted]"],
+      ["токен = abc", "токен = [redacted]"],
+      ["Ключ API: abc", "Ключ API: [redacted]"],
+      ["кодовая фраза: «кот дом»", "кодовая фраза: [redacted]"],
+      ['["--password", "hunter2"]', '["--password", [redacted]]'],
+      ["mysql \\\n  -phunter2", "mysql \\\n  -p[redacted]"],
+      ["redis://:hunter2@h/0", "redis://[redacted]@h/0"],
+      ["пароль hunter2", "пароль [redacted]"],
+      ["пароль\nhunter2", "пароль\n[redacted]"],
+      ["логин/пароль: ann / кот", "логин/пароль: [redacted]"],
+      ["| password | кот |", "| password | [redacted]|"],
+      ['Authorization: Digest a="b", c="d"', "Authorization: Digest [redacted]"],
+      ["Basic dXNlcjpwYXNz", "Basic [redacted]"],
+    ] as const) {
+      expect(redactOnboardingText(line).text).toBe(kept);
+    }
+  });
+
   it("masks a private key that was cut off before its end", () => {
     const { text } = redactOnboardingText(
       "a\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1r\nZXktdjEAAA\n",
@@ -74,6 +110,17 @@ describe("secretRedactor", () => {
       "KEYBOARD_LAYOUT=us",
       "passwordless: true",
       "the password: ask Ann",
+      "mkdir -p src/app && cp -pr a b",
+      "serve -p 8080:80 -u 1000:1000 web",
+      "ssh -p 2222 a@b",
+      "tool --password-file /run/x",
+      "const token = readToken();",
+      "Ключевая мысль: проще",
+      "Пароль меняем раз в год",
+      "Basic Authentication is on",
+      "if (password == null) return",
+      "| Password |\n| --- |",
+      "password policy: 12 chars",
     ]) {
       expect(redactOnboardingText(line)).toEqual({ text: line, redactedCount: 0 });
     }

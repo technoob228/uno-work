@@ -18,7 +18,7 @@ const JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10
 const BEARER_RE = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi;
 
 const URL_CREDENTIALS_RE =
-  /\b((?:https?|ssh|git|postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?):\/\/)([^:@\s/]+):([^@\s/]+)@/gi;
+  /\b([a-z][a-z0-9+.-]{1,20}:\/\/)([^:@\s/]*):([^@\s/]+)@/gi;
 
 const PROVIDER_TOKEN_RE = new RegExp(
   [
@@ -44,11 +44,87 @@ const PROVIDER_TOKEN_RE = new RegExp(
 
 /** `db_password`, `"password":`, `clientSecret`: the name may have a start and stand in quotes. */
 const KEY_VALUE_SECRET_RE =
-  /\b((?:[A-Za-z0-9]+[_.-])*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|session[_-]?token|webhook[_-]?secret)["']?)\s*([:=])\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s'",;]{6,}))/gi;
+  /\b([A-Za-z0-9_.-]{0,40}?(?:password|passwd|passphrase|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|session[_-]?token|webhook[_-]?secret)["']?)\s*([:=])\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s'",;]{6,}))/gi;
 
 /** A setting in capitals whose name says it is secret: any value, short ones too. */
 const SECRET_SETTING_RE =
   /\b((?:[A-Z0-9]+_)*(?:PASSWORD|PASSWD|PWD|PASS|PASSPHRASE|SECRET|TOKEN|DSN|(?:API|ACCESS|SECRET|PRIVATE|ENCRYPTION|SIGNING|MASTER|SERVICE|AUTH|APP|SESSION|JWT)_KEY)["']?)[ \t]*([:=])[ \t]*(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s'",;]+)/g;
+
+const VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|«[^»\r\n]*»|[^\s'",;]+)`;
+/** The rest of a command, over `\` at the end of a line. */
+const COMMAND = String.raw`(?:[^\r\n|;&]|\\\r?\n){0,400}?`;
+const SECRET_WORD = String.raw`(?:password|passwd|passphrase|pass|pwd|secret|token|(?:api|access|secret|private|auth)[_-]?key)`;
+const RU_SECRET_WORD = String.raw`(?:парол[а-я]{0,3}|токен[а-я]{0,2}|секрет|пин(?:-?код)?|(?:кодов|секретн|парольн)[а-я]{2} (?:фраз[а-я]|слов[а-я]|ключ)|(?:api|апи)[ -]?ключ|ключ(?: (?:api|апи|доступа|шифрования|лицензии))?)`;
+
+/**
+ * Where people and programs write a secret down: a command, a header, a note.
+ * Group 1 stays, the rest of the match goes.
+ */
+const WRITTEN_DOWN: ReadonlyArray<RegExp> = [
+  // --password x, --db-password=x, "--token", "x"
+  new RegExp(
+    String.raw`((?<![\w-])--?(?:[a-z0-9]+-){0,4}${SECRET_WORD}(?:=|["']?[ \t]*,[ \t]*|[ \t]+(?:\\\r?\n[ \t]*)?))(?!-)${VALUE}`,
+    "gi",
+  ),
+  // mysql -px; sshpass -p x, … login -p x; redis-cli -a x; zip -P x
+  new RegExp(String.raw`(\b(?:mysql|mariadb|7z)[\w-]*[ \t]${COMMAND}(?<=\s)-p)${VALUE}`, "g"),
+  new RegExp(String.raw`(\b(?:sshpass|login)[ \t]${COMMAND}(?<=\s)-p[ \t]*)${VALUE}`, "g"),
+  new RegExp(String.raw`(\bredis-cli[ \t]${COMMAND}(?<=\s)-a[ \t]*)${VALUE}`, "g"),
+  new RegExp(String.raw`(\b(?:un)?zip[ \t]${COMMAND}(?<=\s)-P[ \t]*)${VALUE}`, "g"),
+  // curl -u name:x
+  new RegExp(
+    String.raw`(\bcurl[ \t]${COMMAND}(?<=\s)(?:-u|-U|--user|--proxy-user)[ \t=]*["']?[^\s:"']*:)[^\s"']+`,
+    "g",
+  ),
+  /(\bauthorization["']?[ \t]*[:=][ \t]*["']?Digest[ \t]+)[^\r\n]+/gi,
+  // Authorization: Basic x; X-Api-Key: x; Cookie: x
+  /(\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?(?:[A-Za-z][\w-]*[ \t]+(?=\S))?)[^\r\n"']+/gi,
+  /(\bx-[a-z-]{0,40}(?:key|token|secret|auth)["']?[ \t]*:[ \t]*["']?)[^\s"']+/gi,
+  /(\b(?:set-)?cookie["']?[ \t]*:[ \t]*["']?)[^\r\n"']+/gi,
+  // password=x, however short
+  new RegExp(
+    String.raw`(\b[A-Za-z0-9_.-]{0,40}?(?:password|passwd|passphrase|pwd)[ \t]*=(?![=>])[ \t]*)${VALUE}`,
+    "gi",
+  ),
+  // A line of its own: "pass: x"
+  new RegExp(
+    String.raw`(^[ \t>*-]*["'*]{0,2}${SECRET_WORD}["'*]{0,2}[ \t]*:["'*]{0,2}[ \t]*)${VALUE}(?=[ \t,;]*$)`,
+    "gim",
+  ),
+  // login/password: a / x
+  new RegExp(
+    String.raw`((?:login|user(?:name)?|логин|почта)[ \t]*(?:[/,+&]|and|и)[ \t]*(?:${SECRET_WORD}|${RU_SECRET_WORD})["'*]{0,2}[ \t]*[:=-][ \t]*)[^\r\n]+`,
+    "gi",
+  ),
+  // | password | x |
+  new RegExp(
+    String.raw`(\|[ \t*]*(?:${SECRET_WORD}|${RU_SECRET_WORD})[ \t*]*\|[ \t]*)(?![ \t:-]+\|)[^\s|][^\r\n|]*`,
+    "gi",
+  ),
+  // The word on one line, x1y2z on the next.
+  new RegExp(
+    String.raw`(^[^\r\n]{0,60}(?:password|passphrase|парол[а-я]{0,3})["'*:]{0,3}[ \t]*\r?\n[ \t>*-]*)(?=\S*\d)(?=\S{5,}[ \t]*$)${VALUE}`,
+    "gim",
+  ),
+  // the password is x1y2z
+  new RegExp(
+    String.raw`(\b(?:password|passphrase|token|pin)(?:[ \t]+is|[ \t]+[-–—])?[ \t]+)(?=\S*\d)(?=\S{5})${VALUE}`,
+    "gi",
+  ),
+  // пароль: x, Пароль от почты = x, «кодовая фраза: …»
+  new RegExp(
+    String.raw`((?<![а-яёa-z])${RU_SECRET_WORD}(?![а-яё])(?:[ \t]+[^\s:=]{1,30}){0,4}?["'*]{0,2}[ \t]*[:=]["'*]{0,2}[ \t]*)${VALUE}`,
+    "gi",
+  ),
+  // Пароль от почты - x1, пароль x1y2z
+  new RegExp(
+    String.raw`((?<![а-яёa-z])${RU_SECRET_WORD}(?![а-яё])(?:(?:[ \t]+[^\s:=]{1,30}){0,4}?[ \t]+[-–—][ \t]+(?=\S*\d|["'«])|[ \t]+(?=\S*\d)(?=\S{5})))${VALUE}`,
+    "gi",
+  ),
+];
+
+/** `Basic dXNlcjpwYXNz` away from its header: masked when it decodes to `name:password`. */
+const BASIC_RE = /\b(Basic[ \t]+)([A-Za-z0-9+/]{4,}={0,2})/gi;
 
 const LONG_CANDIDATE_TOKEN_RE = /(?<![/\w.-])[A-Za-z0-9+/_-]{32,}(?![/\w.-])/g;
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -122,6 +198,22 @@ export function redactOnboardingText(input: string): RedactionResult {
     count += 1;
     return REDACTED;
   });
+
+  out = out.replace(BASIC_RE, (match, prefix: string, value: string) => {
+    if (!/^[\x20-\x7e]*:[\x20-\x7e]*$/.test(Buffer.from(value, "base64").toString("latin1"))) {
+      return match;
+    }
+    count += 1;
+    return `${prefix}${REDACTED}`;
+  });
+
+  for (const pattern of WRITTEN_DOWN) {
+    out = out.replace(pattern, (match, kept: string) => {
+      if (match.slice(kept.length).includes(REDACTED)) return match;
+      count += 1;
+      return `${kept}${REDACTED}`;
+    });
+  }
 
   for (const pattern of [SECRET_SETTING_RE, KEY_VALUE_SECRET_RE]) {
     out = out.replace(pattern, (match, key: string, sep: string) => {

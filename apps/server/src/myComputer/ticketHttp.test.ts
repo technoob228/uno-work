@@ -116,6 +116,7 @@ beforeEach(async () => {
         type: "result",
         ...place,
         truncated: false,
+        closed: 2,
         entries: Object.entries(files)
           .filter(([name]) => name.startsWith(`${base}/`))
           .map(([name, text]) => ({
@@ -461,11 +462,17 @@ describe("this computer's own settings", () => {
   });
 
   it("a harmless name that leads to a closed place gives nothing", async () => {
-    files[`${CHATS}/notes.txt`] = "hidden-text";
-    const read = { act: "read", path: `${CHATS}/notes.txt` };
+    await shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: ["~/projects"],
+    });
+    const place = `${HOME}/projects/a`;
+    files[`${place}/notes.txt`] = "hidden-text";
+    const read = { act: "read", path: `${place}/notes.txt`, folders: ["~/projects"] };
     expect(await outcome(read)).toMatchObject({ result: { text: "hidden-text" } });
     for (const [real, code] of [
-      [`${CHATS}/.env`, "always_closed"],
+      [`${place}/.env`, "always_closed"],
+      [`${place}/settings.json`, "always_closed"],
       [`${HOME}/Documents/notes.txt`, "folder_closed_here"],
       [null, "helper_update_needed"],
     ] as const) {
@@ -479,19 +486,53 @@ describe("this computer's own settings", () => {
   it("closed names don't show in a list, wherever the list really is", async () => {
     await shape.trust.setSettings({
       ...(await shape.trust.settings()),
-      allowedFolders: ["~/.config"],
+      allowedFolders: ["~/projects"],
     });
-    for (const name of ["link/gh", "link/fish", "link/tls.key", "link/README.md"]) {
-      files[`${HOME}/.config/${name}`] = "x";
+    for (const name of ["link/notes.md", "link/settings.json", "link/tls.key", "link/README.md", "link/.x"]) {
+      files[`${HOME}/projects/${name}`] = "x";
     }
-    realOf = () => `${HOME}/.config`;
+    realOf = () => `${HOME}/projects/real`;
     const answer = await outcome({
       act: "list",
-      path: "~/.config/link",
-      folders: ["~/.config"],
+      path: "~/projects/link",
+      folders: ["~/projects"],
     });
     const { entries } = answer["result"] as { entries: Array<{ name: string }> };
-    expect(entries.map((entry) => entry.name)).toEqual(["fish", "README.md"]);
+    expect(entries.map((entry) => entry.name)).toEqual(["notes.md", "README.md"]);
+    expect(answer["result"]).toMatchObject({ notShown: 5 });
+  });
+
+  it("only documents, source code and chats of Claude are read, each by its own action", async () => {
+    await shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: ["~"],
+    });
+    const folders = ["~"];
+    for (const [act, name] of [
+      ["read", "~/.claude/CLAUDE.md"],
+      ["read", "~/projects/a/config.json"],
+      ["read", "~/projects/a/unknown.kind"],
+      ["read", "~/projects/a/Пароли.md"],
+      ["read", CHAT],
+      ["list", CHATS],
+      ["chats", "~/projects/a"],
+      ["chats", "~/.claude"],
+      ["chat", "~/projects/a/README.md"],
+    ] as const) {
+      expect([act, name, await outcome({ act, path: name, folders })]).toMatchObject([
+        act,
+        name,
+        { code: "always_closed" },
+      ]);
+    }
+    expect(looks).toEqual([]);
+    files[`${HOME}/projects/a/main.ts`] = "code";
+    expect(await outcome({ act: "read", path: "~/projects/a/main.ts", folders })).toMatchObject({
+      result: { text: "code" },
+    });
+    expect(looks.at(-1)).not.toHaveProperty("chats");
+    expect(await outcome({ act: "chat", path: CHAT, folders })).toHaveProperty("result");
+    expect(looks.at(-1)).toMatchObject({ chats: true });
   });
 
   it("“Stop all agents” stops bots too; being idle doesn't", async () => {
@@ -531,7 +572,8 @@ describe("this computer's own settings", () => {
   });
 
   it("the helper's refusal comes back with its code", async () => {
-    expect(await outcome({ act: "read", path: `${CHATS}/none.txt` })).toMatchObject({
+    delete files[CHAT];
+    expect(await outcome({ act: "chat", path: CHAT })).toMatchObject({
       code: "not_found",
     });
   });

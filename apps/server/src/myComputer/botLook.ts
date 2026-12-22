@@ -29,7 +29,7 @@ import {
   type LookInput,
   type MyComputerCore,
 } from "./myComputerCore.ts";
-import { closedToBots } from "./closedToBots.ts";
+import { notReadableByBots, type BotReads } from "./closedToBots.ts";
 import { expandHome, isInside, normalizePosix } from "./trust/pathPolicy.ts";
 import type { TrustStore } from "./trust/trustStore.ts";
 
@@ -140,6 +140,9 @@ export function rootsHere(
   return [...roots];
 }
 
+const readsWhat = (chats: boolean, folder: boolean): BotReads =>
+  chats ? (folder ? "chat-folder" : "chat") : folder ? "folder" : "file";
+
 const CLOSED = (why: string) => new LookRefusal("always_closed", `Closed to bots: ${why}.`);
 
 /**
@@ -151,10 +154,11 @@ function checkedLook(
   roots: ReadonlyArray<string>,
   home: string,
   caseInsensitive: boolean,
+  chats: boolean,
 ): Look {
   const same = (path: string) => normalizePosix(path).normalize("NFC");
   return async (input) => {
-    const answer = await look(input);
+    const answer = await look(chats ? { ...input, chats } : input);
     const { real, home: realHome } = answer;
     if (typeof real !== "string" || typeof realHome !== "string" || !real.startsWith("/")) {
       throw new LookRefusal(
@@ -169,14 +173,22 @@ function checkedLook(
     if (!places.some((root) => isInside(same(real), same(root), caseInsensitive))) {
       throw new LookRefusal("folder_closed_here", "This leads outside the allowed folders.");
     }
-    const closed = closedToBots(real, realHome);
+    const closed = notReadableByBots(readsWhat(chats, input.act === "list"), real, realHome);
     if (closed !== null) throw CLOSED(closed);
     if (input.act !== "list") return answer;
+    const all = entriesOf(answer);
+    const entries = all.filter(
+      (entry) =>
+        notReadableByBots(
+          readsWhat(chats, entry.type === "dir"),
+          `${real}/${entry.name}`,
+          realHome,
+        ) === null,
+    );
     return {
       ...answer,
-      entries: entriesOf(answer).filter(
-        (entry) => closedToBots(`${real}/${entry.name}`, realHome) === null,
-      ),
+      entries,
+      closed: numberOf(answer["closed"]) + all.length - entries.length,
     };
   };
 }
@@ -350,6 +362,8 @@ async function doJob(
       const fit = fitting(found.slice(0, clampLimit(job.limit, LIST_DEFAULT, 500)));
       return {
         entries: fit.items,
+        // Settings, keys, hidden files: only how many, never their names.
+        notShown: numberOf(answer["closed"]),
         truncated: answer["truncated"] === true || fit.items.length < found.length,
       };
     }
@@ -437,7 +451,12 @@ export async function runLookJob(
           "This folder isn't in the allowed folders of Uno Work's own settings (Settings → Computer → Allowed folders). The person can add it there.",
       };
     }
-    const closed = closedToBots(target, home);
+    const chats = job.act === "chats" || job.act === "chat";
+    const closed = notReadableByBots(
+      readsWhat(chats, job.act === "chats" || job.act === "list"),
+      target,
+      home,
+    );
     if (closed !== null) throw CLOSED(closed);
     const result = await core.looking(
       { computerId: job.computerId, botId: job.botId, summary: `${SUMMARY[job.act]} ${job.path}` },
@@ -445,7 +464,7 @@ export async function runLookJob(
       async (look) => {
         // "Stop all agents" may have come between the first check and here.
         if (await stoppedByOwner(trust)) throw STOPPED();
-        const checked = checkedLook(look, allowed, home, caseInsensitive);
+        const checked = checkedLook(look, allowed, home, caseInsensitive, chats);
         return doJob(checked, allowed, { ...job, path: target, asked: job.path });
       },
       signal,

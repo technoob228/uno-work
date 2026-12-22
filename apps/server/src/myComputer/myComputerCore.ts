@@ -192,6 +192,8 @@ export interface LookInput {
   readonly deep?: boolean | undefined;
   /** `list`: changed after this time, ms. */
   readonly since?: number | undefined;
+  /** Claude's chats and nothing else; without it chats are closed. */
+  readonly chats?: boolean | undefined;
 }
 
 /** Shape of an answer from the helper: the contract leaves it open. */
