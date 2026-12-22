@@ -17,6 +17,7 @@ import * as os from "node:os";
 import type {
   AssistantPreset,
   ManagerRemoteChatCreateInput,
+  ManagerRemoteChatMessageInput,
   ManagerRemoteChatResult,
   ManagerRemoteChatStatus,
   RuntimeMode,
@@ -25,6 +26,11 @@ import { Context, Effect, Layer, Option } from "effect";
 
 import { readAppAccess } from "../assistants/localAssistantStore.ts";
 import { clipMiddle } from "../manager/assistantPush.ts";
+import {
+  computerPowerOf,
+  NO_COMPUTERS_SEEN,
+  type ComputersSeen,
+} from "../manager/chatRemoteReads.ts";
 import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
@@ -38,6 +44,7 @@ import {
   remoteErrorText,
   type RemoteDaemonClient,
   type RemoteDaemonReply,
+  type RemotePairing,
 } from "./remoteDaemonClient.ts";
 import {
   readOutgoingRemoteChats,
@@ -51,9 +58,6 @@ import { resolveComputerRef } from "./target.ts";
 export const REMOTE_CHAT_LEDGER_MESSAGE_CHARS = 1_200;
 
 export const REMOTE_CHATS_PATH = "/api/manager/remote-chats";
-
-/** Box statuses of a computer that is up (the web's `isBoxRunning`). */
-const AWAKE_STATUSES: ReadonlySet<string> = new Set(["running", "active", "on"]);
 
 export type RemoteTarget =
   | { readonly kind: "this" }
@@ -83,6 +87,16 @@ export interface RemoteChatStarted extends ManagerRemoteChatResult {
   readonly computer: { readonly boxId: number; readonly name: string };
 }
 
+/** Sent, or why that chat can't take a message now (its computer's own words). */
+export type RemoteMessageResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly error: string;
+      readonly message: string;
+    };
+
 export interface RemoteComputersServiceShape {
   /** `computerId` → this computer, or another computer of the account (or a plain-words error). */
   readonly resolveTarget: (computerId: unknown) => Effect.Effect<RemoteTarget, RemoteComputerError>;
@@ -93,7 +107,17 @@ export interface RemoteComputersServiceShape {
     readonly boxId: number;
     readonly computerName: string;
     readonly threadId: string;
+    readonly pairing?: RemotePairing;
   }) => Effect.Effect<ManagerRemoteChatStatus, RemoteComputerError>;
+  /** Write into a chat started from here (`chat_message`); a busy one is refused. */
+  readonly sendMessage: (input: {
+    readonly boxId: number;
+    readonly computerName: string;
+    readonly threadId: string;
+    readonly text: string;
+    readonly fromThreadId: string;
+    readonly runtimeMode: RuntimeMode;
+  }) => Effect.Effect<RemoteMessageResult, RemoteComputerError>;
   /** Chats this computer's assistants started elsewhere (newest first). */
   readonly outgoing: Effect.Effect<ReadonlyArray<OutgoingRemoteChat>>;
   readonly noteStatus: (
@@ -115,11 +139,17 @@ export interface RemoteComputersServiceShape {
   /** This computer as the account names it, and its box id (null on a laptop). */
   readonly self: Effect.Effect<{ readonly name: string; readonly boxId: number | null }>;
   /**
-   * Whether the account's list says the computer is up (from the console's
-   * cached list — no wake, no pairing): a handed chat's messages are fetched
-   * from a sleeping computer only when there is something to bring there.
+   * Whether the account's list says the computer is up (no wake, no
+   * pairing): a handed chat's messages are fetched from a sleeping computer
+   * only when there is something to bring there.
    */
   readonly computerAwake: (boxId: number) => Effect.Effect<boolean>;
+  /**
+   * The same list, whole and finer: asleep (a read wakes it), off (a read
+   * would start it), gone. Asked for anew each time, which is two requests to
+   * the console: ask once for many chats.
+   */
+  readonly computers: Effect.Effect<ComputersSeen>;
 }
 
 export class RemoteComputersService extends Context.Service<
@@ -336,6 +366,7 @@ export const makeRemoteComputersService = (options?: {
             computerName: input.computerName,
             method: "GET",
             path: `${REMOTE_CHATS_PATH}/${encodeURIComponent(input.threadId)}`,
+            ...(input.pairing !== undefined ? { pairing: input.pairing } : {}),
           }),
         );
         if (isOutdatedReply(reply, "state")) return yield* outdated(input.computerName);
@@ -350,7 +381,53 @@ export const makeRemoteComputersService = (options?: {
             typeof record["updatedAt"] === "string"
               ? record["updatedAt"]
               : new Date().toISOString(),
+          // Absent from an older Uno Work there.
+          ...(typeof record["turnId"] === "string" ? { turnId: record["turnId"] } : {}),
+          ...(typeof record["turnEndedAt"] === "string"
+            ? { turnEndedAt: record["turnEndedAt"] }
+            : {}),
+          ...(typeof record["error"] === "string" ? { error: record["error"] } : {}),
+          ...(record["notStarted"] === true ? { notStarted: true } : {}),
+          ...(record["stillWorking"] === true ? { stillWorking: true } : {}),
+          ...(record["byPerson"] === true ? { byPerson: true } : {}),
         } satisfies ManagerRemoteChatStatus;
+      });
+
+    const sendMessage: RemoteComputersServiceShape["sendMessage"] = (input) =>
+      Effect.gen(function* () {
+        const { credential } = yield* identity;
+        const client = clientFor(credential);
+        const body: ManagerRemoteChatMessageInput = {
+          text: input.text,
+          fromThreadId: input.fromThreadId,
+          runtimeMode: input.runtimeMode,
+        };
+        const reply = yield* fromPromise(() =>
+          client.request({
+            boxId: input.boxId,
+            computerName: input.computerName,
+            method: "POST",
+            path: `${REMOTE_CHATS_PATH}/${encodeURIComponent(input.threadId)}/messages`,
+            body,
+          }),
+        );
+        if (isOutdatedReply(reply, "threadId")) return yield* outdated(input.computerName);
+        const record = asRecord(reply.body);
+        if (reply.status !== 200) {
+          // The chat's own refusal (busy, closed to agents, gone) goes as it is.
+          return typeof record?.["error"] === "string" && typeof record["message"] === "string"
+            ? {
+                ok: false,
+                status: reply.status,
+                error: record["error"],
+                message: record["message"],
+              }
+            : yield* refusalFrom(reply, input.computerName);
+        }
+        yield* Effect.promise(() =>
+          updateOutgoingRemoteChat(config.stateDir, input.threadId, { state: "running" }),
+        ).pipe(Effect.ignoreCause({ log: true }));
+        return { ok: true } as const;
       });
 
     const outgoing: RemoteComputersServiceShape["outgoing"] = Effect.promise(() =>
@@ -387,24 +464,40 @@ export const makeRemoteComputersService = (options?: {
       return { name: yield* ownName, boxId: ownBoxId };
     }).pipe(Effect.orElseSucceed(() => ({ name: "this computer", boxId: null })));
 
-    const computerAwake: RemoteComputersServiceShape["computerAwake"] = (boxId) =>
-      cloud.getState().pipe(
-        Effect.map((state) => {
-          const status = state.boxes.find((box) => box.id === boxId)?.status ?? "";
-          return AWAKE_STATUSES.has(status.trim().toLowerCase());
+    const listComputers = (refresh: boolean): Effect.Effect<ComputersSeen> =>
+      cloud.getState({ refresh }).pipe(
+        Effect.map((state): ComputersSeen => {
+          const byId = new Map(state.boxes.map((box) => [box.id, box]));
+          // An error or an empty answer says nothing about a computer it lacks.
+          const known = state.connected && state.error === null && byId.size > 0;
+          return {
+            known,
+            of: (boxId) => {
+              const box = byId.get(boxId);
+              return {
+                power: box !== undefined ? computerPowerOf(box.status) : known ? "gone" : "unknown",
+                lastActiveAt: box?.lastActiveAt ?? null,
+              };
+            },
+          };
         }),
-        Effect.orElseSucceed(() => false),
+        Effect.orElseSucceed(() => NO_COMPUTERS_SEEN),
       );
+
+    const computerAwake: RemoteComputersServiceShape["computerAwake"] = (boxId) =>
+      listComputers(false).pipe(Effect.map((seen) => seen.of(boxId).power === "awake"));
 
     return {
       resolveTarget,
       startChat,
       chatStatus,
+      sendMessage,
       outgoing,
       noteStatus,
       request,
       self,
       computerAwake,
+      computers: listComputers(true),
     } satisfies RemoteComputersServiceShape;
   });
 

@@ -13,6 +13,11 @@
  *   behind its turns, answered there), else straight into the conversation
  *   once it is idle (the desktop).
  *
+ * - Ordinary chats hear the outcome of chats they started the same way
+ *   (`manager/chatPush.ts`).
+ * - Chats on other computers are read by a loop of their own, each computer
+ *   apart and outside the state lock: one that doesn't answer holds nobody.
+ *
  * State (watches, outbox, dedupe keys) is persisted in the daemon's state dir
  * (`assistants/push-state.json`), so a restart loses nothing.
  *
@@ -37,9 +42,7 @@ import {
 } from "@t3tools/shared/handedChat";
 import { Clock, Duration, Effect, Layer, Option, Ref, Semaphore, Stream } from "effect";
 import * as crypto from "node:crypto";
-import * as fsp from "node:fs/promises";
 import * as os from "node:os";
-import * as nodePath from "node:path";
 
 import { readReports, reportOfThread } from "../../sites/reports.ts";
 
@@ -59,8 +62,10 @@ import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionT
 import { remoteComputersOption } from "../../remoteComputers/RemoteComputers.ts";
 import { readHandedIn } from "../../remoteComputers/handedRemote.ts";
 import { makeHandedRemotePush, type HandedRemotePush } from "../handedRemotePush.ts";
+import { makePlanResumeRepository } from "../../planResume/planResumeRepository.ts";
 import {
   assistantPushEnabled,
+  batchTurnId,
   decideTurnStart,
   dropLetter,
   dropWatch,
@@ -72,12 +77,11 @@ import {
   handedWatchOf,
   isAssistantConversationThread,
   markBatchSent,
+  markSending,
   markUnclaimedShown,
   noticeFromProbe,
-  noticeFromRemoteStatus,
   pruneWatches,
   queueLetter,
-  remotePollEveryMs,
   PUSH_CALLER_ROUTE_TTL_MS,
   rememberSent,
   renewHanded,
@@ -87,10 +91,24 @@ import {
   type HandlerComputer,
   type PushBatch,
   type PushLetter,
+  type PushNotice,
   type PushState,
   type PushThreadShell,
   type PushVia,
+  type PushWatch,
 } from "../assistantPush.ts";
+import {
+  awaitsChats,
+  forgetStarter,
+  noteWroteToStarter,
+  reportedItself,
+  settleChatWatch,
+} from "../chatPush.ts";
+import { countSelfTurn, makeChatHold, noteHoldEvent, noteStarterAsk } from "../chatHold.ts";
+import { makeChatReads } from "../chatReads.ts";
+import { makeIsStarter } from "../chatStarter.ts";
+import { pushStateFile, readPushState, writePushState } from "../pushStateFile.ts";
+import { makeRemoteWatches, makeTroubleHold } from "../remoteWatches.ts";
 import { isThreadBusyForNewTurn, SYSTEM_TURN_ORIGIN_COMPONENT } from "../connectorReplies.ts";
 import { detectReplyLanguage } from "../connectorReplyText.ts";
 import {
@@ -109,6 +127,8 @@ import { ManagerTelegramService } from "./TelegramConnector.ts";
 const TICK = Duration.seconds(1);
 /** Every watched chat is looked at this often even without an event. */
 const PROBE_EVERY_MS = 10_000;
+/** ...and one whose turn is over this often: a probe reads the whole chat, an event marks it anyway. */
+const PROBE_SETTLED_EVERY_MS = 5 * 60_000;
 /** A reported chat stays "reported by its assistant" this long (late per-chat notices). */
 const REPORTED_HOLD_MS = 10 * 60_000;
 /** Uno's final text must sit still this long before the launch check reads it. */
@@ -126,33 +146,6 @@ interface LaunchWatch {
   readonly original: string | null;
   readonly checksMade: number;
   readonly sinceMs: number;
-}
-
-const stateFile = (stateDir: string) => nodePath.join(stateDir, "assistants", "push-state.json");
-
-async function readState(file: string): Promise<PushState> {
-  try {
-    const parsed = JSON.parse(await fsp.readFile(file, "utf8")) as Partial<PushState>;
-    return {
-      watches: Array.isArray(parsed.watches) ? parsed.watches : [],
-      outbox: Array.isArray(parsed.outbox) ? parsed.outbox : [],
-      sentKeys: Array.isArray(parsed.sentKeys) ? parsed.sentKeys : [],
-      turns:
-        typeof parsed.turns === "object" && parsed.turns !== null && !Array.isArray(parsed.turns)
-          ? parsed.turns
-          : {},
-      letters: Array.isArray(parsed.letters) ? parsed.letters : [],
-    };
-  } catch {
-    return EMPTY_PUSH_STATE;
-  }
-}
-
-async function writeState(file: string, state: PushState): Promise<void> {
-  await fsp.mkdir(nodePath.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  await fsp.writeFile(temporary, `${JSON.stringify(state)}\n`, { encoding: "utf8", mode: 0o600 });
-  await fsp.rename(temporary, file);
 }
 
 const toPushShell = (shell: OrchestrationThreadShell): PushThreadShell => ({
@@ -184,12 +177,15 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     // Chats on other computers of the account (assistants D): polled there.
     const remoteComputers = yield* remoteComputersOption;
     const serverConfig = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
-    const file = serverConfig === null ? null : stateFile(serverConfig.stateDir);
+    const file = serverConfig === null ? null : pushStateFile(serverConfig.stateDir);
 
-    const initial = file === null ? EMPTY_PUSH_STATE : yield* Effect.promise(() => readState(file));
+    const initial =
+      file === null ? EMPTY_PUSH_STATE : yield* Effect.promise(() => readPushState(file));
     const stateRef = yield* Ref.make<PushState>(initial);
     const dirtyRef = yield* Ref.make<ReadonlySet<string>>(new Set());
     const probedAtRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+    /** Watched chats whose turn was over at the last probe, with nothing new to tell. */
+    const settledRef = yield* Ref.make<ReadonlySet<string>>(new Set());
     const reportedRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const routesRef = yield* Ref.make<
       ReadonlyMap<
@@ -206,7 +202,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const persist = (state: PushState) =>
       file === null
         ? Effect.void
-        : Effect.tryPromise(() => writeState(file, state)).pipe(
+        : Effect.tryPromise(() => writePushState(file, state)).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("assistant push: state not saved").pipe(
                 Effect.annotateLogs({ cause: String(cause) }),
@@ -259,7 +255,22 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           Effect.orElseSucceed(() => null),
         );
 
+    const chatHold = yield* makeChatHold({
+      getState: Ref.get(stateRef),
+      commit,
+      engine,
+      shellOf,
+      turnsOf: (threadId) =>
+        turnRepository.listByThreadId({ threadId }).pipe(Effect.orElseSucceed(() => [])),
+      planResumes: yield* makePlanResumeRepository,
+    });
+
     // ── watches ──
+
+    const isStarter = makeIsStarter({
+      assistantOfToken,
+      stateDir: serverConfig?.stateDir ?? null,
+    });
 
     const onTurnStart = (
       event: Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>,
@@ -267,6 +278,20 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
       Effect.gen(function* () {
         const threadId = event.payload.threadId;
         const target = yield* shellOf(threadId);
+        if (event.metadata.origin?.kind === "agent") {
+          const state = yield* Ref.get(stateRef);
+          const next = noteWroteToStarter(state, {
+            from: event.metadata.origin.threadId,
+            to: threadId,
+            at: event.payload.createdAt,
+          });
+          if (next !== state) yield* commit(next);
+        }
+        if (yield* isStarter(target, event.metadata.origin)) {
+          yield* commit(
+            noteStarterAsk(yield* Ref.get(stateRef), threadId, event.payload.createdAt),
+          );
+        }
         // A chat handed to someone (T63): every turn there is theirs to hear.
         if (target !== null && (target.handler ?? null) !== null) {
           const state = yield* Ref.get(stateRef);
@@ -297,8 +322,29 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         if (decision.kind === "ignore") return;
         if (decision.kind === "drop") {
           const state = yield* Ref.get(stateRef);
+          const watch = state.watches.find((entry) => entry.threadId === threadId);
+          // An ordinary chat is still owed the outcome of what it asked for.
+          if (watch?.chat === true && watch.toldAt === undefined) return;
           const next = dropWatch(state, threadId);
           if (next !== state) yield* commit(next);
+          return;
+        }
+        if (decision.kind === "watch-chat") {
+          const state = yield* Ref.get(stateRef);
+          const watch = state.watches.find((entry) => entry.threadId === threadId);
+          // An assistant waits for this chat: its watch stays.
+          if (watch !== undefined && watch.chat !== true) return;
+          yield* commit(
+            upsertWatch(state, {
+              threadId,
+              assistantProjectId: "",
+              conversationThreadId: decision.conversationThreadId,
+              via: yield* viaOf(decision.conversationThreadId),
+              since: event.payload.createdAt,
+              startedAt: event.payload.createdAt,
+              chat: true,
+            }),
+          );
           return;
         }
         const nowMs = yield* Clock.currentTimeMillis;
@@ -794,6 +840,15 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           yield* exclusive(onHandlerChanged(event));
           return;
         }
+        if (event.type === "thread.turn-interrupt-requested" || event.type === "thread.settled") {
+          yield* exclusive(
+            Effect.gen(function* () {
+              const state = yield* Ref.get(stateRef);
+              const next = noteHoldEvent(state, event);
+              if (next !== state) yield* commit(next);
+            }),
+          );
+        }
         if (event.type === "thread.message-sent") {
           yield* exclusive(onMessageSent(event));
           // ...and on: a watched chat's message marks it for a look.
@@ -803,7 +858,11 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           yield* exclusive(
             Effect.gen(function* () {
               const state = yield* Ref.get(stateRef);
-              let next = dropWatch(state, event.payload.threadId);
+              // ...and nobody to report to: what it waited for is not looked at either.
+              let next = forgetStarter(
+                dropWatch(state, event.payload.threadId),
+                event.payload.threadId,
+              );
               // Handled on another computer (T63-C): it forgets the chat there.
               const watch = handedWatchOf(state, event.payload.threadId);
               if (watch?.handlerComputer !== undefined) {
@@ -843,68 +902,57 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
 
     // ── outcomes ──
 
+    const trouble = yield* makeTroubleHold;
+    const remoteWatches =
+      remoteComputers === null
+        ? null
+        : yield* makeRemoteWatches({
+            remotes: remoteComputers,
+            getState: Ref.get(stateRef),
+            commit,
+            exclusive,
+            shellOf,
+            starterGone: (threadId) =>
+              projections.getThreadShellById(ThreadId.make(threadId)).pipe(
+                Effect.map((shell) => Option.isNone(shell) || shell.value.archivedAt !== null),
+                Effect.orElseSucceed(() => false),
+              ),
+            isAssistantConversation: (shell) => isAssistantConversationThread(toPushShell(shell)),
+            trouble,
+          });
+
     const lookAtWatches = (nowMs: number) =>
       Effect.gen(function* () {
         let state = pruneWatches(yield* Ref.get(stateRef), nowMs);
         const dirty = yield* Ref.getAndSet(dirtyRef, new Set());
         const probedAt = yield* Ref.get(probedAtRef);
         const nextProbedAt = new Map(probedAt);
+        const settledChats = new Set(yield* Ref.get(settledRef));
+        const pendingTrouble = yield* trouble.pending;
         const sentKeys = new Set(state.sentKeys);
         let changed = state !== (yield* Ref.get(stateRef));
         for (const watch of state.watches) {
-          if (watch.remote !== undefined) {
-            const remote = watch.remote;
-            const ageMs = nowMs - Date.parse(watch.startedAt);
-            if (
-              remoteComputers === null ||
-              nowMs - (probedAt.get(watch.threadId) ?? 0) < remotePollEveryMs(ageMs)
-            ) {
-              continue;
-            }
-            nextProbedAt.set(watch.threadId, nowMs);
-            const status = yield* remoteComputers
-              .chatStatus({
-                boxId: remote.boxId,
-                computerName: remote.computerName,
-                threadId: watch.threadId,
-              })
-              .pipe(
-                Effect.timeoutOption("25 seconds"),
-                Effect.map(Option.getOrNull),
-                Effect.catch((error) =>
-                  Effect.logDebug("assistant push: remote chat status unavailable").pipe(
-                    Effect.annotateLogs({ threadId: watch.threadId, code: error.code }),
-                    Effect.as(null),
-                  ),
-                ),
-              );
-            if (status === null) continue;
-            yield* remoteComputers.noteStatus(watch.threadId, status);
-            const result = noticeFromRemoteStatus({ watch, status, sentKeys, nowMs });
-            if (result === null) continue;
-            sentKeys.add(result.notice.key);
-            state = rememberSent(state, result.notice.key);
-            state = { ...state, outbox: [...state.outbox, result.notice] };
-            if (result.endsWatch) state = dropWatch(state, watch.threadId);
-            changed = true;
-            yield* Effect.logInfo("assistant push: remote outcome noticed").pipe(
-              Effect.annotateLogs({
-                threadId: watch.threadId,
-                boxId: remote.boxId,
-                outcome: result.notice.outcome,
-              }),
-            );
-            continue;
-          }
+          if (watch.remote !== undefined) continue;
           const due =
             dirty.has(watch.threadId) ||
-            nowMs - (probedAt.get(watch.threadId) ?? 0) >= PROBE_EVERY_MS;
+            nowMs - (probedAt.get(watch.threadId) ?? 0) >=
+              (settledChats.has(watch.threadId) && !pendingTrouble.has(watch.threadId)
+                ? PROBE_SETTLED_EVERY_MS
+                : PROBE_EVERY_MS);
           if (!due) continue;
           nextProbedAt.set(watch.threadId, nowMs);
           const settled = yield* probe(ThreadId.make(watch.threadId)).pipe(
             Effect.orElseSucceed(() => null),
           );
-          if (settled === null) continue;
+          if (settled === null) {
+            settledChats.delete(watch.threadId);
+            yield* trouble.forget(watch.threadId);
+            continue;
+          }
+          // The turn it was asked for is over (an older one, or none yet: look often).
+          const asked = settled.verdict.turn;
+          const over = watch.chat === true && asked !== null && asked.requestedAt >= watch.since;
+          settledChats[over ? "add" : "delete"](watch.threadId);
           const shell = yield* shellOf(watch.threadId);
           if (shell !== null && shell.archivedAt !== null) {
             state = dropWatch(state, watch.threadId);
@@ -934,8 +982,31 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             sentKeys,
             nowMs,
             report: report === null ? undefined : { title: report.title, url: report.url },
+            stillWorking:
+              watch.chat === true &&
+              ((shell?.backgroundWork ?? null) !== null || awaitsChats(state, watch.threadId)),
           });
-          if (result === null) continue;
+          if (result === null) {
+            yield* trouble.forget(watch.threadId);
+            continue;
+          }
+          if (watch.chat === true) {
+            if (yield* trouble.held(watch.threadId, result.notice, nowMs)) continue;
+            const silent =
+              result.notice.outcome === "completed" && reportedItself(watch, settled.verdict.turn);
+            sentKeys.add(result.notice.key);
+            state = settleChatWatch(state, watch, result, { nowMs, silent });
+            changed = true;
+            yield* Effect.logInfo("chat push: outcome noticed").pipe(
+              Effect.annotateLogs({
+                threadId: watch.threadId,
+                outcome: result.notice.outcome,
+                conversation: watch.conversationThreadId,
+                silent,
+              }),
+            );
+            continue;
+          }
           sentKeys.add(result.notice.key);
           state = rememberSent(state, result.notice.key);
           state = { ...state, outbox: [...state.outbox, result.notice] };
@@ -955,7 +1026,9 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         // Forget probe times of chats no longer watched.
         const live = new Set(state.watches.map((watch) => watch.threadId));
         for (const key of nextProbedAt.keys()) if (!live.has(key)) nextProbedAt.delete(key);
+        for (const key of settledChats) if (!live.has(key)) settledChats.delete(key);
         yield* Ref.set(probedAtRef, nextProbedAt);
+        yield* Ref.set(settledRef, settledChats);
         if (changed) yield* commit(state);
       });
 
@@ -1003,6 +1076,9 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                   ),
           });
 
+    /** Turns the engine refused, by {@link batchTurnId}: how many times. */
+    const refusedRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+
     /** Hand one batch over. `true`: out of the outbox (sent, queued, or not deliverable). */
     const deliverBatch = (batch: PushBatch) =>
       Effect.gen(function* () {
@@ -1019,6 +1095,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           );
           return true;
         }
+        const turnKey = batchTurnId(batch);
         const text = formatPushNotice(batch.notices);
         const fallbackText = formatPushFallback(batch.notices);
         if (batch.via !== null) {
@@ -1033,7 +1110,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           if (Option.isSome(row)) {
             const input = {
               from: row.value,
-              replyKey: `push:${crypto.randomUUID()}`,
+              replyKey: `push:${turnKey}`,
               text,
               fallbackText,
               runtimeMode: conversation.runtimeMode,
@@ -1056,23 +1133,38 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           // The chat's rows are gone (pruned): the conversation itself still hears it.
         }
         if (!(yield* conversationFree(conversation.id))) return false;
-        yield* engine.dispatch(
-          {
-            type: "thread.turn.start",
-            commandId: CommandId.make(`assistant-push:${crypto.randomUUID()}`),
-            threadId: conversation.id,
-            message: {
-              messageId: MessageId.make(crypto.randomUUID()),
-              role: "user",
-              text,
-              attachments: [],
+        // Known before the turn starts: after a crash right here this very
+        // turn is asked for again, and the engine knows it by its id.
+        yield* commit(markSending(yield* Ref.get(stateRef), conversation.id, batch));
+        // Refused for sure (not a crash): that id is spent, the next try has its own.
+        const refused = (yield* Ref.get(refusedRef)).get(turnKey) ?? 0;
+        const turnId = refused === 0 ? turnKey : `${turnKey}:${refused}`;
+        yield* engine
+          .dispatch(
+            {
+              type: "thread.turn.start",
+              commandId: CommandId.make(`assistant-push:${turnId}`),
+              threadId: conversation.id,
+              message: {
+                messageId: MessageId.make(`assistant-push:${turnId}`),
+                role: "user",
+                text,
+                attachments: [],
+              },
+              runtimeMode: conversation.runtimeMode,
+              interactionMode: conversation.interactionMode,
+              createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
             },
-            runtimeMode: conversation.runtimeMode,
-            interactionMode: conversation.interactionMode,
-            createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
-          },
-          { origin: systemCommandOrigin(SYSTEM_TURN_ORIGIN_COMPONENT, "work update") },
-        );
+            { origin: systemCommandOrigin(SYSTEM_TURN_ORIGIN_COMPONENT, "work update") },
+          )
+          .pipe(
+            Effect.tapError(() =>
+              Effect.gen(function* () {
+                yield* Ref.update(refusedRef, (map) => new Map(map).set(turnKey, refused + 1));
+                yield* commit(markSending(yield* Ref.get(stateRef), conversation.id, null));
+              }),
+            ),
+          );
         yield* Effect.logInfo("assistant push: notice turn started").pipe(
           Effect.annotateLogs({
             conversation: batch.conversationThreadId,
@@ -1138,11 +1230,9 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const flushOutbox = (nowMs: number) =>
       Effect.gen(function* () {
         yield* deliverLetters;
-        let state = yield* Ref.get(stateRef);
-        const batches = dueBatches(state, nowMs);
-        if (batches.length === 0) return;
-        let changed = false;
-        for (const batch of batches) {
+        for (const due of dueBatches(yield* Ref.get(stateRef), nowMs)) {
+          const batch = yield* chatHold.release(due, nowMs);
+          if (batch === null) continue;
           const handed = yield* deliverBatch(batch).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("assistant push: delivery failed; retrying").pipe(
@@ -1152,11 +1242,14 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             ),
           );
           if (handed) {
-            state = markBatchSent(state, batch, nowMs);
-            changed = true;
+            const sent = markBatchSent(yield* Ref.get(stateRef), batch, nowMs);
+            const starter = batch.notices.some((notice) => notice.chat === true)
+              ? yield* shellOf(batch.conversationThreadId)
+              : null;
+            // At once: a restart must not deliver the batch again.
+            yield* commit(starter === null ? sent : countSelfTurn(sent, starter));
           }
         }
-        if (changed) yield* commit(state);
       });
 
     /**
@@ -1223,6 +1316,17 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
       yield* Effect.forkScoped(
         Effect.forever(tick.pipe(Effect.andThen(Effect.sleep(options?.tick ?? TICK)))),
       );
+      if (remoteWatches !== null) {
+        yield* Effect.forkScoped(
+          remoteWatches.adopt.pipe(
+            Effect.andThen(
+              Effect.forever(
+                remoteWatches.read.pipe(Effect.andThen(Effect.sleep(options?.tick ?? TICK))),
+              ),
+            ),
+          ),
+        );
+      }
     }
 
     // ── the service ──
@@ -1260,11 +1364,24 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                   since: at,
                   startedAt: at,
                   remote: { boxId: input.boxId, computerName: input.computerName },
+                  ...(input.chat === true ? { chat: true as const } : {}),
                 }),
               );
+              if (remoteWatches !== null) {
+                yield* remoteWatches.askedAnew(input.threadId, input.boxId, nowMs);
+              }
             }),
           )
         : Effect.void;
+
+    const { outcomeOf, noteRead } = makeChatReads({
+      remotes: remoteComputers,
+      getState: Ref.get(stateRef),
+      commit,
+      exclusive,
+      shellOf,
+      probe,
+    });
 
     const chatOf: AssistantPushServiceShape["chatOf"] = (threadId) => viaOf(threadId);
 
@@ -1348,8 +1465,10 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
       Effect.gen(function* () {
         if (!enabled) return false;
         const state = yield* Ref.get(stateRef);
-        if (state.watches.some((watch) => watch.threadId === threadId)) return true;
-        if (state.outbox.some((notice) => notice.threadId === threadId)) return true;
+        // An ordinary chat's own notices (Inbox) stay as they are.
+        const reports = (entry: PushWatch | PushNotice) =>
+          entry.threadId === threadId && entry.chat !== true;
+        if (state.watches.some(reports) || state.outbox.some(reports)) return true;
         const until = (yield* Ref.get(reportedRef)).get(threadId);
         return until !== undefined && until > (yield* Clock.currentTimeMillis);
       });
@@ -1379,6 +1498,8 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
       enabled,
       noteCaller,
       watchRemote,
+      ...(enabled ? { noteRead } : {}),
+      outcomeOf,
       chatOf,
       queueHandedLetter,
       tellRemoteHandler,

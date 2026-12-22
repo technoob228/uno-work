@@ -23,6 +23,7 @@ import {
   type ManagerWaitStatus,
 } from "@t3tools/contracts";
 
+import { ORPHANED_PROVIDER_SESSION_ERROR } from "../orchestration/orphanedSession.ts";
 import type { ProjectionTurn } from "../persistence/Services/ProjectionTurns.ts";
 import { wrapUntrustedContent } from "../untrustedContent.ts";
 
@@ -41,6 +42,12 @@ export const WAIT_REPLY_GRACE_MS = 20_000;
  * treated as lost (the turn never started or the runtime vanished).
  */
 export const WAIT_STALE_INFLIGHT_MS = 120_000;
+/**
+ * A turn cut off by a restart may be continued by Uno Work itself, after an
+ * update once the updater is satisfied (3 minutes at most, see
+ * `selfUpdateTurnsRuntime.ts`): this long it is not over yet.
+ */
+export const WAIT_CONTINUATION_MS = 210_000;
 
 const ACTIVE_SESSION_STATUSES: ReadonlySet<OrchestrationSessionStatus> = new Set([
   "starting",
@@ -116,8 +123,27 @@ export const evaluateThreadWait = (probe: ThreadWaitProbe): ThreadWaitVerdict =>
     return NOT_SETTLED;
   }
 
+  // Cut off by a restart. The turn's own row can't say so: it reads
+  // `completed` as soon as the turn has written any text at all.
+  if (
+    session !== null &&
+    session.status === "error" &&
+    session.lastError === ORPHANED_PROVIDER_SESSION_ERROR &&
+    probe.turns.every((turn) => turn.requestedAt <= session.updatedAt)
+  ) {
+    return probe.nowMs - toMs(session.updatedAt) < WAIT_CONTINUATION_MS
+      ? NOT_SETTLED
+      : { settled: true, status: "error", turn: latest, error: session.lastError };
+  }
+
+  // A turn cut off by a restart stays `running` for good when the chat went on
+  // with a new one: only the newest turn can really be under way.
   const inflight = probe.turns
-    .filter((turn) => turn.state === "pending" || turn.state === "running")
+    .filter(
+      (turn) =>
+        turn.state === "pending" ||
+        (turn.state === "running" && (latest === null || turn.requestedAt >= latest.requestedAt)),
+    )
     .toSorted(byRequestedAtDesc)[0];
   if (inflight !== undefined) {
     const startFailure = probe.startFailure ?? null;

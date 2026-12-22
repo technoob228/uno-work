@@ -499,8 +499,11 @@ const widgetQuery = (data: string, messageId: number, fromId = CHAT) => ({
   },
 });
 
+/** As the page reads it: a random id with "5vh" in it is written with an entity (`escapeCardText`). */
 const prefixOf = (call: Recorded | undefined) =>
-  /data-p="(w1:[A-Za-z0-9_-]+:)"/.exec(String(call?.body.html))?.[1] ?? "";
+  /data-p="(w1:[^"]+:)"/
+    .exec(String(call?.body.html))?.[1]
+    ?.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code))) ?? "";
 
 const answersOf = () => callsTo("answerWidgetQuery").map((call) => call.body.data);
 

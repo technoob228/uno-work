@@ -21,6 +21,7 @@ import {
 import { Effect, Fiber, Layer, Option, PubSub, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
+import { ORPHANED_PROVIDER_SESSION_ERROR } from "../orchestration/orphanedSession.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ManagerActionProposalRepositoryLive } from "../persistence/Layers/ManagerActionProposals.ts";
@@ -47,6 +48,7 @@ import {
   eventTouchesThreads,
   findTurnReply,
   shouldHoldForReply,
+  WAIT_CONTINUATION_MS,
   WAIT_EVENT_DEBOUNCE_MS,
   WAIT_FALLBACK_POLL_MS,
   WAIT_REPLY_GRACE_MS,
@@ -110,6 +112,53 @@ describe("evaluateThreadWait", () => {
       evaluateThreadWait({ ...base, turns: [turnRow({ state: "interrupted" })] }),
     ).toMatchObject({ settled: true, status: "interrupted" });
     expect(evaluateThreadWait(base)).toMatchObject({ settled: true, status: "idle" });
+  });
+
+  it("a turn cut off by a restart is not finished, whatever its row says", () => {
+    const cut = (nowMs: number, turns: ReadonlyArray<WaitTurnRow>) =>
+      evaluateThreadWait({
+        ...base,
+        session: {
+          status: "error",
+          updatedAt: iso(60_000),
+          lastError: ORPHANED_PROVIDER_SESSION_ERROR,
+        },
+        turns,
+        nowMs,
+      });
+    for (const state of ["completed", "running"] as const) {
+      // It may be continued by itself for a while, then it is a failure.
+      expect(cut(60_000 + WAIT_CONTINUATION_MS - 1, [turnRow({ state })]).settled).toBe(false);
+      expect(cut(60_000 + WAIT_CONTINUATION_MS, [turnRow({ state })])).toMatchObject({
+        settled: true,
+        status: "error",
+        error: ORPHANED_PROVIDER_SESSION_ERROR,
+      });
+    }
+    // Asked to go on: that turn counts from here.
+    const again = turnRow({ turnId: null, state: "pending", requestedAt: iso(300_000) });
+    expect(cut(301_000, [turnRow({}), again]).settled).toBe(false);
+  });
+
+  it("a turn cut off by a restart is over once the chat went on with a new one", () => {
+    const cut = turnRow({ state: "running", completedAt: null });
+    const next = { turnId: TurnId.make("turn-2"), requestedAt: iso(5_000) };
+    const later = {
+      ...base,
+      session: { status: "ready" as const, updatedAt: iso(9_000), lastError: null },
+      nowMs: 9_000 + 2 * WAIT_STALE_INFLIGHT_MS,
+    };
+    expect(evaluateThreadWait({ ...later, turns: [cut, turnRow(next)] })).toMatchObject({
+      settled: true,
+      status: "completed",
+      turn: { turnId: "turn-2" },
+    });
+    // The newest one itself is still looked after.
+    const lost = turnRow({ ...next, state: "running", completedAt: null });
+    expect(evaluateThreadWait({ ...later, turns: [cut, lost] })).toMatchObject({
+      settled: true,
+      status: "error",
+    });
   });
 
   it("needs_user wins over everything else", () => {

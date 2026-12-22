@@ -612,11 +612,11 @@ describe("the journal", () => {
     const blocked = path.join(stateDir, "not-a-folder");
     writeFileSync(blocked, "");
     const core = makeCore({ stateDir: blocked, warn: (message) => warnings.push(message) });
-    await expect(core.exec({ computerId: "c1", cmd: "ls" })).resolves.toMatchObject({
+    await expect(core.exec({ computerId: "c1", cmd: "cat private-notes" })).resolves.toMatchObject({
       exitCode: 0,
     });
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).not.toContain("ls");
+    expect(warnings[0]).not.toContain("private-notes");
   });
 
   it("no journal of another computer", async () => {

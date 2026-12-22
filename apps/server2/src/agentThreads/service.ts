@@ -60,15 +60,18 @@ import {
 import type {
   RemoteChatStarted,
   RemoteChatStartInput,
+  RemoteComputersServiceShape,
   RemoteTarget,
 } from "../remoteComputers/RemoteComputers.ts";
 import type { OutgoingRemoteChat } from "../remoteComputers/remoteChatStore.ts";
 import type { RemoteComputerError } from "../remoteComputers/remoteDaemonClient.ts";
 import {
+  chatResultNote,
   portableFolder,
   remoteChatPermission,
   remoteChatStartedNote,
 } from "../remoteComputers/remoteChatPolicy.ts";
+import type { AssistantPushServiceShape } from "../manager/Services/AssistantPush.ts";
 import type { OrchestrationDispatchError } from "../orchestration/Errors.ts";
 import type { ProjectionRepositoryError } from "../persistence/Errors.ts";
 import {
@@ -115,14 +118,17 @@ export interface AgentThreadsRemoteDeps {
   ) => Effect.Effect<RemoteChatStarted, RemoteComputerError>;
   /** The assistant's name as the person sees it. */
   readonly assistantName: (projectId: string) => Effect.Effect<string>;
-  /** Report the chat's outcome back to the assistant's conversation (assistantPush). */
+  /** Report the chat's outcome back to the chat that started it (assistantPush, chatPush). */
   readonly watch: (input: {
     readonly threadId: string;
     readonly assistantProjectId: string;
     readonly conversationThreadId: string;
     readonly boxId: number;
     readonly computerName: string;
+    readonly chat?: boolean;
   }) => Effect.Effect<void>;
+  /** Write into a chat started from here. Absent: such a chat takes no messages. */
+  readonly sendMessage?: RemoteComputersServiceShape["sendMessage"];
   /** This computer's home, to send a local project's folder portably. */
   readonly home: string;
   /** Chats started from here on other computers, with the last status seen. */
@@ -227,6 +233,15 @@ export interface AgentThreadsDeps {
     readonly handlerThreadId: string;
     readonly text: string;
   }) => Effect.Effect<{ readonly computer: string } | null>;
+  /**
+   * The outcome of a chat this one started comes back to it by itself
+   * (manager/chatPush.ts). False (the push is off) or absent: it reads it.
+   */
+  readonly outcomesComeBack?: boolean;
+  /** The caller read a chat it started: the outcome it saw is not told again. */
+  readonly noteRead?: AssistantPushServiceShape["noteRead"];
+  /** How a chat here stands right before it is read (for `noteRead`). */
+  readonly outcomeOf?: AssistantPushServiceShape["outcomeOf"];
   /** Long-poll step; injectable so tests do not wait for real seconds. */
   readonly pollIntervalMs?: number;
   readonly sleep?: (ms: number) => Effect.Effect<void>;
@@ -585,8 +600,8 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
   /**
    * The chat goes to another computer of the account: same preset check,
    * the assistant's "selected projects" boundary stays here (refused), the
-   * mode never wider than the caller's own. A conversation of an assistant
-   * hears the outcome by itself (assistantPush remote watch).
+   * mode never wider than the caller's own. Whoever started it hears the
+   * outcome by itself (assistantPush / chatPush remote watch).
    */
   const startRemote = (
     caller: OrchestrationThreadShell,
@@ -648,22 +663,21 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
       const conversation =
         assistant !== null &&
         (isAssistantConversation(caller) || caller.projectId === assistant.projectId);
-      if (conversation) {
-        yield* remote.watch({
-          threadId: started.threadId,
-          assistantProjectId: assistant.projectId,
-          conversationThreadId: caller.id,
-          boxId: target.boxId,
-          computerName: target.name,
-        });
-      }
+      yield* remote.watch({
+        threadId: started.threadId,
+        assistantProjectId: conversation ? assistant.projectId : "",
+        conversationThreadId: caller.id,
+        boxId: target.boxId,
+        computerName: target.name,
+        ...(conversation ? {} : { chat: true }),
+      });
       return ok({
         threadId: started.threadId,
         projectId: started.projectId,
         title: started.title,
         computer: { id: target.boxId, name: target.name },
         controller: "agent",
-        note: remoteChatStartedNote(target.name, conversation),
+        note: remoteChatStartedNote(target.name, conversation, deps.outcomesComeBack === true),
       });
     });
 
@@ -896,6 +910,9 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
           title: threadTitle,
           controller: "agent",
           kind: kind ?? "thread",
+          ...(deps.outcomesComeBack === undefined || isAssistantConversation(caller)
+            ? {}
+            : { note: chatResultNote(deps.outcomesComeBack) }),
         });
       }),
     );
@@ -1022,10 +1039,22 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
           shell = yield* loadReachable(caller, shell.id);
         }
 
+        // Before its messages are read: what ends later is not in them, and a
+        // caller told "running" has seen no outcome.
+        const seen =
+          deps.outcomeOf !== undefined &&
+          before === 0 &&
+          deriveAgentThreadStatus(shell) !== "running" &&
+          threadRelation(caller, shell) === "child"
+            ? yield* deps.outcomeOf(shell.id)
+            : null;
         const detail = yield* deps.projections.getThreadDetailById(shell.id);
         const allMessages = Option.isSome(detail) ? detail.value.messages : [];
         const end = Math.max(0, allMessages.length - before);
         const messages = allMessages.slice(Math.max(0, end - limit), end);
+        if (deps.noteRead !== undefined && seen !== null) {
+          yield* deps.noteRead({ threadId: shell.id, conversationThreadId: caller.id, seen });
+        }
         return {
           status: 200,
           body: {
@@ -1156,16 +1185,20 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
         computerName: chat.computerName,
         threadId: chat.threadId,
       };
+      let lastRead: { readonly at: string; readonly remoteStatus: ManagerRemoteChatStatus } | null =
+        null;
       const read = Effect.gen(function* () {
         const awake = remote.computerAwake ? yield* remote.computerAwake(chat.boxId) : true;
         if (!awake) {
           return { title: chat.title, state: chat.state, lastMessage: chat.lastMessage, awake };
         }
+        const at = new Date(nowMs()).toISOString();
         const status = yield* readStatus(target).pipe(
           Effect.catch((error) =>
             fail(error.code === "not_found" ? 404 : 409, `computer_${error.code}`, error.message),
           ),
         );
+        lastRead = { at, remoteStatus: status };
         return { ...status, awake };
       });
       const waitMs = clampInteger(input.waitMs, {
@@ -1180,6 +1213,13 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
           Math.max(1, Math.min(Math.max(pollIntervalMs, REMOTE_POLL_MS), deadline - nowMs())),
         );
         status = yield* read;
+      }
+      if (deps.noteRead !== undefined && lastRead !== null) {
+        yield* deps.noteRead({
+          threadId: chat.threadId,
+          conversationThreadId: caller.id,
+          seen: lastRead,
+        });
       }
       return {
         status: 200,
@@ -1198,6 +1238,70 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
       } satisfies AgentThreadsReply;
     });
 
+  /** chat_message into a chat the caller started on another computer: that computer's rules. */
+  const ownRemoteSend = (
+    caller: OrchestrationThreadShell,
+    callerMode: RuntimeMode,
+    assistant: AssistantAccessView | null,
+    input: { readonly threadId: string | undefined; readonly body: unknown },
+  ) =>
+    Effect.gen(function* () {
+      const chat = yield* ownRemoteChat(caller, input.threadId);
+      const remote = deps.remote;
+      if (chat === null || remote?.sendMessage === undefined) return null;
+      const send = remote.sendMessage;
+      // The boundary of a start holds for every later message too: the
+      // assistant may have been held to its projects since.
+      const permission = remoteChatPermission({
+        allowlist: assistant === null ? null : assistant.allowlist,
+        assistantName: assistant === null ? null : yield* remote.assistantName(assistant.projectId),
+        computerName: chat.computerName,
+        action: "write into chats",
+      });
+      if (!permission.ok) return yield* fail(403, permission.code, permission.message);
+      const body = asBody(input.body);
+      const text = checkMessageText(body?.text);
+      if (!text.ok) return yield* fail(400, "invalid_payload", text.message);
+      const attempt = send({
+        boxId: chat.boxId,
+        computerName: chat.computerName,
+        threadId: chat.threadId,
+        text: text.value,
+        fromThreadId: caller.id,
+        runtimeMode: callerMode,
+      }).pipe(
+        Effect.catch((error) =>
+          fail(error.code === "not_found" ? 404 : 409, `computer_${error.code}`, error.message),
+        ),
+      );
+      const deadline = nowMs() + bodyWaitMs(body?.waitMs);
+      let sent = yield* attempt;
+      while (!sent.ok && sent.error === "target_busy" && nowMs() < deadline) {
+        yield* sleep(
+          Math.max(1, Math.min(Math.max(pollIntervalMs, REMOTE_POLL_MS), deadline - nowMs())),
+        );
+        sent = yield* attempt;
+      }
+      if (!sent.ok) return yield* fail(sent.status, sent.error, sent.message);
+      const conversation =
+        assistant !== null &&
+        (isAssistantConversation(caller) || caller.projectId === assistant.projectId);
+      yield* remote.watch({
+        threadId: chat.threadId,
+        assistantProjectId: conversation ? assistant.projectId : "",
+        conversationThreadId: caller.id,
+        boxId: chat.boxId,
+        computerName: chat.computerName,
+        ...(conversation ? {} : { chat: true }),
+      });
+      return ok({
+        threadId: chat.threadId,
+        relation: "child",
+        computer: { id: chat.boxId, name: chat.computerName },
+        note: chatResultNote(conversation || deps.outcomesComeBack === true),
+      });
+    });
+
   const sendMessage = (
     authorization: BridgeAuthorization | null,
     input: { readonly threadId: string | undefined; readonly body: unknown },
@@ -1209,6 +1313,8 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
         const callerMode = effectiveRuntime(caller, assistant);
         const elsewhere = yield* handedElsewhereSend(caller, callerMode, input);
         if (elsewhere !== null) return elsewhere;
+        const toRemote = yield* ownRemoteSend(caller, callerMode, assistant, input);
+        if (toRemote !== null) return toRemote;
         let target = yield* loadReachable(caller, input.threadId, { assistantChat: true });
         if (target.id === caller.id) {
           return yield* fail(400, "cannot_message_self", "Нельзя написать самому себе.");

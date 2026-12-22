@@ -764,7 +764,7 @@ const makeManagerToolService = Effect.gen(function* () {
         threadId: started.threadId,
         computer: { boxId: target.boxId, name: target.name },
         title: started.title,
-        note: remoteChatStartedNote(target.name, watched),
+        note: remoteChatStartedNote(target.name, watched, false),
       } satisfies ManagerWriteReceipt;
     });
 

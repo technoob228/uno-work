@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ASSISTANT_PROJECT_ID,
   type OrchestrationCommand,
+  type OrchestrationCommandOrigin,
   ProjectId,
   ThreadId,
   TurnId,
@@ -175,11 +176,14 @@ describe("ProviderSessionReaper", () => {
       rollbackConversation: () => unsupported(),
       streamEvents: Stream.empty,
     };
-    const dispatch = vi.fn((command: OrchestrationCommand) =>
-      Effect.sync(() => {
-        dispatchedCommands.push(command);
-        return { sequence: dispatchedCommands.length };
-      }),
+    const dispatchOrigins: Array<OrchestrationCommandOrigin | undefined> = [];
+    const dispatch = vi.fn(
+      (command: OrchestrationCommand, options?: { readonly origin?: OrchestrationCommandOrigin }) =>
+        Effect.sync(() => {
+          dispatchedCommands.push(command);
+          dispatchOrigins.push(options?.origin);
+          return { sequence: dispatchedCommands.length };
+        }),
     );
 
     const runtimeRepositoryLayer = ProviderSessionRuntimeRepositoryLive.pipe(
@@ -234,7 +238,7 @@ describe("ProviderSessionReaper", () => {
     );
 
     runtime = ManagedRuntime.make(layer);
-    return { dispatch, dispatchedCommands, stopSession, stoppedThreadIds };
+    return { dispatch, dispatchedCommands, dispatchOrigins, stopSession, stoppedThreadIds };
   }
 
   it("reaps stale persisted sessions without active turns", async () => {
@@ -483,6 +487,11 @@ describe("ProviderSessionReaper", () => {
       "thread.turn.interrupt",
       "thread.session.set",
     ]);
+    // Not the person's Stop: a chat that waits for others still hears their outcome.
+    expect(harness.dispatchOrigins[0]).toMatchObject({
+      kind: "system",
+      component: "session-reaper",
+    });
     const interruptCommand = harness.dispatchedCommands[0];
     expect(interruptCommand).toMatchObject({
       type: "thread.turn.interrupt",

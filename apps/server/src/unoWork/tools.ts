@@ -3168,7 +3168,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "chat_create",
     group: "chats",
     description:
-      "Start a new chat with an AI agent and send it a first message — to run a separate task in parallel, in another folder, with another harness, or on another computer of the person's account (computerId). It starts at once; the person sees you created it and can write in it too. cwd puts it in any folder of this computer's home (a folder that isn't a project yet becomes one); provider picks the harness (codex, claudeAgent, opencode, uno, cursor, hermes or an instance id). For an assistant, the person's routing rows (Source `you`) win over provider unless personAsked; a harness of theirs that isn't ready here fails with harness_not_ready — ask the person in one line, never start it on another model yourself. Returns the threadId (and the computer). The chat is yours to run: the person sees it in your chat's Tasks strip, not in their sidebar (they can join it, and it then is theirs), and its reports fold into one line in your feed. kind says what it is for: `thread` (default) — a long work chat (minutes or more, its own context) the person may want to join; `subagent` — a short helper you wait on, e.g. another harness's review or second opinion. A short lookup on your own harness: your built-in subagents (e.g. the Task tool), not a chat. A task answers you and never calls the person: you do (chat_call_person, also into the task by threadId).",
+      "Start a new chat with an AI agent and send it a first message — to run a separate task in parallel, in another folder, with another harness, or on another computer of the person's account (computerId). It starts at once; the person sees you created it and can write in it too. cwd puts it in any folder of this computer's home (a folder that isn't a project yet becomes one); provider picks the harness (codex, claudeAgent, opencode, uno, cursor, hermes or an instance id). For an assistant, the person's routing rows (Source `you`) win over provider unless personAsked; a harness of theirs that isn't ready here fails with harness_not_ready — ask the person in one line, never start it on another model yourself. Returns the threadId (and the computer). The chat is yours to run: the person sees it in your chat's Tasks strip, not in their sidebar (they can join it, and it then is theirs), and its reports fold into one line in your feed. kind says what it is for: `thread` (default) — a long work chat (minutes or more, its own context) the person may want to join; `subagent` — a short helper you wait on, e.g. another harness's review or second opinion. A short lookup on your own harness: your built-in subagents (e.g. the Task tool), not a chat. Its result comes to you by itself — here or on another computer — as a new message in this chat once your turn has ended: when its turn finished, failed, was stopped or waits for the person (the answer's `note` says if not). So end your turn, or wait inside it with chat_status waitMs; a result you read that way is not sent again. A task answers you and never calls the person: you do (chat_call_person, also into the task by threadId).",
     inputSchema: {
       type: "object",
       properties: {
@@ -3205,7 +3205,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         computerId: {
           type: "string",
           description:
-            'Another computer of the person\'s Uno account to run the chat on: its name or id from account_overview ("stage-work", "box-2531"). Leave it out for this computer. There, cwd is a folder of THAT computer (e.g. ~/projects/site) and projectId one of its projects (or a project here: the same folder is used there). The result comes back to you by itself.',
+            'Another computer of the person\'s Uno account to run the chat on: its name or id from account_overview ("stage-work", "box-2531"). Leave it out for this computer. There, cwd is a folder of THAT computer (e.g. ~/projects/site) and projectId one of its projects (or a project here: the same folder is used there).',
         },
       },
       required: ["text"],
@@ -3248,7 +3248,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "chat_message",
     group: "chats",
     description:
-      "Send a message to another chat (one you started, your parent, or a peer in this project) by its threadId — also one the person wrote in. Refused when the person closed that chat to agents (agents_closed: don't retry or work around it, tell the person here) — except a chat the person handed you (a `[Uno Work: handed to you]` brief) or is being asked something there (human_active); busy targets: pass waitMs to deliver when free. After messaging another agent, end your turn — its answer arrives as a new message.",
+      "Send a message to another chat (one you started, your parent, or a peer in this project) by its threadId — also one the person wrote in, or one you started on another computer. Refused when the person closed that chat to agents (agents_closed: don't retry or work around it, tell the person here) — except a chat the person handed you (a `[Uno Work: handed to you]` brief) or is being asked something there (human_active); busy targets: pass waitMs to deliver when free. After messaging another agent, end your turn — its answer arrives as a new message (a chat you started: its result, when its turn ends).",
     inputSchema: {
       type: "object",
       properties: {
@@ -3279,7 +3279,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "chat_status",
     group: "chats",
     description:
-      "Status and last messages of a chat (one you started on another computer: its state and last answer). waitMs holds the call while it is running — use it to wait for a result instead of polling. Each message says who wrote it (you, assistant, human). To read further back, set before to how many of the newest messages to skip (totalMessages says how many there are); a message marked truncated goes on with textOffset.",
+      "Status and last messages of a chat (one you started on another computer: its state and last answer). waitMs holds the call while it is running — use it when you need the result within this turn; otherwise end your turn, the result of a chat you started comes by itself. Each message says who wrote it (you, assistant, human). To read further back, set before to how many of the newest messages to skip (totalMessages says how many there are); a message marked truncated goes on with textOffset.",
     inputSchema: {
       type: "object",
       properties: {

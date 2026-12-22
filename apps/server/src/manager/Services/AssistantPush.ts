@@ -8,6 +8,8 @@ import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import { Context } from "effect";
 import type { Effect } from "effect";
 
+import type { ChatOutcomeSeen, ChatReadInput } from "../chatReads.ts";
+
 export interface AssistantPushWatched {
   readonly threadId: ThreadId;
   /** News about it is on its way to the assistant (not handed over yet). */
@@ -45,7 +47,21 @@ export interface AssistantPushServiceShape {
     readonly conversationThreadId: string;
     readonly boxId: number;
     readonly computerName: string;
+    /** An ordinary chat started it, not an assistant's conversation (`chatPush.ts`). */
+    readonly chat?: boolean;
   }) => Effect.Effect<void>;
+  /**
+   * An ordinary chat read a chat it started (`chat_status`): the outcome it
+   * saw there is not told again. Absent in test wirings.
+   */
+  readonly noteRead?: (input: ChatReadInput) => Effect.Effect<void>;
+  /**
+   * How a chat of this computer stands, by the same probe the watches use
+   * (`settled` null: its turn runs), and whether work it started goes on. For
+   * the status another computer asks for, and for {@link noteRead}. Null:
+   * unreadable.
+   */
+  readonly outcomeOf?: (threadId: ThreadId) => Effect.Effect<ChatOutcomeSeen | null>;
   /**
    * The Telegram / Slack chat a conversation's current turn answers to (its
    * reply still in flight), or null: the desktop. Read it while the turn

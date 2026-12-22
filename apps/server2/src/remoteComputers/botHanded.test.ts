@@ -36,6 +36,7 @@ import { decideOrchestrationCommand } from "../orchestration/decider.ts";
 import { projectEvent } from "../orchestration/projector.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import { ManagerCapabilityTokenRepository } from "../persistence/Services/ManagerCapabilityTokens.ts";
 import { ManagerConnectorPendingReplyRepository } from "../persistence/Services/ManagerConnectorPendingReplies.ts";
 import { ProjectionPendingApprovalRepository } from "../persistence/Services/ProjectionPendingApprovals.ts";
@@ -960,6 +961,7 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
           } as never);
 
           const baseLayer = Layer.mergeAll(
+            SqlitePersistenceMemory.pipe(Layer.orDie),
             engineLayer,
             projectionLayer,
             turnsLayer,
@@ -1221,6 +1223,7 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
         Effect.gen(function* () {
           const eventQueue = yield* Queue.unbounded<OrchestrationEvent>();
           const baseLayer = Layer.mergeAll(
+            SqlitePersistenceMemory.pipe(Layer.orDie),
             Layer.succeed(OrchestrationEngineService, {
               streamDomainEvents: Stream.fromQueue(eventQueue),
               dispatch: () => Effect.succeed({ sequence: 1 }),
@@ -1342,6 +1345,7 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
         Effect.gen(function* () {
           const eventQueue = yield* Queue.unbounded<OrchestrationEvent>();
           const baseLayer = Layer.mergeAll(
+            SqlitePersistenceMemory.pipe(Layer.orDie),
             Layer.succeed(OrchestrationEngineService, {
               streamDomainEvents: Stream.fromQueue(eventQueue),
               dispatch: (command: OrchestrationCommand) =>

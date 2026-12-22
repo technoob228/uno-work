@@ -142,6 +142,7 @@ function makeFixture(options?: {
   readonly personalDefault?: Effect.Effect<ModelSelection | null>;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly handed?: Pick<AgentThreadsDeps, "handedElsewhere" | "toRemoteHandler">;
+  readonly outcomes?: Pick<AgentThreadsDeps, "outcomesComeBack" | "noteRead">;
 }): Fixture {
   const dispatched: Fixture["dispatched"] = [];
   const threads = new Map<string, OrchestrationThreadShell>(
@@ -229,6 +230,7 @@ function makeFixture(options?: {
       : {}),
     ...(options?.remote ? { remote: options.remote } : {}),
     ...options?.handed,
+    ...options?.outcomes,
     pollIntervalMs: 1_000,
     nowMs: () => clock,
     sleep: (ms) =>
@@ -1510,8 +1512,10 @@ describe("agent threads bridge: chats on another computer (assistants D)", () =>
   const remoteFixture = (
     allowlist: AssistantAccessView["allowlist"] = "all",
     extra: Partial<AgentThreadsRemoteDeps> = {},
+    outcomes: Pick<AgentThreadsDeps, "outcomesComeBack"> = {},
   ) => {
     const started: RemoteChatStartInput[] = [];
+    const reads: Array<Parameters<NonNullable<AgentThreadsDeps["noteRead"]>>[0]> = [];
     const watched: unknown[] = [];
     const remote: AgentThreadsRemoteDeps = {
       resolveTarget: (computerId) =>
@@ -1547,8 +1551,9 @@ describe("agent threads bridge: chats on another computer (assistants D)", () =>
       callerAssistant: (caller) =>
         caller.projectId === UNO ? { projectId: UNO, preset: "helper", allowlist } : null,
       remote,
+      outcomes: { ...outcomes, noteRead: (input) => Effect.sync(() => void reads.push(input)) },
     });
-    return { ...fixture, started, watched };
+    return { ...fixture, started, watched, reads };
   };
 
   it.effect(
@@ -1602,7 +1607,11 @@ describe("agent threads bridge: chats on another computer (assistants D)", () =>
     }),
   );
 
-  const remoteChat = (awake: boolean, states: string[] = ["done"]) => {
+  const remoteChat = (
+    awake: boolean,
+    states: string[] = ["done"],
+    extra: Partial<AgentThreadsRemoteDeps> = {},
+  ) => {
     const asked: string[] = [];
     const fixture = remoteFixture("all", {
       outgoing: Effect.succeed([
@@ -1631,6 +1640,7 @@ describe("agent threads bridge: chats on another computer (assistants D)", () =>
           };
         }),
       computerAwake: () => Effect.succeed(awake),
+      ...extra,
     });
     return { ...fixture, asked };
   };
@@ -1653,6 +1663,89 @@ describe("agent threads bridge: chats on another computer (assistants D)", () =>
       const reply = yield* handlers.getThread(scoped(CALLER), statusInput);
       assert.strictEqual(body(reply).status, "running");
       assert.strictEqual(asked.length, 0);
+    }),
+  );
+
+  it.effect("an ordinary chat's start is watched for it, and it is told how the result comes", () =>
+    Effect.gen(function* () {
+      const { handlers, watched } = remoteFixture("all", {}, { outcomesComeBack: true });
+      const reply = yield* handlers.createThread(scoped(CALLER), {
+        text: "Fix the build",
+        computerId: "stage-work",
+      });
+      assert.match(String(body(reply).note), /comes to you by itself/);
+      assert.deepStrictEqual(watched, [
+        {
+          threadId: "remote-thread",
+          assistantProjectId: "",
+          conversationThreadId: CALLER,
+          boxId: 2531,
+          computerName: "stage-work",
+          chat: true,
+        },
+      ]);
+      // The push is off: nothing is promised.
+      const off = remoteFixture("all", {}, { outcomesComeBack: false });
+      const silent = yield* off.handlers.createThread(scoped(CALLER), {
+        text: "Fix the build",
+        computerId: "stage-work",
+      });
+      assert.match(String(body(silent).note), /does not come by itself/);
+    }),
+  );
+
+  it.effect("what chat_status read is not told again; a sleeping computer's old status is", () =>
+    Effect.gen(function* () {
+      const { handlers, reads } = remoteChat(true, ["running", "done"]);
+      yield* handlers.getThread(scoped(CALLER), { ...statusInput, waitMs: "60000" });
+      assert.strictEqual(reads.length, 1);
+      assert.nestedPropertyVal(reads[0], "seen.remoteStatus.state", "done");
+      const asleep = remoteChat(false);
+      yield* asleep.handlers.getThread(scoped(CALLER), statusInput);
+      assert.strictEqual(asleep.reads.length, 0);
+    }),
+  );
+
+  it.effect("chat_message goes to the chat's computer, waits out a busy one, watches again", () =>
+    Effect.gen(function* () {
+      const sent: Array<Record<string, unknown>> = [];
+      const { handlers, watched, dispatched } = remoteChat(true, ["done"], {
+        sendMessage: (input) =>
+          Effect.sync(() => {
+            sent.push(input);
+            return sent.length === 1
+              ? { ok: false, status: 409, error: "target_busy", message: "Busy." }
+              : { ok: true };
+          }),
+      });
+      const reply = yield* handlers.sendMessage(scoped(CALLER), {
+        threadId: "remote-thread",
+        body: { text: "One more thing", waitMs: 60_000 },
+      });
+      assert.strictEqual(reply.status, 200);
+      assert.deepStrictEqual(body(reply).computer, { id: 2531, name: "stage-work" });
+      assert.strictEqual(sent.length, 2);
+      assert.deepInclude(sent[1], {
+        threadId: "remote-thread",
+        fromThreadId: CALLER,
+        text: "One more thing",
+      });
+      assert.strictEqual(watched.length, 1);
+      assert.strictEqual(dispatched.length, 0);
+      // Not waiting: the other computer's refusal as it is.
+      sent.length = 0;
+      const busy = yield* handlers.sendMessage(scoped(CALLER), {
+        threadId: "remote-thread",
+        body: { text: "One more thing" },
+      });
+      assert.strictEqual(busy.status, 409);
+      assert.strictEqual(body(busy).error, "target_busy");
+      // Another chat's remote chat is still not found.
+      const other = yield* handlers.sendMessage(scoped(CONVERSATION), {
+        threadId: "remote-thread",
+        body: { text: "hi" },
+      });
+      assert.strictEqual(other.status, 404);
     }),
   );
 
