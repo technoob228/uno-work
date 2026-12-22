@@ -91,7 +91,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           undefined,
           "stage",
         );
-        assert.deepStrictEqual(release.files, ["**/*", "!apps/server2/dist/**/*.map"]);
+        assert.deepStrictEqual(release.files, ["**/*", "!apps/server/dist/client2/**/*.map"]);
         assert.deepStrictEqual(stage.files, release.files);
         assert.equal(release.appId, "com.unotools.work");
         assert.ok(Array.isArray(release.publish));

@@ -3,9 +3,12 @@
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
-import server2PackageJson from "../apps/server2/package.json" with { type: "json" };
 
-import { BRAND_ASSET_PATHS, PUBLISH_ICON_OVERRIDES } from "./lib/brand-assets.ts";
+import {
+  BRAND_ASSET_PATHS,
+  PUBLISH_ICON_OVERRIDES,
+  PUBLISH_ICON_OVERRIDES_CLIENT2,
+} from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 
@@ -612,10 +615,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     },
     // Network's tunnel engine (uno-net) is a program the daemon starts: it can't run from inside app.asar.
     // Same for the macOS hotkey helper (hold-to-talk, Right ⌘) the desktop shell starts.
-    files: ["**/*", "!apps/server2/dist/**/*.map"],
+    files: ["**/*", "!apps/server/dist/client2/**/*.map"],
     asarUnpack: [
       "apps/server/dist/native/**",
-      "apps/server2/dist/native/**",
       "apps/desktop/dist-electron/native/**",
     ],
   };
@@ -810,19 +812,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
         cause,
       }),
   });
-  const resolvedServer2Dependencies = yield* Effect.try({
-    try: () =>
-      resolveCatalogDependencies(
-        server2PackageJson.dependencies ?? {},
-        rootPackageJson.workspaces.catalog,
-        "apps/server2",
-      ),
-    catch: (cause) =>
-      new BuildScriptError({
-        message: "Could not resolve production dependencies from apps/server2/package.json.",
-        cause,
-      }),
-  });
   const resolvedDesktopRuntimeDependencies = yield* Effect.try({
     try: () =>
       resolveDesktopRuntimeDependencies(
@@ -850,15 +839,13 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     desktopDist: path.join(repoRoot, "apps/desktop/dist-electron"),
     desktopResources: path.join(repoRoot, "apps/desktop/resources"),
     serverDist: path.join(repoRoot, "apps/server/dist"),
-    server2Dist: path.join(repoRoot, "apps/server2/dist"),
   };
   const bundledServerEntry = path.join(distDirs.serverDist, "bin.mjs");
-  const bundledServer2Entry = path.join(distDirs.server2Dist, "bin.mjs");
   const bundledClientEntry = path.join(distDirs.serverDist, "client/index.html");
-  const bundledClient2Entry = path.join(distDirs.server2Dist, "client/index.html");
+  const bundledClient2Entry = path.join(distDirs.serverDist, "client2/index.html");
 
   if (!options.skipBuild) {
-    yield* Effect.log("[desktop-artifact] Building desktop/server/server2/web/web2 artifacts...");
+    yield* Effect.log("[desktop-artifact] Building desktop/server/web/web2 artifacts...");
     yield* runCommand(
       ChildProcess.make({
         cwd: repoRoot,
@@ -870,21 +857,19 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   }
 
   // build:desktop wires DEV-brand favicons into apps/server/dist/client and
-  // apps/server2/dist/client; for packaged artifacts we want the production-brand icons.
+  // apps/server/dist/client2; for packaged artifacts we want the production-brand icons.
   yield* Effect.log(
-    "[desktop-artifact] Applying production icon overrides to apps/server and apps/server2 dist/client...",
+    "[desktop-artifact] Applying production icon overrides to apps/server dist/client and dist/client2...",
   );
-  for (const serverPkgDir of ["apps/server", "apps/server2"] as const) {
-    for (const override of PUBLISH_ICON_OVERRIDES) {
-      const sourcePath = path.join(repoRoot, override.sourceRelativePath);
-      const targetPath = path.join(repoRoot, serverPkgDir, override.targetRelativePath);
-      if (!(yield* fs.exists(sourcePath))) {
-        return yield* new BuildScriptError({
-          message: `Missing publish icon source: ${sourcePath}`,
-        });
-      }
-      yield* fs.copyFile(sourcePath, targetPath);
+  for (const override of [...PUBLISH_ICON_OVERRIDES, ...PUBLISH_ICON_OVERRIDES_CLIENT2]) {
+    const sourcePath = path.join(repoRoot, override.sourceRelativePath);
+    const targetPath = path.join(repoRoot, "apps/server", override.targetRelativePath);
+    if (!(yield* fs.exists(sourcePath))) {
+      return yield* new BuildScriptError({
+        message: `Missing publish icon source: ${sourcePath}`,
+      });
     }
+    yield* fs.copyFile(sourcePath, targetPath);
   }
 
   for (const [label, dir] of Object.entries(distDirs)) {
@@ -909,11 +894,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       message: `Missing bundled release server entry at ${bundledServerEntry}. Run 'bun run build:desktop' first.`,
     });
   }
-  if (!(yield* fs.exists(bundledServer2Entry))) {
-    return yield* new BuildScriptError({
-      message: `Missing bundled Uno 2.0 server entry at ${bundledServer2Entry}. Run 'bun run build:desktop' first.`,
-    });
-  }
   if (!(yield* fs.exists(bundledClientEntry))) {
     return yield* new BuildScriptError({
       message: `Missing bundled server client at ${bundledClientEntry}. Run 'bun run build:desktop' first.`,
@@ -930,20 +910,15 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
 
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
-  yield* fs.makeDirectory(path.join(stageAppDir, "apps/server2"), { recursive: true });
 
   yield* Effect.log("[desktop-artifact] Staging release app...");
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
   yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
   yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
-  yield* fs.copy(distDirs.server2Dist, path.join(stageAppDir, "apps/server2/dist"));
   // Only this platform's Network binaries (dist/native/<platform>-<arch>/).
   const nodePlatform =
     options.platform === "mac" ? "darwin" : options.platform === "win" ? "win32" : "linux";
-  for (const stageNativeDir of [
-    path.join(stageAppDir, "apps/server/dist/native"),
-    path.join(stageAppDir, "apps/server2/dist/native"),
-  ]) {
+  for (const stageNativeDir of [path.join(stageAppDir, "apps/server/dist/native")]) {
     if (yield* fs.exists(stageNativeDir)) {
       for (const entry of yield* fs.readDirectory(stageNativeDir)) {
         if (!entry.startsWith(`${nodePlatform}-`)) {
@@ -987,7 +962,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     ),
     ...(options.flavor === "stage" ? { unoWorkFlavor: "stage" as const } : {}),
     dependencies: {
-      ...resolvedServer2Dependencies,
       ...resolvedServerDependencies,
       ...resolvedDesktopRuntimeDependencies,
     },

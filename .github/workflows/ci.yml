@@ -83,18 +83,18 @@ jobs:
       matrix:
         include:
           # Server tests are the long pole (~5 min alone): two vitest shards.
-          - name: server 1/2
-            filter: --filter=t3 -- --shard=1/2
-          - name: server 2/2
-            filter: --filter=t3 -- --shard=2/2
-          - name: server2 1/2
-            filter: --filter=@t3tools/server2 -- --shard=1/2
-          - name: server2 2/2
-            filter: --filter=@t3tools/server2 -- --shard=2/2
+          - name: server 1/4
+            filter: --filter=t3 -- --shard=1/4
+          - name: server 2/4
+            filter: --filter=t3 -- --shard=2/4
+          - name: server 3/4
+            filter: --filter=t3 -- --shard=3/4
+          - name: server 4/4
+            filter: --filter=t3 -- --shard=4/4
           - name: web
             filter: --filter=@t3tools/web
           - name: contracts and the rest
-            filter: --filter=!t3 --filter=!@t3tools/server2 --filter=!@t3tools/web --filter=!@t3tools/marketing --filter=!@uno/marketing-worker
+            filter: --filter=!t3 --filter=!@t3tools/web --filter=!@t3tools/marketing --filter=!@uno/marketing-worker
     steps:
       - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
@@ -266,7 +266,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb
           cd apps/web && bunx playwright install-deps chromium
-      - name: Build desktop (apps/desktop, apps/server, apps/server2)
+      - name: Build desktop (apps/desktop, apps/server)
         run: bun run build:desktop
       - name: Run Uno2 switch E2E on real Electron (Linux)
         id: e2e
@@ -280,7 +280,6 @@ jobs:
           pkill -9 -f "uno2e2e-" || true
           pkill -9 -f "apps/desktop/dist-electron/main.cjs" || true
           pkill -9 -f "apps/server/dist/bin.mjs" || true
-          pkill -9 -f "apps/server2/dist/bin.mjs" || true
       - name: Upload main-process logs on failure
         if: ${{ failure() || steps.e2e.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
@@ -330,7 +329,6 @@ jobs:
           pkill -9 -f "uno2e2e-" || true
           pkill -9 -f "apps/desktop/dist-electron/main.cjs" || true
           pkill -9 -f "apps/server/dist/bin.mjs" || true
-          pkill -9 -f "apps/server2/dist/bin.mjs" || true
           pkill -9 -f "uno-hotkey-helper" || true
       - name: Upload main-process logs on failure
         if: ${{ failure() || steps.e2e.outcome == 'failure' }}
