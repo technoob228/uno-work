@@ -6,7 +6,8 @@
  * Here the job is checked once more against what THIS computer was told in
  * Settings: "Stop all agents" and the allowed folders. So a console that was
  * taken over still can't name a folder the person never opened here. The
- * helper on the computer is the third check, and the one that sees real paths.
+ * helper on the computer is the third check, and the one that sees real paths:
+ * it names them, and they go through the same list here before a word leaves.
  *
  * Being idle doesn't stop reading: bots have their own switch per computer.
  *
@@ -28,7 +29,8 @@ import {
   type LookInput,
   type MyComputerCore,
 } from "./myComputerCore.ts";
-import { expandHome, isInside, judgePath, normalizePosix } from "./trust/pathPolicy.ts";
+import { closedToBots } from "./closedToBots.ts";
+import { expandHome, isInside, normalizePosix } from "./trust/pathPolicy.ts";
 import type { TrustStore } from "./trust/trustStore.ts";
 
 export type LookAct = "list" | "read" | "chats" | "chat";
@@ -136,6 +138,47 @@ export function rootsHere(
     }
   }
   return [...roots];
+}
+
+const CLOSED = (why: string) => new LookRefusal("always_closed", `Closed to bots: ${why}.`);
+
+/**
+ * The helper's answers, taken only when the place it really read is inside the
+ * folders and not in the closed list; names of closed things drop out of lists.
+ */
+function checkedLook(
+  look: Look,
+  roots: ReadonlyArray<string>,
+  home: string,
+  caseInsensitive: boolean,
+): Look {
+  const same = (path: string) => normalizePosix(path).normalize("NFC");
+  return async (input) => {
+    const answer = await look(input);
+    const { real, home: realHome } = answer;
+    if (typeof real !== "string" || typeof realHome !== "string" || !real.startsWith("/")) {
+      throw new LookRefusal(
+        "helper_update_needed",
+        "The helper on this computer is too old for reading by bots. The person updates it in Uno Work.",
+      );
+    }
+    // The home folder itself may be reached through a link: compare in real paths.
+    const places = roots.map((root) =>
+      isInside(root, home, caseInsensitive) ? `${realHome}${root.slice(home.length)}` : root,
+    );
+    if (!places.some((root) => isInside(same(real), same(root), caseInsensitive))) {
+      throw new LookRefusal("folder_closed_here", "This leads outside the allowed folders.");
+    }
+    const closed = closedToBots(real, realHome);
+    if (closed !== null) throw CLOSED(closed);
+    if (input.act !== "list") return answer;
+    return {
+      ...answer,
+      entries: entriesOf(answer).filter(
+        (entry) => closedToBots(`${real}/${entry.name}`, realHome) === null,
+      ),
+    };
+  };
 }
 
 async function readSlice(
@@ -248,6 +291,10 @@ async function recentChats(look: Look, roots: ReadonlyArray<string>, job: Work) 
         };
       } catch (cause) {
         // One file that is closed or gone doesn't hide the others.
+        if (cause instanceof LookRefusal) {
+          unreadable += 1;
+          return;
+        }
         if (!(cause instanceof MyComputerFailure) || cause.kind !== "remote" || cause.code === null)
           throw cause;
         unreadable += 1;
@@ -390,16 +437,16 @@ export async function runLookJob(
           "This folder isn't in the allowed folders of Uno Work's own settings (Settings → Computer → Allowed folders). The person can add it there.",
       };
     }
-    const verdict = judgePath(target, "read", { home, allowed, caseInsensitive });
-    if (verdict.tier !== "free")
-      return { code: "always_closed", message: `Closed: ${verdict.reason}.` };
+    const closed = closedToBots(target, home);
+    if (closed !== null) throw CLOSED(closed);
     const result = await core.looking(
       { computerId: job.computerId, botId: job.botId, summary: `${SUMMARY[job.act]} ${job.path}` },
       // The path goes as asked: `..` and links are for the helper to judge.
       async (look) => {
         // "Stop all agents" may have come between the first check and here.
         if (await stoppedByOwner(trust)) throw STOPPED();
-        return doJob(look, allowed, { ...job, path: target, asked: job.path });
+        const checked = checkedLook(look, allowed, home, caseInsensitive);
+        return doJob(checked, allowed, { ...job, path: target, asked: job.path });
       },
       signal,
     );

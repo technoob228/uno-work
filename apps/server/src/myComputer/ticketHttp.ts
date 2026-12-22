@@ -15,9 +15,12 @@
  *
  * @module myComputer/ticketHttp
  */
+import os from "node:os";
+
 import { Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
+import { isLoopbackIp, normalizeIp } from "../auth/loopbackPeer.ts";
 import { runLookJob, type LookAct, type LookJob } from "./botLook.ts";
 import { MyComputerService } from "./MyComputerService.ts";
 import type { MyComputerCore } from "./myComputerCore.ts";
@@ -30,8 +33,12 @@ const COMPUTER_ID = /^[1-9]\d{0,18}$/;
 const BOT_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ACTS: ReadonlySet<string> = new Set(["list", "read", "chats", "chat"]);
 /** Knocks at once and per minute: a program that guesses must not load the console. */
-const MAX_AT_ONCE = 8;
-const MAX_PER_MINUTE = 120;
+const CONSOLE_LIMIT = { atOnce: 8, perMinute: 120 };
+/** Everyone the console certainly isn't, together: their knocks never use up the console's. */
+const STRANGERS = "strangers";
+const STRANGERS_LIMIT = { atOnce: 2, perMinute: 20 };
+/** The console comes through one address, its node's; a few more are kept apart, the rest are strangers. */
+const MAX_ADDRESSES = 8;
 const ANSWER_WITHIN_MS = 45_000;
 
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -123,55 +130,102 @@ export async function answerTicket(
   return done.status === 200;
 }
 
-/** Lets a knock in, or not; `leave` when it is over. */
+const ownAddresses = (): ReadonlySet<string> =>
+  new Set(
+    Object.values(os.networkInterfaces()).flatMap((addresses) =>
+      (addresses ?? []).map((address) => normalizeIp(address.address)),
+    ),
+  );
+
+/**
+ * Whose limit a knock uses. The console knocks through its node: from another
+ * machine's address and past exactly one proxy. A program on this computer, and
+ * a request from the internet (the edge and the Work proxy always leave their
+ * headers), are strangers. This only shares out the limits; it lets nobody in.
+ */
+export function knockerOf(
+  request: {
+    readonly headers: Readonly<Record<string, string | undefined>>;
+    readonly source: unknown;
+  },
+  own: ReadonlySet<string> = ownAddresses(),
+): string {
+  const { headers, source } = request;
+  const { socket } = record(source);
+  const { remoteAddress } = record(socket);
+  if (typeof remoteAddress !== "string" || isLoopbackIp(remoteAddress)) return STRANGERS;
+  const address = normalizeIp(remoteAddress);
+  const passed = headers["x-forwarded-for"]?.split(",").length ?? 0;
+  return own.has(address) ||
+    passed !== 1 ||
+    headers["x-forwarded-host"] !== undefined ||
+    headers["x-real-ip"] !== undefined ||
+    headers["forwarded"] !== undefined
+    ? STRANGERS
+    : address;
+}
+
+/** Lets a knock in, or not (null); the caller calls what it got when the knock is over. */
 export function makeDoor(now: () => number = Date.now) {
-  let inside = 0;
-  let recent: Array<number> = [];
+  const callers = new Map<string, { inside: number; recent: Array<number> }>();
   return {
-    enter: (): boolean => {
+    enter: (who: string): (() => void) | null => {
       const at = now();
-      recent = recent.filter((time) => at - time < 60_000);
-      if (inside >= MAX_AT_ONCE || recent.length >= MAX_PER_MINUTE) return false;
-      recent.push(at);
-      inside += 1;
-      return true;
-    },
-    leave: () => {
-      inside -= 1;
+      for (const [name, caller] of callers) {
+        caller.recent = caller.recent.filter((time) => at - time < 60_000);
+        if (caller.inside === 0 && caller.recent.length === 0) callers.delete(name);
+      }
+      const name = callers.has(who) || callers.size < MAX_ADDRESSES ? who : STRANGERS;
+      const limit = name === STRANGERS ? STRANGERS_LIMIT : CONSOLE_LIMIT;
+      const caller = callers.get(name) ?? { inside: 0, recent: [] };
+      if (caller.inside >= limit.atOnce || caller.recent.length >= limit.perMinute) return null;
+      callers.set(name, caller);
+      caller.recent.push(at);
+      caller.inside += 1;
+      return () => {
+        caller.inside -= 1;
+      };
     },
   };
 }
 
-const door = makeDoor();
-
 const nothing = HttpServerResponse.empty({ status: 404 });
 
-export const computerTicketRouteLayer = HttpRouter.add(
-  "POST",
-  COMPUTER_TICKET_PATH,
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    // A browser names the page it came from on every POST; the console never does.
-    if (
-      request.headers["origin"] !== undefined ||
-      request.headers["sec-fetch-site"] !== undefined
-    ) {
-      return nothing;
-    }
-    // Unknown length counts as too long.
-    if (!(Number(request.headers["content-length"] ?? Number.NaN) <= 1024)) return nothing;
-    const service = yield* Effect.serviceOption(MyComputerService);
-    if (Option.isNone(service)) return nothing;
-    const body = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-    const ticket = record(body)["ticket"];
-    if (typeof ticket !== "string" || !TICKET.test(ticket)) return nothing;
-    if (!door.enter()) return HttpServerResponse.empty({ status: 429 });
-    const done = yield* Effect.tryPromise((signal) =>
-      answerTicket({ core: service.value.core, trust: service.value.trust }, ticket, signal),
-    ).pipe(
-      Effect.orElseSucceed(() => false),
-      Effect.ensuring(Effect.sync(door.leave)),
-    );
-    return done ? HttpServerResponse.empty({ status: 204 }) : nothing;
-  }),
-);
+/** `who` is for tests, where the console knocks from this same computer. */
+export const computerTicketRoute = (
+  who: (request: Parameters<typeof knockerOf>[0]) => string = knockerOf,
+) => {
+  const door = makeDoor();
+  return HttpRouter.add(
+    "POST",
+    COMPUTER_TICKET_PATH,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      // A browser names the page it came from on every POST; the console never does.
+      if (
+        request.headers["origin"] !== undefined ||
+        request.headers["sec-fetch-site"] !== undefined
+      ) {
+        return nothing;
+      }
+      // Unknown length counts as too long.
+      if (!(Number(request.headers["content-length"] ?? Number.NaN) <= 1024)) return nothing;
+      const service = yield* Effect.serviceOption(MyComputerService);
+      if (Option.isNone(service)) return nothing;
+      const body = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+      const ticket = record(body)["ticket"];
+      if (typeof ticket !== "string" || !TICKET.test(ticket)) return nothing;
+      const leave = door.enter(who(request));
+      if (leave === null) return HttpServerResponse.empty({ status: 429 });
+      const done = yield* Effect.tryPromise((signal) =>
+        answerTicket({ core: service.value.core, trust: service.value.trust }, ticket, signal),
+      ).pipe(
+        Effect.orElseSucceed(() => false),
+        Effect.ensuring(Effect.sync(leave)),
+      );
+      return done ? HttpServerResponse.empty({ status: 204 }) : nothing;
+    }),
+  );
+};
+
+export const computerTicketRouteLayer = computerTicketRoute();

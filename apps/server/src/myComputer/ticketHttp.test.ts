@@ -22,7 +22,8 @@ import { MyComputerService, myComputerShape, type MyComputerShape } from "./MyCo
 import { createMyComputerCore } from "./myComputerCore.ts";
 import {
   COMPUTER_TICKET_PATH,
-  computerTicketRouteLayer,
+  computerTicketRoute,
+  knockerOf,
   makeDoor,
   parseJob,
 } from "./ticketHttp.ts";
@@ -75,6 +76,10 @@ let looks: Array<Frame>;
 /** Files on the pretend computer; the helper itself is tested in its own repo. */
 let files: Record<string, string>;
 let hang: boolean;
+/** Knocks come from this computer; false: take them for the console's. */
+let stranger: boolean;
+/** Where a path really leads there; null: a helper that doesn't tell. */
+let realOf: (path: string) => string | null;
 
 const inner = (frame: Frame): Frame =>
   frame["v"] === 2 ? (JSON.parse(String(frame["p"])) as Frame) : frame;
@@ -91,6 +96,8 @@ beforeEach(async () => {
   files = { [CHAT]: chatFile };
   looks = [];
   hang = false;
+  stranger = false;
+  realOf = (name) => name;
   fake.helper = (raw, reply) => {
     const frame = inner(raw);
     if (frame["op"] === "info") return reply({ type: "result", os: "darwin", home: HOME });
@@ -101,10 +108,13 @@ beforeEach(async () => {
     if (frame["op"] !== "look") return reply({ type: "error", code: "unknown_op", message: "x" });
     looks.push({ ...frame, signed: raw["v"] === 2 });
     if (hang) return;
+    const real = realOf(String(frame["path"]));
+    const place = real === null ? {} : { real, home: HOME };
     if (frame["act"] === "list") {
       const base = String(frame["path"]);
       return reply({
         type: "result",
+        ...place,
         truncated: false,
         entries: Object.entries(files)
           .filter(([name]) => name.startsWith(`${base}/`))
@@ -123,6 +133,7 @@ beforeEach(async () => {
     const piece = data.subarray(from, from + Number(frame["length"]));
     reply({
       type: "result",
+      ...place,
       data: piece.toString("base64"),
       size: data.length,
       eof: from + piece.length >= data.length,
@@ -141,10 +152,13 @@ beforeEach(async () => {
   scope = await Effect.runPromise(Scope.make());
   const context = await Effect.runPromise(
     Layer.buildWithScope(
-      HttpRouter.serve(computerTicketRouteLayer, {
-        disableLogger: true,
-        disableListenLog: true,
-      }).pipe(
+      HttpRouter.serve(
+        computerTicketRoute((request) => (stranger ? knockerOf(request) : "console")),
+        {
+          disableLogger: true,
+          disableListenLog: true,
+        },
+      ).pipe(
         Layer.provide(Layer.succeed(MyComputerService, shape)),
         Layer.provideMerge(
           NodeHttpServer.layer(() => http.createServer(), { port: 0, host: "127.0.0.1" }),
@@ -331,19 +345,63 @@ describe("a stranger knocks", () => {
     nothingHappened();
   });
 
+  const from = (remoteAddress: string, headers: Record<string, string> = {}) =>
+    knockerOf({ headers, source: { socket: { remoteAddress } } }, new Set(["10.0.0.7"]));
+  const consoleKnock = () => from("10.0.0.1", { "x-forwarded-for": "10.0.0.9" });
+  /** How many get in one after another, each leaving at once. */
+  const letIn = (door: ReturnType<typeof makeDoor>, who: string) => {
+    let count = 0;
+    for (let leave = door.enter(who); leave !== null && count < 1_000; leave = door.enter(who)) {
+      leave();
+      count += 1;
+    }
+    return count;
+  };
+
   it("the door lets in a few at a time", () => {
     let now = 0;
     const door = makeDoor(() => now);
-    expect(Array.from({ length: 9 }, () => door.enter()).filter(Boolean)).toHaveLength(8);
-    for (let index = 0; index < 8; index += 1) door.leave();
-    let let_in = 8;
-    while (door.enter()) {
-      door.leave();
-      let_in += 1;
-    }
-    expect(let_in).toBe(120);
+    const inside = Array.from({ length: 9 }, () => door.enter(consoleKnock()));
+    expect(inside.filter((leave) => leave !== null)).toHaveLength(8);
+    for (const leave of inside) leave?.();
+    expect(letIn(door, consoleKnock())).toBe(112);
     now = 61_000;
-    expect(door.enter()).toBe(true);
+    expect(door.enter(consoleKnock())).not.toBeNull();
+  });
+
+  it("a program on this computer or a stranger from the internet doesn't use up the console's knocks", () => {
+    const door = makeDoor(() => 0);
+    const strangers = [
+      from("127.0.0.1"),
+      from("::1"),
+      from("::ffff:127.0.0.5", { "x-forwarded-for": "10.0.0.9" }),
+      from("10.0.0.1", { "x-forwarded-for": "203.0.113.5, 10.0.0.9" }),
+      from("10.0.0.1", { "x-forwarded-host": "box.example" }),
+      from("10.0.0.1", { "x-real-ip": "203.0.113.5" }),
+      from("10.0.0.7", { "x-forwarded-for": "10.0.0.9" }),
+      from("10.0.0.1"),
+      ...Array.from({ length: 500 }, (_, index) => from(`fd00::${index.toString(16)}`)),
+    ];
+    let knocks = 0;
+    for (const who of strangers) {
+      expect(who).not.toBe(consoleKnock());
+      knocks += letIn(door, who);
+      door.enter(who);
+    }
+    // Together they don't load the console either.
+    expect(knocks).toBeLessThanOrEqual(120);
+    expect(letIn(door, consoleKnock())).toBe(120);
+  });
+
+  it("a local program that knocks without a break: the console still gets through", async () => {
+    stranger = true;
+    const statuses = await Promise.all(
+      Array.from({ length: 60 }, async () => (await knock({ ticket: token() })).status),
+    );
+    expect(statuses).toContain(429);
+    expect(fake.requests.filter((r) => r.path.endsWith("/ticket/take")).length).toBeLessThan(40);
+    stranger = false;
+    expect((await knock({ ticket: jobFor() })).status).toBe(204);
   });
 });
 
@@ -377,6 +435,63 @@ describe("this computer's own settings", () => {
       await outcome({ act: "read", path: "~/projects/a/.env", folders: ["~/projects"] }),
     ).toMatchObject({ code: "always_closed" });
     expect(looks).toEqual([]);
+  });
+
+  it("keys, certificates and private folders are closed by the shared list", async () => {
+    await shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: ["~/projects", "~/Library", "~/.uno"],
+    });
+    const folders = ["~/projects", "~/Library", "~/.uno"];
+    for (const path of [
+      "~/projects/a/.envrc",
+      "~/projects/a/.env-local",
+      "~/projects/a/server.pem",
+      "~/projects/a/deploy_rsa",
+      "~/projects/a/.pgpass",
+      "~/Library/Containers/com.docker.docker/x",
+      "~/.uno/app-keys/x",
+    ]) {
+      expect([path, await outcome({ act: "read", path, folders })]).toMatchObject([
+        path,
+        { code: "always_closed" },
+      ]);
+    }
+    expect(looks).toEqual([]);
+  });
+
+  it("a harmless name that leads to a closed place gives nothing", async () => {
+    files[`${CHATS}/notes.txt`] = "hidden-text";
+    const read = { act: "read", path: `${CHATS}/notes.txt` };
+    expect(await outcome(read)).toMatchObject({ result: { text: "hidden-text" } });
+    for (const [real, code] of [
+      [`${CHATS}/.env`, "always_closed"],
+      [`${HOME}/Documents/notes.txt`, "folder_closed_here"],
+      [null, "helper_update_needed"],
+    ] as const) {
+      realOf = () => real;
+      const answer = await outcome(read);
+      expect(answer).toMatchObject({ code });
+      expect(JSON.stringify(answer)).not.toContain("hidden-text");
+    }
+  });
+
+  it("closed names don't show in a list, wherever the list really is", async () => {
+    await shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: ["~/.config"],
+    });
+    for (const name of ["link/gh", "link/fish", "link/tls.key", "link/README.md"]) {
+      files[`${HOME}/.config/${name}`] = "x";
+    }
+    realOf = () => `${HOME}/.config`;
+    const answer = await outcome({
+      act: "list",
+      path: "~/.config/link",
+      folders: ["~/.config"],
+    });
+    const { entries } = answer["result"] as { entries: Array<{ name: string }> };
+    expect(entries.map((entry) => entry.name)).toEqual(["fish", "README.md"]);
   });
 
   it("“Stop all agents” stops bots too; being idle doesn't", async () => {
