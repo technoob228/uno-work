@@ -1,8 +1,8 @@
 /**
  * Live 2-second interim progress & calibrated ETA UI for Fluid Bot chat.
  *
- * - `BotInterimStatusLine`: calm, crisp status line shown in the incoming
- *   assistant slot while slow tools/lookups run (fed by SSE `interim` events
+ * - `BotInterimStatusLine`: one calm line under the message box (never in
+ *   the conversation) while slow tools/lookups run (fed by SSE `interim` events
  *   or `GET /v1/bots/{id}/stream` `live_interim`).
  * - `BotPersistedInterimTag`: subtle muted ETA/background progress tag on
  *   persisted handoff messages carrying `interim: true` / `eta?: string`.
@@ -82,23 +82,21 @@ export function BotInterimStatusLine(props: { readonly interim: VoiceInterimUpda
 
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-border/70 bg-muted/40 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-foreground/85"
+      className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      title={eta ? `${displayText} (${eta})` : displayText}
       data-testid="bot-live-interim"
       role="status"
       aria-live="polite"
     >
       <span className="inline-flex shrink-0 items-center gap-1" aria-hidden>
-        <span className="size-1.5 rounded-full bg-primary/70 animate-pulse" />
+        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse" />
       </span>
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-testid="bot-live-interim-text">
+      <span className="min-w-0 truncate" data-testid="bot-live-interim-text">
         {displayText}
       </span>
       {eta ? (
-        <span
-          className="shrink-0 rounded-md border border-border/70 bg-background/80 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground"
-          data-testid="bot-live-interim-eta"
-        >
-          {eta}
+        <span className="shrink-0 tabular-nums" data-testid="bot-live-interim-eta">
+          · {eta}
         </span>
       ) : null}
     </div>

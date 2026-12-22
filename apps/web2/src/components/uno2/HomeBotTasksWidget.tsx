@@ -408,10 +408,10 @@ function TaskItemRow(props: {
           </span>
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
             <TextAction
               onClick={() => props.onOpenConversation(botId)}
-              className="min-w-0 truncate text-left text-sm font-medium text-foreground hover:text-foreground/80"
+              className="line-clamp-2 min-w-0 shrink text-left text-sm font-medium break-words text-foreground hover:text-foreground/80"
             >
               {sanitizeHumanTaskText(item.wish) ?? item.wish}
             </TextAction>
@@ -638,10 +638,10 @@ function RecurringItemRow(props: {
           </span>
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
             <TextAction
               onClick={() => props.onOpenConversation(botId)}
-              className="min-w-0 truncate text-left text-sm font-medium text-foreground hover:text-foreground/80"
+              className="line-clamp-2 min-w-0 shrink text-left text-sm font-medium break-words text-foreground hover:text-foreground/80"
             >
               {item.wish}
             </TextAction>

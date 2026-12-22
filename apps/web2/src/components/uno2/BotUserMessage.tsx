@@ -1,0 +1,137 @@
+/**
+ * The person's own line in a bot's chat: text, quotes, files, recordings — and,
+ * when it didn't go out, "Not sent" with Send again.
+ *
+ * @module components/uno2/BotUserMessage
+ */
+import { ChevronDownIcon, ChevronUpIcon, FileTextIcon } from "lucide-react";
+import { useMemo, useState } from "react";
+
+import { extractQuotes, quotesAsText } from "../../lib/chatQuotes";
+import { cn } from "../../lib/utils";
+import { extractVoiceRecordingBlocks } from "../../mediaCapture/voiceRecording";
+import { VoiceRecordingMessagePills } from "../../mediaCapture/VoiceRecordingChips";
+import { RecordingMessageCard } from "../../screenRecording/RecordingCards";
+import { extractRecordingBlock } from "../../screenRecording/recordingLogic";
+import { localRecordingUrl } from "../../screenRecording/recordingStore";
+import { type ParsedUserAttachment, parseUserMessageAttachments } from "../../uno2/botStreamState";
+import type { BotMessage } from "../../uno2/types";
+import { SentQuotes } from "../chat/ComposerQuoteChips";
+import { MessageCopyButton } from "../chat/MessageCopyButton";
+import { withContentKeys } from "./BotMessageContent";
+import { TextAction } from "./uno2Layout";
+
+export function formatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatBytes(bytes: number): string {
+  return bytes < 1_024 ? `${bytes} B` : `${Math.round(bytes / 1_024)} KB`;
+}
+
+function UserAttachmentChip(props: { readonly file: ParsedUserAttachment }) {
+  const [open, setOpen] = useState(false);
+  const { file } = props;
+  return (
+    <div
+      className="overflow-hidden rounded-lg border border-border bg-background text-left"
+      data-testid="bot-user-attachment-chip"
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-muted"
+      >
+        <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate font-medium">{file.name}</span>
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {formatBytes(file.bytes)}
+        </span>
+        {open ? (
+          <ChevronUpIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
+      </button>
+      {open ? (
+        <pre className="max-h-64 overflow-auto border-t border-border bg-muted px-3 py-2 font-mono text-[11.5px] leading-relaxed text-foreground">
+          <code>{file.content}</code>
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
+export interface UnsentActions {
+  readonly onSendAgain: () => void;
+  readonly onDiscard: () => void;
+}
+
+export function UserMessageBubble(props: {
+  readonly message: BotMessage;
+  readonly notSent?: UnsentActions | undefined;
+}) {
+  const { message } = props;
+  const recordingPart = useMemo(() => extractRecordingBlock(message.text), [message.text]);
+  const voicePart = useMemo(
+    () => extractVoiceRecordingBlocks(recordingPart.text),
+    [recordingPart.text],
+  );
+  const { text: withoutQuotes, quotes } = useMemo(
+    () => extractQuotes(voicePart.text),
+    [voicePart.text],
+  );
+  const parsed = useMemo(() => parseUserMessageAttachments(withoutQuotes), [withoutQuotes]);
+  const keyedAttachments = useMemo(
+    () => withContentKeys(parsed.attachments, (file) => `${file.name}|${file.bytes}|${file.lines}`),
+    [parsed.attachments],
+  );
+  const copyText = useMemo(
+    () => (quotes.length > 0 ? quotesAsText(withoutQuotes, quotes) : withoutQuotes),
+    [quotes, withoutQuotes],
+  );
+  const time = formatTime(message.created_at);
+
+  return (
+    <div className="group flex flex-col items-end" data-testid={`user-message-${message.id}`}>
+      <div className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[15px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
+        {quotes.length > 0 ? <SentQuotes quotes={quotes} /> : null}
+        {recordingPart.recording ? (
+          <RecordingMessageCard
+            recording={recordingPart.recording}
+            localUrl={localRecordingUrl(recordingPart.recording.name)}
+          />
+        ) : null}
+        {voicePart.recordings.length > 0 ? (
+          <VoiceRecordingMessagePills recordings={voicePart.recordings} />
+        ) : null}
+        {parsed.text ? <div className="whitespace-pre-wrap">{parsed.text}</div> : null}
+        {keyedAttachments.length > 0 ? (
+          <div className={cn("flex flex-col gap-1.5", parsed.text && "mt-2.5")}>
+            {keyedAttachments.map(({ key, item: file }) => (
+              <UserAttachmentChip key={key} file={file} />
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {props.notSent ? (
+        <div className="mt-1 flex items-center gap-2.5 text-xs" role="alert" data-testid="not-sent">
+          <span className="text-destructive">Not sent</span>
+          <TextAction onClick={props.notSent.onSendAgain} data-testid="send-again">
+            Send again
+          </TextAction>
+          <TextAction onClick={props.notSent.onDiscard} data-testid="discard-unsent">
+            Remove
+          </TextAction>
+        </div>
+      ) : null}
+      <div className="mt-1 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+        {time ? <span className="text-xs text-muted-foreground">{time}</span> : null}
+        <MessageCopyButton text={copyText} size="icon-xs" variant="ghost" />
+      </div>
+    </div>
+  );
+}

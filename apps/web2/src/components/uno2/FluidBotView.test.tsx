@@ -66,7 +66,7 @@ describe("FluidBotView", () => {
 
     expect(html).toContain("Cooper");
     // One folded task line: the waiting question first.
-    expect(html).toContain("1 needs input, 1 active");
+    expect(html).toContain("Needs your answer: ");
     expect(html).toContain('data-testid="bot-choice-card-card_cooper_rollout"');
     expect(html).toContain("Recommended");
     expect(html).toContain('data-testid="bot-report-card-');

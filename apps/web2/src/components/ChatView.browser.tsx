@@ -33,6 +33,7 @@ import { render } from "vitest-browser-react";
 
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 import { setDevMode } from "../devMode";
+import { work2SetupSeenPatch } from "./onboarding/work2SetupOnce";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { resetHomeFolderCacheForTests } from "../hooks/useFolderChats";
 import { useComposerDraftStore, DraftId } from "../composerDraftStore";
@@ -65,6 +66,33 @@ import { createAuthenticatedSessionHandlers } from "../../test/authHttpHandlers"
 import { BrowserWsRpcHarness, type NormalizedWsRpcRequestBody } from "../../test/wsRpcHarness";
 
 import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+
+/** While set, the message list never says it has finished scrolling (a long chat settling). */
+const listSettling = vi.hoisted(() => ({ on: false }));
+vi.mock("@legendapp/list/react", async (original) => {
+  const actual = await original<typeof import("@legendapp/list/react")>();
+  const { createElement, forwardRef, useImperativeHandle, useRef } = await import("react");
+  type ListRef = import("@legendapp/list/react").LegendListRef;
+  const List = forwardRef<ListRef, Record<string, unknown>>((props, ref) => {
+    const inner = useRef<ListRef>(null);
+    useImperativeHandle(
+      ref,
+      () =>
+        new Proxy({} as ListRef, {
+          get: (_, key: keyof ListRef) => {
+            if (key === "scrollToEnd" && listSettling.on) {
+              return () => new Promise<void>(() => undefined);
+            }
+            const value: unknown = inner.current?.[key];
+            return typeof value === "function" ? value.bind(inner.current) : value;
+          },
+        }),
+      [],
+    );
+    return createElement(actual.LegendList as never, { ...props, ref: inner } as never);
+  });
+  return { ...actual, LegendList: List };
+});
 
 vi.mock("../lib/gitStatusState", () => ({
   useGitStatus: () => ({ data: null, error: null, cause: null, isPending: false }),
@@ -1661,6 +1689,7 @@ async function mountChatView(options: {
   writeBrowserClientSettings({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompleted: true,
+    ...work2SetupSeenPatch(undefined),
     ...options.clientSettings,
   });
   // ...and drive the full developer chat (branches, run actions, Open in
@@ -3172,6 +3201,77 @@ describe("ChatView timeline estimator parity (full app)", () => {
         },
         { timeout: 8_000, interval: 16 },
       );
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("shows the message and empties the box at once, while a long chat is still settling", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-send-at-once" as MessageId,
+        targetText: "earlier message",
+      }),
+      resolveRpc: (body) =>
+        body._tag === ORCHESTRATION_WS_METHODS.dispatchCommand
+          ? { sequence: fixture.snapshot.snapshotSequence + 1 }
+          : undefined,
+    });
+    listSettling.on = true;
+    try {
+      useComposerDraftStore.getState().setPrompt(THREAD_REF, "Ship it now");
+      await waitForLayout();
+      const send = await waitForSendButton();
+      send.click();
+      send.click();
+      await vi.waitFor(
+        () => {
+          expect(composerDraftFor(THREAD_KEY)?.prompt ?? "").toBe("");
+          // The box is empty, so the words are in the conversation.
+          expect(document.body.textContent).toContain("Ship it now");
+        },
+        { timeout: 1_500, interval: 16 },
+      );
+      await vi.waitFor(() => {
+        const sent = wsRequests.filter(
+          (request) =>
+            request._tag === ORCHESTRATION_WS_METHODS.dispatchCommand &&
+            request.type === "thread.turn.start",
+        );
+        expect(sent).toHaveLength(1);
+      });
+    } finally {
+      listSettling.on = false;
+      await mounted.cleanup();
+    }
+  });
+
+  it("Codex signed out by its own words: one card with Sign in, not a silent chat", async () => {
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: "msg-user-codex-signed-out" as MessageId,
+      targetText: "hello",
+    });
+    const error =
+      "Your access token could not be refreshed. Please log out and sign in again.";
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.session
+            ? { ...thread, session: { ...thread.session, status: "error", lastError: error } }
+            : thread,
+        ),
+      },
+    });
+    try {
+      await vi.waitFor(() =>
+        expect(document.querySelector('[data-harness-reauth-card="signIn"]')).toBeTruthy(),
+      );
+      await expect.element(page.getByRole("button", { name: /sign in/i }).first()).toBeVisible();
+      // The raw error isn't repeated next to the card.
+      expect(document.body.textContent).not.toContain("access token could not be refreshed");
     } finally {
       await mounted.cleanup();
     }

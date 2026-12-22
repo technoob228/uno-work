@@ -16,8 +16,28 @@ export interface OptimisticUserMessage {
   readonly id: string;
   readonly text: string;
   readonly created_at: string;
-  /** Highest server `seq` before this message was sent. */
-  readonly baselineMaxSeq: number;
+  /** Highest server `seq` before this message was sent; null = the history wasn't read yet. */
+  readonly baselineMaxSeq: number | null;
+  /** The server's id for it, once the server said so. */
+  readonly landedId?: string | undefined;
+  /** It didn't go out: shown with "Send again" (`unsentBotMessages.ts`). */
+  readonly notSent?: boolean | undefined;
+}
+
+/** Server and person's clocks may differ by this much. */
+const CLOCK_SKEW_MS = 60_000;
+
+/**
+ * Is this server message the one just sent? Without the history (`baselineMaxSeq`
+ * null) an older message with the same words is told apart by its time.
+ */
+function isSentMessage(
+  msg: Pick<BotMessage, "seq" | "sender" | "text" | "created_at">,
+  sent: Pick<OptimisticUserMessage, "text" | "created_at" | "baselineMaxSeq">,
+): boolean {
+  if (msg.sender !== "user" || msg.text.trim() !== sent.text.trim()) return false;
+  if (sent.baselineMaxSeq !== null) return msg.seq > sent.baselineMaxSeq;
+  return Date.parse(msg.created_at) >= Date.parse(sent.created_at) - CLOCK_SKEW_MS;
 }
 
 /** Highest `seq` in a list of messages, or 0 if empty. */
@@ -71,13 +91,9 @@ export function mergeStreamWithOptimistic(
   const unresolved: OptimisticUserMessage[] = [];
 
   for (const opt of optimistic) {
-    const target = opt.text.trim();
     const match = serverMessages.find(
       (msg) =>
-        msg.sender === "user" &&
-        msg.seq > opt.baselineMaxSeq &&
-        !claimedServerIds.has(msg.id) &&
-        msg.text.trim() === target,
+        !claimedServerIds.has(msg.id) && (msg.id === opt.landedId || isSentMessage(msg, opt)),
     );
     if (match) {
       claimedServerIds.add(match.id);
@@ -106,6 +122,18 @@ export function mergeStreamWithOptimistic(
     messages: [...serverMessages, ...appended],
     unresolved,
   };
+}
+
+/**
+ * Did a message whose request failed reach the bot after all? The answer can be
+ * lost (a dropped connection, a gateway timeout) with the message delivered:
+ * calling it "not sent" makes the person send it twice.
+ */
+export function messageLanded(
+  messages: readonly Pick<BotMessage, "seq" | "sender" | "text" | "created_at">[],
+  sent: Pick<OptimisticUserMessage, "text" | "created_at" | "baselineMaxSeq">,
+): boolean {
+  return messages.some((msg) => isSentMessage(msg, sent));
 }
 
 /**

@@ -1,23 +1,22 @@
 /**
- * Live task bar above the bot composer and each task's step timeline.
+ * The task line under the bot's message box and each task's step timeline.
  *
- * - Collapsed: ONE quiet line — `1 active · Check Resend DKIM` or
- *   `1 needs input · Choose rollout`.
- * - Expanded: a `divide-y` list; each task offers `Answer` (with the task's
- *   own options) while it waits for you, `Steer` / `Stop` while it runs, and
- *   `Trace` everywhere.
- * - Trace: a calm chronological timeline — step, friendly label, where it ran
+ * - Collapsed: ONE line in plain words (`uno2/taskLine.logic`) — faint while the
+ *   bot works, noticeable when it needs an answer or a task failed, gone when idle.
+ * - Expanded: a list over the conversation (it never pushes the text); each task offers `Answer` (with the task's
+ *   own options) while it waits for you, `Change` / `Stop` while it runs, and
+ *   `Steps` everywhere.
+ * - Steps: a calm chronological timeline — step, friendly label, where it ran
  *   (Cloud sandbox, uno-work, Mac), the command, exit code, duration and a
  *   short output preview. Never raw JSON.
  *
  * @module components/uno2/BotTaskTrace
  */
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { ChevronDownIcon } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import {
-  burstProgressMetrics,
   formatQueuePositionLabel,
   rollupBotTasksAndBursts,
   taskQueuePosition,
@@ -25,6 +24,12 @@ import {
 import { formatDuration, formatRelativeTime } from "../../uno2/botSchedules.logic";
 import { isActiveBotTask } from "../../uno2/fluidBotsApi";
 import { sanitizeHumanTaskText } from "../../uno2/humanTasksApi";
+import {
+  describeTaskLine,
+  freshFailures,
+  readSeenFailures,
+  rememberSeenFailures,
+} from "../../uno2/taskLine.logic";
 import type {
   BotBurst,
   BotChoiceOption,
@@ -95,39 +100,6 @@ export function providerLabel(provider: string, model?: string): string {
   const friendly = friendlyModelLabel(model);
   if (friendly) return friendly;
   return PROVIDER_NAMES[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
-}
-
-/** The collapsed bar's two parts: `1 needs input` / `Залп: 2/6 готово` and titles that matter most. */
-export function summarizeTaskBar(
-  tasks: readonly BotTask[],
-  bursts: readonly BotBurst[] = [],
-): {
-  readonly lead: string;
-  readonly titles: string;
-  readonly needsInput: boolean;
-} {
-  const rolled = rollupBotTasksAndBursts(tasks, bursts, { surfaceWaitingChildren: true });
-  const runningBursts = rolled.bursts.filter((entry) => entry.burst.running > 0);
-  const waiting = rolled.standaloneTasks.filter((task) => task.status === "waiting_user");
-  const runningStandalone = rolled.standaloneTasks.filter((task) => task.status !== "waiting_user");
-  const parts: string[] = [];
-  if (waiting.length > 0) parts.push(`${waiting.length} needs input`);
-  if (runningBursts.length === 1 && runningStandalone.length === 0) {
-    parts.push(burstProgressMetrics(runningBursts[0]!.burst).label);
-  } else {
-    const activeCount = runningStandalone.length + runningBursts.length;
-    if (activeCount > 0) parts.push(`${activeCount} active`);
-  }
-  const titleParts = [
-    ...waiting.map((task) => task.title),
-    ...runningBursts.map((entry) => entry.burst.title),
-    ...runningStandalone.map((task) => task.title),
-  ];
-  return {
-    lead: parts.join(", "),
-    titles: titleParts.join(", "),
-    needsInput: waiting.length > 0,
-  };
 }
 
 const KIND_TITLES: Readonly<Record<TaskTraceEntry["kind"], string>> = {
@@ -344,13 +316,7 @@ function TaskRow(props: {
   const cleanSummary = sanitizeHumanTaskText(task.summary);
   const queueLabel = formatQueuePositionLabel(taskQueuePosition(task));
   const statusLabel = queueLabel ?? TASK_STATUS_LABEL[task.status];
-  const meta = [
-    statusLabel,
-    task.target_hand ? handLabel(task.target_hand, props.computers) : null,
-    formatRelativeTime(task.updated_at),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const meta = [statusLabel, formatRelativeTime(task.updated_at)].filter(Boolean).join(" · ");
 
   return (
     <div className="px-4 py-3" data-testid={`bot-task-card-${task.id}`}>
@@ -375,7 +341,7 @@ function TaskRow(props: {
               onClick={() => toggle("steer")}
               data-testid={`steer-toggle-${task.id}`}
             >
-              Steer
+              Change
             </TextAction>
           ) : null}
           {active ? (
@@ -393,7 +359,7 @@ function TaskRow(props: {
             data-testid={`trace-toggle-${task.id}`}
             className={cn(panel === "trace" && "text-foreground")}
           >
-            Trace
+            Steps
           </TextAction>
         </div>
       </div>
@@ -475,68 +441,86 @@ export function ActiveTasksBar(props: {
     | ((burstId: string, mode: "close" | "cancel", fallbackTaskIds: readonly string[]) => void)
     | undefined;
 }) {
-  const [showFinished, setShowFinished] = useState(false);
+  const { botId, expanded, onExpandedChange } = props;
+  const [seen, setSeen] = useState(() => ({ botId, ids: readSeenFailures(botId) }));
+  const seenIds = seen.botId === botId ? seen.ids : readSeenFailures(botId);
+  const failures = freshFailures(props.finishedTasks, seenIds, Date.now());
   const activeBursts = (props.bursts ?? []).filter((burst) => burst.status === "running");
+  const line = describeTaskLine(props.activeTasks, activeBursts, failures);
+  // A finished task opened from its message in the chat, for as long as the list is open.
   const focusedFinished =
-    props.focusTaskId !== null && props.finishedTasks.some((task) => task.id === props.focusTaskId);
-  if (props.activeTasks.length === 0 && activeBursts.length === 0 && !focusedFinished) return null;
+    expanded && !failures.some((task) => task.id === props.focusTaskId)
+      ? props.finishedTasks.find((task) => task.id === props.focusTaskId)
+      : undefined;
+  const visible = line !== null || focusedFinished !== undefined;
 
-  const summary = summarizeTaskBar(props.activeTasks, activeBursts);
-  const focusedFinishedTask = focusedFinished
-    ? props.finishedTasks.find((task) => task.id === props.focusTaskId)
-    : undefined;
-  const barDotTone: "ok" | "attention" | "off" =
-    props.activeTasks.length > 0 || activeBursts.length > 0
-      ? summary.needsInput
-        ? "attention"
-        : "ok"
-      : focusedFinishedTask?.status === "failed"
-        ? "attention"
-        : focusedFinishedTask?.status === "cancelled"
-          ? "off"
-          : "ok";
-  const finishedShown = showFinished || focusedFinished;
-  const visibleTasks = finishedShown
-    ? [...props.activeTasks, ...props.finishedTasks]
-    : props.activeTasks;
-  const visibleBursts = finishedShown ? (props.bursts ?? []) : activeBursts;
-  const rolled = rollupBotTasksAndBursts(visibleTasks, visibleBursts, {
+  // The last task ended with the list open: the next one starts folded again.
+  const wasVisibleRef = useRef(visible);
+  useEffect(() => {
+    if (wasVisibleRef.current && !visible && expanded) onExpandedChange(false);
+    wasVisibleRef.current = visible;
+  }, [visible, expanded, onExpandedChange]);
+
+  if (!visible) return null;
+
+  const toggle = () => {
+    // Opened and closed again: the person has seen what failed.
+    if (expanded && failures.length > 0) {
+      const ids = failures.map((task) => task.id);
+      setSeen({ botId, ids: rememberSeenFailures(botId, seenIds, ids) });
+    }
+    onExpandedChange(!expanded);
+  };
+  const attention = line?.tone === "attention";
+  const rolled = rollupBotTasksAndBursts(props.activeTasks, activeBursts, {
     surfaceWaitingChildren: true,
   });
-  const focusedTaskInBurst = props.focusTaskId
-    ? visibleTasks.find((task) => task.id === props.focusTaskId && Boolean(task.burst_id))
-    : undefined;
-  const standaloneRows = focusedTaskInBurst
-    ? rolled.standaloneTasks.some((task) => task.id === focusedTaskInBurst.id)
-      ? rolled.standaloneTasks
-      : [focusedTaskInBurst, ...rolled.standaloneTasks]
-    : rolled.standaloneTasks;
+  const focusedInBurst = props.activeTasks.find(
+    (task) => task.id === props.focusTaskId && Boolean(task.burst_id),
+  );
+  const extraRows = [focusedFinished, focusedInBurst, ...failures].filter(
+    (task): task is BotTask => task !== undefined,
+  );
+  const rows = [
+    ...extraRows.filter((task) => !rolled.standaloneTasks.some((row) => row.id === task.id)),
+    ...rolled.standaloneTasks,
+  ];
 
   return (
     <section
       data-testid="bot-active-tasks-shelf"
-      className="mb-2 overflow-hidden rounded-xl border border-border bg-card"
+      data-tone={line?.tone ?? "quiet"}
+      className="flex min-w-0 items-center"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !expanded) return;
+        event.stopPropagation();
+        toggle();
+      }}
     >
       <button
         type="button"
-        onClick={() => props.onExpandedChange(!props.expanded)}
-        aria-expanded={props.expanded}
-        className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-4 text-left text-[13px] transition-colors hover:bg-muted"
-      >
-        <StatusDot tone={barDotTone} />
-        <span className="shrink-0 font-medium text-foreground">
-          {summary.lead || "Recent tasks"}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">{summary.titles}</span>
-        {props.expanded ? (
-          <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
-        ) : (
-          <ChevronUpIcon className="size-4 shrink-0 text-muted-foreground" />
+        onClick={toggle}
+        aria-expanded={expanded}
+        className={cn(
+          "flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs transition-colors hover:text-foreground",
+          attention ? "font-medium text-foreground" : "text-muted-foreground",
         )}
+      >
+        {attention ? <StatusDot tone="attention" /> : null}
+        <span className="min-w-0 truncate" data-testid="bot-task-line">
+          {line?.text ?? focusedFinished?.title}
+        </span>
+        <ChevronDownIcon
+          className={cn("size-3.5 shrink-0 transition-transform", !expanded && "rotate-180")}
+        />
       </button>
 
       {props.expanded ? (
-        <div className="max-h-[46vh] divide-y divide-border overflow-y-auto border-t border-border">
+        // Over the conversation, never pushing it: the text being read stays put.
+        <div
+          className="absolute inset-x-0 bottom-full z-30 mb-2 max-h-[46vh] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-popover text-sm text-foreground shadow-lg"
+          data-testid="bot-tasks-list"
+        >
           {rolled.bursts.map((group) => (
             <BotBurstRowCard
               key={`burst:${group.burst.id}`}
@@ -559,7 +543,7 @@ export function ActiveTasksBar(props: {
               }
             />
           ))}
-          {standaloneRows.map((task) => (
+          {rows.map((task) => (
             <TaskRow
               // Remount when a message focuses this task (including re-clicks), so its trace opens.
               key={
@@ -577,13 +561,6 @@ export function ActiveTasksBar(props: {
               onStop={() => props.onStop(task)}
             />
           ))}
-          {props.finishedTasks.length > 0 && !focusedFinished ? (
-            <div className="px-4 py-2">
-              <TextAction onClick={() => setShowFinished((prev) => !prev)}>
-                {showFinished ? "Hide finished" : `Show finished (${props.finishedTasks.length})`}
-              </TextAction>
-            </div>
-          ) : null}
         </div>
       ) : null}
     </section>

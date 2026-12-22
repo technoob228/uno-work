@@ -14,7 +14,8 @@ import {
   stripInterimDuplicateEta,
 } from "./BotInterimStatus";
 import { BotReviewPill, SharedBoardViewBody } from "./BotSharedBoardPanel";
-import { ActiveTasksBar, summarizeTaskBar } from "./BotTaskTrace";
+import { describeTaskLine } from "../../uno2/taskLine.logic";
+import { ActiveTasksBar } from "./BotTaskTrace";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -97,7 +98,8 @@ describe("Wave 1 UI Glue", () => {
     expect(html).toContain('data-testid="bot-live-interim"');
     expect(html).toContain("Проверяю цены в вебе — сразу пришлю ответ.");
     expect(html).toContain("~15–25 сек");
-    expect(html).not.toContain("(~15–25 сек)");
+    // The words once, the ETA once beside them (the tooltip has the whole line).
+    expect(html.replace(/ title="[^"]*"/g, "")).not.toContain("(~15–25 сек)");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
 
@@ -185,10 +187,9 @@ describe("Wave 1 UI Glue", () => {
       updated_at: "2026-12-16T10:05:00Z",
     };
 
-    expect(summarizeTaskBar(slices, [burst])).toEqual({
-      lead: "Batch: 4/6 done",
-      titles: "Аудит 6 сервисов",
-      needsInput: false,
+    expect(describeTaskLine(slices, [burst], [])).toEqual({
+      text: "Working on: Аудит 6 сервисов (4 of 6 done)",
+      tone: "quiet",
     });
 
     const cardHtml = renderToStaticMarkup(

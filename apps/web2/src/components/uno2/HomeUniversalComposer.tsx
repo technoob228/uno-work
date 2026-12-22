@@ -14,7 +14,6 @@
  * @module components/uno2/HomeUniversalComposer
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
@@ -22,15 +21,14 @@ import { type ReactNode, useMemo, useState } from "react";
 import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
-import { markBotAwaitingReply, maxBotMessageSeq } from "../../uno2/botStreamState";
+import { handOffHomeMessage } from "../../uno2/homeMessageHandoff";
+import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { buildSidebarBotsSummary, resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import { selectBotOrder, useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
-import type { BotProfile, BotStreamResponse } from "../../uno2/types";
+import type { BotProfile } from "../../uno2/types";
 import {
   readLastBotId,
-  uno2QueryKeys,
   useAllBotTasksMap,
-  useBotMutations,
   useFluidBots,
   writeLastBotId,
 } from "../../uno2/useUno2Data";
@@ -38,7 +36,6 @@ import type { PickedFolder } from "../computer/FolderChipMenu";
 import { HomeComposer, type HomeStartOptions } from "../computer/home/HomeComposer";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { toastManager } from "../ui/toast";
 import { BotComposer } from "./BotComposer";
 import { BotModelLine } from "./AiModelPicker";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
@@ -225,14 +222,12 @@ export function HomeUniversalComposer(props: {
   readonly onDropProject: (data: DataTransfer) => void;
 }) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [taskHint, clearTaskHint] = useNewTaskHint();
   const { bots, isLoading, isError, connecting, signInNeeded, authRequired } = useFluidBots();
   const { state: summonState } = useSummonShortcuts();
   const envProjectById = useStore(
     (state) => selectEnvironmentState(state, props.environmentId).projectById,
   );
-  const { sendMessage } = useBotMutations();
   const botsReady = !(isError || authRequired || connecting);
   const readyBots = useMemo(() => (botsReady ? bots : NO_BOTS), [bots, botsReady]);
   // The same order as the sidebar (saved order, then Cooper, Uno, who waits…):
@@ -320,33 +315,15 @@ export function HomeUniversalComposer(props: {
     );
   }
 
-  const send = async (text: string): Promise<boolean> => {
-    if (!text.trim()) return false;
+  const send = async (message: OutgoingBotMessage): Promise<boolean> => {
+    if (!outgoingPreview(message)) return false;
     clearTaskHint();
-    const cachedStream = queryClient.getQueryData<BotStreamResponse>(
-      uno2QueryKeys.botStream(bot.id),
-    );
-    const baselineBotSeq = maxBotMessageSeq(cachedStream?.messages ?? []);
-    try {
-      const res = await sendMessage.mutateAsync({
-        botId: bot.id,
-        input: { text },
-      });
-      if ((res.queued === true || res.reply === null) && res.mode !== "no_reply") {
-        markBotAwaitingReply(bot.id, { baselineBotSeq });
-      }
-      setDraft("");
-      writeLastBotId(bot.id);
-      void navigate({ to: "/bots/$botId", params: { botId: bot.id } });
-      return true;
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Message not sent",
-        description: error instanceof Error ? error.message : String(error),
-      });
-      return false;
-    }
+    // The chat opens at once and sends it: Home never sits waiting for the reply.
+    handOffHomeMessage(bot.id, message);
+    setDraft("");
+    writeLastBotId(bot.id);
+    void navigate({ to: "/bots/$botId", params: { botId: bot.id } });
+    return true;
   };
 
   return (
@@ -371,7 +348,7 @@ export function HomeUniversalComposer(props: {
         }
         draft={draft}
         onDraftChange={setDraft}
-        busy={sendMessage.isPending}
+        busy={false}
         onSend={send}
         autoFocus
       />

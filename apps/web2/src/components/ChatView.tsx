@@ -930,6 +930,9 @@ export default function ChatView(props: ChatViewProps) {
   const attachmentPreviewHandoffByMessageIdRef = useRef<Record<string, string[]>>({});
   const attachmentPreviewPromotionInFlightByMessageIdRef = useRef<Record<string, true>>({});
   const sendInFlightRef = useRef(false);
+  // The chat whose last send failed: its text is back in the box, and "Try
+  // again" sends that — not the message before it.
+  const [unsentThreadId, setUnsentThreadId] = useState<string | null>(null);
   const terminalOpenByThreadRef = useRef<Record<string, boolean>>({});
 
   const terminalState = useTerminalStateStore((state) =>
@@ -3726,6 +3729,7 @@ export default function ChatView(props: ChatViewProps) {
     // goes on to the next one once the computer has the message.
     const backgroundDraftId = inBackground && isLocalDraftThread ? (draftId ?? null) : null;
     sendInFlightRef.current = true;
+    setUnsentThreadId(null);
     if (!backgroundDraftId) {
       beginLocalDispatch({ preparingWorktree: Boolean(baseBranchForWorktree) });
     }
@@ -3747,36 +3751,45 @@ export default function ChatView(props: ChatViewProps) {
         ? takenRecording.forAgent
         : { ...takenRecording.forAgent, frames: [] }
       : null;
-    if (composerVoiceClips.length > 0) {
-      await useVoiceRecordingStore.getState().waitForLocalSaves(activeThread.id);
-    }
-    const takenVoice =
-      composerVoiceClips.length > 0
-        ? useVoiceRecordingStore.getState().take(activeThread.id)
-        : null;
+    // Clips still being written wait under a key of their own, out of the box:
+    // the message shows and the box empties now, not when they are saved.
+    const voiceStore = useVoiceRecordingStore.getState();
+    const voiceKey = composerVoiceClips.length > 0 ? `sending:${randomUUID()}` : null;
+    if (voiceKey) voiceStore.moveTo(activeThread.id, voiceKey);
+    let takenVoice: ReturnType<typeof voiceStore.take> | null = null;
     const takenQuotes = queued ? [] : useComposerQuotesStore.getState().take(activeThread.id);
-    const messageTextForSend = appendTerminalContextsToPrompt(
-      appendVoiceRecordingsToPrompt(
-        appendRecordingToPrompt(
-          appendQuotesToPrompt(promptForSend, takenQuotes),
-          recordingForAgent,
+    const outgoingTextWith = (
+      voiceForAgent: Parameters<typeof appendVoiceRecordingsToPrompt>[1],
+    ) => {
+      const text = appendTerminalContextsToPrompt(
+        appendVoiceRecordingsToPrompt(
+          appendRecordingToPrompt(
+            appendQuotesToPrompt(promptForSend, takenQuotes),
+            recordingForAgent,
+          ),
+          voiceForAgent,
         ),
-        takenVoice?.forAgent ?? [],
-      ),
-      composerTerminalContextsSnapshot,
-    );
+        composerTerminalContextsSnapshot,
+      );
+      return formatOutgoingPrompt({
+        provider: ctxSelectedProvider,
+        model: ctxSelectedModel,
+        models: ctxSelectedProviderModels,
+        effort: ctxSelectedPromptEffort,
+        text: text || IMAGE_ONLY_BOOTSTRAP_PROMPT,
+      });
+    };
     // A message from "Up next" goes with ids of its own (queuedTurnIds): tried
     // twice — another tab, the app-wide sender — the computer takes it once.
     const queuedIds = queued ? queuedTurnIds(queued) : null;
     const messageIdForSend = queuedIds?.messageId ?? newMessageId();
     const messageCreatedAt = new Date().toISOString();
-    const outgoingMessageText = formatOutgoingPrompt({
-      provider: ctxSelectedProvider,
-      model: ctxSelectedModel,
-      models: ctxSelectedProviderModels,
-      effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || IMAGE_ONLY_BOOTSTRAP_PROMPT,
-    });
+    let outgoingMessageText = outgoingTextWith([]);
+    // A clip with no words needs a line of its own until it is saved.
+    const shownText =
+      voiceKey && !promptForSend.trim() && takenQuotes.length === 0
+        ? "Voice message"
+        : outgoingMessageText;
     const turnAttachmentsPromise = Promise.all([
       ...composerImagesSnapshot.map(async (image) => ({
         type: "image" as const,
@@ -3847,12 +3860,14 @@ export default function ChatView(props: ChatViewProps) {
     ];
     // Scroll to the current end *before* adding the optimistic message.
     // This sets LegendList's internal isAtEnd=true so maintainScrollAtEnd
-    // automatically pins to the new item when the data changes.
+    // automatically pins to the new item when the data changes. Never waited
+    // for: in a long chat the list settles for seconds, and all that time the
+    // text sat in the box as if Enter hadn't worked.
     isAtEndRef.current = true;
     timelineFollow.followEnd();
     showScrollDebouncer.current.cancel();
     setShowScrollToBottom(false);
-    await legendListRef.current?.scrollToEnd?.({ animated: false });
+    void legendListRef.current?.scrollToEnd?.({ animated: false });
 
     if (!backgroundDraftId) {
       setOptimisticUserMessages((existing) => [
@@ -3860,7 +3875,7 @@ export default function ChatView(props: ChatViewProps) {
         {
           id: messageIdForSend,
           role: "user",
-          text: outgoingMessageText,
+          text: shownText,
           ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
           createdAt: messageCreatedAt,
           streaming: false,
@@ -3909,6 +3924,17 @@ export default function ChatView(props: ChatViewProps) {
     // to the outbox with this same command (same commandId: no double send).
     let outboxFallbackCommand: OutboxTurnStartCommand | null = null;
     await (async () => {
+      if (voiceKey) {
+        await voiceStore.waitForLocalSaves(voiceKey);
+        takenVoice = voiceStore.take(voiceKey);
+        outgoingMessageText = outgoingTextWith(takenVoice.forAgent);
+        const text = outgoingMessageText;
+        setOptimisticUserMessages((existing) =>
+          existing.map((message) =>
+            message.id === messageIdForSend ? { ...message, text } : message,
+          ),
+        );
+      }
       let firstComposerImageName: string | null = null;
       if (composerImagesSnapshot.length > 0) {
         const firstComposerImage = composerImagesSnapshot[0];
@@ -4098,6 +4124,22 @@ export default function ChatView(props: ChatViewProps) {
         useQueuedMessageStore.getState().holdAtFront(routeThreadKey, queued, { retry: true });
       } else if (
         !turnStartSucceeded &&
+        outboxFallbackCommand &&
+        promptRef.current.trim().length > 0 &&
+        promptRef.current !== promptForSend
+      ) {
+        // The box already holds the next message: this one waits above it in
+        // "Up next" with its own Send now.
+        setOptimisticUserMessages((existing) =>
+          existing.filter((message) => message.id !== messageIdForSend),
+        );
+        useQueuedMessageStore.getState().holdAtFront(routeThreadKey, {
+          id: randomUUID(),
+          text: appendQuotesToPrompt(promptForSend, takenQuotes),
+          createdAt: messageCreatedAt,
+        });
+      } else if (
+        !turnStartSucceeded &&
         promptRef.current.length === 0 &&
         composerImagesRef.current.length === 0 &&
         composerVideosRef.current.length === 0 &&
@@ -4133,6 +4175,7 @@ export default function ChatView(props: ChatViewProps) {
           prompt: promptForSend,
           detectTrigger: true,
         });
+        setUnsentThreadId(threadIdForSend);
       }
       setThreadError(
         threadIdForSend,
@@ -4621,7 +4664,7 @@ export default function ChatView(props: ChatViewProps) {
       timelineFollow.followEnd();
       showScrollDebouncer.current.cancel();
       setShowScrollToBottom(false);
-      await legendListRef.current?.scrollToEnd?.({ animated: false });
+      void legendListRef.current?.scrollToEnd?.({ animated: false });
 
       setOptimisticUserMessages((existing) => [
         ...existing,
@@ -5257,7 +5300,13 @@ export default function ChatView(props: ChatViewProps) {
       agentDown={creditsRefusalUnanswered}
       onDismiss={() => setThreadError(activeThread.id, null)}
       // "Try again" sends the person's last message again (flows v2, I1).
-      onRetry={isServerThread && lastUserMessageText ? () => void onRetryAfterReauth() : undefined}
+      onRetry={
+        unsentThreadId === activeThread.id
+          ? () => void onSendRef.current()
+          : isServerThread && lastUserMessageText
+            ? () => void onRetryAfterReauth()
+            : undefined
+      }
       retryDisabled={isSendBusy || isConnecting}
     />
   );
