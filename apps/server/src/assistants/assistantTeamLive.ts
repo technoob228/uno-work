@@ -156,6 +156,15 @@ export const AssistantTeamLive = Layer.effect(
           Effect.map((thread) => Option.isSome(thread) && thread.value.archivedAt === null),
           Effect.orElseSucceed(() => false),
         ),
+      threadBusy: (threadId) =>
+        projections.getThreadShellById(threadId as ThreadId).pipe(
+          Effect.map(
+            (thread) =>
+              Option.isSome(thread) &&
+              (thread.value.hasPendingUserInput || thread.value.session?.status === "running"),
+          ),
+          Effect.orElseSucceed(() => false),
+        ),
       startTurn: (input) =>
         Effect.gen(function* () {
           const thread = yield* projections
