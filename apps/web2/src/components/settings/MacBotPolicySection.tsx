@@ -69,7 +69,7 @@ export function MacBotPolicySection(props: {
         {!foldersOnly ? (
           <SettingsRow
             title={`Allow bots on ${label}`}
-            description="Off by default (double opt-in). General tasks always run in Uno cloud; only bots you also allow in Bot Settings → Access → Computers can run macOS-specific tasks here."
+            description="General tasks always run in Uno cloud. Only bots you allow in Bot Settings → Access → Computers can work here, and only in the folders below."
             control={
               <Switch
                 checked={record.botExecEnabled}
