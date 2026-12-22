@@ -2,6 +2,9 @@
  * Loom Work: the control bar while recording — red dot and time, Pause,
  * Done, Discard, and the camera preview. Global (mounted by the app shell):
  * it stays put whatever the person opens in Work.
+ *
+ * It floats over the window's title bar, and macOS turns every click there
+ * into dragging the window: without its own `no-drag` no button here works.
  */
 import { PauseIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -62,7 +65,7 @@ export function ScreenRecordingBar() {
       <div
         data-testid="recording-bar"
         data-phase={session.phase}
-        className="fixed top-2 left-1/2 z-[60] -translate-x-1/2 rounded-full border bg-popover px-4 py-2 text-sm text-muted-foreground shadow-lg"
+        className="fixed top-2 left-1/2 z-[60] [-webkit-app-region:no-drag] -translate-x-1/2 rounded-full border bg-popover px-4 py-2 text-sm text-muted-foreground shadow-lg"
       >
         {session.phase === "starting"
           ? session.mode === "camera"
@@ -81,7 +84,7 @@ export function ScreenRecordingBar() {
       data-phase={session.phase}
       role="toolbar"
       aria-label="Screen recording"
-      className="fixed top-2 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full border bg-popover py-1.5 pr-2 pl-1.5 shadow-lg"
+      className="fixed top-2 left-1/2 z-[60] [-webkit-app-region:no-drag] flex -translate-x-1/2 items-center gap-2 rounded-full border bg-popover py-1.5 pr-2 pl-1.5 shadow-lg"
     >
       {session.cameraStream ? <CameraPreview stream={session.cameraStream} /> : null}
       <span className="flex items-center gap-1.5 pl-1 text-sm font-medium tabular-nums">
