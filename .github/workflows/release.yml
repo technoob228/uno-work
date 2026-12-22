@@ -23,6 +23,8 @@ on:
 permissions:
   contents: write
   id-token: write
+  # Preflight reads whether this commit already passed "Release gate".
+  checks: read
 
 jobs:
   preflight:
@@ -30,8 +32,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Lint + typecheck + the full test suite: ~8 min at 0.0.93, >10 at 0.0.94.
     # Typecheck (~5 min) and the tests (~14 min) no longer fit into 20:
-    # v0.0.185 and v0.0.186 were cancelled here and no desktop build came out.
-    timeout-minutes: 40
+    # v0.0.185 and v0.0.186 were cancelled here and no desktop build came out;
+    # v0.0.221 did not fit into 40. A commit whose "Release gate" is green was
+    # already linted, typechecked and tested in full, so it isn't done twice.
+    timeout-minutes: 90
     outputs:
       release_channel: ${{ steps.release_meta.outputs.release_channel }}
       version: ${{ steps.release_meta.outputs.version }}
@@ -129,13 +133,28 @@ jobs:
 
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
+      - id: gate
+        name: Was this very commit already checked?
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.release_ref.outputs.ref }}
+        run: |
+          green="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REF}/check-runs?check_name=Release%20gate&filter=latest" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")] | length' || echo 0)"
+          echo "Release gate on ${REF}: ${green:-0} green"
+          if [[ "${green:-0}" =~ ^[1-9][0-9]*$ ]]; then echo "passed=true" >> "$GITHUB_OUTPUT"; else echo "passed=false" >> "$GITHUB_OUTPUT"; fi
+
       - name: Lint
+        if: ${{ steps.gate.outputs.passed != 'true' }}
         run: bun run lint
 
       - name: Typecheck
+        if: ${{ steps.gate.outputs.passed != 'true' }}
         run: bun run typecheck
 
       - name: Test
+        if: ${{ steps.gate.outputs.passed != 'true' }}
         run: bun run test
 
       - id: previous_tag
