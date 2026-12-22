@@ -402,7 +402,14 @@ export function SummonBar() {
   useEffect(() => {
     const scroller = replyScrollRef.current;
     if (!scroller || !stickToBottomRef.current) return;
-    scroller.scrollTop = scroller.scrollHeight;
+    // A card to be read before a press opens at its name, not at its buttons.
+    const card = scroller.querySelector("[data-read-from-top]");
+    scroller.scrollTop = card
+      ? scroller.scrollTop +
+        card.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top -
+        8
+      : scroller.scrollHeight;
   }, [
     exchange.botMessages.length,
     awaitingSince,

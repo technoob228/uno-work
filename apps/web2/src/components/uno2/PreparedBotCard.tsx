@@ -169,6 +169,7 @@ export function PreparedBotCard(props: {
     <section
       className="rounded-xl border border-border bg-card p-4 shadow-2xs"
       data-testid="prepared-bot-card"
+      data-read-from-top
     >
       <p className="break-words text-sm font-medium leading-snug text-foreground">
         {text.question(bot.name)}
