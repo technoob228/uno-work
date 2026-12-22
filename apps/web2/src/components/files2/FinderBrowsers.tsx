@@ -34,6 +34,7 @@ import {
   type ResizeCssVarTarget,
 } from "./FinderChrome";
 import { kindLabel } from "./FinderPreview";
+import { FILE_DRAG_TYPE, readFileDrag, type DraggedFile } from "./moveByDrag";
 import { sortItems, type SortKey } from "./finderModel";
 import type { FinderItem, FolderListing } from "./useFinderData";
 
@@ -45,28 +46,6 @@ export interface ItemHandlers {
   readonly onPrefetch?: (item: FinderItem) => void;
   /** An item dragged onto a folder of the same computer. */
   readonly onMoveInto?: (moved: DraggedFile, folder: FinderItem) => void;
-}
-
-const FILE_DRAG_TYPE = "application/x-uno-files2";
-
-export interface DraggedFile {
-  readonly environmentId: string;
-  readonly path: string;
-}
-
-/** The dragged file, or null when it can't go into `folder` (another computer, itself, its own parent). */
-export function readFileDrag(data: DataTransfer, folder: FinderItem): DraggedFile | null {
-  const target = folder.target;
-  if (target.type !== "fs" || !folder.isFolder) return null;
-  try {
-    const moved = JSON.parse(data.getData(FILE_DRAG_TYPE)) as DraggedFile;
-    if (moved.environmentId !== target.environmentId) return null;
-    if (target.path === moved.path || target.path.startsWith(`${moved.path}/`)) return null;
-    if (moved.path.slice(0, moved.path.lastIndexOf("/")) === target.path) return null;
-    return moved;
-  } catch {
-    return null;
-  }
 }
 
 /** Files and folders on a computer are picked up with the mouse and dropped onto a folder. */
