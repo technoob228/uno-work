@@ -5,6 +5,7 @@
 import { beforeEach, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import { ORPHANED_PROVIDER_SESSION_ERROR } from "../orchestration/orphanedSession.ts";
 import type { OutgoingRemoteChat } from "../remoteComputers/remoteChatStore.ts";
 import { remoteError } from "../remoteComputers/remoteDaemonClient.ts";
 import {
@@ -30,6 +31,22 @@ import { AssistantPushService } from "./Services/AssistantPush.ts";
 
 beforeEach(resetWorld);
 
+/** The app went down in the middle of that turn and started again (`serverRuntimeStartup.ts`). */
+const cutOff = (id: string, requestedAt: string, row: "running" | "completed") =>
+  Effect.gen(function* () {
+    yield* turn(id, requestedAt, row, childId, "running");
+    world.shells.set(childId, {
+      ...world.shells.get(childId)!,
+      session: {
+        status: "error",
+        activeTurnId: null,
+        lastError: ORPHANED_PROVIDER_SESSION_ERROR,
+        updatedAt: iso(),
+      },
+    });
+    yield* touch(childId, "thread.session-set");
+  });
+
 it.live("another computer: the result starts one turn in the chat, once it is free", () =>
   run(
     Effect.gen(function* () {
@@ -49,24 +66,40 @@ it.live("another computer: the result starts one turn in the chat, once it is fr
   ),
 );
 
-it.live("a chat cut off by a restart that went on and finished: told once, as finished", () =>
+for (const row of ["running", "completed"] as const) {
+  it.live(`cut off by a restart (its turn reads "${row}"), went on, finished: told once`, () =>
+    run(
+      Effect.gen(function* () {
+        const asked = iso();
+        yield* ask(childId, byParent, asked);
+        yield* cutOff("turn-1", asked, row);
+        world.answers.set(childId, "Let me look at the files first.");
+        // An update is checked for a while before the chats go on.
+        yield* pause(real(2 * MINUTE));
+        expect(notices()).toHaveLength(0);
+        const again = iso();
+        yield* ask(childId, { kind: "system", component: "self-update-continue" }, again);
+        world.answers.set(childId, "All 12 tests pass.");
+        yield* turn("turn-2", again, "completed");
+        expect(yield* heard(1)).toBe(true);
+        yield* pause(real(5 * MINUTE));
+        expect(notices()).toHaveLength(1);
+        expect(notices()[0]?.text).toContain("All 12 tests pass.");
+        expect(notices()[0]?.text).toContain("— finished");
+      }),
+    ),
+  );
+}
+
+it.live("cut off by a restart and never went on: told as a failure, not as finished", () =>
   run(
     Effect.gen(function* () {
       const asked = iso();
       yield* ask(childId, byParent, asked);
-      yield* turn("turn-1", asked, "running");
-      // The app started again: the session is an error, the turn's row stays "running".
-      session(childId, "error");
-      yield* touch(childId, "thread.session-set");
-      yield* pause(20);
-      const again = iso();
-      yield* ask(childId, { kind: "system", component: "self-update" }, again);
-      yield* turn("turn-2", again, "completed");
-      expect(yield* heard(1)).toBe(true);
-      yield* pause(real(5 * MINUTE));
+      yield* cutOff("turn-1", asked, "completed");
+      expect(yield* heard(1, 8)).toBe(true);
       expect(notices()).toHaveLength(1);
-      expect(notices()[0]?.text).toContain("All 12 tests pass.");
-      expect(notices()[0]?.text).not.toContain("looks lost");
+      expect(notices()[0]?.text).toContain("— failed");
     }),
   ),
 );

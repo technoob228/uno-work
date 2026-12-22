@@ -13,6 +13,7 @@
  * its last use, any request wakes it), "cloud-idle" (the same, with a longer
  * timer: a question is answered there) and "cloud-off" (the person turns it off
  * while its chat works), each through a small gate that counts what it costs.
+ * A third one, "c", is restarted under a working chat (ONLY=restarts: just that).
  * Takes about six minutes: a chat at rest is read every three. Exit 0: every scenario passed.
  * SLEEP_WATCH_S=3600 watches the sleeping computer that long at the end.
  */
@@ -30,7 +31,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ── The scripted agent ────────────────────────────────────────────────────
 
-/** Its orders, one per line: `work <s> <answer>`, `fail`, `limit`, `chat <json>`, `say <id> <json>`, `read <id>`, `allow` (asks the person). */
+/** Its orders, one per line: `work <s> <answer>`, `fail`, `limit`, `chat <json>`, `say <id> <json>`, `read <id>`, `allow` (asks the person), `tell <text>` (at once, then a tool). */
 async function runAgent() {
   const send = (message) =>
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -63,12 +64,26 @@ async function runAgent() {
       .pop();
     const out = [];
     let failed = false;
+    const update = (body) =>
+      send({ method: "session/update", params: { sessionId: params.sessionId, update: body } });
     if (text.includes("[Uno Work — work update for this chat")) out.push("HEARD");
+    // Uno Work asks a chat that a restart cut off to go on.
+    else if (text.includes("don't repeat finished steps")) out.push("RESULT-WENT-ON");
     else {
       for (const line of text.split("\n")) {
         const [, order, rest = ""] = /^ORDER (\w+) ?(.*)$/.exec(line.trim()) ?? [];
         const [first, ...more] = rest.split(" ");
-        if (order === "work") {
+        if (order === "tell") {
+          update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: rest } });
+          update({
+            sessionUpdate: "tool_call",
+            toolCallId: `tool-${randomUUID()}`,
+            title: "npm test",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "npm test" },
+          });
+        } else if (order === "work") {
           await work(Number(first));
           if (cancelled) return send({ id, result: { stopReason: "cancelled" } });
           out.push(more.join(" "));
@@ -209,7 +224,7 @@ class Computer {
   async addProject() {
     await run(["project", "add", ...this.base, "--title", "Shop", this.project], this.env);
   }
-  async start() {
+  async start(mode = "web") {
     const log = fs.openSync(path.join(this.dir, "daemon.log"), "a");
     this.process = spawn(
       process.execPath,
@@ -217,7 +232,7 @@ class Computer {
         BIN,
         "serve",
         "--mode",
-        "web",
+        mode,
         "--host",
         "127.0.0.1",
         "--port",
@@ -255,9 +270,9 @@ class Computer {
       await sleep(1000);
     }
   }
-  async stop() {
+  async stop(signal = "SIGTERM") {
     const ended = new Promise((resolve) => this.process.once("exit", resolve));
-    this.process.kill("SIGTERM");
+    this.process.kill(signal);
     const hard = setTimeout(() => this.process.kill("SIGKILL"), 15_000);
     await ended;
     clearTimeout(hard);
@@ -430,10 +445,59 @@ const until = async (what, seconds, check) => {
   throw new Error(`timed out: ${what}`);
 };
 
+/**
+ * A chat that its own computer's restart cuts off in the middle, after it has
+ * already written something: a clean restart of the desktop app lets it go on
+ * by itself, a crash doesn't.
+ */
+async function restarts(c, check) {
+  await c.addProject();
+  await c.start("desktop");
+  await sleep(6000);
+  const cutOff = async (title, signal) => {
+    const text = `ORDER tell Let me look at the files first.\nORDER work 600 never`;
+    const starter = await c.say(
+      null,
+      `ORDER chat ${JSON.stringify({ text, title, provider: "harness-fake" })}`,
+      `starter of ${title}`,
+    );
+    await until("the chat to be cut off says something", 40, async () =>
+      (await c.threads()).some(
+        (thread) =>
+          thread.title === title &&
+          thread.messages.some((message) => message.text.startsWith("Let me look")),
+      ),
+    );
+    await sleep(3000);
+    await c.stop(signal);
+    await c.start("desktop");
+    return starter;
+  };
+  const heardBy = async (id, seconds) => {
+    const update = async () => updatesOf(await c.thread(id));
+    await until("told after the restart", seconds, async () => (await update()).length > 0);
+    await sleep(20_000);
+    return update();
+  };
+  const cut = await heardBy(await cutOff("Cut", "SIGTERM"), 90);
+  check(
+    "cut off by a restart, went on by itself: told once, with its real result",
+    cut.length === 1 && cut[0].text.includes("RESULT-WENT-ON") && /— finished/.test(cut[0].text),
+    cut.map((update) => update.text.split("\n").at(4)).join(" | "),
+  );
+  const crashed = await heardBy(await cutOff("Crashed", "SIGKILL"), 400);
+  check(
+    "cut off by a crash: told once, as failed",
+    crashed.length === 1 && /— failed/.test(crashed[0].text),
+    crashed.map((update) => update.text.split("\n").at(4)).join(" | "),
+  );
+}
+
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "chat-result-live-"));
   const a = new Computer(root, "a", PORT, PORT + 2);
   const b = new Computer(root, "b", PORT + 1, PORT + 2);
+  const c = new Computer(root, "c", PORT + 6, PORT + 2);
   const sleepy = Object.assign(new Gate(b, PORT + 3, SLEEPS_AFTER_MS), { name: "cloud-sleepy" });
   const turnedOff = Object.assign(new Gate(b, PORT + 4, null), { name: "cloud-off" });
   const idle = Object.assign(new Gate(b, PORT + 5, IDLE_AFTER_MS), { name: "cloud-idle" });
@@ -449,7 +513,9 @@ async function main() {
     console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
   };
   const order = (body) => `ORDER chat ${JSON.stringify({ computerId: "cloud-b", ...body })}`;
+  const restarting = restarts(c, check).catch((error) => check("restarts", false, String(error)));
   try {
+    if (process.env.ONLY === "restarts") return;
     await Promise.all([a.addProject(), b.addProject()]);
     await Promise.all([a.start(), b.start()]);
     // The file harness is polled.
@@ -823,12 +889,14 @@ async function main() {
   } catch (error) {
     check("run", false, String(error));
   } finally {
-    for (const computer of [a, b]) if (computer.process?.exitCode === null) await computer.stop();
+    await restarting;
+    for (const computer of [a, b, c])
+      if (computer.process?.exitCode === null) await computer.stop();
     for (const open of [server, sleepy.server, turnedOff.server, idle.server]) open.close();
     if (results.every(Boolean)) fs.rmSync(root, { recursive: true, force: true });
     else console.log(`logs: ${root}`);
+    process.exit(results.every(Boolean) ? 0 : 1);
   }
-  process.exit(results.every(Boolean) ? 0 : 1);
 }
 
 if (process.argv[2] === "--agent") await runAgent();

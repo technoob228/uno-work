@@ -316,6 +316,7 @@ export const turn = (
   requestedAt: string,
   state: "running" | "completed" | "error" | "interrupted",
   threadId: ThreadId = childId,
+  sessionIs = state === "error" || state === "running" ? state : "ready",
 ) =>
   Effect.gen(function* () {
     const turns = yield* ProjectionTurnRepository;
@@ -335,7 +336,7 @@ export const turn = (
       checkpointStatus: null,
       checkpointFiles: [],
     } as never);
-    session(threadId, state === "error" ? "error" : state === "running" ? "running" : "ready");
+    session(threadId, sessionIs);
     yield* touch(threadId, "thread.session-set");
   });
 
