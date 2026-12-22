@@ -630,7 +630,8 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(second.keptBotIds.toSorted()).toEqual(before.map((b) => b.id).toSorted());
   });
 
-  it("an interrupted first setup is still finished, not mistaken for the person's own bots", async () => {
+  // `rerun` too: people who come from the classic version open their first setup that way.
+  it.each([false, true])("an interrupted first setup is still finished, not mistaken for the person's own bots (rerun: %s)", async (rerun) => {
     const demo = createDemoFluidBotsStore();
     for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);
     const quiz = createDefaultQuizAnswers();
@@ -648,6 +649,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
         selections: buildInitialReviewSelections(proposal),
         quiz,
         manifests: [MANIFEST],
+        rerun,
         keepBotIds,
         deps: { botsClient: client, refreshUi: async () => undefined },
       });
@@ -666,6 +668,43 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(resumed.keptBotIds).toEqual([]);
     expect(addFact).toHaveBeenCalled();
     expect((await demo.listBots()).map((b) => b.id)).toEqual(made);
+    // The first setup pins the plan and the folders, however it was opened.
+    expect((await demo.getWorkspaceUI()).pinned_items?.length).toBeGreaterThan(0);
+  });
+
+  it("a computer the person took away is not the one the bot works on", async () => {
+    const demo = createDemoFluidBotsStore();
+    for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);
+    const quiz = createDefaultQuizAnswers();
+    const base = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const proposal = {
+      ...base,
+      bots: base.bots.map((b) => ({ ...b, default_hand: "computer:395" })),
+    };
+    const initial = buildInitialReviewSelections(proposal);
+    const main = proposal.bots.find((b) => b.is_main)!.temp_id;
+    const res = await applyOnboardingProposal({
+      proposal,
+      selections: {
+        ...initial,
+        bots: {
+          ...initial.bots,
+          [main]: { ...initial.bots[main]!, allowed_computers: ["ephemeral"] },
+        },
+      },
+      quiz,
+      manifests: [MANIFEST],
+      deps: { botsClient: demo, refreshUi: async () => undefined },
+    });
+    const made = (await demo.listBots()).find((b) => b.id === res.botIdByTempId[main]);
+    expect(made?.default_hand).toBe("ephemeral");
   });
 
   it("drops projects missing path in manifests and proposals without crashing apply", async () => {

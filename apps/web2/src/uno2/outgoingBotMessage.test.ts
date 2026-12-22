@@ -4,11 +4,14 @@ import { createSendQueue, previewWithFiles } from "./outgoingBotMessage";
 
 describe("previewWithFiles", () => {
   it("always has something to show", () => {
-    expect(previewWithFiles("look", { imageNames: ["a.png"], voiceClips: 0 })).toBe(
-      "look\n\n**a.png** (image)",
-    );
-    expect(previewWithFiles("said aloud", { imageNames: [], voiceClips: 1 })).toBe("said aloud");
-    expect(previewWithFiles(" ", { imageNames: [], voiceClips: 1 })).toBe("Voice message");
+    expect(
+      previewWithFiles("look", {
+        saving: [{ name: "a.png" }, { name: "report.pdf", kind: "file" }],
+        voiceClips: 0,
+      }),
+    ).toBe("look\n\n**a.png** (image)\n\n**report.pdf** (file)");
+    expect(previewWithFiles("said aloud", { saving: [], voiceClips: 1 })).toBe("said aloud");
+    expect(previewWithFiles(" ", { saving: [], voiceClips: 1 })).toBe("Voice message");
   });
 });
 

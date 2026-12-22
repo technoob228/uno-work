@@ -135,7 +135,13 @@ describe("a recording sent while it goes on", () => {
       shareCreate: async () => ({ url: "" }),
       describe: describeAnswer,
       removePaths: vi.fn(async (paths: string[]) => {
-        // A folder goes with everything in it, as on the real computer.
+        // As the real computer: one missing path and nothing in the list is deleted…
+        for (const path of paths) {
+          if (![...on.files.keys()].some((file) => file === path || file.startsWith(`${path}/`))) {
+            throw new Error("This file or folder no longer exists.");
+          }
+        }
+        // …and a folder goes with everything in it.
         for (const file of on.files.keys()) {
           if (paths.some((path) => file === path || file.startsWith(`${path}/`))) on.files.delete(file);
         }
@@ -314,5 +320,54 @@ describe("a recording sent while it goes on", () => {
     await vi.waitFor(() => expect(on.files.size).toBe(1));
     await live.cancel();
     expect(on.files.size).toBe(0);
+  });
+
+  it("Discard doesn't wait for files that never appeared, and still deletes the others", async () => {
+    const { on, deps } = setup();
+    const both = new LiveRecording("rec3", deps);
+    both.begin({
+      mainName: "both.webm",
+      cameraName: "both camera.webm",
+      projectCwd: null,
+      date: new Date("2026-12-22T12:00:00Z"),
+    });
+    both.pushMain(bytes(2 * MB, 1));
+    await vi.waitFor(() => expect(on.files.size).toBe(1));
+    expect(await both.cancel()).toBe(true);
+    expect(on.files.size).toBe(0);
+
+    const { live } = setup();
+    expect(await live.cancel()).toBe(true);
+  });
+
+  it("a long recording's Discard doesn't ask again for the folder that is already gone", async () => {
+    const { on, deps, live } = setup();
+    live.addPart(part(0));
+    expect(await live.cancel()).toBe(true);
+    expect(on.files.size).toBe(0);
+    expect(vi.mocked(deps.removePaths).mock.calls.length).toBeLessThan(5);
+  });
+
+  it("outside the home folder nothing is written before Done, and Discard says so at once", async () => {
+    const { on, deps } = setup();
+    const far = new LiveRecording("rec4", deps);
+    far.begin({
+      mainName: "far.webm",
+      cameraName: null,
+      projectCwd: "/Volumes/Disk/site",
+      date: new Date("2026-12-22T12:00:00Z"),
+    });
+    far.pushMain(bytes(2 * MB, 1));
+    expect(await far.savedMain(2 * MB)).toBeNull();
+    expect(on.files.size).toBe(0);
+
+    // A folder in home that points to another disk: refused for good, not asked for an hour.
+    const { deps: linked, live, on: disk2 } = setup();
+    live.pushMain(bytes(2 * MB, 1));
+    await vi.waitFor(() => expect(disk2.files.size).toBe(1));
+    vi.mocked(linked.removePaths).mockRejectedValue(
+      new Error("This item points outside your home folder, so Files won't open it."),
+    );
+    expect(await live.cancel()).toBe(false);
   });
 });

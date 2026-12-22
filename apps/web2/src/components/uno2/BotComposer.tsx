@@ -548,7 +548,7 @@ export function BotComposer(props: {
       voiceKey || sentImages.length > 0 || queue.waiting
         ? {
             preview: previewWithFiles(compose([], []), {
-              imageNames: sentImages.map((image) => image.name),
+              saving: sentImages,
               voiceClips: voiceClips.length,
             }),
             typed: props.draft,

@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
+import type { OutgoingBotMessage } from "../../uno2/outgoingBotMessage";
+
 /**
  * A real mouse drag in a real browser: a chat from the 2.0 sidebar into a bot's
  * message box. The sidebar's sections are draggable too, and used to cancel it.
@@ -48,7 +50,7 @@ function BotRow() {
 }
 
 function Screen(props: {
-  onSend: (text: string) => Promise<boolean>;
+  onSend: (message: OutgoingBotMessage) => Promise<boolean>;
   onMoved: (event: DragEndEvent) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -108,7 +110,7 @@ function Screen(props: {
 }
 
 describe("a chat dragged to a bot", () => {
-  const onSend = vi.fn(async (_text: string) => true);
+  const onSend = vi.fn(async (_message: OutgoingBotMessage) => true);
   const onMoved = vi.fn();
   beforeEach(async () => {
     vi.mocked(chatTranscriptFile).mockResolvedValue(
@@ -135,7 +137,9 @@ describe("a chat dragged to a bot", () => {
     await userEvent.click(page.getByTestId("bot-message-input"));
     await userEvent.keyboard("go on{Enter}");
     await vi.waitFor(() => expect(onSend).toHaveBeenCalledOnce());
-    const sent = onSend.mock.calls[0]?.[0] ?? "";
+    // The line shows at once; the words with the path follow when the file is saved.
+    const message = onSend.mock.calls[0]![0];
+    const sent = (typeof message === "string" ? message : await message.text) ?? "";
     expect(sent).toContain("go on");
     expect(sent).toContain("transcript");
     expect(sent).toMatch(/\/Users\/me\/Recordings\/.*Chat - Fix the login page\.md/);

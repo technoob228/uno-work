@@ -42,6 +42,10 @@ export function withFirstDesk(
       seen.has(project.slug) ||
       selections.projectAutoUnigit[onboardingProjectSelectionKey(project)] === true,
   );
+  const keptPaths = new Set(projects.map((project) => project.path));
+  const outPaths = new Set(
+    proposal.projects.map((project) => project.path).filter((path) => !keptPaths.has(path)),
+  );
   const goal = quiz.weekly_goal?.trim() ?? "";
   const brief = quiz.enable_morning_brief && quiz.morning_brief_time !== "off";
   const content = [
@@ -61,6 +65,7 @@ export function withFirstDesk(
     ...proposal,
     workspace_ui: {
       ...ui,
+      pinned_items: ui.pinned_items.filter((pin) => !pin.path || !outPaths.has(pin.path)),
       starter_widgets: ui.starter_widgets.map((widget) =>
         // Whoever wrote it: a page from the model may name bots the person took out.
         widget.html_doc

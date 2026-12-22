@@ -25,9 +25,12 @@ export function outgoingPreview(message: OutgoingBotMessage): string {
 /** The line shown while files are being saved: the text, then what goes with it. */
 export function previewWithFiles(
   text: string,
-  files: { readonly imageNames: readonly string[]; readonly voiceClips: number },
+  files: {
+    readonly saving: readonly { readonly name: string; readonly kind?: "chat" | "file" | undefined }[];
+    readonly voiceClips: number;
+  },
 ): string {
-  const lines = files.imageNames.map((name) => `**${name}** (image)`);
+  const lines = files.saving.map((file) => `**${file.name}** (${file.kind ?? "image"})`);
   // A dictated message already says its words; a clip alone needs a line of its own.
   if (files.voiceClips > 0 && !text.trim() && lines.length === 0) lines.push("Voice message");
   return [text.trim(), ...lines].filter(Boolean).join("\n\n");

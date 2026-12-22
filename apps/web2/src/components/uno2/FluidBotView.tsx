@@ -1295,6 +1295,8 @@ export function FluidBotView(props: {
   const latestTaskMessageByTaskId = useMemo(() => {
     const map = new Map<string, string>();
     for (const msg of displayMessages) {
+      // The person's own words may carry the task they started; its link is on the bot's line.
+      if (msg.sender === "user") continue;
       for (const id of msg.task_ids ?? []) map.set(id, msg.id);
     }
     return map;

@@ -39,18 +39,37 @@ const DELETE_RETRY_MAX_MS = 30_000;
 /** Tries before giving up on deleting a discarded recording (about an hour offline). */
 const DELETE_ATTEMPTS = 125;
 
-/** Tries again until it works: the connection may be away for a while. False: it never did. */
-async function untilDone(action: () => Promise<unknown>): Promise<boolean> {
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** The computer's answers (filesPaths.ts): already gone is what Discard wants; */
+const ALREADY_GONE = /no longer exists/i;
+/** and outside the home folder it deletes nothing, however often it is asked. */
+const NEVER_ALLOWED = /(outside|inside) your home folder/i;
+
+/**
+ * Deletes one path, trying again while the connection is away. One path per
+ * call: the computer refuses the whole list over one missing file. False: it
+ * stayed on the computer.
+ */
+async function deletePath(deps: PipelineDeps, path: string): Promise<boolean> {
   for (let attempt = 0; attempt < DELETE_ATTEMPTS; attempt += 1) {
     try {
-      await action();
+      await deps.removePaths([path]);
       return true;
-    } catch {
+    } catch (error) {
+      if (ALREADY_GONE.test(messageOf(error))) return true;
+      if (NEVER_ALLOWED.test(messageOf(error))) return false;
       const wait = Math.min(DELETE_RETRY_MAX_MS, DELETE_RETRY_MIN_MS * 2 ** attempt);
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }
   return false;
+}
+
+const slashed = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "");
+
+/** Only what Discard can delete is written while recording: files in the home folder. */
+async function canBeDeleted(deps: PipelineDeps, localPath: string): Promise<boolean> {
+  return slashed(localPath).startsWith(`${slashed(await deps.homePath())}/`);
 }
 
 class LiveTrack {
@@ -76,8 +95,12 @@ class LiveTrack {
       return;
     }
     this.dest = prepareRawMediaLocal(deps, input).then(
-      (dest) => {
-        if (this.dropped) return null;
+      async (dest) => {
+        // On another disk the video is saved the usual way, whole, after Done.
+        if (!(await canBeDeleted(deps, dest.localPath).catch(() => false)) || this.dropped) {
+          this.early = [];
+          return null;
+        }
         this.file = new GrowingFile(
           { cwd: dest.targetRoot, relativePath: dest.relativePath },
           { writeFile: deps.writeFile, fileSize: () => fileSize(dest.localPath) },
@@ -170,14 +193,13 @@ export class LiveRecording implements StreamedRecording {
     const written = (await Promise.all([this.main.drop(), this.camera.drop()])).filter(
       (path): path is string => path !== null,
     );
-    const deleted =
-      written.length === 0 || (await untilDone(() => this.deps.removePaths(written)));
+    const deleted = await Promise.all(written.map((path) => deletePath(this.deps, path)));
     await Promise.all(sending);
-    if (sending.length === 0) return deleted;
-    const staged = await untilDone(async () => {
-      const home = await this.deps.homePath();
-      await this.deps.removePaths([`${home.replace(/\/+$/, "")}/${stagingRelativeDir(this.id)}`]);
-    });
-    return deleted && staged;
+    if (sending.length > 0) {
+      const home = await this.deps.homePath().catch(() => null);
+      if (home === null) return false;
+      deleted.push(await deletePath(this.deps, `${slashed(home)}/${stagingRelativeDir(this.id)}`));
+    }
+    return deleted.every(Boolean);
   }
 }

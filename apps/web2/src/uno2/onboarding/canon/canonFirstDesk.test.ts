@@ -51,6 +51,10 @@ describe("withFirstDesk", () => {
       projects: [at("shop"), at("taken-out")],
       workspace_ui: {
         ...proposal.workspace_ui,
+        pinned_items: [
+          { kind: "folder" as const, label: "shop", path: "~/shop" },
+          { kind: "folder" as const, label: "taken-out", path: "~/taken-out" },
+        ],
         starter_widgets: [
           {
             kind: "ai_mini_widget" as const,
@@ -87,6 +91,7 @@ describe("withFirstDesk", () => {
     expect(page).not.toContain("Inbox");
     expect(page).not.toContain("taken-out");
     expect(desk.first_dialog.starter_doc.content).toContain("- shop");
+    expect(desk.workspace_ui.pinned_items.map((pin) => pin.label)).toEqual(["shop"]);
   });
 
   it("uses the answer given after the team was designed", () => {

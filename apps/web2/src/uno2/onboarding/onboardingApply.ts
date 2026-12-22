@@ -778,9 +778,12 @@ export async function applyOnboardingProposal(
   );
   // A second setup is known by the account, not only by how the screen was
   // opened: on a new computer the same person starts at the first-run screen.
-  const rerun = input.rerun === true || Boolean(loadedJournal?.completed_at);
+  const finishedBefore = Boolean(loadedJournal?.completed_at);
+  const rerun = input.rerun === true || finishedBefore;
+  // A setup that broke off is finished, not kept half-made: people who come from
+  // the classic version open their first one as `rerun` too.
   const keptBotIds = new Set(
-    [...(input.keepBotIds ?? [])].filter((id) => rerun || !journaledBotIds.has(id)),
+    [...(input.keepBotIds ?? [])].filter((id) => finishedBefore || !journaledBotIds.has(id)),
   );
   const preExistingHumanBots = existingBots.filter((b) => !journaledBotIds.has(b.id));
   const hadPreExistingHumanBots = preExistingHumanBots.length > 0;
@@ -909,7 +912,9 @@ export async function applyOnboardingProposal(
     const allowedComputers = sanitizeOnboardingAllowedComputers(
       override?.allowed_computers ?? proposed.allowed_computers,
     );
-    const defaultHand = sanitizeOnboardingDefaultHand(proposed.default_hand);
+    // A computer the person took away can't stay the one the bot works on.
+    const proposedHand = sanitizeOnboardingDefaultHand(proposed.default_hand);
+    const defaultHand = allowedComputers.includes(proposedHand) ? proposedHand : "ephemeral";
     const connectors = override?.connectors ?? proposed.connectors;
     const routingRules = resolveBotRoutingRules(
       proposed,
@@ -962,7 +967,7 @@ export async function applyOnboardingProposal(
       claimedBotIdsInRun.add(targetBot.id);
       claimedKeysInRun.add(botNameKey(targetBot.name));
 
-      if (rerun) {
+      if (rerun && (finishedBefore || hasBotCompletedStep(journalEntry, "profile"))) {
         // The person's bot stays as they left it: a computer or project they
         // took away must not come back with a second setup. Everything setup
         // could still write is settled here for good.
@@ -1380,7 +1385,7 @@ export async function applyOnboardingProposal(
 
       const newPins: PinnedItem[] = [];
       // A folder the person unpinned must not come back with a second setup.
-      const proposedPins = rerun ? [] : proposal.workspace_ui.pinned_items;
+      const proposedPins = finishedBefore ? [] : proposal.workspace_ui.pinned_items;
       proposedPins.forEach((pin, idx) => {
         const key = onboardingPinSelectionKey(pin, idx);
         if (selections.includedPins[key] === false) return;
