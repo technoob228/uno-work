@@ -70,6 +70,8 @@ export function botImageFileName(
 }
 
 export interface SavedBotImage {
+  /** A chat's transcript travels the same way; the bot opens it when it needs it. */
+  readonly kind?: "chat";
   readonly name: string;
   readonly localPath: string;
   readonly driveKey: string | null;
@@ -83,6 +85,7 @@ export async function saveBotImage(
     readonly file: File;
     readonly projectCwd?: string | null | undefined;
     readonly date?: Date;
+    readonly kind?: "chat";
   },
 ): Promise<SavedBotImage> {
   const date = input.date ?? new Date();
@@ -91,9 +94,11 @@ export async function saveBotImage(
     fileName: botImageFileName(input.file, date),
     projectCwd: input.projectCwd,
     date,
-    createShareLink: true,
+    // A whole conversation never gets a link anyone could open.
+    createShareLink: input.kind !== "chat",
   });
   return {
+    ...(input.kind ? { kind: input.kind } : {}),
     name: input.file.name || "image",
     localPath: saved.localPath,
     driveKey: saved.driveKey,
@@ -106,7 +111,7 @@ export function appendImagesToMessage(text: string, images: readonly SavedBotIma
   if (images.length === 0) return text;
   const blocks = images.map((image) =>
     [
-      `**${image.name}** (image)`,
+      `**${image.name}** (${image.kind === "chat" ? "another chat's transcript, read it for context" : "image"})`,
       `- On the computer: \`${image.localPath}\``,
       image.driveKey ? `- Uno Drive: \`${image.driveKey}\`` : null,
       image.shareUrl ? `- Link: ${image.shareUrl}` : null,

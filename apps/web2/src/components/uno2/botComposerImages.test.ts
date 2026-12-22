@@ -53,3 +53,20 @@ describe("bot composer pictures", () => {
     expect(appendImagesToMessage("hi", [])).toBe("hi");
   });
 });
+
+describe("a chat attached to a bot message", () => {
+  it("is named as a transcript to read, with no public link", () => {
+    const text = appendImagesToMessage("go on", [
+      {
+        kind: "chat",
+        name: "Chat - Fix the login page.md",
+        localPath: "/Users/me/Recordings/2026-12/Chat - Fix the login page.md",
+        driveKey: null,
+        shareUrl: null,
+      },
+    ]);
+    expect(text).toContain("another chat's transcript, read it for context");
+    expect(text).toContain("/Users/me/Recordings/2026-12/Chat - Fix the login page.md");
+    expect(text).not.toContain("- Link:");
+  });
+});
