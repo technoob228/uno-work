@@ -4,6 +4,7 @@ import { FluidBotsConnectingError } from "../../uno2/fluidBotsClient";
 import type { BotChoiceCard } from "../../uno2/types";
 import {
   botNamed,
+  computersLine,
   createInputOf,
   createProblem,
   preparedBot,
@@ -40,6 +41,22 @@ const sent = (projects: unknown, list: typeof account | null = account) => {
 };
 
 describe("preparedBot", () => {
+  it("has the owner's own computers by name, as the card says", () => {
+    const c = card({ ...garden, allowed_computers: ["computer:99"] });
+    const bot = preparedBot(c)!;
+    const laptop = { id: "7", name: "Laptop", botExecEnabled: true, botAllowedFolders: [] };
+    const input = createInputOf(c, bot, projectsOf(bot, account), defaults, [laptop]);
+    expect(input.allowed_computers).toEqual(["ephemeral", "spark", "computer:7"]);
+    expect(input.personal_mac_ids).toEqual(["computer:7"]);
+    expect(computersLine("en", [])).toBe("Uno cloud");
+    expect(computersLine("en", [laptop])).toBe(
+      "Uno cloud, Laptop. The bot will ask for folders separately",
+    );
+    expect(computersLine("en", [{ ...laptop, botAllowedFolders: ["~/work"] }])).toBe(
+      "Uno cloud, Laptop. Open folders: ~/work",
+    );
+  });
+
   it("creates exactly what the card shows: one project, the cloud, nothing else", () => {
     const c = card({
       ...garden,

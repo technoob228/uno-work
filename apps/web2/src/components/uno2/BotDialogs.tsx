@@ -18,6 +18,11 @@ import { type FormEvent, type ReactElement, useEffect, useState } from "react";
 import { botRulesFromSetup, isTalkRole, type AiRole } from "../../uno2/aiSetup.logic";
 import { useAccountAiSetup } from "../../uno2/useAiSetup";
 import { useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
+import {
+  ownComputersAccess,
+  useWorkComputersPolicy,
+  type WorkComputerPolicyRecord,
+} from "../../uno2/workComputersPolicy";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -39,6 +44,16 @@ function errorText(error: unknown): string {
 /** No project until the person picks one in the bot's settings ("All projects" is a choice there). */
 export const NEW_BOT_ACCESS = { projects: [], allowed_computers: ["*"] } as const;
 
+/** "*" is every cloud computer; the person's own computers go by name. */
+export function newBotAccess(own: readonly Pick<WorkComputerPolicyRecord, "id">[]) {
+  const access = ownComputersAccess(own);
+  return {
+    ...NEW_BOT_ACCESS,
+    allowed_computers: [...NEW_BOT_ACCESS.allowed_computers, ...access.allowed_computers],
+    ...(access.personal_mac_ids.length > 0 ? { personal_mac_ids: access.personal_mac_ids } : {}),
+  };
+}
+
 export function NewBotForm(props: {
   readonly enabled: boolean;
   readonly onCreated: (botId: string) => void;
@@ -46,6 +61,7 @@ export function NewBotForm(props: {
   const { createBot } = useBotMutations();
   const { bots } = useFluidBots({ enabled: props.enabled });
   const ai = useAccountAiSetup();
+  const own = useWorkComputersPolicy(props.enabled);
   // null: the suggested name until the person types.
   const [name, setName] = useState<string | null>(null);
   // A fresh word each time the form opens; the dice gives another.
@@ -81,7 +97,7 @@ export function NewBotForm(props: {
         name: finalName,
         emoji: newBotAvatar(Math.random, bots),
         ...botRolePatch(DEFAULT_BOT_ROLE),
-        ...NEW_BOT_ACCESS,
+        ...newBotAccess(own.computers),
         worker_tier: "coder",
         start_onboarding: true,
         // A new bot follows the account's work rows (Settings → AI); talking

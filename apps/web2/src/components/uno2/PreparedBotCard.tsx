@@ -14,11 +14,13 @@ import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type { BotChoiceCard, BotChoiceOption } from "../../uno2/types";
 import { useAccountAiSetup } from "../../uno2/useAiSetup";
 import { uno2QueryKeys, useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
+import { useWorkComputersPolicy } from "../../uno2/workComputersPolicy";
 import { useCloudProjects } from "../files2/useCloudProjects";
 import { newBotAvatar } from "./botProfile.logic";
 import {
   botNamed,
   CARD_TEXT,
+  computersLine,
   CREATE_BOT_CARD,
   type CreateProblem,
   createInputOf,
@@ -45,6 +47,7 @@ export function PreparedBotCard(props: {
   const { bots, isPending: botsPending } = useFluidBots();
   const accountAi = useAccountAiSetup();
   const cloud = useCloudProjects();
+  const own = useWorkComputersPolicy();
   const [busy, setBusy] = useState(false);
   // The state of a press is set after this click is over; two clicks in one frame see the ref.
   const pressed = useRef(false);
@@ -56,11 +59,13 @@ export function PreparedBotCard(props: {
   const projects = projectsOf(bot, cloud.projects);
   const [waitedEnough, setWaitedEnough] = useState(false);
   const checkingProjects = cloud.isPending && !waitedEnough && bot.askedProjects.length > 0;
+  const checkingComputers = own.isLoading && !waitedEnough;
+  const checking = checkingProjects || checkingComputers;
   useEffect(() => {
-    if (!checkingProjects) return;
+    if (!checking) return;
     const timer = setTimeout(() => setWaitedEnough(true), PROJECTS_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [checkingProjects]);
+  }, [checking]);
   const selected = card.selected ?? answered;
   const there = botNamed(bots, bot.name);
   const openId = createdId ?? there?.id ?? null;
@@ -89,7 +94,7 @@ export function PreparedBotCard(props: {
           routing_rules: botRulesFromSetup(accountAi.setup, accountAi.plans, {
             followsAccount: true,
           }).filter((rule) => !isTalkRole(rule.task_type as AiRole)),
-        }),
+        }, own.computers),
       );
       setCreatedId(made.id);
       // The bot is there whatever happens to this line; it only closes the card in the conversation.
@@ -161,7 +166,7 @@ export function PreparedBotCard(props: {
         : projects.found.map(({ ref, title }) => (title === ref ? ref : `${title} (${ref})`)).join(", ") ||
           text.noProjects,
     ],
-    [text.computers, text.noComputers],
+    [text.computers, checkingComputers ? text.checking : computersLine(bot.lang, own.computers)],
     [text.connections, text.noConnections],
   ] as const;
 
@@ -206,7 +211,7 @@ export function PreparedBotCard(props: {
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
         <PrimaryButton
-          disabled={busy || botsPending || checkingProjects}
+          disabled={busy || botsPending || checkingProjects || checkingComputers}
           onClick={() => void create()}
           data-testid="prepared-bot-create"
         >

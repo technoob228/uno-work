@@ -4,7 +4,8 @@
  *
  * The card is text from a bot, so nothing on it is taken at its word: the question and the buttons are the
  * app's own, projects are looked up in the account's own list, and whatever else the card asks for
- * (computers, connections, keys) is neither shown nor sent. What the card shows is exactly what goes out.
+ * (computers, connections, keys) is neither shown nor sent. The computers are the account's own list, as for any
+ * new bot of the owner. What the card shows is exactly what goes out.
  *
  * @module components/uno2/preparedBot.logic
  */
@@ -15,10 +16,11 @@ import {
 } from "../../uno2/fluidBotsClient";
 import type { CloudProject } from "../../uno2/projectStoreClient";
 import type { BotChoiceCard, BotProfile, CreateBotInput } from "../../uno2/types";
+import { ownComputersAccess, type WorkComputerPolicyRecord } from "../../uno2/workComputersPolicy";
 
 export const CREATE_BOT_CARD = "create_bot";
 
-/** Uno's own cloud, no computer of the person: more is given later in the bot's settings. */
+/** Uno's own cloud; the person's connected computers go next to it by name. */
 const CLOUD_ONLY: readonly string[] = ["ephemeral", "spark"];
 
 export type CardLang = "ru" | "en";
@@ -96,6 +98,24 @@ const nameKey = (name: string) =>
     .replace(/ё/g, "е")
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
+/** The line about computers: the cloud, the person's own by name, and the folders already open there. */
+export function computersLine(
+  lang: CardLang,
+  computers: readonly Pick<
+    WorkComputerPolicyRecord,
+    "name" | "botExecEnabled" | "botAllowedFolders"
+  >[],
+): string {
+  const text = CARD_TEXT[lang];
+  if (computers.length === 0) return text.noComputers;
+  const names = computers.map((computer) => oneLine(computer.name, 60)).join(", ");
+  const open = computers.filter((computer) => computer.botExecEnabled);
+  const folders = [...new Set(open.flatMap((computer) => computer.botAllowedFolders))];
+  return folders.length > 0
+    ? text.openFolders(names, folders.join(", "))
+    : text.ownComputers(names);
+}
+
 export function botNamed<T extends Pick<BotProfile, "name">>(
   bots: readonly T[],
   name: string,
@@ -110,14 +130,17 @@ export function createInputOf(
   bot: PreparedBot,
   projects: PreparedProjects,
   defaults: Pick<CreateBotInput, "emoji" | "routing_rules">,
+  computers: readonly Pick<WorkComputerPolicyRecord, "id">[] = [],
 ): CreateBotInput {
+  const own = ownComputersAccess(computers);
   return {
     ...defaults,
     name: bot.name,
     role: bot.role,
     ...(bot.instruction ? { instruction: bot.instruction } : {}),
     projects: projects.found.map((project) => project.ref),
-    allowed_computers: CLOUD_ONLY,
+    allowed_computers: [...CLOUD_ONLY, ...own.allowed_computers],
+    ...(own.personal_mac_ids.length > 0 ? { personal_mac_ids: own.personal_mac_ids } : {}),
     connectors: [],
     worker_tier: "coder",
     start_onboarding: true,
@@ -157,7 +180,9 @@ export const CARD_TEXT = {
       `Список проектов не открылся, поэтому без «${refs}». Проект можно дать в настройках бота.`,
     checking: "Проверяю…",
     computers: "Компьютеры",
-    noComputers: "Нет, работает в облаке Uno",
+    noComputers: "Облако Uno",
+    ownComputers: (names: string) => `Облако Uno, ${names}. К папкам бот попросит доступ отдельно`,
+    openFolders: (names: string, folders: string) => `Облако Uno, ${names}. Открыты папки: ${folders}`,
     connections: "Подключения",
     noConnections: "Нет",
     create: "Создать",
@@ -185,7 +210,9 @@ export const CARD_TEXT = {
       `The project list didn't open, so “${refs}” is left out. Add it in the bot's settings.`,
     checking: "Checking…",
     computers: "Computers",
-    noComputers: "None, it works in Uno cloud",
+    noComputers: "Uno cloud",
+    ownComputers: (names: string) => `Uno cloud, ${names}. The bot will ask for folders separately`,
+    openFolders: (names: string, folders: string) => `Uno cloud, ${names}. Open folders: ${folders}`,
     connections: "Connections",
     noConnections: "None",
     create: "Create",

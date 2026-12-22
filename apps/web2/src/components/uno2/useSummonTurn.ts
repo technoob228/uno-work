@@ -56,6 +56,7 @@ import {
   resolveDelegatedBot,
   streamJarvisRequest,
 } from "./jarvisContract";
+import { ACCESS_CARD } from "./accessCard.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
 import {
   detectPillLang,
@@ -282,7 +283,7 @@ export function useSummonTurn(deps: {
           text: finalText,
           surface: "quick",
           // The reply pane draws the same card as the chat; without this the bot answers "make it yourself".
-          ui_can: [CREATE_BOT_CARD],
+          ui_can: [CREATE_BOT_CARD, ACCESS_CARD],
           ...(options?.cardId ? { card_id: options.cardId } : {}),
           ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
         },

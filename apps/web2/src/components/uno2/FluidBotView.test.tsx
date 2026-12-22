@@ -541,7 +541,7 @@ describe("FluidBotView", () => {
       "Create the bot “Garden”?",
       "Browser lead",
       "Runs the browser project.",
-      "None, it works in Uno cloud",
+      "Uno cloud",
       "Not now",
     ])
       expect(html).toContain(shown);

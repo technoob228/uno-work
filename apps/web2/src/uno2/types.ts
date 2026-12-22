@@ -238,6 +238,7 @@ export interface BotChoiceCardMeta {
     | "mac_approval"
     | "connector_approval"
     | "create_bot"
+    | "access"
     | (string & {});
   readonly schedule?: {
     readonly name?: string;
@@ -259,6 +260,15 @@ export interface BotChoiceCardMeta {
     readonly projects?: readonly string[];
     readonly project_titles?: readonly string[];
   };
+  /** `access`: what the bot lacks. The app draws `own_computer` and `subscription` itself, the rest is a plain choice. */
+  readonly need?: "project" | "computer" | "own_computer" | "subscription" | (string & {});
+  readonly name?: string;
+  readonly bot_id?: string;
+  readonly computer_id?: string;
+  readonly folders?: readonly string[];
+  /** The person's request the access is for, in their words. */
+  readonly said?: string;
+  readonly lang?: "ru" | "en";
 }
 
 // ── Interactive cards on bot messages ────────────────────────────────────────
@@ -863,6 +873,7 @@ export interface CreateBotInput {
   readonly idempotency_key?: string;
   readonly projects?: readonly string[];
   readonly allowed_computers?: readonly string[];
+  readonly personal_mac_ids?: readonly string[];
   readonly allowed_secrets?: Readonly<Record<string, readonly string[]>>;
   readonly workspace_paths?: Readonly<Record<string, string>>;
   readonly default_hand?: string;

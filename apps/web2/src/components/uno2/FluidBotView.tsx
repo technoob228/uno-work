@@ -130,6 +130,7 @@ import { type BotSettingsPart, BotSettingsSheet } from "./BotSettingsSheet";
 import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
+import { ACCESS_CARD } from "./accessCard.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
 import {
   BotInterimStatusLine,
@@ -362,6 +363,7 @@ function MessageItem(props: {
           onConfirmOnboarding={props.onConfirmOnboarding}
           onSendPrompt={props.onSendPrompt}
           onOpenBot={(id) => void navigate({ to: "/bots/$botId", params: { botId: id } })}
+          onOpenAiSettings={() => void navigate({ to: "/settings/ai" })}
         />
       ) : null}
     </>
@@ -1007,7 +1009,7 @@ export function FluidBotView(props: {
         input: {
           text: text ?? preview,
           ...(options?.cardId ? { card_id: options.cardId } : {}),
-          ui_can: [CREATE_BOT_CARD],
+          ui_can: [CREATE_BOT_CARD, ACCESS_CARD],
           ...(activePanel ? { active_panel: activePanel } : {}),
         },
         onDelta,
