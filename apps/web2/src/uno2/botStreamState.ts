@@ -22,6 +22,8 @@ export interface OptimisticUserMessage {
   readonly landedId?: string | undefined;
   /** It didn't go out: shown with "Send again" (`unsentBotMessages.ts`). */
   readonly notSent?: boolean | undefined;
+  /** Why, in the service's words. */
+  readonly reason?: string | undefined;
 }
 
 /** Server and person's clocks may differ by this much. */

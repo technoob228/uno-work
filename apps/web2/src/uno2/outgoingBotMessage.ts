@@ -10,6 +10,8 @@
 export interface PendingBotMessage {
   /** What the person's line says until the files are saved. */
   readonly preview: string;
+  /** The words alone: kept through a reload while the files are being saved. */
+  readonly typed?: string | undefined;
   /** The message as the bot gets it; null when nothing was left to send. */
   readonly text: Promise<string | null>;
 }

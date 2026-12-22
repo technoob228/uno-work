@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import {
+  resetVoiceRecordingStoreForTests,
+  useVoiceRecordingStore,
+  type VoiceRecordingDraft,
+} from "../../mediaCapture/voiceRecordingStore";
 import type { OutgoingBotMessage } from "../../uno2/outgoingBotMessage";
 import type { SavedBotImage } from "./botComposerImages";
 
@@ -52,7 +57,10 @@ function dragEvent(type: string) {
   return new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer });
 }
 
-beforeEach(() => void saves.splice(0));
+beforeEach(() => {
+  saves.splice(0);
+  resetVoiceRecordingStoreForTests();
+});
 
 describe("a screenshot dropped on the chat", () => {
   it("lands in the box when dropped anywhere in the window, and lights the box up meanwhile", async () => {
@@ -87,6 +95,35 @@ describe("a screenshot dropped on the chat", () => {
 
     saves[0]!(SAVED);
     expect(await message.text).toContain("`/home/me/Recordings/shot.png`");
+  });
+});
+
+describe("a voice message that couldn't be saved", () => {
+  it("comes back to the box instead of vanishing", async () => {
+    const clip = {
+      id: "clip-1",
+      name: "voice-1.webm",
+      mimeType: "audio/webm",
+      sizeBytes: 10,
+      durationMs: 3_000,
+      startedAtIso: "2026-12-22T09:00:00.000Z",
+      endedAtIso: "2026-12-22T09:00:03.000Z",
+      previewUrl: null,
+      status: "failed",
+      localPath: null,
+      inProject: false,
+      driveKey: null,
+      shareUrl: null,
+      error: "No computer",
+    } as unknown as VoiceRecordingDraft;
+    useVoiceRecordingStore.setState({ items: { "bot:cooper": [clip] } });
+    const onSend = vi.fn<(message: OutgoingBotMessage) => void>();
+    const screen = await render(<Chat onSend={onSend} />);
+    await userEvent.type(screen.getByTestId("bot-message-input"), "{Enter}");
+    const message = onSend.mock.calls[0]![0];
+    if (typeof message === "string") throw new Error("expected a message waiting for its clip");
+    expect(await message.text).toBeNull();
+    expect(useVoiceRecordingStore.getState().items["bot:cooper"]).toEqual([clip]);
   });
 });
 

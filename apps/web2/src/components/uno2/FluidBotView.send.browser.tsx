@@ -71,12 +71,14 @@ describe("a sent message", () => {
   });
 
   it("one that didn't go out stays in the chat and goes again on Send again", async () => {
-    sendMessage.mockImplementationOnce(() => Promise.reject(new Error("offline")));
+    sendMessage.mockImplementationOnce(() => Promise.reject(new Error("Can't reach bot service")));
     getStream.mockImplementation(async () => ({ messages: [], active_tasks: [] }));
     const screen = await open();
     const input = screen.getByTestId("bot-message-input");
     await userEvent.type(input, "ship the release{Enter}");
-    await expect.element(screen.getByTestId("not-sent")).toBeVisible();
+    await expect.element(screen.getByTestId("not-sent")).toHaveTextContent(
+      "Can't reach bot service",
+    );
     await expect.element(screen.getByText("ship the release")).toBeVisible();
     // The box is free for the next message meanwhile.
     await expect.element(input).toHaveValue("");
@@ -84,6 +86,21 @@ describe("a sent message", () => {
     await expect.element(screen.getByTestId("not-sent")).not.toBeInTheDocument();
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(sendMessage.mock.calls[1]?.[1]).toMatchObject({ text: "ship the release" });
+    expect(screen.getByText("ship the release").elements()).toHaveLength(1);
+  });
+
+  it("one that failed after the person left and came back says so in the chat", async () => {
+    let fail = (_: Error) => {};
+    sendMessage.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    getStream.mockImplementation(async () => ({ messages: [], active_tasks: [] }));
+    const first = await open();
+    await userEvent.type(first.getByTestId("bot-message-input"), "ship the release{Enter}");
+    await expect.poll(() => sendMessage.mock.calls.length).toBe(1);
+    await first.unmount();
+    const screen = await open();
+    await expect.element(screen.getByTestId("bot-message-input")).toBeVisible();
+    fail(new Error("Can't reach bot service"));
+    await expect.element(screen.getByTestId("not-sent")).toBeVisible();
     expect(screen.getByText("ship the release").elements()).toHaveLength(1);
   });
 

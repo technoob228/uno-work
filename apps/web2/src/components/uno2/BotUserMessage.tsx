@@ -66,6 +66,7 @@ function UserAttachmentChip(props: { readonly file: ParsedUserAttachment }) {
 }
 
 export interface UnsentActions {
+  readonly reason?: string | undefined;
   readonly onSendAgain: () => void;
   readonly onDiscard: () => void;
 }
@@ -119,7 +120,12 @@ export function UserMessageBubble(props: {
       </div>
       {props.notSent ? (
         <div className="mt-1 flex items-center gap-2.5 text-xs" role="alert" data-testid="not-sent">
-          <span className="text-destructive">Not sent</span>
+          <span className="shrink-0 text-destructive">Not sent</span>
+          {props.notSent.reason ? (
+            <span className="min-w-0 max-w-80 truncate text-muted-foreground" title={props.notSent.reason}>
+              {props.notSent.reason}
+            </span>
+          ) : null}
           <TextAction onClick={props.notSent.onSendAgain} data-testid="send-again">
             Send again
           </TextAction>

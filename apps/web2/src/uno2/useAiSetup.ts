@@ -151,7 +151,12 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
   readonly refetch: () => void;
   readonly isRefetching: boolean;
 } {
-  const { sources, isPending, isError, refetch, isRefetching } = useAISources();
+  const account = useAISources();
+  const { sources, isError, refetch, isRefetching } = account;
+  // Only the first answer is waited for: offline or refused, the list on the
+  // computers is what there is.
+  const waiting =
+    account.isPending && account.fetchStatus !== "paused" && account.errorUpdateCount === 0;
   const computers = useConnectedComputers();
   const signIns = useComputerSignIns();
   const numbers = usePlanNumbers(nowMs);
@@ -197,8 +202,8 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
   return {
     // Until the account answers, no list at all: the plans on the person's
     // computers alone would show first and then be replaced by the real list.
-    ...(isPending ? NOTHING_YET : yourAi),
-    isLoading: isPending,
+    ...(waiting ? NOTHING_YET : yourAi),
+    isLoading: waiting,
     isError,
     refetch: () => void refetch(),
     isRefetching,

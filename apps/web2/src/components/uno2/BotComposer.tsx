@@ -519,7 +519,18 @@ export function BotComposer(props: {
         (image): image is SavedBotImage => image !== null,
       );
       // Only pictures, and none could be saved (each said so in a toast): nothing to send.
-      return compose(savedImages, voice.taken?.forAgent ?? []).trim() || null;
+      const ready = compose(savedImages, voice.taken?.forAgent ?? []).trim() || null;
+      if (ready === null && voice.taken && voice.taken.items.length > 0) {
+        // A clip alone that couldn't be saved goes back to the box of the bot's chat.
+        voiceStore.restore(recordingKey, voice.taken.items);
+        voice.taken = null;
+        toastManager.add({
+          type: "error",
+          title: "Voice message not sent",
+          description: "It couldn't be saved. Connect a computer and send it again.",
+        });
+      }
+      return ready;
     };
     const queue = sendQueueRef.current;
     const message: OutgoingBotMessage =
@@ -529,6 +540,7 @@ export function BotComposer(props: {
               imageNames: sentImages.map((image) => image.name),
               voiceClips: voiceClips.length,
             }),
+            typed: props.draft,
             text: queue.add(prepare),
           }
         : compose([], []);

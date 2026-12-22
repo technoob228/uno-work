@@ -3578,6 +3578,7 @@ export default function ChatView(props: ChatViewProps) {
           sendNow: inBackground,
         });
     if (sendPlan.kind === "queue") {
+      setUnsentThreadId(null);
       useQueuedMessageStore
         .getState()
         .enqueue(routeThreadKey, appendQuotesToPrompt(promptForSend.trim(), composerQuotes));
@@ -3683,6 +3684,7 @@ export default function ChatView(props: ChatViewProps) {
         (sendableComposerTerminalContexts[0]
           ? formatTerminalContextLabel(sendableComposerTerminalContexts[0])
           : "New chat");
+      setUnsentThreadId(null);
       useOutboxStore.getState().enqueue({
         environmentId,
         command: {
@@ -4135,7 +4137,10 @@ export default function ChatView(props: ChatViewProps) {
         );
         useQueuedMessageStore.getState().holdAtFront(routeThreadKey, {
           id: randomUUID(),
-          text: appendQuotesToPrompt(promptForSend, takenQuotes),
+          text: appendTerminalContextsToPrompt(
+            appendQuotesToPrompt(promptForSend, takenQuotes),
+            composerTerminalContextsSnapshot,
+          ),
           createdAt: messageCreatedAt,
         });
       } else if (

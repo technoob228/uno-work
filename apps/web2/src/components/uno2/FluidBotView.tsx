@@ -63,7 +63,10 @@ import { takeHomeMessages } from "../../uno2/homeMessageHandoff";
 import {
   dropUnsentMessage,
   keepUnsentMessage,
+  keepWhileSaving,
   readUnsentMessages,
+  unsentReason,
+  watchUnsentMessages,
 } from "../../uno2/unsentBotMessages";
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { appendLiveReply } from "../../uno2/botReplyStream";
@@ -587,8 +590,6 @@ export function FluidBotView(props: {
   );
   const optimisticNonceRef = useRef(0);
   const resentIdsRef = useRef(new Set<string>());
-  const botIdRef = useRef(botId);
-  botIdRef.current = botId;
   const [olderMessages, setOlderMessages] = useState<readonly BotMessage[]>([]);
   const [hasMoreEarlier, setHasMoreEarlier] = useState(true);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -993,7 +994,13 @@ export function FluidBotView(props: {
     const activePanel = options?.activePanel ?? panel.activePanel;
     try {
       if (typeof message !== "string") {
-        text = (await message.text)?.trim() || null;
+        const typed = message.typed?.trim();
+        if (typed) keepWhileSaving(targetBotId, { ...optimistic, text: typed });
+        try {
+          text = (await message.text)?.trim() || null;
+        } finally {
+          dropUnsentMessage(targetBotId, optimistic.id);
+        }
         if (text === null) {
           endLive(null);
           removeOptimisticUserMessage(optimistic.id);
@@ -1040,11 +1047,9 @@ export function FluidBotView(props: {
         }
       }
       if (options?.keepUnsent && text !== null) {
-        const unsent = { ...optimistic, text, notSent: true as const };
-        keepUnsentMessage(targetBotId, unsent);
-        patchOptimistic(optimistic.id, unsent);
-        // On another bot's chat by now: the line isn't on screen, so say it.
-        if (botIdRef.current !== targetBotId) {
+        const unsent = { ...optimistic, text, notSent: true as const, reason: unsentReason(error) };
+        // Its chat isn't on screen by now, so the line isn't either: say it.
+        if (!keepUnsentMessage(targetBotId, unsent)) {
           toastManager.add({
             type: "error",
             title: "Message not sent",
@@ -1098,6 +1103,17 @@ export function FluidBotView(props: {
     discardUnsent(id);
     void dispatchMessage(unsent.text, { keepUnsent: true });
   };
+
+  // Also one sent before the person looked elsewhere and came back.
+  useEffect(() => {
+    if (!botId) return;
+    return watchUnsentMessages(botId, (message) =>
+      setOptimisticMessages((prev) => [
+        ...prev.filter((item) => item.id !== message.id),
+        message,
+      ]),
+    );
+  }, [botId]);
 
   // The instant layer (voice commands, dictation's "Uno, …") speaks through this chat.
   const dispatchRef = useRef(dispatchMessage);
@@ -1710,6 +1726,8 @@ export function FluidBotView(props: {
                       notSent={
                         unsentIds.has(message.id)
                           ? {
+                              reason: optimisticMessages.find((item) => item.id === message.id)
+                                ?.reason,
                               onSendAgain: () => sendAgain(message.id),
                               onDiscard: () => discardUnsent(message.id),
                             }
