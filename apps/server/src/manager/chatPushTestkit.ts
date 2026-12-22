@@ -314,7 +314,7 @@ export const touch = (threadId: string, type: string) =>
 export const turn = (
   id: string,
   requestedAt: string,
-  state: "completed" | "error" | "interrupted",
+  state: "running" | "completed" | "error" | "interrupted",
   threadId: ThreadId = childId,
 ) =>
   Effect.gen(function* () {
@@ -329,13 +329,13 @@ export const turn = (
       state,
       requestedAt,
       startedAt: requestedAt,
-      completedAt: iso(),
+      completedAt: state === "running" ? null : iso(),
       checkpointTurnCount: null,
       checkpointRef: null,
       checkpointStatus: null,
       checkpointFiles: [],
     } as never);
-    session(threadId, state === "error" ? "error" : "ready");
+    session(threadId, state === "error" ? "error" : state === "running" ? "running" : "ready");
     yield* touch(threadId, "thread.session-set");
   });
 

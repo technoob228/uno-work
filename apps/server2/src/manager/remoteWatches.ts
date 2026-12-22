@@ -66,15 +66,21 @@ const SUSPECTS_AT_ONCE = 4;
 export const COMPUTERS_FRESH_MS = 25_000;
 /** ...which then serves reads over a session we have. To connect or to wake, a new one. */
 const COMPUTERS_NOW_MS = 5_000;
-/** Asked for sooner when an old list was not enough, but not more often than this. */
+/**
+ * Asked for sooner when an old list was not enough, but not more often than
+ * this, and twice as rarely each time a newer one was not enough either.
+ */
 const COMPUTERS_AGAIN_MS = 10_000;
-/** ...and more and more rarely, down to this, while it gives none. */
+/** Asked for more and more rarely, down to this, while it gives none. */
 export const COMPUTERS_RETRY_MAX_MS = 10 * 60_000;
 /** One refresh of it, both requests. */
 const COMPUTERS_TIMEOUT = "30 seconds";
 /** A chat's status line is written into the ledger again when it says something new. */
 const statusSignature = (status: ManagerRemoteChatStatus) =>
   JSON.stringify([status.state, status.title, status.lastMessage, status.turnId ?? null]);
+
+/** The "turn" of the notice about a computer that is no longer in the account. */
+const COMPUTER_GONE = "computer-gone";
 
 /** How the reads of one computer go. */
 interface ComputerReads {
@@ -120,7 +126,14 @@ export const makeTroubleHold = Effect.gen(function* () {
       return false;
     });
 
-  return { forget, held, pending: Ref.get(troubleRef) };
+  /** Forget only that its computer was missing from the account's list. */
+  const forgetGone = (threadId: string) =>
+    Effect.gen(function* () {
+      const seen = (yield* Ref.get(troubleRef)).get(threadId);
+      if (seen?.key.includes(`:${COMPUTER_GONE}|`) === true) yield* forget(threadId);
+    });
+
+  return { forget, forgetGone, held, pending: Ref.get(troubleRef) };
 });
 
 export interface RemoteWatchesDeps {
@@ -152,10 +165,14 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
     const computersRef = yield* Ref.make<ReadonlyMap<number, ComputerReads>>(new Map());
     const listRef = yield* Ref.make<{
       readonly seen: ComputersSeen;
+      /** When it was asked for, and when it came: a busy console takes its time. */
       readonly atMs: number;
+      readonly cameAtMs: number;
       readonly failures: number;
       /** Something waits for a newer one. */
       readonly tooOld: boolean;
+      /** Times in a row it was asked for again for that. */
+      readonly again: number;
     } | null>(null);
     const healthy = yield* Semaphore.make(COMPUTERS_AT_ONCE);
     const suspects = yield* Semaphore.make(SUSPECTS_AT_ONCE);
@@ -187,7 +204,7 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
             ? 0
             : last.seen.known
               ? last.tooOld
-                ? COMPUTERS_AGAIN_MS
+                ? remoteRetryMs(COMPUTERS_AGAIN_MS, last.again, COMPUTERS_RETRY_MAX_MS)
                 : COMPUTERS_FRESH_MS
               : remoteRetryMs(COMPUTERS_FRESH_MS, last.failures, COMPUTERS_RETRY_MAX_MS);
         if (last !== null && nowMs - last.atMs < wait) return last;
@@ -198,8 +215,10 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
         const list = {
           seen,
           atMs: nowMs,
+          cameAtMs: yield* Clock.currentTimeMillis,
           failures: seen.known ? 0 : (last?.failures ?? 0) + 1,
           tooOld: false,
+          again: last?.tooOld === true ? last.again + 1 : 0,
         };
         yield* Ref.set(listRef, list);
         return list;
@@ -417,19 +436,30 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
         readonly computer: ComputerSeen;
         readonly before: ComputerReads;
         readonly nowMs: number;
-        /** When the list was asked for. */
+        /** When the list came. */
         readonly listAtMs: number;
       },
     ) =>
       Effect.gen(function* () {
         const { computer, before, nowMs } = input;
         const fresh = (yield* Clock.currentTimeMillis) - input.listAtMs < COMPUTERS_NOW_MS;
-        // By an old list a computer that is up is read, and nothing else is done.
-        if (!fresh && computer.power !== "awake") {
+        const answeredAt = yield* Ref.get(answeredAtRef);
+        const lookAt = (watch: PushWatch) => ({
+          watch,
+          seen: computer,
+          nowMs,
+          answeredAtMs: answeredAt.get(watch.threadId) ?? 0,
+        });
+        // By an old list a computer that is up is read, and nothing else is
+        // done. A newer one is asked for only if there is something to do.
+        if (
+          !fresh &&
+          computer.power !== "awake" &&
+          (computer.power === "gone" || due.some((watch) => mayReadRemote(lookAt(watch))))
+        ) {
           yield* waitForList(due);
           return before;
         }
-        const answeredAt = yield* Ref.get(answeredAtRef);
         const readable: Array<PushWatch> = [];
         for (const watch of due) {
           const { threadId } = watch;
@@ -443,19 +473,21 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
               status: null,
               goneWhy: `The computer ${watch.remote!.computerName} is no longer in the Uno account, and that chat with it.`,
               // Told even when a failure there was: that one could still go on.
-              turnId: "computer-gone",
+              turnId: COMPUTER_GONE,
               nowMs,
               asleep: false,
             });
             continue;
           }
-          const look = {
-            watch,
-            seen: computer,
-            nowMs,
-            answeredAtMs: answeredAt.get(threadId) ?? 0,
-          };
-          if (mayReadRemote(look)) readable.push(watch);
+          const look = lookAt(watch);
+          if (mayReadRemote(look)) {
+            readable.push(watch);
+            // It is listed again: the next gap in the list holds from its own start.
+            yield* trouble.forgetGone(threadId);
+          } else {
+            // Not read, so nothing confirms it: it is seen anew once it is.
+            yield* trouble.forget(threadId);
+          }
           if (watch.chat === true) {
             const asleep = computer.power === "asleep";
             if (asleep !== (watch.seenAsleep === true) && !(asleep && missedUse(look))) {
@@ -564,7 +596,7 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
           computer: list.seen.of(boxId),
           before,
           nowMs,
-          listAtMs: list.atMs,
+          listAtMs: list.cameAtMs,
         }).pipe(
           (before.failures === 0 ? healthy : suspects).withPermits(1),
           Effect.catchCause((cause) =>

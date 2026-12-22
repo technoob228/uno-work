@@ -49,6 +49,28 @@ it.live("another computer: the result starts one turn in the chat, once it is fr
   ),
 );
 
+it.live("a chat cut off by a restart that went on and finished: told once, as finished", () =>
+  run(
+    Effect.gen(function* () {
+      const asked = iso();
+      yield* ask(childId, byParent, asked);
+      yield* turn("turn-1", asked, "running");
+      // The app started again: the session is an error, the turn's row stays "running".
+      session(childId, "error");
+      yield* touch(childId, "thread.session-set");
+      yield* pause(20);
+      const again = iso();
+      yield* ask(childId, { kind: "system", component: "self-update" }, again);
+      yield* turn("turn-2", again, "completed");
+      expect(yield* heard(1)).toBe(true);
+      yield* pause(real(5 * MINUTE));
+      expect(notices()).toHaveLength(1);
+      expect(notices()[0]?.text).toContain("All 12 tests pass.");
+      expect(notices()[0]?.text).not.toContain("looks lost");
+    }),
+  ),
+);
+
 it.live("a restart in the middle loses nothing and repeats nothing", () =>
   Effect.gen(function* () {
     yield* run(watchRemote.pipe(Effect.andThen(pause(100))));

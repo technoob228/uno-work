@@ -112,6 +112,27 @@ describe("evaluateThreadWait", () => {
     expect(evaluateThreadWait(base)).toMatchObject({ settled: true, status: "idle" });
   });
 
+  it("a turn cut off by a restart is over once the chat went on with a new one", () => {
+    const cut = turnRow({ state: "running", completedAt: null });
+    const next = { turnId: TurnId.make("turn-2"), requestedAt: iso(5_000) };
+    const later = {
+      ...base,
+      session: { status: "ready" as const, updatedAt: iso(9_000), lastError: null },
+      nowMs: 9_000 + 2 * WAIT_STALE_INFLIGHT_MS,
+    };
+    expect(evaluateThreadWait({ ...later, turns: [cut, turnRow(next)] })).toMatchObject({
+      settled: true,
+      status: "completed",
+      turn: { turnId: "turn-2" },
+    });
+    // The newest one itself is still looked after.
+    const lost = turnRow({ ...next, state: "running", completedAt: null });
+    expect(evaluateThreadWait({ ...later, turns: [cut, lost] })).toMatchObject({
+      settled: true,
+      status: "error",
+    });
+  });
+
   it("needs_user wins over everything else", () => {
     expect(
       evaluateThreadWait({

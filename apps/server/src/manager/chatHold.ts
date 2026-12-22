@@ -8,17 +8,19 @@
  *   turn that Uno Work stopped itself is not a Stop.
  * - **settled**, **snoozed**: they marked it done or put it off (a turn would
  *   take the mark away). Their next message, taking the mark back, or the end
- *   of the time it was put off for lets it go on. Done that Uno Work set by itself (its pull request merged) holds
- *   nothing: such a chat may well wait for another one.
+ *   of the time it was put off for lets it go on. Done that Uno Work set by
+ *   itself (its pull request merged) holds nothing: such a chat may well wait
+ *   for another one.
  * - **plan-limit**: its own AI plan is at the limit. A turn now fails and
  *   cancels the continuation waiting for the reset (`PlanResumeService`).
  * - **self-turns**: it was woken {@link CHAT_SELF_TURNS_MAX} times since the
  *   person last wrote: chats that keep waking each other end here. The person
  *   is called there, once.
  *
- * A chat that another chat started is led by that one, and the person may
- * never write there: a message of the chat that started it (that one only, and
- * not a notice of ours) counts as the person's for Stop and for own turns.
+ * A chat that another chat started, or that the person handed to another one,
+ * is led by that one, and the person may never write there: its message (that
+ * one's only, and not a notice of ours) counts as the person's for Stop and for
+ * own turns (`chatStarter.ts`).
  *
  * A chat that simply ended its turn to wait is none of these.
  *
@@ -97,7 +99,7 @@ export const noteHoldEvent = (state: PushState, event: OrchestrationEvent): Push
   return state;
 };
 
-/** The chat that started this one wrote there. */
+/** The chat that started or handles this one wrote there. */
 export const noteStarterAsk = (state: PushState, threadId: string, at: string): PushState =>
   change(state, { starterAsks: put(state.hold?.starterAsks ?? {}, threadId, at) });
 

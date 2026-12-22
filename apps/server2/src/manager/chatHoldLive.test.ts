@@ -215,8 +215,12 @@ it.live(
         yield* wait(30 * MINUTE);
         expect(notices()).toHaveLength(30);
         expect(world.calls).toHaveLength(1);
-        yield* ask(parentId, byBoss, at());
+        // Handed to that other chat, it is led by it too.
+        parentIs({ handler: { threadId: childId, kind: "chat", handedAt: at() } });
+        yield* ask(parentId, other, at());
         expect(yield* next(31, 90)).toBe(true);
+        yield* ask(parentId, byBoss, at());
+        expect(yield* next(32, 90)).toBe(true);
         expect(notices()[30]?.text).toContain("Fixed, tests pass.");
         expect(world.calls).toHaveLength(1);
       }),

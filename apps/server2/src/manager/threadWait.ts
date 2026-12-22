@@ -116,8 +116,14 @@ export const evaluateThreadWait = (probe: ThreadWaitProbe): ThreadWaitVerdict =>
     return NOT_SETTLED;
   }
 
+  // A turn cut off by a restart stays `running` for good when the chat went on
+  // with a new one: only the newest turn can really be under way.
   const inflight = probe.turns
-    .filter((turn) => turn.state === "pending" || turn.state === "running")
+    .filter(
+      (turn) =>
+        turn.state === "pending" ||
+        (turn.state === "running" && (latest === null || turn.requestedAt >= latest.requestedAt)),
+    )
     .toSorted(byRequestedAtDesc)[0];
   if (inflight !== undefined) {
     const startFailure = probe.startFailure ?? null;

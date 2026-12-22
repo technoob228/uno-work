@@ -35,6 +35,8 @@ type Daemon = "answers" | "dead" | "starting" | "never-answers";
 
 const stage = {
   console: "up" as Console,
+  /** How long the console takes for one refresh of the list. */
+  takesMs: 0,
   daemonOf: (_boxId: number): Daemon => "answers",
   /** The list, box id → status; absent: not in the list. */
   boxes: new Map<number, string>(),
@@ -70,6 +72,7 @@ const fakeFetch = async (input: string | URL | Request, init?: RequestInit): Pro
   if (stage.console === "down") return json({ error: "busy" }, 503);
   if (url.pathname === "/auth/me") {
     if (init?.signal) stage.signals += 1;
+    vi.setSystemTime(Date.now() + stage.takesMs);
     return json({ id: 1, username: "u" });
   }
   if (url.pathname === "/api/v1/boxes") {
@@ -150,8 +153,10 @@ const play = async (
     const step = input.stepMs ?? 5 * SECOND;
     for (let hour = 0; hour < input.hours; hour += 1) {
       const before = stage.requests.length;
-      for (let at = 0; at < HOUR; at += step) {
-        const nowMs = T0 + hour * HOUR + at;
+      const startMs = T0 + hour * HOUR;
+      // The loop goes on where a slow console left the clock, as in the daemon.
+      for (let at = 0; at < HOUR; at = Math.max(at, Date.now() - startMs) + step) {
+        const nowMs = startMs + at;
         vi.setSystemTime(nowMs);
         input.during?.(nowMs);
         yield* loop.read;
@@ -182,6 +187,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fakeFetch);
   Object.assign(stage, {
     console: "up",
+    takesMs: 0,
     daemonOf: () => "answers",
     boxes: new Map([[1, "running"]]),
     chatState: "waiting-for-you",
@@ -258,6 +264,43 @@ describe("requests to the console in an hour", () => {
     console.info("requests to the console, hour by hour", JSON.stringify(table));
     expect(perHour[0]).toBeLessThanOrEqual(12);
     expect(perHour[2]).toBeLessThanOrEqual(7);
+  });
+
+  for (const seconds of [6, 12, 24]) {
+    it(`a console that takes ${seconds} s is asked no more often, and the outcome comes`, async () => {
+      stage.takesMs = seconds * SECOND;
+      stage.boxes = new Map([[1, "sleeping"]]);
+      stage.chatState = "done";
+      const told = chatWatch(1, 1, DAY, { toldAt: iso(T0 - HOUR), restAt: iso(T0 - HOUR) });
+      const quiet = await play([{ ...told, seenAsleep: true }], { hours: 2, stepMs: SECOND });
+      expect(quiet.perHour[0]).toBeLessThanOrEqual(45);
+      expect(quiet.perHour[1]).toBeLessThanOrEqual(45);
+      expect(stage.chatReads).toHaveLength(0);
+      const owed = await play([chatWatch(2, 1, HOUR)], { hours: 1, stepMs: SECOND });
+      expect(owed.state().outbox.map((notice) => notice.outcome)).toEqual(["completed"]);
+      expect(owed.perHour[0]).toBeLessThanOrEqual(45);
+      // Not connected yet, up, and just started: the most there can be.
+      stage.boxes = new Map([[1, "running"]]);
+      stage.chatState = "running";
+      const young = await play([chatWatch(3, 1, 0)], { hours: 1, stepMs: SECOND });
+      expect(stage.chatReads.filter((id) => id === "chat-3").length).toBeGreaterThan(20);
+      expect(young.perHour[0]).toBeLessThanOrEqual(241);
+    });
+  }
+
+  it("a failure seen just before the computer is turned off doesn't keep the reads quick", async () => {
+    stage.chatState = "failed";
+    const { perHour, state } = await play([chatWatch(1, 1, DAY)], {
+      hours: 3,
+      during: (nowMs) => {
+        if (stage.chatReads.length === 1) stage.boxes.set(1, "stopped");
+        if (nowMs - T0 >= 2.5 * HOUR) stage.boxes.set(1, "running");
+      },
+    });
+    expect(perHour[0]).toBeLessThanOrEqual(45);
+    expect(perHour[1]).toBeLessThanOrEqual(40);
+    // Turned on again: it still holds, and is told.
+    expect(state().outbox.map((notice) => notice.outcome)).toEqual(["failed"]);
   });
 
   it("a stream of new chats all day stays under the same bound", async () => {
@@ -375,6 +418,21 @@ describe("a computer removed from the account", () => {
     });
     expect(state().watches).toHaveLength(3);
     expect(state().outbox).toHaveLength(0);
+    // Two short gaps, the computer turned off or silent between them: no removal either.
+    for (const between of ["stopped", "running"]) {
+      stage.daemonOf = () => (between === "running" ? "dead" : "answers");
+      const gaps = await play([chatWatch(2, 2, HOUR)], {
+        hours: 1,
+        during: (nowMs) => {
+          const minute = (nowMs - T0) / 60_000;
+          stage.boxes = new Map([[1, "running"]]);
+          const gap = (minute >= 10 && minute < 10.7) || (minute >= 40 && minute < 40.7);
+          if (!gap) stage.boxes.set(2, minute < 10 ? "running" : between);
+        },
+      });
+      expect(gaps.state().watches).toHaveLength(1);
+      expect(gaps.state().outbox).toHaveLength(0);
+    }
   });
 });
 
