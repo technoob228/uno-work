@@ -511,7 +511,8 @@ export function validateCreateAISourceInput(input: CreateAISourceInput): string 
   if (!input.label.trim()) return "Give this account a name.";
   if (!input.account_tag.trim()) return "Say whose account this is, for example personal or work.";
   if (input.roles.length === 0) return "Pick at least one job for this account.";
-  if (!input.default_model.trim()) return "Enter a default model.";
+  // A plan may leave the model to its own CLI (Antigravity); a key can't.
+  if (input.kind === "api_key" && !input.default_model.trim()) return "Enter a default model.";
   if (input.kind === "api_key" && !(input.api_key?.trim() || input.secret?.trim())) {
     return "Paste the API key.";
   }

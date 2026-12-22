@@ -4,11 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { SetupConnector } from "../../lib/setupApi";
 import type { BotProfile, ConnectedComputer } from "../../uno2/types";
+import { newGrantLanded } from "../../uno2/connectorSignInWatch";
 import { connectorName, parseWorkConnectors, uno2QueryKeys } from "../../uno2/useUno2Data";
 import {
   canAddAnotherAccount,
   connectorAccountCaption,
-  hasConnectorAuthLanded,
   isDefaultAccountRow,
 } from "../setup/multiAccountConnectors.logic";
 import { MacBotPolicySection } from "../settings/MacBotPolicySection";
@@ -172,10 +172,8 @@ describe("Wave 2B: Multi-account connectors logic & backwards-compatibility", ()
     expect(isDefaultAccountRow([gmailOne, gmailTwo], gmailTwo, 1)).toBe(false);
 
     // Adding a second account does NOT short-circuit immediately while count === 1
-    expect(hasConnectorAuthLanded({ entries: [gmailOne], beforeSignedInCount: 1 })).toBe(false);
-    expect(hasConnectorAuthLanded({ entries: [gmailOne, gmailTwo], beforeSignedInCount: 1 })).toBe(
-      true,
-    );
+    expect(newGrantLanded([gmailOne], [gmailOne], "gmail")).toBe(false);
+    expect(newGrantLanded([gmailOne], [gmailOne, gmailTwo], "gmail")).toBe(true);
   });
 
   it("isolates multiple Gmail accounts per bot and migrates legacy bare gmail safely on toggle", () => {

@@ -16,7 +16,9 @@
  * session is the account's one hidden sign-in machine of the old way: "Set
  * up" makes it once, by name; no other computer is ever offered.
  *
- * Connect is on only once the plan is signed in.
+ * The plan is saved by itself once its sign-in here is done
+ * (`uno2/planAutoSave.logic.ts`); "Add plan" stays for a retry and for a plan
+ * that was signed in before.
  *
  * @module components/uno2/AddAISourceDialog
  */
@@ -67,8 +69,10 @@ import {
   openCloudSessionSignIn,
   useCloudSessionPath,
 } from "../../uno2/useCloudSession";
+import { findSavedPlan, shouldAutoSavePlan } from "../../uno2/planAutoSave.logic";
 import {
   uno2QueryKeys,
+  useAISources,
   useAISourcesMutations,
   useConnectedComputers,
 } from "../../uno2/useUno2Data";
@@ -729,6 +733,7 @@ export function AddAISourceBody(props: {
   const desktop = useComputersLifecycleDesktop();
   const accountEnvironmentId = usePrimaryEnvironmentId();
   const { createSource } = useAISourcesMutations();
+  const { sources } = useAISources();
   const computers = useConnectedComputers();
   const queryClient = useQueryClient();
 
@@ -789,8 +794,7 @@ export function AddAISourceBody(props: {
   const signedIn = !apiMode && signInAt !== null && signIn.state.kind === "connected";
   const { refresh: refreshCloud } = cloud;
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const save = async () => {
     setError(null);
     if (!apiMode && !signedIn) {
       setError("Sign in above first.");
@@ -799,7 +803,17 @@ export function AddAISourceBody(props: {
     if (!apiMode && place === "cloud" && sessionWay) {
       setBusy(true);
       try {
-        const body = buildCloudSessionSourceBody({ driver, accountTag });
+        // The session holds one sign-in per plan: without a new name it is the
+        // plan already saved there, not a second one called "Personal".
+        const known = findSavedPlan(sources, {
+          provider: SUBSCRIPTION_PROVIDER[driver].provider,
+          host: null,
+          accountTag,
+        });
+        const body = buildCloudSessionSourceBody({
+          driver,
+          accountTag: known?.account_tag ?? accountTag,
+        });
         const saved = await ensureCloudSession(accountCloudSessionRequest, body);
         await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.aiSources });
         toastManager.add({ type: "success", title: `${saved.source?.label ?? body.label} added` });
@@ -827,6 +841,14 @@ export function AddAISourceBody(props: {
         ? buildSubscriptionSourceInput({ driver, accountTag, host })
         : null;
     if (!payload) return;
+    const already =
+      !apiMode && host ? findSavedPlan(sources, { provider: payload.provider, host, accountTag }) : null;
+    if (already) {
+      await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.aiSources });
+      toastManager.add({ type: "success", title: `${already.label} is already added` });
+      props.onClose();
+      return;
+    }
     const validationError = validateCreateAISourceInput(payload);
     if (validationError) {
       setError(validationError);
@@ -840,6 +862,35 @@ export function AddAISourceBody(props: {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   };
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void save();
+  };
+
+  // Signed in here: save it without a second button (once; then "Add plan" retries).
+  const signInKey = signInAt === null ? null : `${signInAt}:${driver}`;
+  const askedKeys = useRef(new Set<string>());
+  const signingInKeys = useRef(new Set<string>());
+  const triedKeys = useRef(new Set<string>());
+  const signInKind = signIn.state.kind;
+  useEffect(() => {
+    if (signInKey === null || apiMode) return;
+    if (signInKind === "pane") signingInKeys.current.add(signInKey);
+    if (
+      !shouldAutoSavePlan({
+        signedIn,
+        askedHere: askedKeys.current.has(signInKey),
+        sawSigningIn: signingInKeys.current.has(signInKey),
+        alreadyTried: triedKeys.current.has(signInKey),
+      })
+    ) {
+      return;
+    }
+    triedKeys.current.add(signInKey);
+    void save();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the form as it is when the sign-in lands
+  }, [apiMode, signInKey, signInKind, signedIn]);
 
   const canSubmit = canSubmitConnect({
     isApiKey: apiMode,
@@ -856,7 +907,10 @@ export function AddAISourceBody(props: {
         <CloudSessionSignInStarter
           session={sessionWay.session}
           planLabel={planLabel}
-          onOpened={setSignInEnvironmentId}
+          onOpened={(environmentId) => {
+            askedKeys.current.add(`${environmentId}:${driver}`);
+            setSignInEnvironmentId(environmentId);
+          }}
           onChanged={() => void refreshCloud()}
           keepOnMac={keepOnMac}
           onBusyChange={setBusy}
@@ -895,7 +949,7 @@ export function AddAISourceBody(props: {
         id={FORM_ID}
         className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pb-4"
         data-testid="add-ai-source-form"
-        onSubmit={(event) => void handleSubmit(event)}
+        onSubmit={handleSubmit}
       >
         {apiMode ? (
           <div className="flex flex-col gap-4" data-testid="add-source-api">

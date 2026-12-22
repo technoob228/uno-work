@@ -17,6 +17,7 @@ import {
   useMatches,
   useNavigate,
 } from "@tanstack/react-router";
+import { usePlanLimitsFollowSignIns } from "../planRoom/usePlanLimitsFollowSignIns";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -645,6 +646,7 @@ function EnvironmentConnectionManagerBootstrap() {
 }
 
 function EventRouter() {
+  usePlanLimitsFollowSignIns();
   const setActiveEnvironmentId = useStore((store) => store.setActiveEnvironmentId);
   const navigate = useNavigate();
   const pathname = useLocation({ select: (loc) => loc.pathname });

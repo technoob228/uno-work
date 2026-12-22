@@ -24,6 +24,7 @@ import {
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import type { AiFamily } from "../../../uno2/onboarding/magic/interview";
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
+import { useWorkConnectorSignInWatch } from "../../../uno2/useConnectorSignInWatch";
 import { SUMMON_STATE_QUERY_KEY, useSummonShortcuts } from "../../../uno2/useSummonShortcuts";
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
 import { AUTOMATIONS_KEY } from "../../automations/useAutomations";
@@ -55,7 +56,8 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
   const computers = useVisibleComputers();
   const { data: existingBots, isLoading: botsLoading, isSuccess: botsKnown } = useFluidBots();
   const aiAccount = useAccountAiSetup();
-  const { connectors, refetch: refetchConnectors } = useWorkConnectors();
+  const { connectors } = useWorkConnectors();
+  const { watch: watchSignIn, stop: stopWatching } = useWorkConnectorSignInWatch();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const reachable = accountReachable();
   const balance = useQuery({ ...balanceQuery(), enabled: reachable }).data ?? null;
@@ -129,14 +131,15 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
         toastManager.add({ type: "info", title: "Connect it later in Settings → Connections" });
         return;
       }
+      watchSignIn(provider);
       try {
         const { authorizeUrl } =
           provider === "github"
             ? await connectGithubAccount({ environmentId: primaryEnvironmentId })
             : await startConnector({ environmentId: primaryEnvironmentId, provider });
-        void openAuthWindow(authorizeUrl, "uno-connector").then(() => void refetchConnectors());
-        window.setTimeout(() => void refetchConnectors(), 4_000);
+        void openAuthWindow(authorizeUrl, "uno-connector");
       } catch (error) {
+        stopWatching(provider);
         toastManager.add({
           type: "error",
           title: "Couldn’t open sign-in",
@@ -144,7 +147,7 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
         });
       }
     },
-    [primaryEnvironmentId, refetchConnectors],
+    [primaryEnvironmentId, stopWatching, watchSignIn],
   );
 
   // ── Lesson 1: the summon key ──────────────────────────────────────────────

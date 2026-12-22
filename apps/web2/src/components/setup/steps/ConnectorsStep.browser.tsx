@@ -29,7 +29,7 @@ const gmail = (patch: Partial<SetupConnector>): SetupConnector => ({
   description: "",
   available: true,
   connected: true,
-  account: "misha@example.com",
+  account: "me@example.com",
   connectedAt: "2026-10-01T00:00:00Z",
   toolCount: 12,
   ...patch,
@@ -48,6 +48,9 @@ function Harness() {
         Reconnect
       </button>
       <p data-testid="pending">{actions.pending ? actions.pending.action : "none"}</p>
+      <p data-testid="accounts">
+        {(actions.byProviderAll.get("gmail") ?? []).map((row) => row.account).join(", ")}
+      </p>
     </div>
   );
 }
@@ -86,5 +89,32 @@ describe("useConnectorActions — Reconnect of an expired sign-in", () => {
     // The person signed in: the next poll ends the wait.
     state = listed(gmail({ needsReconnect: false, connectedAt: "2026-10-28T10:00:00Z" }));
     await expect.element(page.getByTestId("pending"), { timeout: 6_000 }).toHaveTextContent("none");
+  });
+});
+
+describe("useConnectorActions — a second account through the system browser", () => {
+  it("frees the button, keeps looking and lists the account when it lands", async () => {
+    const first = gmail({ id: 2 });
+    let state: SetupConnectorsState = listed(first);
+    api.listConnectors.mockImplementation(async () => state);
+    // The desktop app: no window of ours came up, so it is "closed" at once.
+    api.openAuthWindow.mockResolvedValue({ ok: false, closed: true, external: true });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Harness />
+      </QueryClientProvider>,
+    );
+    await expect.element(page.getByTestId("accounts")).toHaveTextContent("me@example.com");
+    await page.getByRole("button", { name: "Reconnect" }).click();
+    await expect.element(page.getByTestId("pending")).toHaveTextContent("connect");
+    await expect.element(page.getByTestId("pending"), { timeout: 5_000 }).toHaveTextContent("none");
+
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    state = { ...state, connectors: [first, gmail({ id: 12, account: "work@example.com" })] };
+    await expect
+      .element(page.getByTestId("accounts"), { timeout: 5_000 })
+      .toHaveTextContent("me@example.com, work@example.com");
+    // Past the server's 30-second copy.
+    expect(api.listConnectors).toHaveBeenLastCalledWith(expect.objectContaining({ refresh: true }));
   });
 });

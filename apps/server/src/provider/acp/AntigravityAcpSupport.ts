@@ -421,27 +421,59 @@ export async function hasAntigravityTokenFile(
 }
 
 /**
- * The keyring item the CLI and the Antigravity app keep the Google sign-in in
- * (go-keyring: service "gemini", account "antigravity" — upstream's usage
- * reader). Looking it up reads only its attributes: no Keychain prompt.
+ * The keyring accounts (go-keyring service "gemini") the CLI and the
+ * Antigravity app keep the Google sign-in under: "antigravity" (upstream's
+ * usage reader, `agy` 1.5) and "antigravity-unified" (`agy` 1.6+, one sign-in
+ * shared by the app and the CLI).
  */
-export function probeAntigravityKeyring(
-  platform: NodeJS.Platform = process.platform,
-): Promise<boolean> {
-  const run = (command: string, args: ReadonlyArray<string>, match?: RegExp) =>
-    new Promise<boolean>((resolve) => {
-      execFile(command, [...args], { timeout: 5_000, windowsHide: true }, (error, stdout) => {
-        if (error) return resolve(false);
-        resolve(match ? match.test(String(stdout)) : true);
-      });
+export const ANTIGRAVITY_KEYRING_SERVICE = "gemini";
+export const ANTIGRAVITY_KEYRING_ACCOUNTS: ReadonlyArray<string> = [
+  "antigravity-unified",
+  "antigravity",
+];
+
+/** Runs a lookup command; true when it found the item. */
+export type KeyringLookup = (
+  command: string,
+  args: ReadonlyArray<string>,
+  match?: RegExp,
+) => Promise<boolean>;
+
+const runKeyringLookup: KeyringLookup = (command, args, match) =>
+  new Promise<boolean>((resolve) => {
+    execFile(command, [...args], { timeout: 5_000, windowsHide: true }, (error, stdout) => {
+      if (error) return resolve(false);
+      resolve(match ? match.test(String(stdout)) : true);
     });
-  if (platform === "darwin") {
-    return run("/usr/bin/security", ["find-generic-password", "-s", "gemini", "-a", "antigravity"]);
+  });
+
+/**
+ * Whether one of {@link ANTIGRAVITY_KEYRING_ACCOUNTS} is in the keyring.
+ * Looking it up reads only its attributes: no Keychain prompt.
+ */
+export async function probeAntigravityKeyring(
+  platform: NodeJS.Platform = process.platform,
+  lookup: KeyringLookup = runKeyringLookup,
+): Promise<boolean> {
+  if (platform !== "darwin" && platform !== "win32") return false;
+  for (const account of ANTIGRAVITY_KEYRING_ACCOUNTS) {
+    const found =
+      platform === "darwin"
+        ? await lookup("/usr/bin/security", [
+            "find-generic-password",
+            "-s",
+            ANTIGRAVITY_KEYRING_SERVICE,
+            "-a",
+            account,
+          ])
+        : await lookup(
+            "cmdkey",
+            [`/list:${ANTIGRAVITY_KEYRING_SERVICE}:${account}`],
+            new RegExp(`${ANTIGRAVITY_KEYRING_SERVICE}:${account}\\b`, "i"),
+          );
+    if (found) return true;
   }
-  if (platform === "win32") {
-    return run("cmdkey", ["/list:gemini:antigravity"], /gemini:antigravity/i);
-  }
-  return Promise.resolve(false);
+  return false;
 }
 
 export async function probeAntigravityAuth(
