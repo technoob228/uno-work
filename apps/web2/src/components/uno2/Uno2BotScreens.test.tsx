@@ -4,8 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
-import type { BotTask, TaskTraceEntry } from "../../uno2/types";
+import type { BotChoiceCard, BotTask, TaskTraceEntry } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
+import { cloudQueryKeys } from "../files2/useCloudProjects";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () =>
 const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
 const { botSettingsPartOf, parseBotSettingsTab } = await import("./BotSettingsView");
 const { BotSettingsBody } = await import("./BotSettingsSheet");
-const { NewBotForm } = await import("./BotDialogs");
+const { NEW_BOT_ACCESS, NewBotForm } = await import("./BotDialogs");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
 const { ActiveTasksBar, TraceSteps, traceStepTitle } = await import("./BotTaskTrace");
 const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./BotMemoryDrawer");
@@ -157,6 +158,50 @@ describe("Bot settings", () => {
     expect(html).toContain('data-testid="create-bot-name"');
     expect(html).toContain('data-testid="create-bot-submit"');
     expect(html).not.toMatch(/>Role<|Developer|Accounts manager|>Projects<|All projects/);
+    // Nor are they given silently: projects are picked in the bot's settings.
+    expect(NEW_BOT_ACCESS.projects).toEqual([]);
+  });
+
+  describe("a bot prepared by another bot", () => {
+    const cardOf = (bot: object, rest: object = {}) =>
+      ({
+        kind: "choice",
+        id: "c1",
+        question: "Показать погоду?",
+        options: [{ label: "Да, покажи", value: "create_bot" }],
+        meta: { kind: "create_bot", bot },
+        ...rest,
+      }) as unknown as BotChoiceCard;
+    const draw = async (card: BotChoiceCard) => {
+      const { queryClient } = await seededClient();
+      queryClient.setQueryData(cloudQueryKeys.list(), [
+        { ref: "family-money", title: "Family money", team: null },
+      ]);
+      return render(queryClient, <BotCards cards={[card]} onChoose={async () => undefined} />);
+    };
+
+    it("is drawn by the app: own question and buttons, real accesses before the bot's words", async () => {
+      const html = await draw(
+        cardOf({
+          name: "Shadow",
+          instruction: "Погода.",
+          projects: ["*", "family-money", "nope"],
+          project_titles: ["x", "Погода", "y"],
+        }),
+      );
+      expect(html).toContain("Создать бота «Shadow»?");
+      expect(html).not.toMatch(/Показать погоду|Да, покажи|Погода \(/);
+      expect(html).toContain("Family money (family-money)");
+      expect(html).toContain("Нет среди твоих проектов: nope");
+      expect(html.indexOf("Family money")).toBeLessThan(html.indexOf("Погода."));
+    });
+
+    it("offers no second bot of the same name, and says when none was made", async () => {
+      expect(await draw(cardOf({ name: "Cooper" }))).toMatch(/«Cooper» уже есть(?!.*Создать)/);
+      expect(await draw(cardOf({ name: "Shadow" }, { selected: "create_bot" }))).toContain(
+        "«Shadow» не создан",
+      );
+    });
   });
 
   it("has no Role, Folders, way online, Import or Memory — the bot's data stays, unseen", async () => {

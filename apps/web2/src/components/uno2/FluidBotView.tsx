@@ -129,6 +129,7 @@ import { CreateBotDialog } from "./BotDialogs";
 import { type BotSettingsPart, BotSettingsSheet } from "./BotSettingsSheet";
 import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
+import { CREATE_BOT_CARD } from "./preparedBot.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
 import {
   BotInterimStatusLine,
@@ -315,6 +316,7 @@ function MessageItem(props: {
   readonly notSent?: UnsentActions | undefined;
 }) {
   const { message } = props;
+  const navigate = useNavigate();
   const hasCards = Boolean(message.cards && message.cards.length > 0);
   const hasBlocks = Boolean(message.blocks && message.blocks.length > 0);
   const hasTaskLinks = Boolean(message.task_ids && message.task_ids.length > 0);
@@ -359,6 +361,7 @@ function MessageItem(props: {
           onChoose={props.onChoose}
           onConfirmOnboarding={props.onConfirmOnboarding}
           onSendPrompt={props.onSendPrompt}
+          onOpenBot={(id) => void navigate({ to: "/bots/$botId", params: { botId: id } })}
         />
       ) : null}
     </>
@@ -923,6 +926,8 @@ export function FluidBotView(props: {
       /** Didn't go out: it stays in the chat as "Not sent" with Send again. */
       readonly keepUnsent?: boolean | undefined;
       readonly restoreQuotesOnError?: readonly ChatQuote[] | undefined;
+      /** A failure is not worth a word to the person. */
+      readonly quiet?: boolean | undefined;
       /** Instead of the tab on screen (the instant layer's "already done" note). */
       readonly activePanel?: BotActivePanelContext | null | undefined;
     },
@@ -1002,6 +1007,7 @@ export function FluidBotView(props: {
         input: {
           text: text ?? preview,
           ...(options?.cardId ? { card_id: options.cardId } : {}),
+          ui_can: [CREATE_BOT_CARD],
           ...(activePanel ? { active_panel: activePanel } : {}),
         },
         onDelta,
@@ -1059,7 +1065,9 @@ export function FluidBotView(props: {
       if (options?.restoreQuotesOnError && options.restoreQuotesOnError.length > 0) {
         setQuotes((current) => (current.length === 0 ? options.restoreQuotesOnError! : current));
       }
-      toastManager.add({ type: "error", title: "Message not sent", description: errorText(error) });
+      if (!options?.quiet) {
+        toastManager.add({ type: "error", title: "Message not sent", description: errorText(error) });
+      }
       return false;
     } finally {
       inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
@@ -1164,7 +1172,12 @@ export function FluidBotView(props: {
       }
       return;
     }
-    const ok = await dispatchMessage(answer, { cardId: card.id, displayText: option.label });
+    const ok = await dispatchMessage(answer, {
+      cardId: card.id,
+      displayText: option.label,
+      // The bot is already made by then: "Message not sent" would read as if it weren't.
+      quiet: card.meta?.kind === CREATE_BOT_CARD && answer === CREATE_BOT_CARD,
+    });
     if (!ok) {
       throw new Error("Answer not sent");
     }
