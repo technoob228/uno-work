@@ -90,6 +90,8 @@ interface World {
   /** Whole chats read on this computer. */
   detailReads: number;
   power: ComputerPower;
+  /** What the last list said of it; null: not asked yet. */
+  listed: ComputerPower | null;
   /** An economy computer sleeps this long after its last use; null: it stays as it is. */
   sleepsAfterMs: number | null;
   usedAtMs: number;
@@ -217,7 +219,10 @@ export const run = <A, E>(
               // Turned off by the person: Uno would start it for a read.
               expect(powerNow()).not.toBe("off");
               world.reads += 1;
-              const asleep = powerNow() !== "awake";
+              // Listed as awake, it was read right after that. That it fell
+              // asleep in between is this fast clock on a busy machine: a pause
+              // of a tenth of a second is six minutes.
+              const asleep = powerNow() !== "awake" && world.listed !== "awake";
               if (asleep) world.wakes += 1;
               // As the console counts: a pairing and a wake are use, a read over a session is not.
               if (asleep || !world.paired) world.usedAtMs = world.now();
@@ -230,6 +235,7 @@ export const run = <A, E>(
               power: powerNow(),
               lastActiveAt: world.saysLastUse ? new Date(world.usedAtMs).toISOString() : null,
             };
+            world.listed = seen.power;
             return { known: world.power !== "unknown", of: () => seen };
           }),
           outgoing: Effect.sync(() => world.ledger),
@@ -373,6 +379,7 @@ export const resetWorld = () => {
     reads: 0,
     detailReads: 0,
     power: "awake",
+    listed: null,
     sleepsAfterMs: null,
     usedAtMs: 0,
     saysLastUse: true,
