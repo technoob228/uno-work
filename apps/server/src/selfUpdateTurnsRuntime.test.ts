@@ -10,6 +10,7 @@ import {
 } from "@t3tools/shared/desktopRestartIntent";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
 import {
+  ORPHANED_PROVIDER_SESSION_ERROR,
   RESTART_NOTE_BODY,
   RESTART_NOTE_WAS_WAITING,
   UPDATE_RESTART_NOTE_BODY,
@@ -204,6 +205,36 @@ it.effect("after an update restart, continues each cut-off chat once with a shor
     yield* continueOnce;
     assert.strictEqual(dispatched.length, 1);
   });
+});
+
+it.effect("an update's clean stop leaves two lists: each chat is still continued once", () => {
+  const { stateDir, paths, controller } = setup();
+  const processStartedAt = Date.now();
+  writeFileSync(
+    paths.statusFile,
+    JSON.stringify({
+      state: "done",
+      startedAt: iso(processStartedAt - 90_000),
+      updatedAt: iso(processStartedAt),
+      finishedAt: iso(processStartedAt),
+    }),
+  );
+  const cut = makeThread(
+    "cut",
+    { status: "error", activeTurnId: null },
+    { turnId: TurnId.make("turn-cut"), state: "completed" },
+  );
+  // Until its agent is up again the chat still reads as cut off.
+  const session = { ...cut.session, lastError: ORPHANED_PROVIDER_SESSION_ERROR as never };
+  const dispatched: OrchestrationCommand[] = [];
+  const turns = [{ threadId: "cut", turnId: "turn-cut" }];
+  return Effect.gen(function* () {
+    yield* Effect.promise(() => writeTurnsSnapshot(stateDir, turns, processStartedAt - 3_000));
+    yield* Effect.promise(() => writeRestartTurns(stateDir, turns, processStartedAt - 2_000));
+    yield* continueTurnsAfterSelfUpdateWith({ stateDir, controller, processStartedAt });
+    yield* continueTurnsAfterRestartWith({ stateDir });
+    assert.strictEqual(dispatched.length, 1);
+  }).pipe(provide({ threads: [{ ...cut, session }], dispatched }));
 });
 
 it.effect("a restart that is not an update continues nothing", () => {
