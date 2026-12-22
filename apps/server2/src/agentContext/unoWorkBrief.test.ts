@@ -130,6 +130,15 @@ describe("Uno Work environment brief", () => {
     expect(brief).toMatch(/A bot for their customers is not this/);
   });
 
+  it("a Telegram bot on Spark turns away everyone but Telegram; no secret = closed", () => {
+    const spark = buildUnoWorkGuide("spark");
+    expect(spark).toContain("const secret = env.TG_WEBHOOK_SECRET;");
+    expect(spark).toContain(
+      'if (!secret || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== secret) {',
+    );
+    expect(spark).toMatch(/an empty secret means closed, never open/);
+  });
+
   it("their assistant: point at the built-in Uno, never build one, no mail passwords", () => {
     const brief = buildUnoWorkBrief();
     expect(brief).toMatch(/already has one: \*\*Uno\*\*, the pinned chat/);

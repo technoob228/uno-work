@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -298,9 +306,13 @@ describe("spark_deploy", () => {
     });
     const text = JSON.stringify(result);
     expect(text).not.toContain(SECRET_VALUE);
-    expect(result.secrets).toEqual([{ name: "TELEGRAM_BOT_TOKEN", hosts: ["api.telegram.org"] }]);
-    expect(String(result.note)).toMatch(/setWebhook\?url=https:\/\/cafe-bot\.spark\.uno4\.me\//);
-    expect(String(result.note)).toContain("$TELEGRAM_BOT_TOKEN");
+    expect(result.secrets).toEqual([
+      { name: "TELEGRAM_BOT_TOKEN", hosts: ["api.telegram.org"] },
+      { name: "TG_WEBHOOK_SECRET", hosts: ["api.telegram.org"] },
+    ]);
+    expect(String(result.note)).toContain(
+      'curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" --data-urlencode "url=https://cafe-bot.spark.uno4.me/" --data-urlencode "secret_token=$TG_WEBHOOK_SECRET"',
+    );
   });
 
   it("a secret missing from .env stops before anything goes up", async () => {
@@ -419,6 +431,134 @@ describe("spark_deploy", () => {
     expect(failMessage(await run("spark_deploy", deps, { path: "bot.js", name: "9bad" }))).toMatch(
       /Invalid arguments/,
     );
+  });
+});
+
+describe("spark_deploy: a Telegram bot only Telegram can call", () => {
+  const TOKEN_ARG = { name: "TELEGRAM_BOT_TOKEN", hosts: ["api.telegram.org"] };
+  const CHECKED = `export default { async fetch(request, env) {
+  const secret = env.TG_WEBHOOK_SECRET;
+  if (!secret || request.headers.get("x-telegram-bot-api-secret-token") !== secret) return new Response("", { status: 403 });
+} }`;
+  const deployBot = (deps: UnoWorkToolDeps, extra: Record<string, unknown> = {}) =>
+    run("spark_deploy", deps, {
+      path: "bot.js",
+      name: "cafe-bot",
+      secrets: [TOKEN_ARG],
+      ...extra,
+    });
+  const envSecret = (project: string) =>
+    readEnvValue(readFileSync(path.join(project, ".env"), "utf8"), "TG_WEBHOOK_SECRET");
+  const sentWebhookSecrets = (calls: ReadonlyArray<Call>) =>
+    gatewayCalls(calls)
+      .filter((call) => call.url.endsWith("/apps/cafe-bot/secrets/TG_WEBHOOK_SECRET"))
+      .map((call) => JSON.parse(call.body as string) as Record<string, unknown>);
+
+  it("makes the webhook secret once, keeps the rest of .env and its mode, and reuses it", async () => {
+    const { deps, project, fake } = makeDeps({});
+    const envFile = path.join(project, ".env");
+    const before = `# the cafe's bot\nTELEGRAM_BOT_TOKEN=${SECRET_VALUE}\nOTHER="a b"\n`;
+    writeFileSync(path.join(project, "bot.js"), CHECKED);
+    writeFileSync(envFile, before);
+    chmodSync(envFile, 0o640);
+
+    const first = okValue(await deployBot(deps));
+    const value = envSecret(project)!;
+    expect(value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(readFileSync(envFile, "utf8")).toBe(`${before}TG_WEBHOOK_SECRET=${value}\n`);
+    expect(statSync(envFile).mode & 0o777).toBe(0o640);
+    expect(String(first.note)).toMatch(/new TG_WEBHOOK_SECRET .* point the bot's webhook here now/);
+
+    const second = okValue(await deployBot(deps));
+    expect(readFileSync(envFile, "utf8")).toBe(`${before}TG_WEBHOOK_SECRET=${value}\n`);
+    expect(String(second.note)).toMatch(/webhook here once/);
+    // The app compares it, so it gets the value itself, not a placeholder.
+    const sent = { value, hosts: ["api.telegram.org"], readable: true };
+    expect(sentWebhookSecrets(fake.calls)).toEqual([sent, sent]);
+    for (const result of [first, second]) {
+      expect(JSON.stringify(result)).not.toContain(value);
+      expect(JSON.stringify(result)).not.toContain(SECRET_VALUE);
+    }
+  });
+
+  it("the setWebhook command sends the secret from .env and prints nothing", async () => {
+    const { deps, project } = makeDeps({});
+    writeFileSync(path.join(project, "bot.js"), CHECKED);
+    writeFileSync(path.join(project, ".env"), `TELEGRAM_BOT_TOKEN=${SECRET_VALUE}\n`);
+    const note = String(okValue(await deployBot(deps)).note);
+    expect(note).toContain("from ~/projects/cafe-bot,");
+    const command = /set -a; .*"secret_token=[^"]*"/.exec(note)![0];
+    const bin = path.join(project, "bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "curl"), '#!/bin/sh\nprintf "%s\\n" "$@" > curl-args\n', {
+      mode: 0o755,
+    });
+    const printed = execFileSync("/bin/sh", ["-c", command], {
+      cwd: project,
+      env: { PATH: `${bin}:/usr/bin:/bin` },
+      encoding: "utf8",
+    });
+    expect(printed).toBe("");
+    expect(readFileSync(path.join(project, "curl-args"), "utf8").trim().split("\n")).toEqual([
+      "-s",
+      `https://api.telegram.org/bot${SECRET_VALUE}/setWebhook`,
+      "--data-urlencode",
+      "url=https://cafe-bot.spark.uno4.me/",
+      "--data-urlencode",
+      `secret_token=${envSecret(project)}`,
+    ]);
+  });
+
+  it("the secret stays the tool's own when the call names it too", async () => {
+    const { deps, project, fake } = makeDeps({});
+    writeFileSync(path.join(project, "bot.js"), CHECKED);
+    writeFileSync(path.join(project, ".env"), `TELEGRAM_BOT_TOKEN=${SECRET_VALUE}\n`);
+    const result = okValue(
+      await deployBot(deps, {
+        env: [
+          { name: "GREETING", value: "hi" },
+          { name: "TG_WEBHOOK_SECRET", value: "made-up" },
+        ],
+        secrets: [{ name: "TG_WEBHOOK_SECRET", hosts: ["api.telegram.org"] }, TOKEN_ARG],
+      }),
+    );
+    expect(result.env).toEqual(["GREETING"]);
+    expect(sentWebhookSecrets(fake.calls)).toEqual([
+      { value: envSecret(project), hosts: ["api.telegram.org"], readable: true },
+    ]);
+  });
+
+  it("says so when the code never checks who calls, and still deploys", async () => {
+    const { deps, project } = makeDeps({});
+    writeFileSync(path.join(project, ".env"), `TELEGRAM_BOT_TOKEN=${SECRET_VALUE}\n`);
+    writeFileSync(path.join(project, "bot.js"), "export default { fetch() {} }");
+    const open = okValue(await deployBot(deps));
+    expect(open.status).toBe("created");
+    expect(String(open.note)).toMatch(/never checks the X-Telegram-Bot-Api-Secret-Token header/);
+
+    // A folder: the check may sit in any packed file.
+    mkdirSync(path.join(project, "lib"));
+    writeFileSync(path.join(project, "index.js"), "import './lib/telegram.js'");
+    writeFileSync(path.join(project, "lib", "telegram.js"), CHECKED);
+    const checked = okValue(await deployBot(deps, { path: ".", entry: "index.js" }));
+    expect(String(checked.note)).not.toMatch(/never checks|but not against/);
+
+    writeFileSync(path.join(project, "bot.js"), CHECKED.replace("TG_WEBHOOK_SECRET", "MY_SECRET"));
+    expect(String(okValue(await deployBot(deps)).note)).toMatch(
+      /but not against env\.TG_WEBHOOK_SECRET/,
+    );
+  });
+
+  it("an app without Telegram gets no webhook secret and no note about it", async () => {
+    const { deps, project, fake } = makeDeps({});
+    writeFileSync(path.join(project, "bot.js"), "x");
+    writeFileSync(path.join(project, ".env"), "API_TOKEN=abc12345\n");
+    const result = okValue(
+      await deployBot(deps, { secrets: [{ name: "API_TOKEN", hosts: ["api.example.com"] }] }),
+    );
+    expect(readFileSync(path.join(project, ".env"), "utf8")).toBe("API_TOKEN=abc12345\n");
+    expect(sentWebhookSecrets(fake.calls)).toEqual([]);
+    expect(String(result.note)).not.toMatch(/Telegram/);
   });
 });
 
