@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry";
 import { describe, expect, it } from "vitest";
 
 import type { UpdaterStatus } from "./selfUpdate.ts";
@@ -207,6 +208,7 @@ describe("threadsToContinue", () => {
       turns: [
         { threadId: "cut", turnId: "turn-cut" },
         { threadId: "cut", turnId: "turn-cut" },
+        { threadId: "cut-mid-work", turnId: "turn-mid" },
         { threadId: "starting", turnId: null },
         { threadId: "finished", turnId: "turn-finished" },
         { threadId: "person-went-on", turnId: "turn-old" },
@@ -219,6 +221,12 @@ describe("threadsToContinue", () => {
     };
     const threads = [
       thread("cut", stopped(), turn("turn-cut", "interrupted")),
+      // It had written something and worked on: its turn reads "completed" already.
+      thread(
+        "cut-mid-work",
+        { ...stopped(), lastError: ORPHANED_PROVIDER_SESSION_ERROR },
+        turn("turn-mid", "completed"),
+      ),
       thread("starting", stopped(), null),
       // Finished right before the stop: nothing to continue.
       thread(
@@ -237,6 +245,7 @@ describe("threadsToContinue", () => {
       threadsToContinue({ snapshot, threads, alreadyContinued: new Set(["done-before"]) }),
     ).toEqual([
       { threadId: "cut", turnId: "turn-cut" },
+      { threadId: "cut-mid-work", turnId: "turn-mid" },
       { threadId: "starting", turnId: null },
     ]);
   });

@@ -32,6 +32,7 @@
  * Pure decisions and the small state files live here; the daemon loop and
  * the dispatch are in selfUpdateTurnsRuntime.ts.
  */
+import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -78,6 +79,7 @@ export interface TurnThreadView {
   readonly session: {
     readonly status: string;
     readonly activeTurnId: string | null;
+    readonly lastError?: string | null;
   } | null;
   readonly latestTurn?: {
     readonly turnId: string;
@@ -209,7 +211,13 @@ export function threadsToContinue(input: {
     const latest = thread.latestTurn ?? null;
     if (latest === null) return true;
     if (turn.turnId !== null && latest.turnId === turn.turnId) {
-      return latest.state !== "completed";
+      // A turn reads `completed` as soon as it has written any text, so that
+      // alone doesn't say it had finished: a session still live at the stop
+      // (startup reconciliation stamps it) was cut off.
+      return (
+        latest.state !== "completed" ||
+        thread.session?.lastError === ORPHANED_PROVIDER_SESSION_ERROR
+      );
     }
     // A turn requested after the snapshot: somebody already went on.
     const requested = Date.parse(latest.requestedAt);
