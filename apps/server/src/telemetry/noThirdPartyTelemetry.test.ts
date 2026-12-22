@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const THIS_FILE = path.resolve(import.meta.filename);
 
-const SOURCE_ROOTS = ["apps/server2/src", "apps/web2/src", "apps/desktop/src", "packages"];
+const SOURCE_ROOTS = ["apps/server/src", "apps/web2/src", "apps/desktop/src", "packages"];
 const SKIP_DIRS = new Set(["node_modules", "dist", ".turbo", "build"]);
 const SOURCE_FILE = /\.(?:ts|tsx|mts|js|mjs)$/u;
 
@@ -62,7 +62,7 @@ describe("no telemetry to third parties", () => {
   });
 
   it("telemetry does not read other tools' credential files", () => {
-    const telemetryDir = path.join(REPO_ROOT, "apps/server2/src/telemetry");
+    const telemetryDir = path.join(REPO_ROOT, "apps/server/src/telemetry");
     const hits = listSourceFiles(telemetryDir, [])
       .filter((file) => OTHER_TOOLS_FILES.test(fs.readFileSync(file, "utf8")))
       .map((file) => path.relative(REPO_ROOT, file));

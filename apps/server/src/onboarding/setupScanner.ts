@@ -22,8 +22,8 @@
  * - Bounded everywhere: per-file read caps, item caps, a time budget and a
  *   200 KB payload budget (least recent excerpts are dropped first).
  *
- * Types mirror `apps/web2/src/uno2/onboarding/magic/setupScanTypes.ts` (web2
- * and server2 don't share code); keep them in sync.
+ * Types mirror `apps/web2/src/uno2/onboarding/magic/setupScanTypes.ts` (the
+ * frontend and backend don't share code); keep them in sync.
  *
  * @module onboarding/setupScanner
  */

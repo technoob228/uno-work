@@ -6,7 +6,7 @@
  *   active_in_terminal = (session file mtime < 2 minutes)
  *                     || (live CLI process with matching provider & cwd)
  *
- * Strictly read-only, short-timeout, never throws, excludes `server2` itself
+ * Strictly read-only, short-timeout, never throws, excludes the server itself
  * and its descendant processes (so Uno Work's own agent turns do not trigger
  * false positives), and falls back to `false` when process inspection is
  * unavailable. Supports an injectable `CliProcessProvider` for deterministic
@@ -221,7 +221,7 @@ export async function detectLinuxProcCliProcesses(
     const provider = matchCliProviderFromCommand(argv);
     if (provider === null) continue;
 
-    // Exclude child/descendant processes of server2 (Uno Work's own agent harnesses)
+    // Exclude child/descendant processes of the server (Uno Work's own agent harnesses)
     if (await isLinuxProcessDescendantOf(pid, selfPid, procRoot, ppidCache)) {
       continue;
     }

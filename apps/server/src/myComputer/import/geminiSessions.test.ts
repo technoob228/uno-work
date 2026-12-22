@@ -458,7 +458,7 @@ describe("cliProcessDetector & active_in_terminal heuristic", () => {
     ).toBe(false);
   });
 
-  it("macOS detector uses ps -axww, excludes server2 descendants, and preserves valid lsof stdout on exit code 1", async () => {
+  it("macOS detector uses ps -axww, excludes the server's own descendants, and preserves valid lsof stdout on exit code 1", async () => {
     const calls: Array<{ readonly file: string; readonly args: ReadonlyArray<string> }> = [];
     const selfPid = 500;
     const mockExec: ProcessExecFileFn = async (file, args) => {
@@ -467,8 +467,8 @@ describe("cliProcessDetector & active_in_terminal heuristic", () => {
         return {
           stdout: [
             `  1   0 /sbin/launchd`,
-            `500   1 node /Applications/UnoWork/server2.mjs`,
-            // Direct child and grandchild of server2 must be excluded!
+            `500   1 node /Applications/UnoWork/bin.mjs`,
+            // Direct child and grandchild of the server must be excluded!
             `501 500 /usr/local/bin/claude --acp`,
             `502 500 /bin/zsh -c wrapper`,
             `503 502 node /Users/username/.nvm/versions/node/v22.14.0/lib/node_modules/@openai/codex/bin/codex.js`,
@@ -492,7 +492,7 @@ describe("cliProcessDetector & active_in_terminal heuristic", () => {
 
     const procs = await detectDarwinCliProcesses(1500, { execFileFn: mockExec, selfPid });
     expect(calls[0]).toEqual({ file: "ps", args: ["-axww", "-o", "pid=,ppid=,command="] });
-    // lsof should only query external PIDs (700, 701), NOT 501 or 503 (descendants of server2)
+    // lsof should only query external PIDs (700, 701), NOT 501 or 503 (descendants of the server)
     expect(calls[1]).toEqual({
       file: "lsof",
       args: ["-a", "-d", "cwd", "-Fn", "-p", "700,701"],
@@ -512,7 +512,7 @@ describe("cliProcessDetector & active_in_terminal heuristic", () => {
     expect(await detectDarwinCliProcesses(1500, { execFileFn: timeoutExec, selfPid })).toEqual([]);
   });
 
-  it("Linux /proc detector handles paths with spaces in argv and excludes server2 child/grandchild processes", async () => {
+  it("Linux /proc detector handles paths with spaces in argv and excludes the server's own child/grandchild processes", async () => {
     expect(parseLinuxProcStatPpid("1234 (node (child) helper) S 500 500 500 0")).toBe(500);
     expect(
       matchCliProviderFromCommand(["/opt/My Tools/bin/claude", "--project", "/My Path/repo"]),
@@ -536,8 +536,8 @@ describe("cliProcessDetector & active_in_terminal heuristic", () => {
       await fsp.symlink(cwd, path.join(pDir, "cwd"));
     };
 
-    // server2 itself + direct child + grandchild -> all excluded
-    await addProc(500, 1, ["node", "server2.mjs"], userRepo);
+    // the server itself + direct child + grandchild -> all excluded
+    await addProc(500, 1, ["node", "bin.mjs"], userRepo);
     await addProc(501, 500, ["/opt/My Tools/bin/claude", "--acp"], userRepo);
     await addProc(502, 500, ["/bin/sh", "-c", "codex"], userRepo);
     await addProc(
