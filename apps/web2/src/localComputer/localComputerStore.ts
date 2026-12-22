@@ -53,7 +53,8 @@ export const useLocalComputer = create<LocalComputerState>(() => ({
   phone: false,
 }));
 
-function browserSystem() {
+/** The system the browser runs on: whose command to show first. */
+export function browserSystem() {
   const { userAgent, maxTouchPoints } = navigator;
   const { userAgentData } = navigator as { userAgentData?: { platform?: string } };
   return detectSystem({ userAgent, maxTouchPoints, uaPlatform: userAgentData?.platform });

@@ -18,18 +18,21 @@ import { useShallow } from "zustand/react/shallow";
 
 import { aiHoursSummary } from "../../../account/aiHours";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
-import { useUpdateSettings } from "../../../hooks/useSettings";
+import { getClientSettings, useSettings, useUpdateSettings } from "../../../hooks/useSettings";
+import { hasSeenWork2Setup, work2SetupSeenPatch } from "../work2SetupOnce";
 import { cn, newCommandId, newProjectId } from "../../../lib/utils";
 import { readEnvironmentApi } from "../../../environmentApi";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
-import type { ConnectedComputer } from "../../../uno2/types";
-import { botHandIdForComputer } from "../../../uno2/useUno2Computers";
 import {
   applyOnboardingProposal,
   collectOccupiedSummonShortcuts,
   type OnboardingApplyProgress,
 } from "../../../uno2/onboarding/onboardingApply";
+import {
+  buildConnectedOnboardingEnvironments,
+  onboardingEnvironmentKind,
+} from "../../../uno2/onboarding/connectedEnvironments";
 import {
   buildComputerEnvironmentMap,
   createOnboardingProjectSyncDeps,
@@ -38,7 +41,6 @@ import type { ScanEnvironmentTarget } from "../../../uno2/onboarding/onboardingC
 import type {
   OnboardingConnectedAiSourceRef,
   OnboardingConnectedEnvRef,
-  OnboardingEnvironmentKind,
 } from "../../../uno2/onboarding/onboardingContract";
 import {
   canContinueFromAiStep,
@@ -52,6 +54,7 @@ import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/us
 import { UnoIcon } from "../../Icons";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
 import { PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
+import { CanonOnboarding } from "../canon/CanonOnboarding";
 import { MagicOnboarding } from "../magic/MagicOnboarding";
 import { HandoverScreen } from "./HandoverScreen";
 import { StepAutoSetup } from "./StepAutoSetup";
@@ -60,37 +63,37 @@ import { StepConnectors } from "./StepConnectors";
 import { StepEnvironments } from "./StepEnvironments";
 import { StepReviewLaunch } from "./StepReviewLaunch";
 
-function mapComputerKind(kind: string): OnboardingEnvironmentKind {
-  if (kind === "mac") return "mac";
-  if (kind === "vps") return "vps";
-  return "cloud_vm";
-}
+export { buildConnectedOnboardingEnvironments };
 
-export function buildConnectedOnboardingEnvironments(
-  computers: readonly Pick<
-    ConnectedComputer,
-    "id" | "name" | "kind" | "boxId" | "source" | "connectedViaHelper" | "helperComputerId" | "aliasIds"
-  >[],
-): readonly OnboardingConnectedEnvRef[] {
-  return computers.map((c) => ({
-    id: c.id,
-    label: c.name,
-    kind: mapComputerKind(c.kind),
-    ...(typeof c.boxId === "number" ? { box_id: c.boxId } : {}),
-    bot_hand_id: botHandIdForComputer(c),
-  }));
-}
+type OnboardingFlowMode = "canon" | "magic" | "handover" | "classic";
 
+/**
+ * The canonical five-step setup is the default; the earlier flows stay
+ * reachable with `?mode=magic|handover|classic` while they are compared.
+ */
 export function CanonicalOnboardingWizard(props: {
   readonly rerun?: boolean;
-  readonly mode?: "magic" | "handover" | "classic";
+  readonly mode?: OnboardingFlowMode;
 }) {
-  const requestedMode = props.mode ?? "magic";
-  const [flowMode, setFlowMode] = useState<"magic" | "handover" | "classic">(requestedMode);
+  const requestedMode = props.mode ?? "canon";
+  const [flowMode, setFlowMode] = useState<OnboardingFlowMode>(requestedMode);
+
+  // Opening the setup (first run, the one-time offer after an update, or
+  // Settings) counts as seeing it: the app never sends this device here again.
+  const { updateSettings } = useUpdateSettings();
+  const work2SetupSeen = useSettings((settings) => hasSeenWork2Setup(settings.featureFlags));
+  useEffect(() => {
+    if (work2SetupSeen) return;
+    void updateSettings(work2SetupSeenPatch(getClientSettings().featureFlags)).catch(() => {});
+  }, [updateSettings, work2SetupSeen]);
 
   useEffect(() => {
     setFlowMode(requestedMode);
   }, [requestedMode]);
+
+  if (flowMode === "canon") {
+    return <CanonOnboarding rerun={props.rerun === true} />;
+  }
 
   if (flowMode === "magic") {
     return <MagicOnboarding rerun={props.rerun === true} />;
@@ -180,7 +183,7 @@ function ClassicOnboardingWizard(props: { readonly rerun?: boolean }) {
           id: c.id,
           environmentId: c.environmentId as EnvironmentId,
           label: c.name,
-          kind: mapComputerKind(c.kind),
+          kind: onboardingEnvironmentKind(c.kind),
         },
       ];
     });

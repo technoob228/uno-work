@@ -780,17 +780,28 @@ export const OpenCodeIcon: Icon = (props) => (
   </svg>
 );
 
-export const UnoIcon: Icon = (props) => (
-  <svg {...props} viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <rect width="32" height="32" rx="6" fill="#5B5BE8" />
-    <path
-      d="M10.5 9V18.2C10.5 20.2987 12.2013 22 14.3 22H17.7C19.7987 22 21.5 20.2987 21.5 18.2V9"
-      stroke="white"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-    />
-  </svg>
-);
+/**
+ * The Uno mark: the same path and gradient as uno.place, the console and
+ * `public/uno-mark.svg`, so the brand is one mark everywhere, not a lookalike.
+ */
+export const UnoIcon: Icon = (props) => {
+  const gradientId = `uno-mark-${useId().replace(/:/g, "")}`;
+  return (
+    <svg {...props} viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#5b5be8" />
+          <stop offset="1" stopColor="#8c8cff" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="7" fill={`url(#${gradientId})`} />
+      <path
+        d="M10.6 9.5h3v9.1c0 1.5 1.1 2.5 2.4 2.5s2.4-1 2.4-2.5V9.5h3v9.1c0 3.2-2.4 5.4-5.4 5.4s-5.4-2.2-5.4-5.4z"
+        fill="#fff"
+      />
+    </svg>
+  );
+};
 
 export const GithubCopilotIcon: Icon = ({ className, ...props }) => (
   <svg

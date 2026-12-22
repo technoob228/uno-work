@@ -291,6 +291,42 @@ describe("Canonical Onboarding v2 UI", () => {
     expect(webHtml).not.toContain(`data-testid="review-bot-shortcut-${proposal.bots[0]!.temp_id}"`);
   });
 
+  it("while the person's plans load, models show a placeholder and Launch waits", () => {
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const html = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={buildInitialReviewSelections(proposal)}
+        manifests={[]}
+        accountSetup={autoSetup([], DEFAULT_ACCOUNT_AI_PREFS)}
+        aiPlans={[]}
+        modelsLoading
+        shortcutConflicts={{}}
+        showDesktopShortcuts={false}
+        launching={false}
+        applyProgress={null}
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+    const mainId = proposal.bots[0]!.temp_id;
+    expect(html).toContain(`data-testid="review-bot-model-loading-${mainId}"`);
+    expect(html).not.toContain(`data-testid="review-bot-model-${mainId}"`);
+    expect(html).not.toContain("Uno AI</");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="onboarding-launch-workspace"/);
+  });
+
   it("shows one calm line of scanned computers on the review screen without warnings", () => {
     const secondManifest: OnboardingScanManifestV1 = {
       ...MANIFEST,

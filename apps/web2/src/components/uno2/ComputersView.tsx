@@ -31,9 +31,9 @@ import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ComputerHandKind, ConnectedComputer } from "../../uno2/types";
 import { useVisibleComputersSummary } from "../../uno2/baseHosts";
 import { useThinHandsStore } from "../../uno2/useUno2Data";
+import { AddComputerDialog } from "../localComputer/AddComputerPanel";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { ConnectComputerDialog } from "./ConnectComputerDialog";
 import {
   MoreMenuTrigger,
   PrimaryButton,
@@ -193,7 +193,7 @@ export function ComputersView() {
   return (
     <Uno2Page
       testId="computers-view"
-      overlay={<ConnectComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />}
+      overlay={<AddComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />}
     >
       <Uno2PageHeader
         title="Computers"
