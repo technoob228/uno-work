@@ -281,14 +281,22 @@ export function isManualWorkbenchThreadPath(pathname: string): boolean {
 /**
  * Secondary "Threads" section is collapsed by default so the user
  * never faces "which thread do I write into?", and expands either by explicit
- * click or when the user opens a manual thread directly.
+ * click or when the user opens a manual thread directly. Once a thread opened
+ * it, it stays: a click on Bots must not take the list away (22.12). With no
+ * bots at all the threads are the only thing there, so they show.
  */
 export function resolveWorkbenchExpanded(input: {
   readonly userChoice: boolean | null;
   readonly pathname: string;
+  readonly threadWasOpen?: boolean;
+  readonly noBots?: boolean;
 }): boolean {
   if (input.userChoice !== null) return input.userChoice;
-  return isManualWorkbenchThreadPath(input.pathname);
+  return (
+    input.threadWasOpen === true ||
+    input.noBots === true ||
+    isManualWorkbenchThreadPath(input.pathname)
+  );
 }
 
 /**

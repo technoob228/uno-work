@@ -215,6 +215,14 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(afterDirectHtml).toContain('data-testid="uno2-workbench-section"');
   });
 
+  it("an account with no bots yet still sees its threads, open", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(uno2QueryKeys.bots, []);
+    const html = renderSidebar(queryClient);
+    expect(html).toContain('data-testid="uno2-workbench-section"');
+    expect(html).toContain('data-testid="workbench-slot-stub"');
+  });
+
   it("renders Needs you on top where the person put it, Threads hidden", async () => {
     const founder = workspacePresetTemplate("founder");
     // Not there by default any more (Misha 14.12): the person added it on top.
