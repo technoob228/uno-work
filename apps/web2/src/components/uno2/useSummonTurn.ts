@@ -74,6 +74,7 @@ import {
   isSummonLiveBrainOn,
   refersToScreen,
 } from "./summonLiveBrain";
+import { readScreenSummary } from "./summonScreenSummary";
 import { visualToChatBlock } from "./summonVisualStore";
 
 export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
@@ -81,31 +82,11 @@ export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: tru
 const BOTS_UNAVAILABLE_LINE = "Bots are unavailable right now — try again in a moment.";
 const QUEUED_POLL_MS = 500;
 const QUEUED_POLL_MAX_MS = 90_000;
-const SCREEN_SUMMARY_WAIT_MS = 1_500;
 /** Longer than this, the router's "one short phrase" is an explanation, not a phrase. */
 const INSTANT_PHRASE_MAX_CHARS = 48;
 
 function emptyReply(): DirectReplyState {
   return { text: "", model: "" };
-}
-
-/** A short "what is on screen" from the window's UI list — no extra model call. */
-function screenSummaryFromAx(frontmost: DesktopFrontmostAppInfo | null): string | null {
-  const nodes = (frontmost?.axTree ?? []).filter((n) => !/secure|password/i.test(n.role));
-  if (nodes.length < 4) return null;
-  const parts: string[] = [];
-  for (const n of nodes.slice(0, 80)) {
-    const label = [n.name, n.value].filter(Boolean).join(": ").trim();
-    if (label && !parts.includes(label)) parts.push(label.slice(0, 80));
-  }
-  return parts.join(" · ").slice(0, 2_000) || null;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return Promise.race([
-    promise.catch(() => fallback),
-    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
-  ]);
 }
 
 export function useSummonTurn(deps: {
@@ -435,24 +416,16 @@ export function useSummonTurn(deps: {
       };
 
       const journalBefore = readActionJournal(activeBotId);
-      const screenSummaryPromise: Promise<string | null> = (() => {
-        const fromAx = screenSummaryFromAx(frontmostApp);
-        if (fromAx) return Promise.resolve(fromAx);
-        const describe = readLocalApi()?.server.describeScreen;
-        if (!screen || !describe) return Promise.resolve(null);
-        return describe({
-          imageBase64: screen.imageBase64,
-          mimeType: screen.mimeType,
-          sourceTitle: screen.sourceTitle,
-          promptHint: typed || "What is on screen?",
-        })
-          .then((r) => r.description)
-          .catch(() => null);
-      })();
+      const screenSummaryPromise = readScreenSummary({
+        text: typed,
+        frontmost: frontmostApp,
+        screen,
+        describe: readLocalApi()?.server.describeScreen,
+      });
       const panelFor = async (journal: readonly string[]) =>
         buildPillActivePanel({
           frontmost: frontmostApp,
-          screenSummary: await withTimeout(screenSummaryPromise, SCREEN_SUMMARY_WAIT_MS, null),
+          screenSummary: await screenSummaryPromise,
           sourceTitle: screen?.sourceTitle ?? null,
           journal,
         });
@@ -838,7 +811,9 @@ export function useSummonTurn(deps: {
                   if (frontmost) setFrontmostApp(frontmost);
                   let shot: ScreenCaptureSuccess | null = null;
                   if (
-                    (!frontmost?.axTree || frontmost.axTree.length === 0) &&
+                    (!frontmost?.axTree ||
+                      frontmost.axTree.length === 0 ||
+                      refersToScreen(words)) &&
                     summonState?.permissions.screen === "granted"
                   ) {
                     const r = await bridge.captureScreen("window").catch(() => null);

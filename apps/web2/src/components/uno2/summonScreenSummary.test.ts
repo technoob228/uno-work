@@ -1,0 +1,70 @@
+import type { DesktopFrontmostAppInfo } from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vitest";
+
+import { buildPillActivePanel } from "./jarvisContract";
+import { readScreenSummary } from "./summonScreenSummary";
+
+const label = (name: string) => ({ role: "AXButton", name });
+// Every macOS permission granted: Accessibility gives the UI list, Screen Recording the picture.
+const frontmost = {
+  appName: "Preview",
+  windowTitle: "chart.png",
+  axTree: ["Zoom In", "Zoom Out", "Share", "Markup", "Search"].map(label),
+} as unknown as DesktopFrontmostAppInfo;
+const screen = { imageBase64: "AAAA", mimeType: "image/jpeg", sourceTitle: "chart.png" };
+const seen = "A red line chart falling from 90 to 12";
+
+describe("readScreenSummary", () => {
+  it.each(["Что на экране?", "What does this chart show?", ""])(
+    "«%s»: with all permissions on, the picture is read and reaches the bot",
+    async (text) => {
+      const read = vi.fn(async () => ({ description: seen }));
+      const screenSummary = await readScreenSummary({ text, frontmost, screen, describe: read });
+      expect(read).toHaveBeenCalledWith(expect.objectContaining({ imageBase64: "AAAA" }));
+      const panel = buildPillActivePanel({ frontmost, screenSummary, journal: [] });
+      expect(panel?.content_excerpt).toContain(seen);
+    },
+  );
+
+  it("a phrase that is not about the screen never sends the picture when labels are there", async () => {
+    const read = vi.fn(async () => ({ description: seen }));
+    const text = "Open my work email";
+    const summary = await readScreenSummary({ text, frontmost, screen, describe: read });
+    expect(read).not.toHaveBeenCalled();
+    expect(summary).toContain("Zoom In");
+  });
+
+  it("a failed read is said, with the reason, and keeps the labels", async () => {
+    const summary = await readScreenSummary({
+      text: "Что на экране?",
+      frontmost,
+      screen,
+      describe: async () => {
+        throw new Error("Not enough balance");
+      },
+    });
+    expect(summary).toContain("could not be read: Not enough balance");
+    expect(summary).toContain("Zoom In");
+  });
+
+  it("a reader that hangs is given up on, not waited for", async () => {
+    const summary = await readScreenSummary({
+      text: "Look at my screen",
+      frontmost: null,
+      screen,
+      describe: () => new Promise(() => undefined),
+      waitMs: 5,
+    });
+    expect(summary).toContain("took too long");
+  });
+
+  it("no picture: only the labels", async () => {
+    const summary = await readScreenSummary({
+      text: "Что на экране?",
+      frontmost,
+      screen: null,
+      describe: undefined,
+    });
+    expect(summary).toMatch(/^Zoom In/);
+  });
+});
