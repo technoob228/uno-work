@@ -365,7 +365,7 @@ function RestartNotice({restart}: {restart: () => void}) {
       <div>
         Restart Uno Work to apply
         {count > 0 ? <p className="text-muted-foreground">
-          {count === 1 ? "1 chat is working — restarting stops it, like quitting" : `${count} chats are working — restarting stops them, like quitting`}
+          {count === 1 ? "1 chat is working — it goes on by itself after the restart" : `${count} chats are working — they go on by themselves after the restart`}
         </p> : null}
       </div>
       <Button size="xs" variant="outline" onClick={restart} data-testid="uno2-restart">Restart now</Button>

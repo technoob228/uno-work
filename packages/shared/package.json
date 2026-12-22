@@ -252,6 +252,10 @@
       "types": "./src/fileNameSearch.ts",
       "import": "./src/fileNameSearch.ts"
     },
+    "./desktopRestartIntent": {
+      "types": "./src/desktopRestartIntent.ts",
+      "import": "./src/desktopRestartIntent.ts"
+    },
     "./turnErrorRetry": {
       "types": "./src/turnErrorRetry.ts",
       "import": "./src/turnErrorRetry.ts"

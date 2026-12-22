@@ -5,13 +5,18 @@
  *
  * Both run only where Uno Work updates itself (a cloud computer installed
  * with the updater drop-in); on a desktop or in dev they return at once.
- * Chats cut off by a plain restart are continued on a desktop too: there every
- * app update and "Restart now" is one ({@link continuesAfterRestart}).
+ * On a desktop, chats cut off by an app update or "Restart now" are continued
+ * too, but not the ones the person stopped by quitting
+ * ({@link rememberTurnsCutByDesktopRestart}).
  */
 import { CommandId, MessageId, type OrchestrationThread, type ThreadId } from "@t3tools/contracts";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
-import { RESTART_NOTE_BODY, UPDATE_RESTART_NOTE_BODY } from "@t3tools/shared/turnErrorRetry";
-import { Cause, Duration, Effect } from "effect";
+import {
+  RESTART_NOTE_BODY,
+  RESTART_NOTE_WAS_WAITING,
+  UPDATE_RESTART_NOTE_BODY,
+} from "@t3tools/shared/turnErrorRetry";
+import { Cause, Duration, Effect, Option } from "effect";
 import * as crypto from "node:crypto";
 
 import { ServerConfig } from "./config.ts";
@@ -34,6 +39,7 @@ import {
   isSelfUpdateRestart,
   readContinuedThreads,
   readDeferredUpdate,
+  readDesktopRestartIntent,
   readRestartContinued,
   readRestartTurns,
   readTurnsSnapshot,
@@ -204,8 +210,19 @@ const dispatchContinuation = (thread: OrchestrationThread, noteBody: string) =>
     );
   });
 
+/** A question or an approval was open when the agent was cut off. */
+const wasWaitingForPerson = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const query = yield* ProjectionSnapshotQuery;
+    const shell = Option.getOrNull(yield* query.getThreadShellById(threadId));
+    return shell !== null && (shell.hasPendingApprovals || shell.hasPendingUserInput);
+  });
+
 const sendContinuation = (thread: OrchestrationThread, noteBody: string) =>
-  dispatchContinuation(thread, noteBody).pipe(
+  wasWaitingForPerson(thread.id).pipe(
+    Effect.flatMap((waiting) =>
+      dispatchContinuation(thread, waiting ? `${noteBody} ${RESTART_NOTE_WAS_WAITING}` : noteBody),
+    ),
     Effect.as(true),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
@@ -218,25 +235,37 @@ const sendContinuation = (thread: OrchestrationThread, noteBody: string) =>
   );
 
 /**
- * Where a clean restart continues the chats it cut off: a cloud computer with
- * the updater and, since 22.12, the desktop app — the person had to notice the
- * silence and press Try again after every update. Not a dev or headless server.
- */
-export const continuesAfterRestart = (mode: "web" | "desktop", hasUpdater: boolean): boolean =>
-  hasUpdater || mode === "desktop";
-
-/**
  * While this daemon stops (a restart, a deploy, the computer shutting down):
  * who was working, for the next one. Runs before the provider sessions are
  * torn down, and nothing has marked those turns as failed: runtime events are
  * ignored from the first moment of the stop (daemonStopping.ts).
  */
 export const rememberWorkingTurnsAtStop = Effect.gen(function* () {
+  if (!selfUpdatePathsFromEnv()) return;
   const config = yield* ServerConfig;
-  if (!continuesAfterRestart(config.mode, selfUpdatePathsFromEnv() !== null)) return;
   const turns = yield* workingTurnsNow;
   if (turns.length === 0) return;
   yield* Effect.promise(() => writeRestartTurns(config.stateDir, turns, Date.now()));
+});
+
+/**
+ * The desktop's own version of {@link rememberWorkingTurnsAtStop}, read at the
+ * next start instead of written at the stop: the app gives its server about two
+ * seconds and an open window keeps the HTTP server up for longer than that, so
+ * nothing written during the stop can be relied on. What the stopped server
+ * left as "working" in the database is the list. Runs before
+ * reconcileProviderSessions closes those turns; it takes them only when the app
+ * said it stopped the server for an update or a restart, never after a quit or
+ * a crash.
+ */
+export const rememberTurnsCutByDesktopRestart = Effect.gen(function* () {
+  const config = yield* ServerConfig;
+  if (config.mode !== "desktop") return;
+  const intent = yield* Effect.promise(() => readDesktopRestartIntent(config.stateDir));
+  if (intent === null) return;
+  const turns = yield* workingTurnsNow;
+  if (turns.length === 0) return;
+  yield* Effect.promise(() => writeRestartTurns(config.stateDir, turns, Date.parse(intent.at)));
 });
 
 /**
@@ -246,7 +275,7 @@ export const rememberWorkingTurnsAtStop = Effect.gen(function* () {
  */
 export const continueTurnsAfterRestart = Effect.gen(function* () {
   const config = yield* ServerConfig;
-  if (!continuesAfterRestart(config.mode, selfUpdatePathsFromEnv() !== null)) return;
+  if (config.mode !== "desktop" && !selfUpdatePathsFromEnv()) return;
   yield* continueTurnsAfterRestartWith({ stateDir: config.stateDir });
 });
 

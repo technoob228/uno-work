@@ -43,7 +43,8 @@ export function isParentGone(
   currentPpid: () => number = () => process.ppid,
   signal: (pid: number, signal: 0) => unknown = (pid, zero) => process.kill(pid, zero),
 ): boolean {
-  if (currentPpid() !== parentPid) return true;
+  // Parent 1: the desktop was gone before this server had even started.
+  if (parentPid === 1 || currentPpid() !== parentPid) return true;
   try {
     signal(parentPid, 0);
     return false;

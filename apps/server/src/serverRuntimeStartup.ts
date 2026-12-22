@@ -38,6 +38,7 @@ import { reportSelfUpdateAfterStartToConsole } from "./selfUpdateHttp.ts";
 import {
   continueTurnsAfterRestart,
   continueTurnsAfterSelfUpdate,
+  rememberTurnsCutByDesktopRestart,
   rememberWorkingTurnsAtStop,
   runSelfUpdateWatcher,
 } from "./selfUpdateTurnsRuntime.ts";
@@ -516,6 +517,15 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
           }),
         ),
         Effect.forkScoped,
+      ),
+    );
+
+    // Before anything touches the turns the last server left as working.
+    yield* rememberTurnsCutByDesktopRestart.pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : Effect.logWarning("restart: could not read the chats it cut off", { cause }),
       ),
     );
 
