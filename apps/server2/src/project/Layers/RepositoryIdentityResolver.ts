@@ -119,26 +119,17 @@ interface RepositoryIdentityResolverOptions {
   readonly negativeCacheTtl?: Duration.Input;
 }
 
-async function resolveRepositoryIdentityCacheKey(cwd: string): Promise<string> {
-  let cacheKey = cwd;
-
+/** The repository root of `cwd`, or null when git does not know the folder. */
+async function readRepositoryRoot(cwd: string): Promise<string | null> {
   try {
     const topLevelResult = await runProcess("git", ["-C", cwd, "rev-parse", "--show-toplevel"], {
       allowNonZeroExit: true,
     });
-    if (topLevelResult.code !== 0) {
-      return cacheKey;
-    }
-
-    const candidate = topLevelResult.stdout.trim();
-    if (candidate.length > 0) {
-      cacheKey = candidate;
-    }
+    const root = topLevelResult.code === 0 ? topLevelResult.stdout.trim() : "";
+    return root.length > 0 ? root : null;
   } catch {
-    return cacheKey;
+    return null;
   }
-
-  return cacheKey;
 }
 
 /**
@@ -180,25 +171,31 @@ async function resolveRepositoryIdentityFromCacheKey(
 
 export const makeRepositoryIdentityResolver = Effect.fn("makeRepositoryIdentityResolver")(
   function* (options: RepositoryIdentityResolverOptions = {}) {
+    const capacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
+    const timeToLive = Exit.match({
+      onSuccess: (value: unknown) =>
+        value === null
+          ? (options.negativeCacheTtl ?? DEFAULT_NEGATIVE_CACHE_TTL)
+          : (options.positiveCacheTtl ?? DEFAULT_POSITIVE_CACHE_TTL),
+      onFailure: () => Duration.zero,
+    });
+    // The root lookup is cached too: every shell snapshot resolves every
+    // project, so an uncached `git rev-parse` meant ~15 git processes a second
+    // on a computer with a couple of dozen projects (22.12.2026).
+    const repositoryRootCache = yield* Cache.makeWith<string, string | null>(
+      (cwd) => Effect.promise(() => readRepositoryRoot(cwd)),
+      { capacity, timeToLive },
+    );
     const repositoryIdentityCache = yield* Cache.makeWith<string, RepositoryIdentity | null>(
       (cacheKey) => Effect.promise(() => resolveRepositoryIdentityFromCacheKey(cacheKey)),
-      {
-        capacity: options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY,
-        timeToLive: Exit.match({
-          onSuccess: (value) =>
-            value === null
-              ? (options.negativeCacheTtl ?? DEFAULT_NEGATIVE_CACHE_TTL)
-              : (options.positiveCacheTtl ?? DEFAULT_POSITIVE_CACHE_TTL),
-          onFailure: () => Duration.zero,
-        }),
-      },
+      { capacity, timeToLive },
     );
 
     const resolve: RepositoryIdentityResolverShape["resolve"] = Effect.fn(
       "RepositoryIdentityResolver.resolve",
     )(function* (cwd) {
-      const cacheKey = yield* Effect.promise(() => resolveRepositoryIdentityCacheKey(cwd));
-      return yield* Cache.get(repositoryIdentityCache, cacheKey);
+      const root = yield* Cache.get(repositoryRootCache, cwd);
+      return yield* Cache.get(repositoryIdentityCache, root ?? cwd);
     });
 
     return {
