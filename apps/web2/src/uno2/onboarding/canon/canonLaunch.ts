@@ -3,10 +3,12 @@
  * secrets), first dialog and starting workspace from the proposal, then
  * carry the person's agent setup (rules, skills, connections, memory) and
  * their quiz answers into the bots it created. Both parts are additive and
- * journaled, so Retry continues where it stopped.
+ * journaled, so Retry continues where it stopped. Neither writes to the bots
+ * the person already had.
  *
  * @module uno2/onboarding/canon/canonLaunch
  */
+import { withFirstDesk } from "./canonFirstDesk";
 import {
   applyMagicImport,
   type ImportRowId,
@@ -42,6 +44,8 @@ export interface CanonLaunchInput {
   readonly quiz: OnboardingQuizAnswers;
   readonly manifests: readonly OnboardingScanManifestV1[];
   readonly rerun: boolean;
+  /** The bots the person had when setup started: they stay exactly as they are. */
+  readonly existingBotIds: readonly string[];
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
   readonly applyDeps: OnboardingApplyDeps;
   readonly setupImport: {
@@ -67,11 +71,12 @@ export interface CanonLaunchResult {
 export async function launchCanonWorkspace(input: CanonLaunchInput): Promise<CanonLaunchResult> {
   const apply = input.apply ?? applyOnboardingProposal;
   const result = await apply({
-    proposal: input.proposal,
+    proposal: withFirstDesk(input.proposal, input.selections, input.quiz),
     selections: input.selections,
     quiz: input.quiz,
     manifests: input.manifests,
     rerun: input.rerun,
+    keepBotIds: new Set(input.existingBotIds),
     ...(input.onProgress ? { onProgress: input.onProgress } : {}),
     deps: input.applyDeps,
   });
@@ -88,6 +93,7 @@ export async function launchCanonWorkspace(input: CanonLaunchInput): Promise<Can
       undo: input.setupImport.undo,
       mainBotId: result.mainBotId,
       createdBotIds: result.createdBotIds,
+      keepBotIds: new Set(result.keptBotIds),
       ...(focusBotId ? { focusBotId } : {}),
       enabled: CANON_IMPORT_ROWS,
       scan: input.setupImport.scan,

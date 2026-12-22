@@ -244,6 +244,47 @@ function bot(id: string, instruction = ""): BotProfile {
 }
 
 describe("applyMagicImport", () => {
+  it("a second setup writes nothing to the bots the person already had", async () => {
+    const { client, state } = fakeClient([bot("main", "Be kind."), bot("old", "Mine."), bot("new")]);
+    const undo = memoryUndo();
+    const run = (over: Partial<Parameters<typeof applyMagicImport>[0]>) =>
+      applyMagicImport({
+        client,
+        undo,
+        mainBotId: "main",
+        createdBotIds: ["main", "old"],
+        enabled: new Set(["rules", "skills", "connections", "memory"]),
+        scan: scan(),
+        profile,
+        style: workingStyleFrom({}, "app", "English"),
+        ...over,
+      });
+    await run({});
+    const before = structuredClone({
+      main: state.bots.get("main"),
+      old: state.bots.get("old"),
+      facts: [...state.facts],
+      docs: [...state.docs],
+      order: state.order,
+    });
+    // Other answers and rules than the first time, and one bot made now.
+    await run({
+      createdBotIds: ["main", "old", "new"],
+      focusBotId: "new",
+      keepBotIds: new Set(["main", "old"]),
+      profile: { ...profile, bot_instruction: "- Other rules", memory_facts: ["Another fact"] },
+      style: workingStyleFrom({}, "shop", "Russian"),
+    });
+    expect({
+      main: state.bots.get("main"),
+      old: state.bots.get("old"),
+      facts: [...state.facts],
+      docs: [...state.docs],
+      order: state.order,
+    }).toEqual(before);
+    expect(state.bots.get("new")!.instruction).toContain("- Other rules");
+  });
+
   it("appends to new bots, never touches existing ones, and journals every write", async () => {
     const { client, state } = fakeClient([bot("main", "Be kind."), bot("proj"), bot("b-old", "Mine.")]);
     const undo = memoryUndo();

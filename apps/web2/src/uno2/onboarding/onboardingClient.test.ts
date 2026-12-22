@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EnvironmentHttpError } from "../../environments/http/target";
 import {
@@ -17,6 +17,7 @@ import {
   mergeScanAudits,
   type OnboardingScanManifestV1,
 } from "./onboardingContract";
+import { newBotsIn } from "./teamDesign";
 
 const SAMPLE_MANIFEST: OnboardingScanManifestV1 = {
   schema_version: 1,
@@ -856,7 +857,7 @@ describe("Onboarding client & contract", () => {
       quiz: createDefaultQuizAnswers(),
       connected_ai_sources: [],
       connected_environments: [],
-      connected_connectors: [],
+      connected_connectors: ["gmail"],
       existing_bot_ids: [],
     });
 
@@ -900,5 +901,83 @@ describe("Onboarding client & contract", () => {
     expect(dupIds).not.toBeNull();
     expect(dupIds!.bots.map((b) => b.temp_id)).toEqual(["dup-bot", "dup-bot-2", "DUP-BOT-3"]);
     expect(dupIds!.first_dialog.main_bot_temp_id).toBe("dup-bot");
+  });
+});
+
+describe("who designed the team", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const request = {
+    manifests: [SAMPLE_MANIFEST],
+    quiz: createDefaultQuizAnswers(),
+    connected_ai_sources: [],
+    connected_environments: [{ id: "mac-1", label: "Mac", kind: "mac" as const }],
+    connected_connectors: ["gmail"],
+    existing_bot_ids: [],
+    existing_bots: [],
+  };
+  const byModel = {
+    ...buildFallbackOnboardingProposal(request),
+    run_id: "onb_model",
+    generated_by: { provider: "anthropic", model: "opus" },
+  };
+  const stream = (last: Record<string, unknown>) =>
+    `data: ${JSON.stringify({ stage: "bots", message: "…", pct: 55 })}\n\n: ping\n\ndata: ${JSON.stringify({ done: true, ...last })}\n\n`;
+  const desktopAnswers = (body: unknown) => {
+    const send = vi.fn(async (_input: { readonly body?: unknown }) => ({ status: 200, body }));
+    vi.stubGlobal("window", { desktopBridge: { unoAccount: { request: send } } });
+    return send;
+  };
+
+  it("desktop: a streamed answer arrives as text and is still the model's team", async () => {
+    const send = desktopAnswers(stream({ proposal: byModel }));
+    const res = await synthesizeOnboardingProposal(request);
+    expect(res.source).toBe("live");
+    expect(res.proposal.run_id).toBe("onb_model");
+    expect(send.mock.calls[0]![0].body).not.toHaveProperty("existing_bots");
+  });
+
+  it("with bots of their own the person gets only what is missing, never the model's team", async () => {
+    // The model knows nothing of these bots: it would add a second main bot
+    // and a second bot for a project that has one.
+    const send = desktopAnswers(stream({ proposal: byModel }));
+    const res = await synthesizeOnboardingProposal({
+      ...request,
+      existing_bot_ids: ["1", "2"],
+      existing_bots: [
+        { id: "1", name: "Boss", projects: ["*"] },
+        { id: "2", name: "Cooper", projects: ["uno-project"] },
+      ],
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(res.source).toBe("fallback");
+    expect(res.proposal.bots.map((b) => b.name)).toEqual(["Boss", "seersite", "Inbox"]);
+    expect(newBotsIn(res.proposal.bots, ["Boss", "Cooper"]).map((b) => b.name)).toEqual([
+      "seersite",
+      "Inbox",
+    ]);
+  });
+
+  it("desktop: a plain JSON answer works too", async () => {
+    desktopAnswers({ done: true, proposal: byModel });
+    expect((await synthesizeOnboardingProposal(request)).source).toBe("live");
+  });
+
+  it("the service's stock team is not shown as designed: the team follows the projects", async () => {
+    const stock = { ...byModel, generated_by: { provider: "uno_fallback", model: "stock" } };
+    for (const last of [
+      { proposal: stock },
+      { proposal: byModel, fallback_used: true, fallback_proposal: byModel },
+    ]) {
+      desktopAnswers(stream(last));
+      const res = await synthesizeOnboardingProposal(request);
+      expect(res.source).toBe("fallback");
+      expect(res.proposal.bots.map((b) => b.name)).toEqual([
+        "Uno",
+        "uno-project",
+        "seersite",
+        "Inbox",
+      ]);
+    }
   });
 });

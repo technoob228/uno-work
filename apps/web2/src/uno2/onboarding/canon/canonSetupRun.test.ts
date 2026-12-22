@@ -98,7 +98,7 @@ function request(targets: readonly ScanEnvironmentTarget[]): CanonSetupRequest {
     connectedAiSources: [],
     connectedEnvironments: [],
     connectedConnectors: [],
-    existingBotIds: [],
+    existingBots: [],
     quiz: createDefaultQuizAnswers,
   };
 }

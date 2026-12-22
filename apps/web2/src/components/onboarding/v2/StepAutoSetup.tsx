@@ -90,6 +90,8 @@ export function ScanAuditDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly manifests: readonly OnboardingScanManifestV1[];
+  /** For a setup that also reads rules, skills, memory and first messages. */
+  readonly description?: string | undefined;
 }) {
   const merged = useMemo(() => mergeScanAudits(props.manifests), [props.manifests]);
   const kb = Math.max(0, Math.round((merged.totalPayloadBytes / 1024) * 10) / 10);
@@ -100,8 +102,12 @@ export function ScanAuditDialog(props: {
         <DialogHeader>
           <DialogTitle>What setup read</DialogTitle>
           <DialogDescription>
-            Only short metadata is sent: session titles, projects, recent commits. <code>.env</code>{" "}
-            files, keys, passwords, and full chats are never read.
+            {props.description ?? (
+              <>
+                Only short metadata is sent: session titles, projects, recent commits.{" "}
+                <code>.env</code> files, keys, passwords, and full chats are never read.
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
 

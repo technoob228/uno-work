@@ -70,7 +70,7 @@ import { ScanAuditDialog } from "./StepAutoSetup";
 
 // ── Desktop Shortcut Capture Pill ────────────────────────────────────────────
 
-function ShortcutCapturePill(props: {
+export function ShortcutCapturePill(props: {
   readonly botName: string;
   readonly value: string | null;
   readonly hasConflict: boolean;

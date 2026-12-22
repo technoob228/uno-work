@@ -60,10 +60,10 @@ export function useCanonSetup(options: {
 
   useEffect(() => () => runRef.current?.run.dispose(), []);
 
-  /** Starts a run for these computers, or keeps the one already going for the same ones. */
+  /** Starts a run for these computers (true), or keeps the one already going for the same ones. */
   const ensureStarted = useCallback(
-    (key: string, request: CanonSetupRequest) => {
-      if (runRef.current?.key === key) return;
+    (key: string, request: CanonSetupRequest): boolean => {
+      if (runRef.current?.key === key) return false;
       runRef.current?.run.dispose();
       // A new 404 must be asked again, not remembered from a crashed service.
       io.clearReadCache?.();
@@ -71,6 +71,7 @@ export function useCanonSetup(options: {
       runRef.current = { key, run };
       setSelections(null);
       run.start();
+      return true;
     },
     [io],
   );
@@ -136,17 +137,6 @@ export function useCanonSetup(options: {
       prev ? { ...prev, projectAutoUnigit: { ...prev.projectAutoUnigit, [key]: on } } : prev,
     );
   }, []);
-  const toggleWidget = useCallback((key: string, on: boolean) => {
-    setSelections((prev) =>
-      prev ? { ...prev, includedWidgets: { ...prev.includedWidgets, [key]: on } } : prev,
-    );
-  }, []);
-  const togglePin = useCallback((key: string, on: boolean) => {
-    setSelections((prev) =>
-      prev ? { ...prev, includedPins: { ...prev.includedPins, [key]: on } } : prev,
-    );
-  }, []);
-
   const shortcutConflicts = useMemo(
     () => (selections ? detectShortcutConflicts(selections.bots, options.occupiedShortcuts) : {}),
     [options.occupiedShortcuts, selections],
@@ -162,8 +152,6 @@ export function useCanonSetup(options: {
     updateBot,
     pickBotModel,
     toggleProject,
-    toggleWidget,
-    togglePin,
     shortcutConflicts,
   };
 }

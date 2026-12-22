@@ -16,13 +16,14 @@ import {
   canonStepIndex,
   canReachStep,
 } from "../../../uno2/onboarding/canon/canonFlow";
+import { newBotsIn } from "../../../uno2/onboarding/teamDesign";
 import { PrimaryButton } from "../../uno2/uno2Layout";
-import { StepReviewLaunch } from "../v2/StepReviewLaunch";
 import { CanonAiStep } from "./CanonAiStep";
 import { CanonComputersStep } from "./CanonComputersStep";
 import { CanonConnectorsStep } from "./CanonConnectorsStep";
 import { CanonSetupStep } from "./CanonSetupStep";
-import { CanonShell, CanonStepTitle } from "./CanonShell";
+import { CanonShell } from "./CanonShell";
+import { CanonTeamStep } from "./CanonTeamStep";
 
 export interface CanonOnboardingViewProps {
   readonly step: CanonStepId;
@@ -36,7 +37,7 @@ export interface CanonOnboardingViewProps {
   readonly connectors: ComponentProps<typeof CanonConnectorsStep>;
   readonly setup: ComponentProps<typeof CanonSetupStep> & { readonly designing: boolean };
   /** null until the setup produced a proposal. */
-  readonly review: ComponentProps<typeof StepReviewLaunch> | null;
+  readonly review: ComponentProps<typeof CanonTeamStep> | null;
 }
 
 function footerFor(props: CanonOnboardingViewProps): {
@@ -54,17 +55,27 @@ function footerFor(props: CanonOnboardingViewProps): {
     case "computers":
       return { label: "Continue", hint: null, busy: false };
     case "connectors":
-      return { label: "Start setup", hint: "Takes up to 5 minutes", busy: false };
+      return { label: "Start setup", hint: null, busy: false };
     case "setup":
       return props.gate.proposalReady
-        ? { label: "Review your team", hint: null, busy: false }
+        ? { label: "See your bots", hint: null, busy: false }
         : {
-            label: "Review your team",
-            hint: props.setup.blocked ? "Try again, or continue without it" : "Building your bots…",
+            label: "See your bots",
+            hint: props.setup.blocked ? "Try again, or continue without it" : null,
             busy: !props.setup.blocked && props.setup.designing,
           };
-    case "review":
-      return { label: null, hint: null, busy: false };
+    case "review": {
+      const review = props.review;
+      if (!review) return { label: null, hint: null, busy: false };
+      const count = newBotsIn(review.proposal.bots, review.existingBotNames).filter(
+        (bot) => bot.is_main || review.selections.bots[bot.temp_id]?.included !== false,
+      ).length;
+      return {
+        label: count === 0 ? "Finish" : `Create ${count} ${count === 1 ? "bot" : "bots"}`,
+        hint: review.launching ? (review.applyProgress?.label ?? null) : null,
+        busy: review.launching,
+      };
+    }
   }
 }
 
@@ -73,7 +84,10 @@ export function CanonOnboardingView(props: CanonOnboardingViewProps) {
   const next = CANON_STEPS[idx + 1]?.id ?? null;
   const prev = idx > 0 ? CANON_STEPS[idx - 1]!.id : null;
   const footer = footerFor(props);
-  const canContinue = canLeaveStep(props.step, props.gate);
+  const review = props.step === "review" ? props.review : null;
+  const canContinue = review
+    ? !review.launching && review.modelsLoading !== true
+    : canLeaveStep(props.step, props.gate);
 
   return (
     <CanonShell
@@ -85,13 +99,13 @@ export function CanonOnboardingView(props: CanonOnboardingViewProps) {
       onLater={props.onLater}
       onBack={prev && !(props.review?.launching ?? false) ? () => props.onGo(prev) : null}
       hint={footer.hint}
-      wide={props.step === "setup" || props.step === "review"}
+      wide={props.step === "setup"}
       primary={
-        footer.label && next ? (
+        footer.label && (next || review) ? (
           <PrimaryButton
             disabled={!canContinue}
-            onClick={() => props.onGo(next)}
-            data-testid="canon-continue"
+            onClick={() => (review ? review.onLaunch() : next ? props.onGo(next) : undefined)}
+            data-testid={review ? "canon-launch" : "canon-continue"}
           >
             {footer.busy ? <Loader2Icon className="animate-spin" /> : null}
             {footer.label}
@@ -109,13 +123,7 @@ export function CanonOnboardingView(props: CanonOnboardingViewProps) {
       ) : props.step === "setup" ? (
         <CanonSetupStep {...props.setup} />
       ) : props.review ? (
-        <div className="flex flex-col" data-testid="canon-step-review">
-          <CanonStepTitle
-            title="Meet your team"
-            lead="Each bot with its role, projects and computers. Check the model and shortcut, then launch."
-          />
-          <StepReviewLaunch {...props.review} />
-        </div>
+        <CanonTeamStep {...props.review} />
       ) : null}
     </CanonShell>
   );

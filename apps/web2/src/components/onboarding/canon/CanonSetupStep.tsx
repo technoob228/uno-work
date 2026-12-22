@@ -1,7 +1,7 @@
 /**
  * Step 4 · Auto-setup. Left: what the frontier model is doing, with real
  * finds on every line and an honest error + Try again when a read really
- * failed (a computer that can't read the setup yet is skipped calmly). Right: a short personal quiz that runs meanwhile (and a
+ * failed (a computer that can't read the setup yet is skipped calmly). Right: one question that shapes the team meanwhile (and a
  * nudge to connect a subscription the history shows in use).
  *
  * @module components/onboarding/canon/CanonSetupStep
@@ -13,18 +13,18 @@ import {
   Loader2Icon,
   RotateCcwIcon,
   ShieldCheckIcon,
-  SparklesIcon,
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { cn } from "../../../lib/utils";
-import type {
-  CanonAiFamily,
-  CanonPhase,
-  CanonQuizId,
-  CanonQuizQuestion,
-  CanonReadChipState,
-  SubscriptionNudge,
+import {
+  type CanonAiFamily,
+  type CanonPhase,
+  type CanonQuizId,
+  type CanonQuizQuestion,
+  type CanonReadChipState,
+  type SubscriptionNudge,
+  WHAT_SETUP_READS,
 } from "../../../uno2/onboarding/canon/canonFlow";
 import { Input } from "../../ui/input";
 import { ProviderLogo } from "../../uno2/AISourcesView";
@@ -58,15 +58,10 @@ export interface CanonComputerChip {
 }
 
 export interface CanonQuizView {
-  /** null = all answered. */
+  /** null = answered. */
   readonly question: CanonQuizQuestion | null;
-  readonly index: number;
-  readonly total: number;
-  readonly summary: readonly {
-    readonly id: CanonQuizId;
-    readonly label: string;
-    readonly value: string;
-  }[];
+  /** The answer in words, once there is one. */
+  readonly answer: string | null;
   /** The option currently picked for the shown question. */
   readonly picked: string | null;
 }
@@ -82,22 +77,12 @@ function QuizCard(props: {
 
   if (!q) {
     return (
-      <div className="flex flex-col gap-3 px-5 py-4" data-testid="canon-quiz-done">
-        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <SparklesIcon className="size-4 text-primary" />
-          Your bots will work this way
-        </div>
-        <dl className="flex flex-col gap-2">
-          {props.quiz.summary.map((row) => (
-            <div key={row.id} className="flex items-center justify-between gap-3 text-[0.8125rem]">
-              <dt className="text-muted-foreground">{row.label}</dt>
-              <dd className="flex min-w-0 items-center gap-2">
-                <span className="truncate font-medium text-foreground">{row.value}</span>
-                <TextAction onClick={() => props.onChange(row.id)}>Change</TextAction>
-              </dd>
-            </div>
-          ))}
-        </dl>
+      <div
+        className="flex items-center justify-between gap-3 px-5 py-4 text-[0.8125rem]"
+        data-testid="canon-quiz-done"
+      >
+        <span className="min-w-0 truncate font-medium text-foreground">{props.quiz.answer}</span>
+        <TextAction onClick={() => props.onChange("focus")}>Change</TextAction>
       </div>
     );
   }
@@ -187,7 +172,6 @@ export function CanonSetupStep(props: {
   /** Nothing was read and a read failed: the run waits for Try again or Continue without it. */
   readonly blocked: boolean;
   readonly designError: string | null;
-  readonly auditLine: string | null;
   readonly nudges: readonly SubscriptionNudge[];
   readonly quiz: CanonQuizView;
   readonly onAnswer: (id: CanonQuizId, optionId: string | null, text?: string) => void;
@@ -197,12 +181,14 @@ export function CanonSetupStep(props: {
   readonly onConnectNudge: (family: CanonAiFamily) => void;
   readonly onDismissNudge: (family: CanonAiFamily) => void;
 }) {
+  // A computer that can't be read yet is not news: it just isn't in the line.
+  const computers = props.computers.filter((c) => c.state !== "skipped");
   const problem = props.failures.length > 0 || props.designError !== null;
   return (
     <div className="flex flex-col gap-7" data-testid="canon-step-setup">
       <CanonStepTitle
-        title="Setting up your workspace"
-        lead="Uno reads how you already work and builds your team of bots. It takes up to 5 minutes. Answer a few questions meanwhile."
+        title="Picking your bots"
+        lead="Uno looks at your projects and chats to see which bots would help you."
       />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="flex flex-col gap-4">
@@ -270,24 +256,21 @@ export function CanonSetupStep(props: {
             </div>
           ) : null}
 
-          {props.computers.length > 0 ? (
+          {computers.length > 0 ? (
             <div
               className="flex flex-wrap items-center gap-1.5 px-1 text-xs text-muted-foreground"
               data-testid="canon-read-from"
             >
               <span>Reading from</span>
-              {props.computers.map((c) => (
+              {computers.map((c) => (
                 <span
                   key={c.id}
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full border px-2 py-0.5",
                     c.state === "failed"
                       ? "border-warning/40 text-foreground"
-                      : c.state === "skipped"
-                        ? "border-border/60 text-muted-foreground/70"
-                        : "border-border",
+                      : "border-border",
                   )}
-                  {...(c.state === "skipped" ? { title: "Nothing to read here yet" } : {})}
                   data-testid={`canon-read-chip-${c.state}`}
                 >
                   {c.state === "reading" ? (
@@ -305,12 +288,7 @@ export function CanonSetupStep(props: {
 
           <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-muted-foreground">
             <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              Uno reads project folders and session titles, never the whole disk. No .env files,
-              keys or passwords leave your computers; a bot asks for a key by name when a task needs
-              it.
-              {props.auditLine ? ` ${props.auditLine}` : ""}
-            </span>
+            <span data-testid="canon-what-it-reads">{WHAT_SETUP_READS}</span>
           </p>
         </div>
 
@@ -324,14 +302,7 @@ export function CanonSetupStep(props: {
             />
           ))}
           <Uno2Section
-            label="While you wait"
-            aside={
-              props.quiz.question ? (
-                <span className="tabular-nums">
-                  {props.quiz.index + 1} of {props.quiz.total}
-                </span>
-              ) : null
-            }
+            label={props.quiz.question ? "While you wait" : "This week"}
             testId="canon-quiz"
           >
             <QuizCard quiz={props.quiz} onAnswer={props.onAnswer} onChange={props.onChangeAnswer} />
