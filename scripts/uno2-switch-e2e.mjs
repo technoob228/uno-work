@@ -163,6 +163,9 @@ try {
   }
 
   // 2. Desktop mode with bridge: classic -> 2.0 -> classic, same server process.
+  // Fresh restart: step 1 already consumed `bootstrapToken` (one-time use),
+  // and a restart re-seeds it unconsumed for this step's own session.
+  await startServer(false);
   let uno2Enabled = false;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
