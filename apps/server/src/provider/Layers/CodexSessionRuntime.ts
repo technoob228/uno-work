@@ -87,9 +87,6 @@ export type CodexTurnStartParamsWithCollaborationMode =
 const formatSchemaIssue = SchemaIssue.makeFormatterDefault();
 
 export type CodexResumeCursor = typeof CodexResumeCursorSchema.Type;
-type CodexThreadItem =
-  | EffectCodexSchema.V2ThreadReadResponse["thread"]["turns"][number]["items"][number]
-  | EffectCodexSchema.V2ThreadRollbackResponse["thread"]["turns"][number]["items"][number];
 
 export interface CodexSessionRuntimeOptions {
   readonly threadId: ThreadId;
@@ -193,7 +190,7 @@ export interface CodexSessionRuntimeSendTurnInput {
 
 export interface CodexThreadTurnSnapshot {
   readonly id: TurnId;
-  readonly items: ReadonlyArray<CodexThreadItem>;
+  readonly items: ReadonlyArray<unknown>;
 }
 
 export interface CodexThreadSnapshot {
@@ -528,9 +525,30 @@ export function isRecoverableThreadResumeError(error: unknown): boolean {
   return RECOVERABLE_THREAD_RESUME_ERROR_SNIPPETS.some((snippet) => message.includes(snippet));
 }
 
-type CodexThreadOpenResponse =
-  | CodexRpc.ClientRequestResponsesByMethod["thread/start"]
-  | CodexRpc.ClientRequestResponsesByMethod["thread/resume"];
+/**
+ * What Work reads of a thread Codex opens or reads back, and nothing else.
+ *
+ * The answers carry the chat's whole history, and the installed CLI updates
+ * itself while our generated schema stays put: 22.12 one `subAgentActivity`
+ * item (codex 0.175, any task big enough for helpers) made the strict decode of
+ * `thread/resume` fail, so a ChatGPT chat worked until its process was closed
+ * for idling and then said "The agent didn't start" on every message.
+ */
+const CodexOpenedThread = Schema.Struct({
+  cwd: Schema.String,
+  model: Schema.String,
+  thread: Schema.Struct({ id: Schema.String }),
+});
+type CodexOpenedThread = typeof CodexOpenedThread.Type;
+const decodeCodexOpenedThread = Schema.decodeUnknownEffect(CodexOpenedThread);
+
+const CodexThreadHistory = Schema.Struct({
+  thread: Schema.Struct({
+    id: Schema.String,
+    turns: Schema.Array(Schema.Struct({ id: Schema.String, items: Schema.Array(Schema.Unknown) })),
+  }),
+});
+const decodeCodexThreadHistory = Schema.decodeUnknownEffect(CodexThreadHistory);
 
 type CodexThreadOpenMethod = "thread/start" | "thread/resume";
 
@@ -538,7 +556,7 @@ interface CodexThreadOpenClient {
   readonly request: <M extends CodexThreadOpenMethod>(
     method: M,
     payload: CodexRpc.ClientRequestParamsByMethod[M],
-  ) => Effect.Effect<CodexRpc.ClientRequestResponsesByMethod[M], CodexErrors.CodexAppServerError>;
+  ) => Effect.Effect<CodexOpenedThread, CodexErrors.CodexAppServerError>;
 }
 
 export const openCodexThread = (input: {
@@ -551,7 +569,7 @@ export const openCodexThread = (input: {
   readonly resumeThreadId: string | undefined;
   readonly guarded?: boolean;
   readonly computerWorkspace?: boolean;
-}): Effect.Effect<CodexThreadOpenResponse, CodexErrors.CodexAppServerError> => {
+}): Effect.Effect<CodexOpenedThread, CodexErrors.CodexAppServerError> => {
   const resumeThreadId = input.resumeThreadId;
   const startParams = buildThreadStartParams({
     cwd: input.cwd,
@@ -566,22 +584,24 @@ export const openCodexThread = (input: {
     return input.client.request("thread/start", startParams);
   }
 
-  return input.client
-    .request("thread/resume", {
-      threadId: resumeThreadId,
-      ...startParams,
-    })
-    .pipe(
-      Effect.catchIf(isRecoverableThreadResumeError, (error) =>
-        Effect.logWarning("codex app-server thread resume fell back to fresh start", {
-          threadId: input.threadId,
-          requestedRuntimeMode: input.runtimeMode,
-          resumeThreadId,
-          recoverable: true,
-          cause: error.message,
-        }).pipe(Effect.andThen(input.client.request("thread/start", startParams))),
-      ),
-    );
+  const resumeParams = {
+    threadId: resumeThreadId,
+    ...startParams,
+    // Work keeps the chat itself: don't send megabytes of history nobody reads.
+    // Newer than our schema; a CLI that doesn't know it ignores it.
+    excludeTurns: true,
+  };
+  return input.client.request("thread/resume", resumeParams).pipe(
+    Effect.catchIf(isRecoverableThreadResumeError, (error) =>
+      Effect.logWarning("codex app-server thread resume fell back to fresh start", {
+        threadId: input.threadId,
+        requestedRuntimeMode: input.runtimeMode,
+        resumeThreadId,
+        recoverable: true,
+        cause: error.message,
+      }).pipe(Effect.andThen(input.client.request("thread/start", startParams))),
+    ),
+  );
 };
 
 function readNotificationThreadId(notification: CodexServerNotification): string | undefined {
@@ -732,6 +752,24 @@ function shouldSuppressChildConversationNotification(
   );
 }
 
+/** A turn, usage or status event of a thread other than the chat's own. */
+function isHelperThreadLifecycle(
+  notification: Pick<CodexServerNotification, "method" | "params">,
+  chatThreadId: string | undefined,
+): boolean {
+  switch (notification.method) {
+    case "turn/started":
+    case "turn/completed":
+    case "thread/status/changed":
+    case "thread/tokenUsage/updated": {
+      const { threadId } = notification.params as { readonly threadId: string };
+      return chatThreadId !== undefined && threadId !== chatThreadId;
+    }
+    default:
+      return false;
+  }
+}
+
 function toCodexUserInputAnswer(
   questionId: string,
   value: ProviderUserInputAnswers[string],
@@ -794,15 +832,16 @@ function updateSession(
 }
 
 function parseThreadSnapshot(
-  response: EffectCodexSchema.V2ThreadReadResponse | EffectCodexSchema.V2ThreadRollbackResponse,
-): CodexThreadSnapshot {
-  return {
-    threadId: response.thread.id,
-    turns: response.thread.turns.map((turn) => ({
-      id: TurnId.make(turn.id),
-      items: turn.items,
+  method: "thread/read" | "thread/rollback",
+  response: unknown,
+): Effect.Effect<CodexThreadSnapshot, CodexErrors.CodexAppServerProtocolParseError> {
+  return decodeCodexThreadHistory(response).pipe(
+    Effect.mapError((error) => toProtocolParseError(`Invalid ${method} response payload`, error)),
+    Effect.map(({ thread }) => ({
+      threadId: thread.id,
+      turns: thread.turns.map((turn) => ({ id: TurnId.make(turn.id), items: turn.items })),
     })),
-  };
+  );
 }
 
 export const makeCodexSessionRuntime = (
@@ -942,6 +981,8 @@ export const makeCodexSessionRuntime = (
         ),
       );
 
+    const currentSessionProviderThreadId = Effect.map(Ref.get(sessionRef), currentProviderThreadId);
+
     const handleRawNotification = (notification: CodexServerNotification) =>
       Effect.gen(function* () {
         const payload = notification.params;
@@ -957,6 +998,13 @@ export const makeCodexSessionRuntime = (
         rememberCollabReceiverTurns(collabReceiverTurns, notification, route.turnId);
         if (childParentTurnId && shouldSuppressChildConversationNotification(notification.method)) {
           yield* Ref.set(collabReceiverTurnsRef, collabReceiverTurns);
+          return;
+        }
+
+        // Helpers of newer Codex (`subAgentActivity`) run in threads of their own that
+        // no collabAgentToolCall announces: their turns, usage and status are not
+        // this chat's.
+        if (isHelperThreadLifecycle(notification, yield* currentSessionProviderThreadId)) {
           return;
         }
 
@@ -1001,8 +1049,6 @@ export const makeCodexSessionRuntime = (
           ...(payload !== undefined ? { payload } : {}),
         });
       });
-
-    const currentSessionProviderThreadId = Effect.map(Ref.get(sessionRef), currentProviderThreadId);
 
     yield* client.handleServerNotification("thread/started", (payload) =>
       currentSessionProviderThreadId.pipe(
@@ -1404,7 +1450,20 @@ export const makeCodexSessionRuntime = (
       const requestedModel = normalizeCodexModelSlug(options.model);
 
       const opened = yield* openCodexThread({
-        client,
+        client: {
+          request: (method, payload) =>
+            client.raw
+              .request(method, payload)
+              .pipe(
+                Effect.flatMap((response) =>
+                  decodeCodexOpenedThread(response).pipe(
+                    Effect.mapError((error) =>
+                      toProtocolParseError(`Invalid ${method} response payload`, error),
+                    ),
+                  ),
+                ),
+              ),
+        },
         threadId: options.threadId,
         runtimeMode: options.runtimeMode,
         cwd: options.cwd,
@@ -1523,16 +1582,16 @@ export const makeCodexSessionRuntime = (
         }),
       readThread: Effect.gen(function* () {
         const providerThreadId = yield* readProviderThreadId;
-        const response = yield* client.request("thread/read", {
+        const response = yield* client.raw.request("thread/read", {
           threadId: providerThreadId,
           includeTurns: true,
         });
-        return parseThreadSnapshot(response);
+        return yield* parseThreadSnapshot("thread/read", response);
       }),
       rollbackThread: (numTurns) =>
         Effect.gen(function* () {
           const providerThreadId = yield* readProviderThreadId;
-          const response = yield* client.request("thread/rollback", {
+          const response = yield* client.raw.request("thread/rollback", {
             threadId: providerThreadId,
             numTurns,
           });
@@ -1540,7 +1599,7 @@ export const makeCodexSessionRuntime = (
             status: "ready",
             activeTurnId: undefined,
           });
-          return parseThreadSnapshot(response);
+          return yield* parseThreadSnapshot("thread/rollback", response);
         }),
       respondToRequest: (requestId, decision) =>
         Effect.gen(function* () {

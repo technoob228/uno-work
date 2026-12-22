@@ -71,12 +71,54 @@ export const encodeOptionalPayload = <A, I>(
   );
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const withoutErrorCode = (error: unknown): unknown => {
+  if (!isRecord(error)) return error;
+  const { codexErrorInfo: _unknownCode, ...rest } = error;
+  return rest;
+};
+
+/**
+ * A turn's start, end or error without the parts a newer codex keeps adding
+ * values to (thread items, error codes). A notification that doesn't decode is
+ * dropped, and a dropped `turn/completed` leaves the chat "working" for good.
+ */
+const turnNotificationCore = (method: string, raw: unknown): unknown => {
+  if (!isRecord(raw)) return undefined;
+  switch (method) {
+    case "turn/started":
+    case "turn/completed":
+      return isRecord(raw.turn)
+        ? {
+            ...raw,
+            turn: {
+              ...raw.turn,
+              items: [],
+              ...("error" in raw.turn ? { error: withoutErrorCode(raw.turn.error) } : {}),
+            },
+          }
+        : undefined;
+    case "error":
+      return { ...raw, error: withoutErrorCode(raw.error) };
+    default:
+      return undefined;
+  }
+};
+
 export const decodeNotificationPayload = <A, I>(
   method: string,
   schema: Schema.Codec<A, I> | undefined,
   raw: unknown,
 ): Effect.Effect<A, CodexError.CodexAppServerProtocolParseError> =>
   decodeOptionalPayload(method, schema, raw).pipe(
+    Effect.catch((error) => {
+      const core = turnNotificationCore(method, raw);
+      return core === undefined
+        ? Effect.fail(error)
+        : decodeOptionalPayload(method, schema, core).pipe(Effect.mapError(() => error));
+    }),
     Effect.mapError(
       (error) =>
         new CodexError.CodexAppServerProtocolParseError({
