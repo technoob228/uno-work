@@ -543,6 +543,7 @@ export function SummonBar() {
           },
         }).finally(() => clearTimeout(progress));
         if (pillCommandHandled(run)) {
+          eyesRef.current?.closeEyes();
           setDraft("");
           setStatusError(null);
           setDirectReply({
