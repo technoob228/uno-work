@@ -6,7 +6,7 @@ import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
 import { IconsView } from "./FinderBrowsers";
-import type { FinderItem, FolderListing } from "./useFinderData";
+import type { FinderItem } from "./useFinderData";
 
 const item = (name: string, isFolder: boolean, environment = "env-1"): FinderItem =>
   ({
@@ -37,13 +37,10 @@ it("a file dragged onto a folder moves there, onto a file or another computer do
   await render(
     <div className="h-96 w-[700px]">
       <IconsView
-        {...({
-          listing: { items, isLoading: false, error: null } as unknown as FolderListing,
-          empty: "Empty",
-          selected: null,
-          onLayout: () => {},
-          handlers: { onPick: vi.fn(), onOpen: vi.fn(), onMenu: vi.fn(), onMoveInto },
-        } as unknown as React.ComponentProps<typeof IconsView>)}
+        items={items}
+        selected={null}
+        onLayout={() => {}}
+        handlers={{ onPick: vi.fn(), onOpen: vi.fn(), onMenu: vi.fn(), onMoveInto }}
       />
     </div>,
   );
