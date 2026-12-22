@@ -85,6 +85,11 @@ const BootstrapEnvelopeSchema = Schema.Struct({
   devUrl: Schema.optional(Schema.URLFromString),
   noBrowser: Schema.optional(Schema.Boolean),
   desktopBootstrapToken: Schema.optional(Schema.String),
+  /**
+   * Desktop only: the shell's pointer to a signed UI it verified (over the
+   * air, apps/desktop/src/uiOta). Served while it holds an index.html.
+   */
+  uiStaticDir: Schema.optional(Schema.String),
   autoBootstrapProjectFromCwd: Schema.optional(Schema.Boolean),
   logWebSocketEvents: Schema.optional(Schema.Boolean),
   tailscaleServeEnabled: Schema.optional(Schema.Boolean),
@@ -374,6 +379,8 @@ export const resolveServerConfig = (
       () => 443,
     );
     const staticDir = devUrl ? undefined : yield* resolveStaticDir();
+    const uiOverlayDir =
+      !devUrl && mode === "desktop" && bootstrap?.uiStaticDir ? bootstrap.uiStaticDir : undefined;
     const host = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.host,
@@ -409,6 +416,7 @@ export const resolveServerConfig = (
       serverTracePath,
       host,
       staticDir,
+      ...(uiOverlayDir ? { uiOverlayDir } : {}),
       devUrl,
       noBrowser,
       startupPresentation,

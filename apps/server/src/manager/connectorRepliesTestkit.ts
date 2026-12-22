@@ -61,18 +61,12 @@ export class World {
   turns: ProjectionTurnRepositoryShape | null = null;
   script: (text: string) => Script = (text) => ({ durationMs: 30_000, answer: `ответ: ${text}` });
   private timer: ReturnType<typeof setInterval> | null = null;
-  private stopped = false;
 
   start() {
-    this.stopped = false;
-    this.timer = setInterval(() => {
-      if (!this.stopped) void this.step();
-    }, 10);
+    this.timer = setInterval(() => void this.step(), 10);
   }
   stop() {
-    this.stopped = true;
     if (this.timer !== null) clearInterval(this.timer);
-    this.timer = null;
   }
 
   private setSession(status: string, activeTurnId: string | null, lastError: string | null = null) {
@@ -110,9 +104,7 @@ export class World {
               checkpointFiles: [],
             })
             .pipe(Effect.ignore),
-          // The test that owns the database may already be over while a tick is
-          // in flight; a closed database must not fail the whole run.
-        ).catch(() => undefined);
+        );
   }
 
   private async step() {

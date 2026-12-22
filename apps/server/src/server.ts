@@ -29,6 +29,8 @@ import { SelfWatchdogLive, takeWatchdogExitFlagAtStart } from "./selfWatchdog.ts
 import { EconomyPresenceLive } from "./economy/EconomyPresence.ts";
 import { ServerBrowserLive } from "./serverBrowser.ts";
 import { homeSuggestionsRouteLayer } from "./homeSuggestionsHttp.ts";
+import { jarvisStreamRouteLayer } from "./jarvisStream.ts";
+import { jarvisVisualRouteLayer } from "./jarvisVisual.ts";
 import { fixWorkPrepareRouteLayer } from "./fixWork/fixWorkHttp.ts";
 import {
   selfUpdateAgentsRouteLayer,
@@ -54,6 +56,8 @@ import { automationsRouteLayers } from "./automations/http.ts";
 import { networkRouteLayers } from "./network/http.ts";
 import { NetworkServiceLive } from "./network/NetworkService.ts";
 import { assistantMoveRouteLayers } from "./assistants/assistantMoveHttp.ts";
+import { onboardingRouteLayers } from "./onboarding/http.ts";
+import { internalMyComputerRouteLayers } from "./myComputer/internalExecHttp.ts";
 import { AutomationEventLoopLive } from "./automations/eventLoop.ts";
 import { AssistantDraftServiceLive } from "./setupTools/AssistantDraftService.ts";
 import { AssistantTeamLive } from "./assistants/assistantTeamLive.ts";
@@ -63,6 +67,7 @@ import { AgentMailServiceLive } from "./setupTools/AgentMailService.ts";
 import { MaterialsServiceLive } from "./setupTools/MaterialsService.ts";
 import {
   filesOfficeVersionsRouteLayer,
+  filesRawPutRouteLayer,
   filesRawRouteLayer,
   filesShareRouteLayers,
   previewSiteFileRouteLayer,
@@ -278,6 +283,7 @@ import { PluginRuntimeLive } from "./plugins/PluginRuntime.ts";
 import { ReminderSchedulerLive } from "./reminders/Layers/ReminderScheduler.ts";
 import { NetService } from "@t3tools/shared/Net";
 import { installStartupGate } from "./startupGate.ts";
+import { guardUpgradeSockets } from "./networkErrorGuard.ts";
 import { portPreviewLayer } from "./portPreviewHttp.ts";
 import { warmOfficeEngineCompression } from "./officeEngineAssets.ts";
 import { disableTailscaleServe, ensureTailscaleServe } from "@t3tools/tailscale";
@@ -317,6 +323,8 @@ const HttpServerLive = Layer.unwrap(
       return NodeHttpServer.layer(
         () => {
           const server = NodeHttp.createServer();
+          // First: an upgrade socket reset before `ws` takes it must not kill the daemon.
+          guardUpgradeSockets(server);
           installStartupGate(server);
           return server;
         },
@@ -724,6 +732,8 @@ const RuntimeServicesLive = ServerRuntimeStartupLive.pipe(
   Layer.provideMerge(RuntimeDependenciesLive),
 );
 
+const jarvisRoutesLayer = Layer.merge(jarvisStreamRouteLayer, jarvisVisualRouteLayer);
+
 export const makeRoutesLayer = Layer.mergeAll(
   authBearerBootstrapRouteLayer,
   authBootstrapRouteLayer,
@@ -764,6 +774,7 @@ export const makeRoutesLayer = Layer.mergeAll(
   selfUpdateCancelRouteLayer,
   fixWorkPrepareRouteLayer,
   homeSuggestionsRouteLayer,
+  jarvisRoutesLayer,
   browserBridgeCommandRouteLayer,
   browserBridgeLoginRouteLayer,
   browserBridgeCommandResultRouteLayer,
@@ -845,6 +856,7 @@ export const makeRoutesLayer = Layer.mergeAll(
   staticAndDevRouteLayer,
   websocketRpcRouteLayer,
   filesRawRouteLayer,
+  filesRawPutRouteLayer,
   filesOfficeVersionsRouteLayer,
   previewSiteIssueRouteLayer,
   previewSiteFileRouteLayer,
@@ -860,6 +872,11 @@ export const makeRoutesLayer = Layer.mergeAll(
   ...networkRouteLayers,
   // An assistant moves to another computer of the account (10.11).
   ...assistantMoveRouteLayers,
+  // Canonical Onboarding metadata-only local scanner (Wave 2 Track 2A).
+  ...onboardingRouteLayers,
+  // M7-signed personal Mac Hands exec bridge — unmounted by default (404),
+  // opt-in only via UNO_WORK_ENABLE_INTERNAL_MY_COMPUTER_EXEC=1.
+  ...internalMyComputerRouteLayers,
 ).pipe(
   Layer.provide(browserApiCorsLayer),
   // Provided last, so built first: the outermost global middleware. A request
