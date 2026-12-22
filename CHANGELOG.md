@@ -8,6 +8,17 @@
 
 ---
 
+## v0.0.221 — 2026-12-22
+
+- **A chat hears how the chats it started ended.** When an agent hands work to another chat, here or on a cloud computer, the result comes back by itself and the agent goes on. No more asking "so, what happened?". It also works after a restart and when the other chat stops with a question.
+- **Uno Work 2.0 early access: messages.** Your message shows at once and goes out once. If it couldn't be sent, it stays in the chat with Send again, even after you leave the chat or reload. What the bot is doing now stands in one quiet line under the message box, so the text you are reading doesn't jump.
+- **Tasks open with their result.** Click a task to see what came out of it on the right. Things you said that nobody started are kept in one Later list.
+- **Files and chats by mouse.** Drag a chat onto a bot to give it as context, hand a bot any file up to 50 MB, and drag files into folders.
+- **Screen recording.** Done and Pause on the bar take clicks on Mac. The video is saved while you record. Discard stops everything and deletes the file.
+- **Quick Bar.** A second key talks with your screen and camera. The first key looks at the screen only when you ask about it.
+- **Accounts and AI plans** show up right after you sign in.
+- **First setup of bots.** Uno suggests bots from your own projects and says why. Running the setup again never changes the bots you already have.
+
 ## v0.0.220 — 2026-12-22
 
 - **Chats continue after an update.** When Uno Work on your computer updates or restarts itself while an agent is working, the chat picks the task up by itself. You no longer have to press Try again. Quitting the app still stops the agents.
