@@ -34,7 +34,11 @@ export function UnoAgentAccessRow({
 }) {
   const settings = useEnvironmentSettings(environmentId);
   const { updateSettings } = useUpdateEnvironmentSettings(environmentId);
-  const hasKey = (settings?.uno?.apiKey ?? "").length > 0;
+  // On the person's own computer the app puts an AI-only key here after sign-in
+  // (`unollm_`): it opens no account. A cloud computer has its own token too.
+  const apiKey = settings?.uno?.apiKey ?? "";
+  const hasKey =
+    apiKey.length > 0 && (!apiKey.startsWith("unollm_") || settings?.uno?.boxId != null);
   const level = clampUnoAgentAccessLevel(settings?.uno?.agentAccess ?? "read");
   return (
     <SettingsRow

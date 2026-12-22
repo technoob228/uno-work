@@ -1,10 +1,17 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os, { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { assert, it } from "@effect/vitest";
+import { DESKTOP_AI_KEY_NOTE_FILE } from "@t3tools/shared/desktopAiKey";
 import { Duration, Effect, Fiber, Layer, Ref } from "effect";
+import { afterEach, beforeEach, vi } from "vitest";
 
 import {
   ServerSecretStore,
   type ServerSecretStoreShape,
 } from "./auth/Services/ServerSecretStore.ts";
+import { ServerConfig } from "./config.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
 import {
   UNO_GATEWAY_KEY_SECRET_KEY,
@@ -13,6 +20,17 @@ import {
   gatewayKeyState,
   looksLikeUnoBox,
 } from "./unoGatewayKey.ts";
+
+// These tests also run on a cloud computer, where the real id and hostname say
+// "Uno box": here the machine is a laptop unless the settings say otherwise.
+beforeEach(() => {
+  vi.stubEnv("UNO_BOX_ID", undefined);
+  vi.spyOn(os, "hostname").mockReturnValue("laptop");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 const ACCOUNT_KEY = "uno_usr_abcd1234";
 
@@ -206,6 +224,41 @@ it("a key is pending only on an Uno box, and only for the grace window", () => {
   assert.strictEqual(gatewayKeyState({ ...base, onUnoBox: true, now: 91_000 }), "missing");
   // A laptop without sign-in: nothing is on its way.
   assert.strictEqual(gatewayKeyState({ ...base, onUnoBox: false, now: 2_000 }), "missing");
+  // Just signed in on a laptop: the desktop app is asking for the key.
+  const laptop = { ...base, onUnoBox: false, desktopAskedAt: 500_000 };
+  assert.strictEqual(gatewayKeyState({ ...laptop, now: 510_000 }), "pending");
+  assert.strictEqual(gatewayKeyState({ ...laptop, now: 591_000 }), "missing");
+  // The clock went back a lot: not "pending" forever.
+  assert.strictEqual(gatewayKeyState({ ...laptop, now: 100_000 }), "missing");
+});
+
+it.live("on a laptop a message waits while the desktop app asks for the key", () => {
+  const dir = mkdtempSync(join(tmpdir(), "uno-gateway-key-"));
+  const note = join(dir, DESKTOP_AI_KEY_NOTE_FILE);
+  return Effect.gen(function* () {
+    const gateway = yield* UnoGatewayKey;
+    assert.strictEqual(yield* gateway.keyState(), "missing");
+    writeFileSync(note, JSON.stringify({ keys: [], pendingSince: Date.now() }));
+    assert.strictEqual(yield* gateway.keyState(), "pending");
+    // The console gave none: nobody is kept waiting.
+    writeFileSync(note, JSON.stringify({ keys: [] }));
+    assert.strictEqual(yield* gateway.keyState(), "missing");
+  }).pipe(
+    Effect.provide(
+      UnoGatewayKeyLive.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            ServerSettingsService.layerTest({ uno: { apiKey: "" } }),
+            secretStoreLayer(),
+            Layer.succeed(ServerConfig, {
+              settingsPath: join(dir, "settings.json"),
+            } as ServerConfig["Service"]),
+          ),
+        ),
+      ),
+    ),
+    Effect.ensuring(Effect.sync(() => rmSync(dir, { recursive: true, force: true }))),
+  );
 });
 
 it("recognises an Uno box by its id, token or hostname", () => {

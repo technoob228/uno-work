@@ -287,6 +287,10 @@
     "./uno2Eligibility": {
       "types": "./src/uno2Eligibility.ts",
       "import": "./src/uno2Eligibility.ts"
+    },
+    "./desktopAiKey": {
+      "types": "./src/desktopAiKey.ts",
+      "import": "./src/desktopAiKey.ts"
     }
   },
   "scripts": {

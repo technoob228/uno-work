@@ -175,6 +175,8 @@ const ACCOUNT_QUERY_ROOTS = [
   ["computers"],
   ["myComputer"],
   ["uno2"],
+  // Uno's engine: the desktop app gets its AI key with the sign-in.
+  ["uno-assistant"],
 ] as const;
 
 /**

@@ -151,7 +151,14 @@ export function resetAccountAuthMeCache(): void {
 }
 
 /** Query roots that hold answers from the Uno account (menus, Settings, Security, computers). */
-const ACCOUNT_QUERY_ROOTS = [["workspace"], ["account"], ["computers"], ["myComputer"]] as const;
+const ACCOUNT_QUERY_ROOTS = [
+  ["workspace"],
+  ["account"],
+  ["computers"],
+  ["myComputer"],
+  // Uno's engine: the desktop app gets its AI key with the sign-in.
+  ["uno-assistant"],
+] as const;
 
 /**
  * The interface signed in or out: forget the shared /auth/me answer and every

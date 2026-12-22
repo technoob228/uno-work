@@ -30,6 +30,8 @@ import {
   type Uno2BotsProbeResponse,
 } from "@t3tools/shared/uno2Eligibility";
 
+import { UnoAiKey } from "./unoAiKey.ts";
+
 export const UNO_CONSOLE_URL = (
   process.env.UNO_WORK_DEV_CONSOLE_URL?.trim() || "https://console.uno.place"
 ).replace(/\/+$/, "");
@@ -58,6 +60,8 @@ export interface UnoAccountDeps {
   readonly localBotsKey?: string;
   /** Returns whether Uno Work 2.0 is currently enabled (default false: release-only routes & responses). */
   readonly isUno2Enabled?: () => boolean;
+  /** The local server's settings.json: gets this sign-in's Uno AI key (unoAiKey.ts). */
+  readonly serverSettingsPath?: string;
   /** Called when a 401 from the console wipes the stored desktop account token. */
   readonly onAuthLost?: () => void;
 }
@@ -347,9 +351,32 @@ export class UnoAccountService {
   private signInInFlight: Promise<DesktopUnoAccountStatus> | null = null;
   private cancelSignIn: (() => void) | null = null;
   private readonly deps: UnoAccountDeps;
+  private readonly aiKey: UnoAiKey | null;
 
   constructor(deps: UnoAccountDeps) {
     this.deps = deps;
+    this.aiKey = deps.serverSettingsPath
+      ? new UnoAiKey({
+          settingsPath: deps.serverSettingsPath,
+          fetch: deps.fetch,
+          consoleUrl: this.consoleUrl,
+          token: () => this.read()?.token ?? null,
+          onSignInLost: (token) => {
+            if (this.read()?.token !== token) return;
+            this.deps.onAuthLost?.();
+            this.write(null);
+          },
+        })
+      : null;
+  }
+
+  /**
+   * Main process only: the local server gets this sign-in's Uno AI key. Called
+   * at start and after a sign-in; the key itself never goes to the window's
+   * account calls. Never throws.
+   */
+  ensureAiKey(): Promise<void> {
+    return this.aiKey?.ensure() ?? Promise.resolve();
   }
 
   private get consoleUrl(): string {
@@ -383,6 +410,9 @@ export class UnoAccountService {
   private write(account: StoredAccount | null): void {
     if (account === null) {
       FS.rmSync(this.deps.filePath, { force: true });
+      // However the sign-in ended (sign-out, revoked at the console), its AI
+      // key goes with it.
+      this.aiKey?.drop();
       return;
     }
     if (!this.deps.codec.isEncryptionAvailable()) {
@@ -432,27 +462,29 @@ export class UnoAccountService {
    */
   async signOut(): Promise<DesktopUnoAccountStatus> {
     const account = this.read();
-    if (account) {
-      try {
-        const response = await this.deps.fetch(`${this.consoleUrl}/api/v1/work/desktop-token`, {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${account.token}` },
-          signal: AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS),
-        });
-        // 401: already revoked or deleted at the console — nothing to do.
-        if (!response.ok && response.status !== 401) {
-          console.warn("[uno-account] the console didn't revoke the sign-in", {
-            status: response.status,
-          });
-        }
-      } catch (error) {
-        console.warn("[uno-account] couldn't reach the console to revoke the sign-in", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
+    if (account) await this.revokeSignIn(account.token);
     this.write(null);
     return this.status();
+  }
+
+  private async revokeSignIn(token: string): Promise<void> {
+    try {
+      const response = await this.deps.fetch(`${this.consoleUrl}/api/v1/work/desktop-token`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS),
+      });
+      // 401: already revoked or deleted at the console — nothing to do.
+      if (!response.ok && response.status !== 401) {
+        console.warn("[uno-account] the console didn't revoke the sign-in", {
+          status: response.status,
+        });
+      }
+    } catch (error) {
+      console.warn("[uno-account] couldn't reach the console to revoke the sign-in", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /**
@@ -510,6 +542,8 @@ export class UnoAccountService {
         typeof body.user?.id === "number" && Number.isSafeInteger(body.user.id) && body.user.id > 0
           ? body.user.id
           : null;
+      const previous = this.read();
+      const previousId = this.accountId();
       this.write({
         token: body.token,
         email: typeof body.user?.email === "string" ? body.user.email : null,
@@ -518,6 +552,12 @@ export class UnoAccountService {
       console.info("[uno-account] sign-in saved", {
         hasEmail: typeof body.user?.email === "string" && body.user.email.length > 0,
       });
+      if (previous && previous.token !== body.token) {
+        this.aiKey?.drop();
+        // Someone else's account from now on: the old sign-in, and the AI key
+        // it holds, are over — the same as signing out first.
+        if (previousId !== this.accountId()) await this.revokeSignIn(previous.token);
+      }
       return this.status();
     } finally {
       close();

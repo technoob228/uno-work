@@ -2650,6 +2650,7 @@ function initializeDesktopMode(): void {
     openExternal: (url: string) => shell.openExternal(url),
     fetch: (input, init) => net.fetch(input as string, init),
     isUno2Enabled: () => Boolean(uno2Lifetime),
+    serverSettingsPath: SERVER_SETTINGS_PATH,
     onAuthLost: () => uno2Switch.revoke("denied"),
     ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
     ...(localBotsUrl ? { localBotsUrl } : {}),
@@ -2730,6 +2731,7 @@ function registerIpcHandlers(): void {
     const status = await unoAccount.signIn();
     const nextAccountId = unoAccount.accountId();
     if (previousAccountId !== nextAccountId) uno2Switch.revoke("changed");
+    void unoAccount.ensureAiKey();
     const window = getNonSummonWindow();
     if (window) {
       revealWindow(window);
@@ -4330,6 +4332,7 @@ async function bootstrap(): Promise<void> {
     startBackend();
   }
   writeDesktopLogHeader("bootstrap backend start requested");
+  void unoAccount.ensureAiKey();
   void ensureUnoCodeInstalled();
   ensureInitialBackendWindowOpen();
 }

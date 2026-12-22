@@ -21,10 +21,15 @@
  * настроить ключ», а не «агент получил право покупать».
  */
 import { Context, Duration, Effect, Layer, Ref } from "effect";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
+
+import { DESKTOP_AI_KEY_NOTE_FILE, parseDesktopAiKeyNote } from "@t3tools/shared/desktopAiKey";
 
 import { type ThreadAppLabels, makeThreadAppLabels } from "./appSdk/appTaskLabel.ts";
 import { ServerSecretStore } from "./auth/Services/ServerSecretStore.ts";
+import { ServerConfig } from "./config.ts";
 import {
   looksLikeUnoBoxHostname,
   parseUnoBoxIdFromEnvironment,
@@ -67,7 +72,9 @@ export function isGatewayScopedKey(key: string): boolean {
  * - `ready` — есть;
  * - `pending` — нет, но вот-вот будет: это Uno-бокс, и консоль дописывает ключ
  *   в settings.json через секунды после входа. Чат Uno в это время не
- *   отправляет человека в Settings, а ждёт (`awaitHarnessKey`);
+ *   отправляет человека в Settings, а ждёт (`awaitHarnessKey`). То же на
+ *   ноутбуке сразу после «Sign in with Uno»: ключ просит приложение
+ *   (apps/desktop/src/unoAiKey.ts) и отмечает это в записке рядом с настройками;
  * - `missing` — нет и не ожидается (ноутбук без входа; бокс, которому ключ так
  *   и не пришёл за {@link GATEWAY_KEY_GRACE}).
  */
@@ -83,10 +90,14 @@ export function gatewayKeyState(input: {
   readonly firstAskedAt: number;
   readonly now: number;
   readonly graceMs?: number;
+  /** Приложение на ноутбуке просит ключ с этого момента (мс); null — не просит. */
+  readonly desktopAskedAt?: number | null;
 }): GatewayKeyState {
   if (input.key.length > 0) return "ready";
-  if (!input.onUnoBox) return "missing";
   const grace = input.graceMs ?? Duration.toMillis(GATEWAY_KEY_GRACE);
+  const asked = input.desktopAskedAt ?? null;
+  if (asked !== null && Math.abs(input.now - asked) < grace) return "pending";
+  if (!input.onUnoBox) return "missing";
   return input.now - input.firstAskedAt < grace ? "pending" : "missing";
 }
 
@@ -156,6 +167,18 @@ const makeUnoGatewayKey = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const secretStore = yield* ServerSecretStore;
   const cache = yield* Ref.make<CacheEntry | null>(null);
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const desktopNotePath =
+    config._tag === "Some"
+      ? path.join(path.dirname(config.value.settingsPath), DESKTOP_AI_KEY_NOTE_FILE)
+      : null;
+  const desktopAskedAt =
+    desktopNotePath === null
+      ? Effect.succeed(null)
+      : Effect.tryPromise(() => readFile(desktopNotePath, "utf8")).pipe(
+          Effect.map((raw) => parseDesktopAiKeyNote(raw).pendingSince ?? null),
+          Effect.orElseSucceed(() => null),
+        );
 
   const resolve = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -240,6 +263,7 @@ const makeUnoGatewayKey = Effect.gen(function* () {
         }),
         firstAskedAt,
         now,
+        desktopAskedAt: yield* desktopAskedAt,
       });
     });
 
