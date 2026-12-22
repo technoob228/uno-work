@@ -18,7 +18,11 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   UnifiedSettings,
 } from "@t3tools/contracts/settings";
-import { groupProjectsAcrossComputersOnce, resetOldSidebarsOnce } from "~/featureFlags";
+import {
+  groupProjectsAcrossComputersOnce,
+  resetOldSidebarsOnce,
+  showAllComputersChatsOnce,
+} from "~/featureFlags";
 import { ensureLocalApi } from "~/localApi";
 import { Struct } from "effect";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -78,8 +82,12 @@ async function hydrateClientSettings(): Promise<void> {
         reset.settings,
         DEFAULT_CLIENT_SETTINGS.sidebarProjectGroupingMode,
       );
-      if (reset.changed || grouped.changed) {
-        persistClientSettings(grouped.settings);
+      const allComputers = showAllComputersChatsOnce(
+        grouped.settings,
+        DEFAULT_CLIENT_SETTINGS.sidebarEnvironmentScope,
+      );
+      if (reset.changed || grouped.changed || allComputers.changed) {
+        persistClientSettings(allComputers.settings);
       } else if (persistedSettings) {
         replaceClientSettingsSnapshot(loaded);
       }

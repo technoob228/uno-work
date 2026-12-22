@@ -17,6 +17,11 @@
 import { useEffect, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../environments/primary";
+import {
+  type SavedEnvironmentConnectionState,
+  useSavedEnvironmentRegistryStore,
+  useSavedEnvironmentRuntimeStore,
+} from "../environments/runtime/catalog";
 import { selectEnvironmentState, useStore } from "../store";
 
 /** How long a screen waits for the computer's first snapshot before its empty state. */
@@ -62,4 +67,46 @@ export function useFirstSnapshotPending(): boolean {
   );
   const graceOver = useFirstSnapshotGraceOver();
   return isFirstSnapshotPending({ waitedEnvironmentId, bootstrapComplete, graceOver });
+}
+
+/** Pure rule (tested): is some other computer's list still on its way? */
+export function isOtherComputerPending(input: {
+  readonly computers: ReadonlyArray<{
+    readonly connectionState: SavedEnvironmentConnectionState | undefined;
+    readonly bootstrapComplete: boolean;
+  }>;
+  readonly graceOver: boolean;
+}): boolean {
+  if (input.graceOver) return false;
+  return input.computers.some(
+    (computer) =>
+      !computer.bootstrapComplete &&
+      // No state yet: the app has only just opened and hasn't dialed it.
+      (computer.connectionState === undefined ||
+        computer.connectionState === "connecting" ||
+        computer.connectionState === "connected" ||
+        // The first try failed; it is being tried again (service.ts).
+        computer.connectionState === "error"),
+  );
+}
+
+/**
+ * The sidebar with every computer's chats in one list: an empty list isn't
+ * "No chats yet" while another computer is still connecting (22.12: the
+ * desktop app opened on an empty Mac while the chats were coming from the
+ * cloud). Same cap from page load.
+ */
+export function useOtherComputersPending(): boolean {
+  const records = useSavedEnvironmentRegistryStore((state) => state.byId);
+  const runtime = useSavedEnvironmentRuntimeStore((state) => state.byId);
+  const graceOver = useFirstSnapshotGraceOver();
+  return useStore((store) =>
+    isOtherComputerPending({
+      computers: Object.values(records).map((record) => ({
+        connectionState: runtime[record.environmentId]?.connectionState,
+        bootstrapComplete: selectEnvironmentState(store, record.environmentId).bootstrapComplete,
+      })),
+      graceOver,
+    }),
+  );
 }

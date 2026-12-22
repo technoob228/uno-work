@@ -335,3 +335,32 @@ export function groupProjectsAcrossComputersOnce<
     changed: true,
   };
 }
+
+/**
+ * One-time move done by 0.0.223: the sidebar shows the chats of every computer
+ * together. That was the decision of 28.10, but only the demo got it: the
+ * stored default stayed "this computer only", and the desktop app, which
+ * always opens on the Mac, showed "No chats yet" to people whose chats live on
+ * a cloud computer. Settings are stored whole, so the old default can't be
+ * told from a choice; after the move the person's choice stays.
+ */
+export const ALL_COMPUTERS_CHATS_MARKER = "_allComputersChats0223";
+
+export function showAllComputersChatsOnce<
+  T extends {
+    readonly featureFlags: Readonly<Record<string, boolean>>;
+    readonly sidebarEnvironmentScope: string;
+  },
+>(settings: T, allComputers: T["sidebarEnvironmentScope"]): { settings: T; changed: boolean } {
+  if (settings.featureFlags[ALL_COMPUTERS_CHATS_MARKER] === true) {
+    return { settings, changed: false };
+  }
+  return {
+    settings: {
+      ...settings,
+      featureFlags: { ...settings.featureFlags, [ALL_COMPUTERS_CHATS_MARKER]: true },
+      sidebarEnvironmentScope: allComputers,
+    },
+    changed: true,
+  };
+}

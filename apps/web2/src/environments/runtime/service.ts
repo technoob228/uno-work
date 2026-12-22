@@ -11,6 +11,7 @@ import {
   type ServerConfig,
   type TerminalEvent,
   ThreadId,
+  type UnoBoxConnection,
 } from "@t3tools/contracts";
 import { coalesceOrchestrationMessageDeltas } from "@t3tools/shared/orchestrationEvents";
 import { type QueryClient } from "@tanstack/react-query";
@@ -28,7 +29,11 @@ import {
   markPromotedDraftThreadsByRef,
   useComposerDraftStore,
 } from "~/composerDraftStore";
-import { accountTransport, interfaceUnoCloud } from "~/account/unoAccount";
+import {
+  AccountSignInRequiredError,
+  accountTransport,
+  interfaceUnoCloud,
+} from "~/account/unoAccount";
 import { ensureLocalApi } from "~/localApi";
 import { collectActiveTerminalThreadIds } from "~/lib/terminalStateCleanup";
 import { deriveOrchestrationBatchEffects } from "~/orchestrationEventEffects";
@@ -1742,6 +1747,57 @@ async function ensureSavedEnvironmentConnection(
   });
 }
 
+/**
+ * A computer that didn't connect as the app opened. Its saved session may have
+ * run out (30 days) — the account issues a new one; or the network wasn't up
+ * yet — a few more tries, spaced by the self-heal backoff. Before 22.12 the
+ * first failure was final until the window was hidden and shown again, and the
+ * person saw an app without their chats. Few tries on purpose: dialing a
+ * sleeping computer wakes it.
+ */
+const STARTUP_CONNECT_RETRIES = 5;
+const startupRetriesRunning = new Set<EnvironmentId>();
+
+async function connectSavedEnvironmentAtStartup(record: SavedEnvironmentRecord): Promise<void> {
+  const { environmentId } = record;
+  try {
+    await ensureSavedEnvironmentConnection(record);
+    return;
+  } catch (error) {
+    // ssh computers have their own tunnel events (and may ask for a password);
+    // background ones are looked after by AccountComputersSync.
+    if (
+      isSavedEnvironmentConnectionCancelledError(error) ||
+      record.desktopSsh ||
+      (record.autoConnected === true && !isSavedCredentialRejected(environmentId, error))
+    ) {
+      return;
+    }
+  }
+  // Not awaited: the other computers' sync must not wait out this one's backoff.
+  void retrySavedEnvironmentAtStartup(environmentId);
+}
+
+async function retrySavedEnvironmentAtStartup(environmentId: EnvironmentId): Promise<void> {
+  if (startupRetriesRunning.has(environmentId)) return;
+  startupRetriesRunning.add(environmentId);
+  try {
+    for (let attempt = 0; attempt < STARTUP_CONNECT_RETRIES; attempt += 1) {
+      if (
+        activeService === null ||
+        environmentConnections.has(environmentId) ||
+        !getSavedEnvironmentRecord(environmentId) ||
+        getSelfHealNeedsAttention(environmentId) !== null
+      ) {
+        return;
+      }
+      await healSavedEnvironment(environmentId, "startup");
+    }
+  } finally {
+    startupRetriesRunning.delete(environmentId);
+  }
+}
+
 async function syncSavedEnvironmentConnections(
   records: ReadonlyArray<SavedEnvironmentRecord>,
 ): Promise<void> {
@@ -1758,19 +1814,7 @@ async function syncSavedEnvironmentConnections(
     records
       // Stopped for a permanent failure: only a manual reconnect retries.
       .filter((record) => getSelfHealNeedsAttention(record.environmentId) === null)
-      .map((record) =>
-        ensureSavedEnvironmentConnection(record).catch((error) => {
-          if (
-            record.unoBoxId !== undefined &&
-            isSavedCredentialRejected(record.environmentId, error)
-          ) {
-            return recoverRejectedSavedCredential(record, error, { interactive: false }).catch(
-              () => undefined,
-            );
-          }
-          return undefined;
-        }),
-      ),
+      .map((record) => connectSavedEnvironmentAtStartup(record)),
   );
 }
 
@@ -2048,6 +2092,36 @@ function describeRenewFailure(error: unknown): string {
 }
 
 /**
+ * A fresh one-time link to a cloud computer. The Uno account lives in the
+ * interface (account/unoAccount), so that is who asks. The local daemon is
+ * asked only when nobody is signed in here: it may hold an account key pasted
+ * into its settings. Asking it first is what told a signed-in person "Not
+ * signed in to Uno" on the desktop (22.12): that daemon has no account.
+ */
+async function mintUnoBoxLink(unoBoxId: number): Promise<UnoBoxConnection> {
+  let accountError: unknown = null;
+  if (accountTransport() !== "none") {
+    try {
+      return await interfaceUnoCloud.connectBox({ boxId: unoBoxId });
+    } catch (error) {
+      // Signed in, but the console refused or is down: that is the reason to
+      // show. The daemon could only replace it with a wrong one.
+      if (!(error instanceof AccountSignInRequiredError)) throw error;
+      accountError = error;
+    }
+  }
+  const primary = maybeCreatePrimaryEnvironmentConnection();
+  if (!primary) {
+    throw accountError ?? new Error("No Uno account connection is available to renew the access.");
+  }
+  try {
+    return await primary.client.unoCloud.connectBox({ boxId: unoBoxId });
+  } catch (error) {
+    throw accountError ?? error;
+  }
+}
+
+/**
  * Pairs a cloud computer again through the Uno account: the account's daemon
  * (the primary environment) mints a one-time link, and pairing with it stores
  * a fresh session and reconnects. Same steps as the Connect button, minus the
@@ -2059,22 +2133,7 @@ function renewUnoBoxAccess(record: SavedEnvironmentRecord, unoBoxId: number): Pr
     return pending;
   }
   const run = (async () => {
-    const link = await (async () => {
-      if (accountTransport() !== "none") {
-        try {
-          return await interfaceUnoCloud.connectBox({ boxId: unoBoxId });
-        } catch (accountError) {
-          const primary = maybeCreatePrimaryEnvironmentConnection();
-          if (!primary) throw accountError;
-          return primary.client.unoCloud.connectBox({ boxId: unoBoxId });
-        }
-      }
-      const primary = maybeCreatePrimaryEnvironmentConnection();
-      if (!primary) {
-        throw new Error("No Uno account connection is available to renew the access.");
-      }
-      return primary.client.unoCloud.connectBox({ boxId: unoBoxId });
-    })();
+    const link = await mintUnoBoxLink(unoBoxId);
     // An attempt still in flight holds the refused session; pairing must not
     // join it.
     const stalePending = pendingSavedEnvironmentConnections.get(record.environmentId);

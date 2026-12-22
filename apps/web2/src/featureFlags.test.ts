@@ -5,7 +5,9 @@ import {
   PROJECT_GROUPING_RESET_MARKER,
   SIDEBAR_RESET_MARKER,
   featureFlagDefault,
+  ALL_COMPUTERS_CHATS_MARKER,
   groupProjectsAcrossComputersOnce,
+  showAllComputersChatsOnce,
   resetOldSidebarsOnce,
   migrateFeatureFlagOverrides,
   readStoredFeatureFlag,
@@ -169,5 +171,23 @@ describe("groupProjectsAcrossComputersOnce", () => {
     );
     expect(changed).toBe(false);
     expect(settings.sidebarProjectGroupingMode).toBe("separate");
+  });
+});
+
+describe("showAllComputersChatsOnce", () => {
+  it("shows every computer's chats once, then keeps the person's choice", () => {
+    const first = showAllComputersChatsOnce(
+      { featureFlags: { vault: true }, sidebarEnvironmentScope: "active" },
+      "all",
+    );
+    expect(first.changed).toBe(true);
+    expect(first.settings.sidebarEnvironmentScope).toBe("all");
+    expect(first.settings.featureFlags).toEqual({
+      vault: true,
+      [ALL_COMPUTERS_CHATS_MARKER]: true,
+    });
+
+    const chosen = { ...first.settings, sidebarEnvironmentScope: "active" };
+    expect(showAllComputersChatsOnce(chosen, "all")).toEqual({ settings: chosen, changed: false });
   });
 });

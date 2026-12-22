@@ -33,6 +33,9 @@ vi.mock("../remote/api", () => ({
   bootstrapRemoteBearerSession: vi.fn(),
   fetchRemoteEnvironmentDescriptor: vi.fn(),
   fetchRemoteSessionState: mockFetchRemoteSessionState,
+  isRemoteEnvironmentAuthHttpError: () => false,
+  isRemoteEnvironmentUnreachableError: () => false,
+  probeRemoteServerHealth: vi.fn(async () => ({ kind: "unknown" })),
   resolveRemoteWebSocketConnectionUrl: vi.fn(() => "ws://remote.example.test"),
 }));
 
@@ -292,6 +295,34 @@ describe("saved environment startup", () => {
 
     stop();
     await resetEnvironmentServiceForTests();
+  });
+
+  it("tries again by itself when the network isn't up as the app opens", async () => {
+    mockFetchRemoteSessionState
+      .mockRejectedValueOnce(new Error("Failed to fetch"))
+      .mockRejectedValueOnce(new Error("Failed to fetch"));
+    const { startEnvironmentConnectionService, readEnvironmentConnection } =
+      await import("./service");
+
+    const stop = startEnvironmentConnectionService(new QueryClient());
+    await vi.runAllTimersAsync();
+
+    expect(mockFetchRemoteSessionState).toHaveBeenCalledTimes(3);
+    expect(readEnvironmentConnection(savedRecord.environmentId)).not.toBeNull();
+
+    stop();
+  });
+
+  it("stops after a few tries: dialing a sleeping computer would keep waking it", async () => {
+    mockFetchRemoteSessionState.mockRejectedValue(new Error("Failed to fetch"));
+    const { startEnvironmentConnectionService } = await import("./service");
+
+    const stop = startEnvironmentConnectionService(new QueryClient());
+    await vi.runAllTimersAsync();
+
+    expect(mockFetchRemoteSessionState).toHaveBeenCalledTimes(6);
+
+    stop();
   });
 
   it("coalesces hydration and registry sync so the initial saved connection only starts once", async () => {
