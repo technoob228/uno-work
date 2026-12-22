@@ -219,6 +219,10 @@ export const UPDATE_RESTART_NOTE_BODY = `${UPDATE_RESTART_NOTE_OPENING}. Continu
 /** The same after any other clean restart of the computer's Uno Work. */
 export const RESTART_NOTE_BODY = `${RESTART_NOTE_OPENING}. Continue the task from where you stopped; don't repeat finished steps.`;
 
+/** Added to either note when the agent had asked the person something: the question died with the restart. */
+export const RESTART_NOTE_WAS_WAITING =
+  "You were waiting for the person's answer or approval, and it did not come: ask again, don't decide for them.";
+
 /** The person's words for those two notes; null for any other text. */
 export function updateRestartNoteLine(body: string): string | null {
   if (body.startsWith(UPDATE_RESTART_NOTE_OPENING)) {

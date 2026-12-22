@@ -296,4 +296,39 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       ),
     ),
   );
+
+  it.effect("does not ask git for the repository root again until the TTL expires", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const outer = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-root-cache-test-",
+      });
+      const nested = `${outer}/nested`;
+
+      yield* fileSystem.makeDirectory(nested);
+      yield* git(outer, ["init"]);
+      yield* git(outer, ["remote", "add", "origin", "git@github.com:T3Tools/outer.git"]);
+
+      const resolver = yield* RepositoryIdentityResolver;
+      expect((yield* resolver.resolve(nested))?.name).toBe("outer");
+
+      // The folder gets its own repository: a fresh `git rev-parse` would see it.
+      yield* git(nested, ["init"]);
+      yield* git(nested, ["remote", "add", "origin", "git@github.com:T3Tools/nested.git"]);
+      expect((yield* resolver.resolve(nested))?.name).toBe("outer");
+
+      yield* TestClock.adjust(Duration.millis(180));
+      expect((yield* resolver.resolve(nested))?.name).toBe("nested");
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          TestClock.layer(),
+          makeRepositoryIdentityResolverTestLayer({
+            negativeCacheTtl: Duration.millis(50),
+            positiveCacheTtl: Duration.millis(100),
+          }),
+        ),
+      ),
+    ),
+  );
 });

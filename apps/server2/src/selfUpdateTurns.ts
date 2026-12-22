@@ -36,6 +36,12 @@ import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import {
+  DESKTOP_RESTART_INTENT_FILE,
+  parseDesktopRestartIntent,
+  type DesktopRestartIntent,
+} from "@t3tools/shared/desktopRestartIntent";
+
 import type { UpdaterStatus } from "./selfUpdate.ts";
 
 /** "Update when they finish" never waits longer than this. */
@@ -339,6 +345,17 @@ export async function readRestartTurns(stateDir: string): Promise<TurnsSnapshot 
   const snapshot = parseTurnsSnapshot(await readJson(path));
   await rm(path, { force: true });
   return snapshot;
+}
+
+/** What the desktop left before it stopped the last server; read once, it is gone after that. */
+export async function readDesktopRestartIntent(
+  stateDir: string,
+): Promise<DesktopRestartIntent | null> {
+  const path = join(stateDir, DESKTOP_RESTART_INTENT_FILE);
+  const raw = await readFile(path, "utf8").catch(() => null);
+  if (raw === null) return null;
+  await rm(path, { force: true });
+  return parseDesktopRestartIntent(raw);
 }
 
 export async function readRestartContinued(stateDir: string): Promise<Record<string, number>> {

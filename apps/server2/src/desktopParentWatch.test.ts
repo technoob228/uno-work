@@ -27,6 +27,8 @@ describe("isParentGone", () => {
     };
     expect(isParentGone(42, () => 42, alive)).toBe(false);
     expect(isParentGone(42, () => 1, alive)).toBe(true);
+    // The desktop died while this server was still starting.
+    expect(isParentGone(1, () => 1, alive)).toBe(true);
     expect(isParentGone(42, () => 42, dead)).toBe(true);
     expect(isParentGone(42, () => 42, foreign)).toBe(false);
   });

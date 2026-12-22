@@ -53,6 +53,7 @@ import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serve
 import { isUno2ForceAllowedByEnv } from "@t3tools/shared/uno2Eligibility";
 import type { RemoteT3RunnerOptions } from "@t3tools/ssh/tunnel";
 import { sendUno2Bootstrap, recoverUno2ServerExit, recoverUno2Startup } from "./uno2Bootstrap.ts";
+import { noteDesktopRestart } from "./restartIntent.ts";
 import {
   createModeRestart,
   createUno2ServerRecovery,
@@ -1133,6 +1134,7 @@ function relaunchDesktopApp(reason: string): void {
     isQuitting = true;
     clearUpdatePollTimer();
     cancelBackendReadinessWait();
+    noteDesktopRestart(STATE_DIR);
     void stopBackendAndWaitForExit()
       .catch((error) => {
         writeDesktopLogHeader(
@@ -2223,6 +2225,7 @@ async function installDownloadedUpdate(): Promise<{
   clearUpdatePollTimer();
   try {
     if (uno2Switch.running) await flushUnsavedDraftsBeforeQuit();
+    noteDesktopRestart(STATE_DIR);
     await stopBackendAndWaitForExit();
     // Destroy all windows before launching the NSIS installer to avoid the installer finding live windows it needs to close.
     for (const win of BrowserWindow.getAllWindows()) {
@@ -4417,6 +4420,7 @@ app.on("will-quit", (event) => {
   void modeRestart
     .finish(
       async () => {
+        noteDesktopRestart(STATE_DIR);
         const confirmed = await stopBackendAndWaitForExit();
         await desktopSshEnvironmentBridge.dispose().catch(() => undefined);
         return confirmed;
