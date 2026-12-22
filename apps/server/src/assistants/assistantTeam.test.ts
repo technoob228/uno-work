@@ -70,6 +70,7 @@ function stand(
   const conversations: Array<{ projectId: string; title: string; threadId: string }> = [];
   const routines: unknown[] = [];
   const asked: Array<{ title: string; detail: string; threadId: string | null }> = [];
+  const busy = new Set<string>();
   let tick = 0;
   const deps: AssistantTeamDeps = {
     stateDir,
@@ -120,6 +121,7 @@ function stand(
       }),
     threadAlive: (threadId) =>
       Effect.succeed(conversations.some((chat) => chat.threadId === threadId)),
+    threadBusy: (threadId) => Effect.succeed(busy.has(threadId)),
     startTurn: (input) => Effect.sync(() => void turns.push(input)),
     showCard: (input) => Effect.sync(() => void cards.push(input)),
     inbox: (post) => Effect.sync(() => void inbox.push(post)),
@@ -145,6 +147,7 @@ function stand(
     conversations,
     routines,
     asked,
+    busy,
     addAssistant,
   };
 }
@@ -171,7 +174,8 @@ describe("assistant_profile_set: rights only narrow", () => {
     expect((await readAppAccess(s.stateDir, SCOUT)).permissions.github).toBe("none");
     const team = await readTeam(s.stateDir, SCOUT);
     expect(team.roles).toEqual(["Marketing"]);
-    expect(team.setup.answered).toEqual(["access"]);
+    // Every answer it saved counts, not only the one named in `step`.
+    expect(team.setup.answered.toSorted()).toEqual(["access", "apps", "character", "role"]);
     expect(team.setup.state).toBe("in-progress");
     const tell = (result as { success: { tell: string } }).success.tell;
     expect(tell).toContain("✓ Saved:");
@@ -459,7 +463,7 @@ describe("cascade: cutting an assistant cuts what it set up", () => {
     s.inbox.length = 0;
     // The person makes Uno an Observer on "landing" only.
     s.access.set(UNO, { preset: "observer", allowlist: [UNO, "p-landing"] as never });
-    const losses = await Effect.runPromise(s.team.rightsChanged(UNO));
+    const losses = await Effect.runPromise(s.team.rightsChanged(UNO, "access"));
     expect(losses.map((loss) => loss.projectId)).toEqual(["assistant-scout", "assistant-ada"]);
     expect(s.access.get("assistant-scout")).toEqual({
       preset: "observer",
@@ -540,6 +544,72 @@ describe("the setup chat", () => {
     expect(s.conversations).toHaveLength(1);
     expect(s.turns[1]!.text).toContain("(continue)");
     expect(s.turns[1]!.text).not.toContain("1. role");
+  });
+
+  it("an answer saved without its step is not asked again", async () => {
+    const s = stand();
+    await Effect.runPromise(s.team.startSetupChat(UNO));
+    await run(s.team.profileSet(callerOf(UNO), { roles: ["Developer"] }));
+    await run(s.team.profileSet(callerOf(UNO), { duties: ["Watch CI"] }));
+    await Effect.runPromise(s.team.startSetupChat(UNO));
+    const text = s.turns.at(-1)!.text;
+    expect(text).toContain("(continue)");
+    expect(text).toContain("1. character");
+    expect(text).not.toContain("role —");
+    expect(text).not.toContain("duties —");
+  });
+
+  it("what the person set on the page is not asked in the chat", async () => {
+    const s = stand();
+    await run(s.team.update({ projectId: UNO, character: "Calm", channel: "telegram" }));
+    // The page alone doesn't start the setup.
+    expect((await readTeam(s.stateDir, UNO)).setup).toMatchObject({
+      state: "not-started",
+      answered: ["character", "channel"],
+    });
+    await run(s.team.rightsChanged(UNO, "access"));
+    await Effect.runPromise(s.team.startSetupChat(UNO));
+    const text = s.turns.at(-1)!.text;
+    expect(text).toContain("1. role");
+    for (const step of ["character", "channel", "access"]) expect(text).not.toContain(`${step} —`);
+  });
+
+  it("Uno's setup is over once its own steps are answered (no computer step)", async () => {
+    const s = stand();
+    await Effect.runPromise(s.team.startSetupChat(UNO));
+    for (const step of [
+      "role",
+      "duties",
+      "character",
+      "channel",
+      "access",
+      "apps",
+      "mail",
+    ] as const)
+      await run(s.team.profileSet(callerOf(UNO), { step, skipped: true }));
+    expect((await readTeam(s.stateDir, UNO)).setup.state).toBe("in-progress");
+    await run(s.team.profileSet(callerOf(UNO), { firstTask: "Plan my day" }));
+    expect((await readTeam(s.stateDir, UNO)).setup.state).toBe("done");
+  });
+
+  it("opening it again while a question waits doesn't ask it twice", async () => {
+    const s = stand();
+    const first = await Effect.runPromise(s.team.startSetupChat(UNO));
+    s.busy.add(first.threadId);
+    const again = await Effect.runPromise(s.team.startSetupChat(UNO));
+    expect(again.threadId).toBe(first.threadId);
+    expect(s.turns).toHaveLength(1);
+    s.busy.clear();
+    await Effect.runPromise(s.team.startSetupChat(UNO));
+    expect(s.turns).toHaveLength(2);
+  });
+
+  it("set up again after the end offers what is saved", async () => {
+    const s = stand();
+    await run(s.team.profileSet(callerOf(UNO), { roles: ["Developer"], step: "role" }));
+    await run(s.team.profileSet(callerOf(UNO), { done: true }));
+    await Effect.runPromise(s.team.startSetupChat(UNO));
+    expect(s.turns.at(-1)!.text).toContain('"Keep it"');
   });
 
   it("the kickoff lists only the steps left", () => {

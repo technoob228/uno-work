@@ -329,6 +329,10 @@ export const managerMcpRouteLayer = HttpRouter.add(
           },
         };
       });
+    const messengerOf = (who: ManagerCaller) =>
+      who.callerThreadId === undefined || push === undefined
+        ? Effect.succeed(null)
+        : push.chatOf(who.callerThreadId).pipe(Effect.map((chat) => chat?.kind ?? null));
     // project_context: read-only, within the token's projects (the same
     // allowlist as list_threads), so it takes the same scope.
     const assistantProjects = Option.getOrUndefined(yield* Effect.serviceOption(AssistantProjects));
@@ -358,6 +362,7 @@ export const managerMcpRouteLayer = HttpRouter.add(
         ...(automations ? { automations } : {}),
         assistantWorkspace,
         sendFile,
+        messengerOf,
         ...(projectContext ? { projectContext } : {}),
       },
       { assistantsEnabled },
@@ -1137,7 +1142,7 @@ export const managerAssistantPresetRouteLayer = HttpRouter.add(
         assistantOwnRuntimeMode(input.preset),
       );
       // Decision 16.10: what it set up is cut to match, with "who lost what".
-      const losses = yield* cascadeTeamRights(input.projectId);
+      const losses = yield* cascadeTeamRights(input.projectId, "access");
       return HttpServerResponse.jsonUnsafe(
         { token: Option.getOrNull(updated), losses },
         { status: 200 },
@@ -1147,11 +1152,11 @@ export const managerAssistantPresetRouteLayer = HttpRouter.add(
 );
 
 /** After the person changed an assistant's rights: cut what it set up to match. */
-const cascadeTeamRights = (projectId: ProjectId) =>
+const cascadeTeamRights = (projectId: ProjectId, step: "access" | "apps") =>
   Effect.gen(function* () {
     const team = yield* Effect.serviceOption(AssistantTeam);
     if (Option.isNone(team)) return [];
-    return yield* team.value.rightsChanged(projectId);
+    return yield* team.value.rightsChanged(projectId, step);
   });
 
 const respondTeamError = (error: AssistantTeamError) =>
@@ -1860,7 +1865,7 @@ export const managerAssistantAppsPutRouteLayer = HttpRouter.add(
     yield* Effect.logInfo("assistant app access changed").pipe(
       Effect.annotateLogs({ projectId: input.projectId, permissions: access.permissions }),
     );
-    const losses = yield* cascadeTeamRights(input.projectId);
+    const losses = yield* cascadeTeamRights(input.projectId, "apps");
     return HttpServerResponse.jsonUnsafe(
       { ...access, enforcedBy: "computer", losses },
       { status: 200 },

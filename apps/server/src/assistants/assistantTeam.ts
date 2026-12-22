@@ -82,7 +82,9 @@ import {
   readTeam,
   updateTeam,
   withActivity,
+  setupStepsOf,
   withSetupStep,
+  withStepsAnswered,
 } from "./teamStore.ts";
 
 export class AssistantTeamError extends Data.TaggedError("AssistantTeamError")<{
@@ -150,6 +152,8 @@ export interface AssistantTeamDeps {
   ) => Effect.Effect<{ readonly threadId: ThreadId }, AssistantTeamError>;
   /** The conversation still there (not deleted, not archived). */
   readonly threadAlive: (threadId: string) => Effect.Effect<boolean>;
+  /** A question card there still waits for the person, or a turn is running. Absent: no. */
+  readonly threadBusy?: (threadId: string) => Effect.Effect<boolean>;
   /** A message in a conversation the assistant answers: from Uno Work (`system`) or the person. */
   readonly startTurn: (input: {
     readonly threadId: ThreadId;
@@ -263,6 +267,8 @@ export const SETUP_KICKOFF_PREFIX = ASSISTANT_SETUP_PREFIX;
 export function setupKickoffText(input: {
   readonly name: string;
   readonly resume: boolean;
+  /** "Set up again" after a finished setup: go through it with what is saved. */
+  readonly again?: boolean;
   readonly left: ReadonlyArray<AssistantSetupStepId>;
 }): string {
   const steps = ASSISTANT_SETUP_STEPS.filter((step) => input.left.includes(step.id))
@@ -270,9 +276,11 @@ export function setupKickoffText(input: {
     .join("\n");
   return [
     `${SETUP_KICKOFF_PREFIX}${input.resume ? " (continue)" : ""}]`,
-    input.resume
-      ? `The person opened your setup again. Continue where it stopped — don't repeat what is saved.`
-      : `The person just made you, ${input.name}, and opened this chat to set you up.`,
+    input.again
+      ? `The person wants to go through your setup again. Everything saved stays until they change it: in each question name the saved value and make "Keep it" the first option.`
+      : input.resume
+        ? `The person opened your setup again. Continue where it stopped — don't repeat what is saved.`
+        : `The person just made you, ${input.name}, and opened this chat to set you up.`,
     "Follow “Setting yourself up” in your instructions: call assistant_profile_get first, then say hi in one short line and ask the first question with ask_user. One question per turn; save each answer with assistant_profile_set (with its step) before the next question.",
     steps.length > 0 ? `Steps left:\n${steps}` : "Every step is answered: wrap up in one line.",
   ].join("\n\n");
@@ -307,6 +315,8 @@ export interface AssistantTeamShape {
   /** The person changed its rights (preset, projects, apps): cut what it set up to match. */
   readonly rightsChanged: (
     projectId: ProjectId,
+    /** Which setup step the change answers. */
+    step: "access" | "apps",
   ) => Effect.Effect<
     ReadonlyArray<{ readonly projectId: ProjectId; readonly lost: ReadonlyArray<string> }>
   >;
@@ -699,9 +709,18 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
             ...(input.mail !== undefined ? { mail: nextMail } : {}),
             ...(input.worksOn !== undefined ? { worksOnWish: input.worksOn } : {}),
           };
+          const isUno = member.projectId === ASSISTANT_PROJECT_ID;
+          const skipped = input.skipped === true;
           if (input.step !== undefined) {
-            team = withSetupStep(team, input.step, input.skipped === true, now);
+            team = withSetupStep(team, input.step, skipped, now, { isUno });
           }
+          // Saved without its `step`: counted all the same, never asked twice.
+          team = withStepsAnswered(
+            team,
+            setupStepsOf(input).filter((step) => !(skipped && step === input.step)),
+            now,
+            { isUno },
+          );
           if (input.done === true) {
             team = {
               ...team,
@@ -963,7 +982,10 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
       const now = deps.now();
       return yield* Effect.promise(() =>
         updateTeam(deps.stateDir, member.projectId, (current) => ({
-          ...current,
+          // Set on the page = answered: the setup chat doesn't ask it again.
+          ...withStepsAnswered(current, setupStepsOf(input), now, {
+            isUno: member.projectId === ASSISTANT_PROJECT_ID,
+          }),
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.tone !== undefined ? { tone: input.tone } : {}),
           ...(input.roles !== undefined ? { roles: input.roles } : {}),
@@ -1115,6 +1137,11 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
         setup.state === "in-progress" && setup.threadId !== null
           ? yield* deps.threadAlive(setup.threadId)
           : false;
+      // Its question is on screen (or on its way): opening the chat again must
+      // not ask it a second time.
+      if (open && deps.threadBusy && (yield* deps.threadBusy(setup.threadId as string))) {
+        return { threadId: setup.threadId as ThreadId };
+      }
       const restart = setup.state === "done";
       const progress = restart ? { answered: [], skipped: [] } : setup;
       const left = setupStepsLeft(progress).filter(
@@ -1139,7 +1166,12 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
       );
       yield* deps.startTurn({
         threadId,
-        text: setupKickoffText({ name, resume: open || progress.answered.length > 0, left }),
+        text: setupKickoffText({
+          name,
+          resume: open || progress.answered.length > 0,
+          again: restart && setup.answered.length > 0,
+          left,
+        }),
         system: true,
       });
       return { threadId };
@@ -1163,7 +1195,17 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
     create,
     askUser,
     update,
-    rightsChanged: (projectId) => cascadeFrom(projectId).pipe(Effect.orElseSucceed(() => [])),
+    rightsChanged: (projectId, step) =>
+      Effect.promise(() =>
+        updateTeam(deps.stateDir, projectId, (team) =>
+          withStepsAnswered(team, [step], deps.now(), {
+            isUno: projectId === ASSISTANT_PROJECT_ID,
+          }),
+        ),
+      ).pipe(
+        Effect.andThen(cascadeFrom(projectId)),
+        Effect.orElseSucceed(() => []),
+      ),
     revoke,
     deleteWithHelpers,
     startSetupChat,

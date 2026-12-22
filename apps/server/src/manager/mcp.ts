@@ -77,6 +77,11 @@ export interface ManagerMcpExtras {
   /** `send_file`: queue a file for the Telegram / Slack chat of the caller's turn. */
   readonly sendFile?: (caller: ManagerCaller, path: string) => Effect.Effect<NotesResult>;
   /**
+   * The messenger the caller's current turn answers (Telegram, Slack), or null
+   * for a turn from Uno Work. An `ask_user` card shows in Uno Work only.
+   */
+  readonly messengerOf?: (caller: ManagerCaller) => Effect.Effect<"telegram" | "slack" | null>;
+  /**
    * `project_context`: one project's rules, materials, memory and last chats
    * within the caller's projects (`assistants/assistantProjects.ts`).
    */
@@ -924,9 +929,20 @@ export const MANAGER_MCP_TOOLS: ReadonlyArray<ToolDefinition> = [
       required: ["header", "question"],
       additionalProperties: false,
     },
-    run: (_tools, caller, args, extras) => withTeam(extras, (team) => team.askUser(caller, args)),
+    run: (_tools, caller, args, extras) =>
+      Effect.gen(function* () {
+        // The card would sit in Uno Work while the person waits in the messenger
+        // and hears nothing (22.12): the question goes where they write from.
+        const messenger = extras.messengerOf ? yield* extras.messengerOf(caller) : null;
+        if (messenger !== null) return { error: askUserInMessengerText(messenger) };
+        return yield* withTeam(extras, (team) => team.askUser(caller, args));
+      }),
   },
 ];
+
+/** Why `ask_user` can't ask here, and how to ask instead. */
+export const askUserInMessengerText = (messenger: "telegram" | "slack") =>
+  `Not asked: the person is writing from ${messenger === "telegram" ? "Telegram" : "Slack"}, and an ask_user card shows only in Uno Work. Ask the same question there: options → show_card (kind choice); a typed value → one line of plain text. Their next message is the answer to this step.`;
 
 function toolErrorText(error: ManagerMcpToolError): string {
   if (Schema.isSchemaError(error)) {

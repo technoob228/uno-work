@@ -168,12 +168,62 @@ export function withActivity(
   };
 }
 
+/**
+ * The setup steps a saved answer belongs to, read from what was saved. The
+ * model often saves the answer and forgets `step`; without this the step
+ * stayed "left" and the person got the same question again (22.12).
+ */
+export function setupStepsOf(saved: {
+  readonly [K in keyof typeof STEP_OF_FIELD]?: unknown;
+}): ReadonlyArray<AssistantSetupStepId> {
+  const fields = Object.keys(STEP_OF_FIELD) as ReadonlyArray<keyof typeof STEP_OF_FIELD>;
+  return [
+    ...new Set(
+      fields.filter((field) => saved[field] !== undefined).map((field) => STEP_OF_FIELD[field]),
+    ),
+  ];
+}
+
+const STEP_OF_FIELD = {
+  roles: "role",
+  duties: "duties",
+  character: "character",
+  channel: "channel",
+  preset: "access",
+  projects: "access",
+  apps: "apps",
+  mail: "mail",
+  worksOn: "computer",
+  firstTask: "first-task",
+} as const satisfies Readonly<Record<string, AssistantSetupStepId>>;
+
+/**
+ * What the person set on the page counts as answered, so the setup chat does
+ * not ask it again. A setup that never started or is over keeps its state.
+ */
+export function withStepsAnswered(
+  team: ManagerAssistantTeam,
+  steps: ReadonlyArray<AssistantSetupStepId>,
+  now: Date,
+  options: { readonly isUno?: boolean } = {},
+): ManagerAssistantTeam {
+  if (steps.length === 0 || team.setup.state === "done") return team;
+  const next = steps.reduce(
+    (current, step) => withSetupStep(current, step, false, now, options),
+    team,
+  );
+  return team.setup.state === "not-started" && next.setup.state !== "done"
+    ? { ...next, setup: { ...next.setup, state: "not-started" } }
+    : next;
+}
+
 /** A setup step answered (or skipped); every step done → the setup is done. */
 export function withSetupStep(
   team: ManagerAssistantTeam,
   step: AssistantSetupStepId,
   skipped: boolean,
   now: Date,
+  options: { readonly isUno?: boolean } = {},
 ): ManagerAssistantTeam {
   const answered = skipped
     ? team.setup.answered.filter((id) => id !== step)
@@ -182,8 +232,12 @@ export function withSetupStep(
     ? [...new Set([...team.setup.skipped, step])]
     : team.setup.skipped.filter((id) => id !== step);
   // The steps it asks today (no "routine" since 28.10), not every id ever known.
+  // Uno is never asked where it works, so that step can't hold its setup open.
   const all = ASSISTANT_SETUP_STEPS.every(
-    (step) => answered.includes(step.id) || skippedSteps.includes(step.id),
+    (step) =>
+      answered.includes(step.id) ||
+      skippedSteps.includes(step.id) ||
+      (options.isUno === true && step.id === "computer"),
   );
   return {
     ...team,
