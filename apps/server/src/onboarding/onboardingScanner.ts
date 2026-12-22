@@ -22,6 +22,7 @@
  * @module onboarding/onboardingScanner
  */
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -258,13 +259,25 @@ function toTildePath(absPath: string | null, homeDir: string): string | null {
   return absPath;
 }
 
-function slugifyProjectName(name: string): string {
-  const slug = name
-    .toLowerCase()
+/** A letter outside the Latin script: the slug below can't carry it. */
+const NON_LATIN_LETTER_RE = /[^\P{L}\p{Script=Latin}]/u;
+
+/**
+ * One slug per project name on every computer. A name whose letters don't fit
+ * a slug (Cyrillic, Chinese, …) gets a short hash of itself: without it every
+ * such project was `project`, and two different ones on two computers became
+ * one. Latin names keep the slug the person's bots already have.
+ */
+export function slugifyProjectName(name: string): string {
+  // macOS hands folder names decomposed, Linux composed: one name, one slug.
+  const clean = name.normalize("NFC").trim().toLowerCase();
+  const slug = clean
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
-  return slug || "project";
+  if (slug && !NON_LATIN_LETTER_RE.test(clean)) return slug;
+  const hash = createHash("sha256").update(clean).digest("hex").slice(0, 8);
+  return `${slug.slice(0, 55).replace(/-+$/, "") || "project"}-${hash}`;
 }
 
 /**

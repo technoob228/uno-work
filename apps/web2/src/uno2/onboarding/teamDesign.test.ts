@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OnboardingScanManifestV1, OnboardingScannedProject } from "./onboardingContract";
 import {
+  botNameKey,
   botReason,
   botsLiveLine,
   connectorTitle,
@@ -147,5 +148,33 @@ describe("why, in plain words", () => {
     expect(newBotsIn([{ name: "Uno" }, { name: "Shop" }], ["UNO"]).map((b) => b.name)).toEqual([
       "Shop",
     ]);
+  });
+});
+
+describe("the main bot says how much it sees", () => {
+  const manifests = [on("mac", Array.from({ length: 20 }, (_, i) => project(`p${i}`, 20 - i)))];
+  const main = { is_main: true, connectors: [] as string[] };
+  const first = (n: number) => rankProjects(manifests).slice(0, n).map((p) => p.slug);
+
+  it("never “all” when it got a part, also after projects are taken out", () => {
+    expect(botReason({ ...main, projects: first(6) }, manifests)).toBe(
+      "This bot sees 6 of your 20 projects.",
+    );
+    expect(botReason({ ...main, projects: first(5) }, manifests)).toBe(
+      "This bot sees 5 of your 20 projects.",
+    );
+    expect(botReason({ ...main, projects: first(20) }, manifests)).toBe(
+      "You have 20 projects. This bot sees them all.",
+    );
+  });
+});
+
+describe("bot names are compared one way", () => {
+  it("whatever the case, spaces and punctuation", () => {
+    expect(botNameKey("Billing-API")).toBe(botNameKey(" billing  api"));
+    expect(botNameKey("Магазин")).not.toBe(botNameKey("Отчёты"));
+    // Folder names from a Mac come decomposed.
+    expect(botNameKey("Отчёты".normalize("NFD"))).toBe(botNameKey("Отчёты"));
+    expect(botNameKey("🦊")).not.toBe(botNameKey("🐙"));
   });
 });

@@ -17,13 +17,14 @@ import {
 import { type FormEvent, useEffect, useState } from "react";
 
 import { cn } from "../../../lib/utils";
-import type {
-  CanonAiFamily,
-  CanonPhase,
-  CanonQuizId,
-  CanonQuizQuestion,
-  CanonReadChipState,
-  SubscriptionNudge,
+import {
+  type CanonAiFamily,
+  type CanonPhase,
+  type CanonQuizId,
+  type CanonQuizQuestion,
+  type CanonReadChipState,
+  type SubscriptionNudge,
+  WHAT_SETUP_READS,
 } from "../../../uno2/onboarding/canon/canonFlow";
 import { Input } from "../../ui/input";
 import { ProviderLogo } from "../../uno2/AISourcesView";
@@ -287,10 +288,7 @@ export function CanonSetupStep(props: {
 
           <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-muted-foreground">
             <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              Uno reads only project folders and chat titles. Keys and passwords stay on your
-              computer.
-            </span>
+            <span data-testid="canon-what-it-reads">{WHAT_SETUP_READS}</span>
           </p>
         </div>
 

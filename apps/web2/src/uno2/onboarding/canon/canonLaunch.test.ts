@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { applyMagicImport, MagicImportClient, UndoStorage } from "../magic/importPlan";
 import {
+  type applyOnboardingProposal,
   type ApplyOnboardingProposalResult,
   buildInitialReviewSelections,
 } from "../onboardingApply";
@@ -25,6 +26,7 @@ const applied = (
   starterDocId: "doc-1",
   widgetDocId: null,
   createdBotIds: ["bot-main", "bot-code"],
+  keptBotIds: [],
   botIdByTempId: { main: "bot-main", code: "bot-code" },
   syncedProjectCount: 2,
   skippedProjects: [],
@@ -48,6 +50,7 @@ function input(over: Partial<Parameters<typeof launchCanonWorkspace>[0]> = {}) {
     quiz: createDefaultQuizAnswers(),
     manifests: [],
     rerun: false,
+    existingBotIds: [],
     applyDeps: {},
     setupImport: {
       client: {} as MagicImportClient,
@@ -81,6 +84,23 @@ describe("launchCanonWorkspace", () => {
       }),
     );
     expect([...CANON_IMPORT_ROWS].toSorted()).toEqual(["connections", "memory", "rules", "skills"]);
+  });
+
+  it("the bots that stay as they are get nothing from the import either", async () => {
+    const apply = vi.fn(async (_: Parameters<typeof applyOnboardingProposal>[0]) =>
+      applied({ keptBotIds: ["bot-main"] }),
+    );
+    const importSetup = vi.fn(async (_: Parameters<typeof applyMagicImport>[0]) => ({
+      journal: { schema_version: 1 as const, created_at: "", entries: [] },
+      warnings: [],
+      rulesReachBots: true,
+    }));
+    await launchCanonWorkspace(
+      input({ apply, importSetup, existingBotIds: ["bot-main", "bot-half"] }),
+    );
+    expect(apply.mock.calls[0]![0].keepBotIds).toEqual(new Set(["bot-main", "bot-half"]));
+    // Which of them stay is decided by the account's setup journal, not by the screen.
+    expect(importSetup.mock.calls[0]![0].keepBotIds).toEqual(new Set(["bot-main"]));
   });
 
   it("an unfinished apply doesn't import anything (Retry continues it)", async () => {

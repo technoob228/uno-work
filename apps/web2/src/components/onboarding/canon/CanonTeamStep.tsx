@@ -29,6 +29,7 @@ import {
   type OnboardingProposedBot,
   type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
+import { WHAT_SETUP_READS } from "../../../uno2/onboarding/canon/canonFlow";
 import {
   botReason,
   botsLiveLine,
@@ -320,7 +321,11 @@ export function CanonTeamStep(props: CanonTeamStepProps) {
               key={bot.temp_id}
               bot={bot}
               override={override}
-              reason={botReason(bot, props.manifests)}
+              // The main bot's reason counts what it sees now; a project bot's says why it is offered.
+              reason={botReason(
+                bot.is_main ? { ...bot, projects: override.projects } : bot,
+                props.manifests,
+              )}
               projectName={(slug) => nameBySlug.get(slug) ?? slug}
               accountSetup={props.accountSetup}
               aiPlans={props.aiPlans}
@@ -393,7 +398,12 @@ export function CanonTeamStep(props: CanonTeamStepProps) {
         </div>
       ) : null}
 
-      <ScanAuditDialog open={auditOpen} onOpenChange={setAuditOpen} manifests={props.manifests} />
+      <ScanAuditDialog
+        open={auditOpen}
+        onOpenChange={setAuditOpen}
+        manifests={props.manifests}
+        description={WHAT_SETUP_READS}
+      />
     </div>
   );
 }

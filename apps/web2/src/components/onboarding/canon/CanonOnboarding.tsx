@@ -45,6 +45,7 @@ import {
   type CanonQuizId,
   type CanonStepId,
   canonWorkingStyle,
+  canShowBotsByItself,
   canReachStep,
   applyQuizAnswer,
   failedReads,
@@ -57,6 +58,8 @@ import {
   quizToOnboardingAnswers,
   readChipState,
   readFailureText,
+  phasesBeforeBotsKnown,
+  setupRunKey,
   subscriptionNudges,
 } from "../../../uno2/onboarding/canon/canonFlow";
 import { launchCanonWorkspace } from "../../../uno2/onboarding/canon/canonLaunch";
@@ -88,6 +91,7 @@ import { getSharedProactiveClient } from "../../../uno2/proactive/proactiveClien
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
 import { SUMMON_STATE_QUERY_KEY, useSummonShortcuts } from "../../../uno2/useSummonShortcuts";
 import { botHandIdForComputer } from "../../../uno2/useUno2Computers";
+import type { BotProfile } from "../../../uno2/types";
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
 import { useThisMacHelper } from "../../computersLifecycle/WhereAgentsRun";
 import {
@@ -288,7 +292,11 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   );
 
   // ── Step 4: Auto-setup ─────────────────────────────────────────────────────
-  const { data: existingBots } = useFluidBots();
+  const {
+    data: existingBots,
+    errorUpdateCount: botsErrors,
+    refetch: refetchBots,
+  } = useFluidBots();
   const summon = useSummonShortcuts();
   const occupiedShortcuts = useMemo(
     () => collectOccupiedSummonShortcuts(summon.state?.shortcuts),
@@ -353,27 +361,41 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
 
   // The bots the person had when setup started: a retried launch must not list
   // the bots it has just created as "already yours".
-  const [existingBotNames, setExistingBotNames] = useState<readonly string[]>([]);
+  const [botsBefore, setBotsBefore] = useState<readonly BotProfile[]>([]);
+  const existingBotNames = useMemo(() => botsBefore.map((bot) => bot.name), [botsBefore]);
+  const launchTried = useRef(false);
 
   const startSetup = useCallback(() => {
-    const key = targets
-      .map((t) => t.id)
-      .toSorted()
-      .join(",");
-    const mine = existingBots ?? [];
+    const mine = launchTried.current ? botsBefore : existingBots;
+    // Two Google accounts are still one Gmail.
+    const connected = [...new Set(connectors.filter((c) => c.connected).map((c) => c.provider))];
+    const key = setupRunKey({
+      computerIds: targets.map((t) => t.id),
+      connectors: connected,
+      botIds: mine?.map((bot) => bot.id) ?? null,
+    });
+    if (key === null || !mine) return;
     const started = setup.ensureStarted(key, {
       targets,
       connectedAiSources,
       connectedEnvironments: buildConnectedOnboardingEnvironments(computers),
-      // Two Google accounts are still one Gmail.
-      connectedConnectors: [
-        ...new Set(connectors.filter((c) => c.connected).map((c) => c.provider)),
-      ],
+      connectedConnectors: connected,
       existingBots: mine,
       quiz: () => quizNowRef.current(),
     });
-    if (started) setExistingBotNames(mine.map((bot) => bot.name));
-  }, [computers, connectedAiSources, connectors, existingBots, setup, targets]);
+    if (started) setBotsBefore(mine);
+  }, [botsBefore, computers, connectedAiSources, connectors, existingBots, setup, targets]);
+  // Opened before the bots were known: setup starts by itself once they are.
+  const waitingForBots = step === "setup" && !snap.started;
+  useEffect(() => {
+    if (waitingForBots && existingBots) startSetup();
+  }, [existingBots, startSetup, waitingForBots]);
+  const [botsRetrying, setBotsRetrying] = useState(false);
+  const botsUnread = waitingForBots && !existingBots && botsErrors > 0 && !botsRetrying;
+  const retryBots = useCallback(() => {
+    setBotsRetrying(true);
+    void refetchBots().finally(() => setBotsRetrying(false));
+  }, [refetchBots]);
 
   const connectedFamilies = useMemo(
     () => new Set<string>(yourAi.plans.map((p) => p.family)),
@@ -397,16 +419,20 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     picked: questionId ? quizPicked(questionId, answers) : null,
   };
 
-  const phases = buildCanonPhases({
-    reads: snap.reads,
-    scan: mergedScan,
-    manifests: snap.manifests,
-    designing: snap.designing,
-    proposal: snap.proposal,
-    designError: snap.designError,
-    nothingToRead: snap.started && snap.reads.length === 0,
-  });
-  const failures = failedReads(snap.reads).flatMap((r) => readFailureText(r) ?? []);
+  const phases = snap.started
+    ? buildCanonPhases({
+        reads: snap.reads,
+        scan: mergedScan,
+        manifests: snap.manifests,
+        designing: snap.designing,
+        proposal: snap.proposal,
+        designError: snap.designError,
+        nothingToRead: snap.reads.length === 0,
+      })
+    : phasesBeforeBotsKnown(botsUnread);
+  const failures = botsUnread
+    ? ["Uno couldn’t check which bots you already have."]
+    : failedReads(snap.reads).flatMap((r) => readFailureText(r) ?? []);
 
   // ── Review ─────────────────────────────────────────────────────────────────
   const storeProjects = useStore(useShallow(selectProjectsAcrossEnvironments));
@@ -438,6 +464,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     const selections = setup.selections;
     // Plans still loading: the bots' models aren't final yet.
     if (!proposal || !selections || launching || yourAi.isLoading) return;
+    launchTried.current = true;
     setLaunching(true);
     setApplyError(null);
     try {
@@ -456,6 +483,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         quiz,
         manifests: snap.manifests,
         rerun,
+        existingBotIds: botsBefore.map((bot) => bot.id),
         onProgress: setApplyProgress,
         applyDeps: {
           accountAiSetup: aiAccount.setup,
@@ -539,6 +567,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     aiAccount.plans,
     aiAccount.setup,
     answers,
+    botsBefore,
     computers,
     languageCode,
     launching,
@@ -582,9 +611,18 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
 
   // The question is answered and the bots are ready: show them, no extra click.
   // Once per proposal, so Back to this step stays here. While the question is
-  // open or a subscription is offered, the person moves on by the button.
+  // open, a subscription is offered or something couldn't be read, the person
+  // moves on by the button.
   const readyToShow =
-    step === "setup" && gate.proposalReady && questionId === null && nudges.length === 0;
+    step === "setup" &&
+    canShowBotsByItself({
+      proposalReady: gate.proposalReady,
+      questionOpen: questionId !== null,
+      nudges: nudges.length,
+      reads: snap.reads,
+      designing: snap.designing,
+      designError: snap.designError,
+    });
   useEffect(() => {
     if (!readyToShow || shownProposal.current === snap.proposal) return;
     const timer = window.setTimeout(() => {
@@ -650,7 +688,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
             setEditing(null);
           },
           onChangeAnswer: setEditing,
-          onRetry: setup.retry,
+          onRetry: botsUnread ? retryBots : setup.retry,
           onContinueWithout: setup.continueWithout,
           onConnectNudge: setAiDialog,
           onDismissNudge: (family) => setDismissedNudges((prev) => new Set([...prev, family])),

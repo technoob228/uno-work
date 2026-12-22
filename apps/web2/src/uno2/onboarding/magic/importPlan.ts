@@ -433,6 +433,8 @@ export interface ApplyMagicImportInput {
   readonly mainBotId: string;
   /** Bots onboarding created now — only these get instruction sections. */
   readonly createdBotIds: readonly string[];
+  /** The person's own bots on a second setup: nothing is written to them, whoever made them. */
+  readonly keepBotIds?: ReadonlySet<string> | undefined;
   /** Bot to put right after the main bot (⌃2), from the focus answer. */
   readonly focusBotId?: string | undefined;
   readonly enabled: ReadonlySet<ImportRowId>;
@@ -482,10 +484,12 @@ export async function applyMagicImport(input: ApplyMagicImportInput): Promise<Ap
   const entries: MagicUndoEntry[] = [...(input.undo.load()?.entries ?? [])];
   const warnings: string[] = [];
   // Bots an earlier run already wrote a section into were set up by onboarding too.
-  const created = new Set([
-    ...input.createdBotIds,
-    ...entries.flatMap((e) => (e.kind === "instruction" ? [e.botId] : [])),
-  ]);
+  const created = new Set(
+    [
+      ...input.createdBotIds,
+      ...entries.flatMap((e) => (e.kind === "instruction" ? [e.botId] : [])),
+    ].filter((id) => !input.keepBotIds?.has(id)),
+  );
   let rulesReachBots = false;
   const journalOf = (): MagicUndoJournal => ({
     schema_version: 1,
@@ -539,6 +543,13 @@ export async function applyMagicImport(input: ApplyMagicImportInput): Promise<Ap
         warnings.push(`Couldn't update ${bot.name}: ${errorText(err)}`);
       }
     }
+  }
+
+  // The main bot was there before this setup: its memory, notes and place in the list are the person's.
+  if (input.keepBotIds?.has(input.mainBotId)) {
+    const kept = journalOf();
+    input.undo.save(kept);
+    return { journal: kept, warnings, rulesReachBots };
   }
 
   // Existing main bot or not, what is already in its memory and docs is not added twice.

@@ -60,6 +60,7 @@ import {
   type OnboardingScanManifestV1,
 } from "./onboardingContract";
 import {
+  ALL_ONBOARDING_BOT_STEPS,
   assignProposalKeysForProposal,
   botIdempotencyKey,
   createAccountOnboardingJournalStore,
@@ -75,6 +76,7 @@ import {
   normalizeOnboardingProjectPath,
   onboardingProjectCanonicalKey,
 } from "./onboardingPaths";
+import { botNameKey } from "./teamDesign";
 
 export interface OnboardingBotReviewOverride {
   readonly included: boolean;
@@ -152,6 +154,12 @@ export interface ApplyOnboardingProposalInput {
   readonly quiz: OnboardingQuizAnswers;
   readonly manifests?: readonly OnboardingScanManifestV1[];
   readonly rerun?: boolean;
+  /**
+   * The bots the person had when this setup started: nothing is written to
+   * them, except to finish the ones a first setup was interrupted on. Without
+   * the list a second setup still never adds projects, computers or folders.
+   */
+  readonly keepBotIds?: ReadonlySet<string> | undefined;
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
   readonly deps?: OnboardingApplyDeps;
 }
@@ -162,6 +170,8 @@ export interface ApplyOnboardingProposalResult {
   readonly starterDocId: string | null;
   readonly widgetDocId: string | null;
   readonly createdBotIds: readonly string[];
+  /** Bots that were there before and stay exactly as they are. */
+  readonly keptBotIds: readonly string[];
   readonly botIdByTempId: Readonly<Record<string, string>>;
   readonly syncedProjectCount: number;
   readonly skippedProjects: readonly string[];
@@ -396,22 +406,18 @@ function buildInitialReviewSelections(
 
 export { buildInitialReviewSelections };
 
-function normalizeBotKey(name: string): string {
-  return name.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
 function pickUniqueBotName(baseName: string, takenNameKeys: Set<string>): string {
   const cleanBase = baseName.trim().replace(/\s+/g, " ") || "Bot";
   for (let suffix = 2; suffix < 1000; suffix += 1) {
     const candidate = `${cleanBase} ${suffix}`;
-    const key = normalizeBotKey(candidate);
+    const key = botNameKey(candidate);
     if (!takenNameKeys.has(key)) {
       takenNameKeys.add(key);
       return candidate;
     }
   }
   const fallback = `${cleanBase} ${Date.now().toString(36)}`;
-  takenNameKeys.add(normalizeBotKey(fallback));
+  takenNameKeys.add(botNameKey(fallback));
   return fallback;
 }
 
@@ -708,7 +714,7 @@ function sanitizeOnboardingDefaultHand(raw: string | undefined): string {
 export async function applyOnboardingProposal(
   input: ApplyOnboardingProposalInput,
 ): Promise<ApplyOnboardingProposalResult> {
-  const { proposal, selections, quiz, manifests, rerun = false, onProgress } = input;
+  const { proposal, selections, quiz, manifests, onProgress } = input;
   const deps = input.deps ?? {};
   const client = deps.botsClient ?? getSharedFluidBotsClient();
   const journalStore = deps.journalStore ?? createAccountOnboardingJournalStore(client);
@@ -770,6 +776,12 @@ export async function applyOnboardingProposal(
       .map((entry) => entry.bot_id)
       .filter((id): id is string => Boolean(id)),
   );
+  // A second setup is known by the account, not only by how the screen was
+  // opened: on a new computer the same person starts at the first-run screen.
+  const rerun = input.rerun === true || Boolean(loadedJournal?.completed_at);
+  const keptBotIds = new Set(
+    [...(input.keepBotIds ?? [])].filter((id) => rerun || !journaledBotIds.has(id)),
+  );
   const preExistingHumanBots = existingBots.filter((b) => !journaledBotIds.has(b.id));
   const hadPreExistingHumanBots = preExistingHumanBots.length > 0;
 
@@ -777,7 +789,7 @@ export async function applyOnboardingProposal(
   const existingMatchesByName = new Map<string, BotProfile[]>();
   const takenNameKeys = new Set<string>();
   for (const bot of existingBots) {
-    const key = normalizeBotKey(bot.name);
+    const key = botNameKey(bot.name);
     takenNameKeys.add(key);
     const list = existingMatchesByName.get(key) ?? [];
     list.push(bot);
@@ -891,7 +903,7 @@ export async function applyOnboardingProposal(
     }
 
     const requestedName = (override?.name?.trim() || proposed.name).trim();
-    const requestedKey = normalizeBotKey(requestedName);
+    const requestedKey = botNameKey(requestedName);
     const role = override?.role?.trim() || proposed.role;
     const projects = sanitizeOnboardingProjects(override?.projects ?? proposed.projects);
     const allowedComputers = sanitizeOnboardingAllowedComputers(
@@ -923,7 +935,7 @@ export async function applyOnboardingProposal(
         if (!candidate.bot_id || claimedBotIdsInRun.has(candidate.bot_id)) return false;
         const candidateBot = existingBotById.get(candidate.bot_id);
         if (!candidateBot) return false;
-        if (normalizeBotKey(candidate.bot_name) !== requestedKey) return false;
+        if (botNameKey(candidate.bot_name) !== requestedKey) return false;
         const existingProjs = sanitizeOnboardingProjects(candidateBot.projects);
         if (existingProjs.length === 0 && projects.length === 0) return true;
         return existingProjs.some((slug) => projects.includes(slug));
@@ -948,9 +960,21 @@ export async function applyOnboardingProposal(
       let targetBot = journaledBot;
       onboardingOwnedBotIds.add(targetBot.id);
       claimedBotIdsInRun.add(targetBot.id);
-      claimedKeysInRun.add(normalizeBotKey(targetBot.name));
+      claimedKeysInRun.add(botNameKey(targetBot.name));
 
-      if (!hasBotCompletedStep(journalEntry, "profile")) {
+      if (rerun) {
+        // The person's bot stays as they left it: a computer or project they
+        // took away must not come back with a second setup. Everything setup
+        // could still write is settled here for good.
+        const settled = keptBotIds.has(targetBot.id)
+          ? ALL_ONBOARDING_BOT_STEPS
+          : (["profile", "projects"] as const);
+        const before = journalEntry;
+        for (const step of settled) {
+          journal = markBotStepCompleted(journal, proposalKey, step);
+        }
+        if (settled.some((step) => !hasBotCompletedStep(before, step))) await persistJournal();
+      } else if (!hasBotCompletedStep(journalEntry, "profile")) {
         // Legacy/interrupted journal entry before profile completed: finish it now.
         const updated = await client.updateBot(targetBot.id, {
           role,
@@ -970,8 +994,8 @@ export async function applyOnboardingProposal(
         journal = markBotStepCompleted(journal, proposalKey, "profile");
         journal = markBotStepCompleted(journal, proposalKey, "projects");
         await persistJournal();
-      } else if (rerun || !hasBotCompletedStep(journalEntry, "projects")) {
-        // Additive projects/computers/workspace_paths from fresh bot data; never touch secrets/role/instruction.
+      } else if (!hasBotCompletedStep(journalEntry, "projects")) {
+        // First setup, interrupted: additive projects/computers/workspace_paths from fresh bot data; never touch secrets/role/instruction.
         const freshList = await client.listBots().catch(() => null);
         const freshMatch = freshList?.find((b) => b.id === targetBot.id) ?? targetBot;
         targetBot = freshMatch;
@@ -1008,10 +1032,8 @@ export async function applyOnboardingProposal(
           targetBot = updated ?? targetBot;
           existingBotById.set(targetBot.id, targetBot);
         }
-        if (!hasBotCompletedStep(journalEntry, "projects")) {
-          journal = markBotStepCompleted(journal, proposalKey, "projects");
-          await persistJournal();
-        }
+        journal = markBotStepCompleted(journal, proposalKey, "projects");
+        await persistJournal();
       }
 
       botIdByTempId[proposed.temp_id] = targetBot.id;
@@ -1047,7 +1069,7 @@ export async function applyOnboardingProposal(
     const createName = claimedKeysInRun.has(requestedKey)
       ? pickUniqueBotName(requestedName, takenNameKeys)
       : requestedName;
-    const createKey = normalizeBotKey(createName);
+    const createKey = botNameKey(createName);
     takenNameKeys.add(createKey);
     claimedKeysInRun.add(createKey);
 
@@ -1357,7 +1379,9 @@ export async function applyOnboardingProposal(
       const nowIso = new Date().toISOString();
 
       const newPins: PinnedItem[] = [];
-      proposal.workspace_ui.pinned_items.forEach((pin, idx) => {
+      // A folder the person unpinned must not come back with a second setup.
+      const proposedPins = rerun ? [] : proposal.workspace_ui.pinned_items;
+      proposedPins.forEach((pin, idx) => {
         const key = onboardingPinSelectionKey(pin, idx);
         if (selections.includedPins[key] === false) return;
         if (pin.kind === "doc") {
@@ -1463,7 +1487,11 @@ export async function applyOnboardingProposal(
   }
 
   // Best-effort sync of proactive settings (Morning Brief + Quiet Hours + Primary Bot)
-  if (deps.syncProactivePreferences && (mainBotOwned || !hadPreExistingHumanBots)) {
+  if (
+    deps.syncProactivePreferences &&
+    !keptBotIds.has(mainBotId) &&
+    (mainBotOwned || !hadPreExistingHumanBots)
+  ) {
     await deps.syncProactivePreferences({ primaryBotId: mainBotId, quiz }).catch(() => undefined);
   }
 
@@ -1558,6 +1586,7 @@ export async function applyOnboardingProposal(
     starterDocId,
     widgetDocId,
     createdBotIds,
+    keptBotIds: [...keptBotIds],
     botIdByTempId,
     syncedProjectCount,
     skippedProjects,

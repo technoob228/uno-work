@@ -3,8 +3,7 @@
  * 22.12: "suggest bots smarter, say plainly which ones and why").
  *
  * The team follows the person's own work: one bot per project they are
- * active in, one for mail when mail is connected, and the main bot that sees
- * everything. Nothing found means one bot, not a stock team of made-up roles.
+ * active in, one for mail when mail is connected, and the main bot over them. Nothing found means one bot, not a stock team of made-up roles.
  * Bots the person already has are kept and never offered twice.
  *
  * `botReason` puts the reason in one sentence from the same numbers, so a
@@ -36,8 +35,15 @@ export function connectorTitle(id: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Lower case letters and digits only: `Billing API` and `billing-api` are one project. */
-const nameKey = (value: string): string => value.toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, "");
+/**
+ * One bot name, however it is written: `Billing API` and `billing-api` are the
+ * same. The only comparison of bot names in setup, so what the screen hides and
+ * what Launch creates never disagree. A name with no letters stays as it is.
+ */
+export function botNameKey(value: string): string {
+  const clean = value.normalize("NFC").trim().toLowerCase();
+  return clean.replaceAll(/[^\p{L}\p{N}]+/gu, "") || clean;
+}
 
 /** One project per slug across computers, with chats added up, most active first. */
 export function rankProjects(
@@ -73,7 +79,7 @@ export interface ExistingBotRef {
 
 /** The bot that leads: the one called Uno, else the first one. */
 export function existingMainBot(bots: readonly ExistingBotRef[]): ExistingBotRef | null {
-  return bots.find((bot) => nameKey(bot.name) === "uno") ?? bots[0] ?? null;
+  return bots.find((bot) => botNameKey(bot.name) === "uno") ?? bots[0] ?? null;
 }
 
 export interface DesignedSpecialist {
@@ -94,8 +100,8 @@ export function designSpecialists(input: {
 }): readonly DesignedSpecialist[] {
   const existing = input.existingBots ?? [];
   const main = existingMainBot(existing);
-  const taken = new Set(existing.map((bot) => nameKey(bot.name)));
-  // The main bot sees everything, so it doesn't count as "this project has a bot".
+  const taken = new Set(existing.map((bot) => botNameKey(bot.name)));
+  // The main bot works across projects, so it doesn't count as "this project has a bot".
   const covered = new Set(existing.filter((bot) => bot !== main).flatMap((bot) => bot.projects));
   const offered = new Set(input.projectSlugs);
 
@@ -105,8 +111,8 @@ export function designSpecialists(input: {
         offered.has(project.slug) &&
         project.session_count_30d >= MIN_CHATS_FOR_OWN_BOT &&
         !covered.has(project.slug) &&
-        !taken.has(nameKey(project.name)) &&
-        !taken.has(nameKey(project.slug)),
+        !taken.has(botNameKey(project.name)) &&
+        !taken.has(botNameKey(project.slug)),
     )
     .slice(0, MAX_PROJECT_BOTS)
     .map((project) => {
@@ -161,7 +167,10 @@ export function botReason(
   const found = rankProjects(manifests);
   if (bot.is_main) {
     if (found.length > 1) {
-      return `You have ${found.length} projects. This bot sees them all.`;
+      const seen = found.filter((project) => bot.projects.includes(project.slug)).length;
+      return seen === found.length
+        ? `You have ${found.length} projects. This bot sees them all.`
+        : `This bot sees ${seen} of your ${found.length} projects.`;
     }
     return "Start any task here. It suggests more bots when you need them.";
   }
@@ -205,6 +214,6 @@ export function newBotsIn<T extends { readonly name: string }>(
   proposed: readonly T[],
   existingNames: readonly string[],
 ): readonly T[] {
-  const have = new Set(existingNames.map(nameKey));
-  return proposed.filter((bot) => !have.has(nameKey(bot.name)));
+  const have = new Set(existingNames.map(botNameKey));
+  return proposed.filter((bot) => !have.has(botNameKey(bot.name)));
 }

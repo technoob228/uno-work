@@ -6,7 +6,11 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { handleOnboardingScanPayload } from "./http.ts";
-import { isSafeOnboardingProjectDir, runOnboardingScan } from "./onboardingScanner.ts";
+import {
+  isSafeOnboardingProjectDir,
+  runOnboardingScan,
+  slugifyProjectName,
+} from "./onboardingScanner.ts";
 
 const tempDirs: Array<string> = [];
 
@@ -263,5 +267,25 @@ describe("runOnboardingScan", () => {
     } else {
       throw new Error("Expected OnboardingScanManifestV1");
     }
+  });
+});
+
+describe("project slugs", () => {
+  it("names in another script stay apart, and one name is one slug on every computer", () => {
+    const shop = slugifyProjectName("Магазин");
+    expect(shop).toMatch(/^project-[0-9a-f]{8}$/);
+    expect(slugifyProjectName("Отчёты")).not.toBe(shop);
+    expect(slugifyProjectName("商店")).not.toBe(shop);
+    // macOS gives the same name decomposed.
+    expect(slugifyProjectName("Отчёты".normalize("NFD"))).toBe(slugifyProjectName("Отчёты"));
+    // A Latin part alone doesn't tell them apart either.
+    expect(slugifyProjectName("Отчёты 2026")).not.toBe(slugifyProjectName("Магазин 2026"));
+    expect(slugifyProjectName("Отчёты 2026")).toMatch(/^2026-[0-9a-f]{8}$/);
+  });
+
+  it("Latin names keep the slug bots already have", () => {
+    expect(slugifyProjectName("Billing API")).toBe("billing-api");
+    expect(slugifyProjectName("uno-work-app")).toBe("uno-work-app");
+    expect(slugifyProjectName("Café")).toBe("caf");
   });
 });

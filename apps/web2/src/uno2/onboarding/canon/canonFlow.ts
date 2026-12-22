@@ -493,6 +493,75 @@ export interface CanonPhasesInput {
 }
 
 /** The three lines of the progress rail, each with what was really found. */
+/**
+ * What a setup run is made from: a computer, app or bot that comes or goes
+ * needs a new run, the same set keeps the one going. null = the person's bots
+ * aren't known yet, so nothing may start: "not known" read as "none" would
+ * give them a second team.
+ */
+export function setupRunKey(input: {
+  readonly computerIds: readonly string[];
+  readonly connectors: readonly string[];
+  readonly botIds: readonly string[] | null;
+}): string | null {
+  if (!input.botIds) return null;
+  return JSON.stringify(
+    [input.computerIds, input.connectors, input.botIds].map((ids) => [...new Set(ids)].toSorted()),
+  );
+}
+
+/**
+ * The bots are ready and nothing on the setup screen waits for the person, so
+ * it can move on by itself. An error stays until they press a button, and a
+ * read or a new design still going would change the bots under them.
+ */
+export function canShowBotsByItself(input: {
+  readonly proposalReady: boolean;
+  readonly questionOpen: boolean;
+  readonly nudges: number;
+  readonly reads: readonly CanonComputerRead[];
+  readonly designing: boolean;
+  readonly designError: string | null;
+}): boolean {
+  return (
+    input.proposalReady &&
+    !input.questionOpen &&
+    input.nudges === 0 &&
+    readsSettled(input.reads) &&
+    failedReads(input.reads).length === 0 &&
+    !input.designing &&
+    input.designError === null
+  );
+}
+
+/** What setup reads and where it goes, said before and after the reading. */
+export const WHAT_SETUP_READS =
+  "Uno reads project folders, chat titles, the first messages of recent chats, and your agents’ rules, skills and memory. Short parts of them go to Uno to pick and set up your bots. Keys and passwords are taken out first.";
+
+/** Nothing is read until the person's own bots are known, or they'd be offered twice. */
+export function phasesBeforeBotsKnown(failed: boolean): readonly CanonPhase[] {
+  return [
+    {
+      id: "history",
+      title: "Looking through your chats",
+      state: "waiting",
+      detail: "Claude Code, Codex and Antigravity",
+    },
+    {
+      id: "projects",
+      title: "Finding your projects",
+      state: "waiting",
+      detail: "Looking only in project folders, never the whole disk",
+    },
+    {
+      id: "bots",
+      title: "Picking your bots",
+      state: failed ? "attention" : "running",
+      detail: "Checking which bots you already have",
+    },
+  ];
+}
+
 export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[] {
   const settled = readsSettled(input.reads);
   const failed = failedReads(input.reads);

@@ -367,7 +367,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(res.syncedProjectCount).toBe(1);
   });
 
-  it("never modifies a human bot (not in journal) even on rerun=true, and only adds projects/computers/workspace_paths to journal-owned bots without clearing secrets", async () => {
+  it("never modifies a human bot (not in journal) even on rerun=true, and leaves the bots an earlier setup made exactly as they are", async () => {
     const demo = createDemoFluidBotsStore();
     await demo.updateBot("uno", {
       role: "My custom founder role",
@@ -427,11 +427,12 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       allowed_secrets: { "uno-project": ["STRIPE_KEY"] },
     });
 
+    const engBeforeRerun = (await demo.listBots()).find((b) => b.id === engineerId);
     updateBotSpy.mockClear();
 
     // 2. Explicit rerun=true with a newly discovered project & computer:
     //    - Human bot "Uno" is STILL untouched and NOT duplicated
-    //    - Journal-owned "Engineer" gets additive projects/computers without overwriting role/instruction/secrets
+    //    - Journal-owned "Engineer" keeps the projects, computers and folders the person left it
     const expandedManifest: OnboardingScanManifestV1 = {
       ...MANIFEST,
       projects: [
@@ -486,25 +487,12 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       "existing-proj": ["STRIPE_KEY", "DB_URL"],
     });
 
-    // Journal-owned "engineer" received ONLY additive projects/computers/workspace_paths
-    const engCallsRerun = updateBotSpy.mock.calls.filter(([botId]) => botId === engineerId);
-    expect(engCallsRerun).toHaveLength(1);
-    const rerunPatch = engCallsRerun[0]?.[1];
-    expect(rerunPatch).not.toHaveProperty("allowed_secrets");
-    expect(rerunPatch).not.toHaveProperty("role");
-    expect(rerunPatch).not.toHaveProperty("instruction");
-    expect(rerunPatch).not.toHaveProperty("connectors");
-
-    const engAfterRerun = botsAfterRerun.find((b) => b.id === engineerId);
-    expect(engAfterRerun?.role).toBe("User customized engineer role");
-    expect(engAfterRerun?.instruction).toBe("User custom engineer prompt");
-    expect(engAfterRerun?.connectors).toEqual(["github", "notion"]);
-    expect(engAfterRerun?.allowed_secrets).toEqual({ "uno-project": ["STRIPE_KEY"] });
-    expect(engAfterRerun?.projects).toContain("billing-api");
-    expect(engAfterRerun?.allowed_computers).toContain("computer:900");
+    // Journal-owned "engineer": not a single write
+    expect(updateBotSpy).not.toHaveBeenCalled();
+    expect(botsAfterRerun.find((b) => b.id === engineerId)).toEqual(engBeforeRerun);
   });
 
-  it("writes workspace_paths (project slug -> folder) from scan results onto new bots and additively on rerun for journal-owned bots", async () => {
+  it("writes workspace_paths (project slug -> folder) from scan results onto new bots, and a rerun leaves the person's folders alone", async () => {
     const demo = createDemoFluidBotsStore();
     for (const seeded of await demo.listBots()) {
       await demo.deleteBot(seeded.id);
@@ -539,7 +527,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       "uno-project": "/Users/mikhail/uno-project",
     });
 
-    // User customizes main bot's workspace_paths; rerun adds new repo without overwriting existing entry
+    // User customizes main bot's workspace_paths; a rerun that finds one more repo changes nothing
     await demo.updateBot(first.mainBotId, {
       workspace_paths: { "uno-project": "~/custom/uno-project" },
     });
@@ -586,8 +574,98 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     const mainAfterRerun = (await demo.listBots()).find((b) => b.id === first.mainBotId);
     expect(mainAfterRerun?.workspace_paths).toEqual({
       "uno-project": "~/custom/uno-project",
-      "extra-repo": "/Users/mikhail/code/extra-repo",
     });
+  });
+
+  it.each([
+    ["re-run from Settings", true],
+    ["the first-run screen on a new computer", false],
+  ])("a second setup (%s) leaves the person's bots and pins as they are", async (_, rerun) => {
+    const demo = createDemoFluidBotsStore();
+    for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);
+    const quiz = createDefaultQuizAnswers();
+    const deps = { botsClient: demo, refreshUi: async () => undefined };
+    const propose = (boxes: readonly number[]) =>
+      buildFallbackOnboardingProposal({
+        manifests: [MANIFEST],
+        quiz: { ...quiz, team_split: "lean" },
+        connected_ai_sources: [],
+        connected_environments: boxes.map((box_id) => ({
+          id: `env-${box_id}`,
+          label: "box",
+          kind: "cloud_vm" as const,
+          box_id,
+        })),
+        connected_connectors: [],
+        existing_bot_ids: [],
+      });
+    const setUp = (over: Partial<Parameters<typeof applyOnboardingProposal>[0]>) => {
+      const proposal = propose([395]);
+      return applyOnboardingProposal({
+        proposal,
+        selections: buildInitialReviewSelections(proposal),
+        quiz,
+        manifests: [MANIFEST],
+        deps,
+        ...over,
+      });
+    };
+    const first = await setUp({ keepBotIds: new Set() });
+    expect(first.completed).toBe(true);
+    // The person takes their computer and projects away, and unpins the folders.
+    for (const bot of await demo.listBots()) {
+      await demo.updateBot(bot.id, {
+        projects: [],
+        workspace_paths: {},
+        allowed_computers: ["ephemeral"],
+      });
+    }
+    await demo.patchWorkspaceUI({ pinned_items: [] });
+    const before = await demo.listBots();
+
+    const second = await setUp({ rerun, keepBotIds: new Set(before.map((b) => b.id)) });
+    expect(second.completed).toBe(true);
+    expect(await demo.listBots()).toEqual(before);
+    expect((await demo.getWorkspaceUI()).pinned_items ?? []).toEqual([]);
+    expect(second.keptBotIds.toSorted()).toEqual(before.map((b) => b.id).toSorted());
+  });
+
+  it("an interrupted first setup is still finished, not mistaken for the person's own bots", async () => {
+    const demo = createDemoFluidBotsStore();
+    for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const setUp = (client: typeof demo, keepBotIds: ReadonlySet<string>) =>
+      applyOnboardingProposal({
+        proposal,
+        selections: buildInitialReviewSelections(proposal),
+        quiz,
+        manifests: [MANIFEST],
+        keepBotIds,
+        deps: { botsClient: client, refreshUi: async () => undefined },
+      });
+    const down = {
+      ...demo,
+      addMemoryFact: async () => {
+        throw new Error("down");
+      },
+    };
+    expect((await setUp(down, new Set())).completed).toBe(false);
+    // The page was reloaded: the bots made so far now look like existing ones.
+    const made = (await demo.listBots()).map((b) => b.id);
+    const addFact = vi.spyOn(demo, "addMemoryFact");
+    const resumed = await setUp(demo, new Set(made));
+    expect(resumed.completed).toBe(true);
+    expect(resumed.keptBotIds).toEqual([]);
+    expect(addFact).toHaveBeenCalled();
+    expect((await demo.listBots()).map((b) => b.id)).toEqual(made);
   });
 
   it("drops projects missing path in manifests and proposals without crashing apply", async () => {
@@ -708,7 +786,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(allBotsRun1.find((b) => b.id === resAId)?.name).toBe("Researcher");
     expect(allBotsRun1.find((b) => b.id === resBId)?.name).toBe("researcher 2");
 
-    // 3. Rerun on journal-owned "Ops Bot" builds additive patch from fresh data (preserves concurrent edit)
+    // 3. Rerun on journal-owned "Ops Bot" adds nothing and keeps an edit made meanwhile
     let listCalls = 0;
     const origListBots = demo.listBots.bind(demo);
     const wrappedClient = {
@@ -745,9 +823,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     });
 
     const opsAfter = (await origListBots()).find((b) => b.id === opsId);
-    expect(opsAfter?.projects).toContain("uno-project");
-    expect(opsAfter?.projects).toContain("concurrently-added-proj");
-    expect(opsAfter?.projects).toContain("new-rerun-proj");
+    expect(opsAfter?.projects).toEqual(["uno-project", "concurrently-added-proj"]);
   });
 
   it("does not touch existing bot memory, schedules, shortcuts, docs, or welcome message on rerun=true", async () => {
@@ -825,7 +901,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       const savedConfig = setShortcuts.mock.calls[0]?.[0];
       expect(savedConfig?.botShortcuts["uno"]).toEqual(["alt+u"]);
 
-      // Existing bot "uno" still received additive project, computer, and workspace_paths
+      // Existing bot "uno" keeps the project and computer it had
       const unoAfter = (await botsClient.listBots()).find((b) => b.id === "uno");
       expect(unoAfter?.projects).toContain("uno-project");
       expect(unoAfter?.allowed_computers).toContain("computer:395");

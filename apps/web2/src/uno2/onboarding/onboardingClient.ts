@@ -1051,13 +1051,17 @@ export async function synthesizeOnboardingProposal(
     readonly fetchImpl?: typeof fetch | undefined;
   } = {},
 ): Promise<SynthesizeOnboardingResult> {
-  const transport = accountTransport();
+  const { existing_bots: existingBots, ...wireRequest } = request;
+  // The service never learns which bots the person has (their names stay in the
+  // app), so its team would come with a second main bot and second bots for
+  // projects that have one. The team built here knows them and adds only what
+  // is missing.
+  const transport = (existingBots?.length ?? 0) > 0 ? null : accountTransport();
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
   const sanitizeContext: SanitizeOnboardingProposalContext = {
     manifests: request.manifests,
     connectedEnvironments: request.connected_environments,
   };
-  const { existing_bots: _staysInTheApp, ...wireRequest } = request;
 
   if (transport === "work-proxy" && typeof fetchFn === "function") {
     try {

@@ -17,6 +17,7 @@ import {
   mergeScanAudits,
   type OnboardingScanManifestV1,
 } from "./onboardingContract";
+import { newBotsIn } from "./teamDesign";
 
 const SAMPLE_MANIFEST: OnboardingScanManifestV1 = {
   schema_version: 1,
@@ -912,11 +913,11 @@ describe("who designed the team", () => {
     connected_ai_sources: [],
     connected_environments: [{ id: "mac-1", label: "Mac", kind: "mac" as const }],
     connected_connectors: ["gmail"],
-    existing_bot_ids: ["bot-uno"],
-    existing_bots: [{ id: "bot-uno", name: "Uno", projects: ["*"] }],
+    existing_bot_ids: [],
+    existing_bots: [],
   };
   const byModel = {
-    ...buildFallbackOnboardingProposal({ ...request, existing_bots: [] }),
+    ...buildFallbackOnboardingProposal(request),
     run_id: "onb_model",
     generated_by: { provider: "anthropic", model: "opus" },
   };
@@ -933,9 +934,28 @@ describe("who designed the team", () => {
     const res = await synthesizeOnboardingProposal(request);
     expect(res.source).toBe("live");
     expect(res.proposal.run_id).toBe("onb_model");
-    // The names of the person's bots stay in the app.
     expect(send.mock.calls[0]![0].body).not.toHaveProperty("existing_bots");
-    expect(send.mock.calls[0]![0].body).toHaveProperty("existing_bot_ids", ["bot-uno"]);
+  });
+
+  it("with bots of their own the person gets only what is missing, never the model's team", async () => {
+    // The model knows nothing of these bots: it would add a second main bot
+    // and a second bot for a project that has one.
+    const send = desktopAnswers(stream({ proposal: byModel }));
+    const res = await synthesizeOnboardingProposal({
+      ...request,
+      existing_bot_ids: ["1", "2"],
+      existing_bots: [
+        { id: "1", name: "Boss", projects: ["*"] },
+        { id: "2", name: "Cooper", projects: ["uno-project"] },
+      ],
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(res.source).toBe("fallback");
+    expect(res.proposal.bots.map((b) => b.name)).toEqual(["Boss", "seersite", "Inbox"]);
+    expect(newBotsIn(res.proposal.bots, ["Boss", "Cooper"]).map((b) => b.name)).toEqual([
+      "seersite",
+      "Inbox",
+    ]);
   });
 
   it("desktop: a plain JSON answer works too", async () => {

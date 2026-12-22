@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { buildInitialReviewSelections } from "../onboardingApply";
-import { buildFallbackOnboardingProposal, createDefaultQuizAnswers } from "../onboardingContract";
+import {
+  buildFallbackOnboardingProposal,
+  createDefaultQuizAnswers,
+  onboardingProjectSelectionKey,
+} from "../onboardingContract";
 import { withFirstDesk } from "./canonFirstDesk";
 
 const quiz = { ...createDefaultQuizAnswers(), team_split: "auto" as const };
@@ -30,6 +34,59 @@ describe("withFirstDesk", () => {
     expect(dialog.starter_doc.content).toContain("**Uno**");
     expect(dialog.starter_doc.content).not.toContain("Inbox");
     expect(dialog.welcome_message.html_block.html).not.toContain("Inbox");
+  });
+
+  it("the model's own words can't name a bot or a project the person took out", () => {
+    const at = (slug: string) => ({
+      slug,
+      name: slug,
+      environment_id: "mac",
+      path: `~/${slug}`,
+      auto_unigit: true,
+      secrets_deferred: true as const,
+      reason: "",
+    });
+    const byModel = {
+      ...proposal,
+      projects: [at("shop"), at("taken-out")],
+      workspace_ui: {
+        ...proposal.workspace_ui,
+        starter_widgets: [
+          {
+            kind: "ai_mini_widget" as const,
+            label: "Inbox today",
+            size: "s" as const,
+            block_type: "bot-doc" as const,
+            html_doc: { key: "model-widget", title: "Inbox today", html: "<p>Ask Inbox</p>" },
+          },
+        ],
+      },
+      first_dialog: {
+        ...proposal.first_dialog,
+        welcome_message: {
+          ...proposal.first_dialog.welcome_message,
+          text: "Inbox is sorting your mail in taken-out.",
+        },
+      },
+    };
+    const initial = buildInitialReviewSelections(byModel);
+    const inbox = byModel.bots.find((bot) => bot.name === "Inbox")!;
+    const selections = {
+      ...initial,
+      bots: {
+        ...initial.bots,
+        [inbox.temp_id]: { ...initial.bots[inbox.temp_id]!, included: false },
+      },
+      projectAutoUnigit: {
+        ...initial.projectAutoUnigit,
+        [onboardingProjectSelectionKey(byModel.projects[1]!)]: false,
+      },
+    };
+    const desk = withFirstDesk(byModel, selections, quiz);
+    const page = JSON.stringify([desk.first_dialog, desk.workspace_ui.starter_widgets]);
+    expect(page).not.toContain("Inbox");
+    expect(page).not.toContain("taken-out");
+    expect(desk.first_dialog.starter_doc.content).toContain("- shop");
   });
 
   it("uses the answer given after the team was designed", () => {

@@ -11,6 +11,7 @@ import {
   buildConnectorRows,
   buildQuizQuestion,
   canLeaveStep,
+  canShowBotsByItself,
   canReachStep,
   canonAiReady,
   CANON_QUIZ_ORDER,
@@ -27,6 +28,7 @@ import {
   readChipState,
   readFailureText,
   readsNeedAttention,
+  setupRunKey,
   subscriptionNudges,
 } from "./canonFlow";
 
@@ -392,6 +394,51 @@ describe("personal quiz", () => {
     });
     const text = workingStyleSection(style);
     expect(text).toMatch(/Ask me only at real forks/);
+  });
+});
+
+describe("when setup starts and moves on", () => {
+  const made = { computerIds: ["mac", "cloud"], connectors: ["gmail"], botIds: ["a", "b"] };
+
+  it("doesn't start until the person's bots are known", () => {
+    expect(setupRunKey({ ...made, botIds: null })).toBeNull();
+    // Known and none is an answer.
+    expect(setupRunKey({ ...made, botIds: [] })).not.toBeNull();
+  });
+
+  it("starts over when an app, a bot or a computer changes, not when only the order does", () => {
+    const key = setupRunKey(made);
+    expect(
+      setupRunKey({ computerIds: ["cloud", "mac"], connectors: ["gmail"], botIds: ["b", "a"] }),
+    ).toBe(key);
+    expect(setupRunKey({ ...made, connectors: [] })).not.toBe(key);
+    expect(setupRunKey({ ...made, botIds: ["a"] })).not.toBe(key);
+    expect(setupRunKey({ ...made, computerIds: ["mac"] })).not.toBe(key);
+  });
+
+  it("an unread computer keeps the screen, so Try again can be pressed", () => {
+    const read = (projects: CanonComputerRead["projects"]): CanonComputerRead => ({
+      computerId: "mac",
+      label: "Mac",
+      setup: "ok",
+      projects,
+    });
+    const ready = {
+      proposalReady: true,
+      questionOpen: false,
+      nudges: 0,
+      reads: [read("ok")],
+      designing: false,
+      designError: null,
+    };
+    expect(canShowBotsByItself(ready)).toBe(true);
+    expect(canShowBotsByItself({ ...ready, reads: [read("ok"), read("error")] })).toBe(false);
+    // While Try again is at work the old team is about to change.
+    expect(canShowBotsByItself({ ...ready, reads: [read("reading")] })).toBe(false);
+    expect(canShowBotsByItself({ ...ready, designing: true })).toBe(false);
+    expect(canShowBotsByItself({ ...ready, designError: "Couldn’t design the bots." })).toBe(false);
+    expect(canShowBotsByItself({ ...ready, questionOpen: true })).toBe(false);
+    expect(canShowBotsByItself({ ...ready, nudges: 1 })).toBe(false);
   });
 });
 
