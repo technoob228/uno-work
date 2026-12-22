@@ -29,7 +29,7 @@ import {
   findTaskGroup,
   outcomeLabel,
   outcomeTone,
-  partGroup,
+  singleGroup,
   type TaskAppGroup,
   taskPillLabel,
 } from "../../uno2/taskApp.logic";
@@ -323,14 +323,14 @@ export function BotSharedBoardPanel(props: {
   const proactivity = useFeatureFlag("proactivity");
   const shelf = useDeliverablesShelf({ reviewed: false, limit: 50 }, { enabled: proactivity });
 
-  const found = location ? findTaskGroup(data.groups, location.botId, location.taskId) : null;
+  const found = location ? findTaskGroup(data.groups, location.botId, location.taskId, data) : null;
   // A part of a parallel job opens as its own page; Back leads to the job.
   const part =
     location && found && found.parts.length > 0
       ? found.parts.find((task) => task.id === location.taskId)
       : undefined;
   const [insidePart, setInsidePart] = useState(false);
-  const group = found && part && insidePart ? partGroup(found, part) : found;
+  const group = found && part && insidePart ? singleGroup(found.bot, part) : found;
 
   if (location && group) {
     const later = data.parked.has(group.task.id)

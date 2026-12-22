@@ -9,6 +9,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { readSeesScreenPref, SEES_SCREEN_STORAGE_KEY, writePref } from "./SummonPrefs";
+import { refersToScreen } from "./summonLiveBrain";
 import type { ScreenPicture } from "./summonScreenSummary";
 
 export type EyesMode = "shortcut" | "always";
@@ -28,6 +30,19 @@ export function writeEyesMode(mode: EyesMode): void {
   } catch {
     // Storage is off: the choice lives until the window closes.
   }
+  // Asking for the screen on every take takes the old "off" back.
+  if (mode === "always") writePref(SEES_SCREEN_STORAGE_KEY, true);
+}
+
+/**
+ * Is this turn about the screen? Open eyes: yes. Closed: only when the words name the
+ * screen, and never for a person who had turned "Sees your screen" off.
+ */
+export function turnLooksAtScreen(input: {
+  readonly eyesOpen: boolean;
+  readonly text: string;
+}): boolean {
+  return input.eyesOpen || (refersToScreen(input.text) && readSeesScreenPref());
 }
 
 /** Does this take start with eyes? The second key always; any take when "always" is on. */

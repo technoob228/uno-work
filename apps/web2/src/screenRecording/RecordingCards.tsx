@@ -225,9 +225,11 @@ export function RecordingComposerCard(props: { readonly item: RecordingItem }) {
             error={item.watch.error}
             onRetry={() => retryWatch(item.threadKey)}
             done={
-              item.watch.speech
-                ? "Watched — your words are in the box, edit and send"
-                : "Watched — add what to do and send"
+              item.watch.missed?.length
+                ? `Watched, except ${item.watch.missed.join(", ")} — add what you said there and send`
+                : item.watch.speech
+                  ? "Watched — your words are in the box, edit and send"
+                  : "Watched — add what to do and send"
             }
           />
           {item.meetingFolder ? (

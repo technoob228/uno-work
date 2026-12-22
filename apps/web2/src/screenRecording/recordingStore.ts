@@ -403,9 +403,17 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       clearLimitTimer();
       recorder?.cancel();
       recorder = null;
-      void live?.cancel();
+      const discarded = live;
       live = null;
       set({ session: IDLE });
+      void discarded?.cancel().then((deleted) => {
+        if (deleted) return;
+        rt().notify({
+          kind: "warning",
+          title: "The discarded recording is still on the computer",
+          description: `The connection was away too long. Delete ${discarded.mainName ?? "it"} in Files.`,
+        });
+      });
     },
 
     elapsedMs: () => recorder?.elapsedMs() ?? 0,
@@ -441,6 +449,7 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
         controllers.get(key)?.abort();
         controllers.delete(key);
       }
+      item.streamed?.stopWatching();
       rt().revokeObjectUrl(item.previewUrl);
       void cleanupStaging(item, rt().deps(item.environmentId));
       set((state) => {

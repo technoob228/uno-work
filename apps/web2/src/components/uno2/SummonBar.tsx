@@ -115,12 +115,18 @@ import { deriveSummonSlotState, SummonSlot } from "./SummonSlot";
 import { pillCommandHandled, pillExactCommand, runPillCommand } from "./summonExactCommand";
 import { TextAction } from "./uno2Layout";
 import { useReportSummonProjectRoot } from "./useReportSummonProjectRoot";
-import { takeOpensEyes, useSummonEyes } from "./useSummonEyes";
-import { refersToScreen } from "./summonLiveBrain";
+import { takeOpensEyes, turnLooksAtScreen, useSummonEyes } from "./useSummonEyes";
+import type { ScreenPicture } from "./summonScreenSummary";
 import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
 const QUICK_FALLBACK_MEMORY_KEY = "__quick__";
+
+/** What the eyes saw in one take. */
+interface TakePictures {
+  readonly screen: ScreenCaptureSuccess | null;
+  readonly camera: ScreenPicture | null;
+}
 
 export function SummonBar() {
   const summonBridge = typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
@@ -490,14 +496,14 @@ export function SummonBar() {
     voiceReplyEnabled,
   });
 
-  // The turn carries the window when the eyes are on, or when the words point at it.
+  // The turn carries the window when the eyes are on, or when the words name the screen.
   const screenRefused = isPermissionRefused(summonState?.permissions.screen);
   const eyesRef = useRef<ReturnType<typeof useSummonEyes> | null>(null);
   const grabScreenForTurn = useCallback(
     async (text: string): Promise<ScreenCaptureSuccess | null> => {
       if (capturedScreen) return capturedScreen;
       if (screenRefused || !summonBridge) return null;
-      if (!eyesRef.current?.isOpen() && !refersToScreen(text)) return null;
+      if (!turnLooksAtScreen({ eyesOpen: Boolean(eyesRef.current?.isOpen()), text })) return null;
     try {
       const result = await summonBridge.captureScreen("window");
       if (result.ok) return result;
@@ -517,11 +523,16 @@ export function SummonBar() {
         readonly cardId?: string;
         readonly includeScreen?: boolean;
         readonly forceBotDirect?: boolean;
+        /** What a failed take had seen: its Retry says the same words about the same things. */
+        readonly pictures?: TakePictures | null;
       },
     ): Promise<boolean> => {
       if (!rawText.trim() && !capturedScreen && !options?.cardId) return false;
       // An exact phrase runs in Uno Work at once; anything else is the brain's.
-      const command = options?.cardId || capturedScreen ? null : pillExactCommand(rawText, bots);
+      const command =
+        options?.cardId || options?.pictures || capturedScreen
+          ? null
+          : pillExactCommand(rawText, bots);
       if (command) {
         // A slow window (a new document in the cloud): show it is under way, not an empty bar.
         const progress = setTimeout(() => {
@@ -557,9 +568,10 @@ export function SummonBar() {
       }
       const eyes = eyesRef.current;
       const looks = options?.includeScreen !== false;
-      const pointed = looks && Boolean(eyes?.isOpen());
-      const camera = pointed ? (eyes?.cameraStill() ?? null) : null;
-      const screen = looks ? await grabScreenForTurn(rawText) : null;
+      const kept = options?.pictures ?? null;
+      const pointed = kept !== null || (looks && Boolean(eyes?.isOpen()));
+      const camera = kept?.camera ?? (pointed ? (eyes?.cameraStill() ?? null) : null);
+      const screen = kept?.screen ?? (looks ? await grabScreenForTurn(rawText) : null);
       eyes?.closeEyes();
       return await runJarvisTurn({
         text: rawText,
@@ -578,9 +590,16 @@ export function SummonBar() {
 
   // A take that failed while auto-sending is sent as soon as Retry hears it.
   const retrySendRef = useRef(false);
+  const retryPicturesRef = useRef<TakePictures | null>(null);
+  /** The take came to nothing: camera off, and its picture never joins the next one. */
+  const dropEyes = useCallback(() => {
+    eyesRef.current?.closeEyes();
+    setCapturedScreen(null);
+  }, []);
   const dictation = useDictation({
     micPermissionStatus: summonState?.permissions.microphone,
     onLiveStart: () => {
+      retryPicturesRef.current = null;
       setPartialTranscript("");
       setStatusError(null);
       setPermissionBanner(null);
@@ -596,11 +615,13 @@ export function SummonBar() {
       setStatusError(null);
       setPermissionBanner(null);
       const autoSend = autoSendNextTranscriptRef.current || retrySendRef.current;
+      const pictures = retryPicturesRef.current;
       autoSendNextTranscriptRef.current = false;
       retrySendRef.current = false;
+      retryPicturesRef.current = null;
       if (autoSend) {
         const combined = draft.trim() ? `${draft.trim()} ${text}` : text;
-        void sendToBotRef.current(combined);
+        void sendToBotRef.current(combined, { pictures });
       } else {
         setDraft((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
         textareaRef.current?.focus();
@@ -611,6 +632,17 @@ export function SummonBar() {
       // Never guess words: a failed take waits for Retry (and is then sent).
       retrySendRef.current = autoSendNextTranscriptRef.current && retry !== null;
       autoSendNextTranscriptRef.current = false;
+      // Silence, no microphone, a failed transcript: nobody is talking to the camera any more.
+      const eyes = eyesRef.current;
+      if (eyes?.isOpen()) {
+        retryPicturesRef.current = retrySendRef.current
+          ? { screen: capturedScreen, camera: eyes.cameraStill() }
+          : null;
+        dropEyes();
+      }
+      // A microphone that never started doesn't change `dictation.state`: say it is over, or
+      // the next press of the key would "send" this take instead of starting a new one.
+      void summonBridge?.setListening?.(false);
       if (/denied|microphone access/i.test(message)) {
         setPermissionBanner({
           kind: "microphone",
@@ -664,6 +696,8 @@ export function SummonBar() {
       setPermissionBanner(null);
       try {
         const result = await summonBridge.captureScreen(mode);
+        // The eyes closed while the picture was on its way: it belongs to no take.
+        if (!eyesRef.current?.isOpen()) return;
         if (result.ok) {
           setCapturedScreen(result);
         } else if (result.reason === "permission-denied") {
@@ -686,7 +720,7 @@ export function SummonBar() {
   }, [captureScreen, capturedScreen, screenRefused]);
   const eyes = useSummonEyes({ listening: dictation.state === "recording", lookAtScreen });
   eyesRef.current = eyes;
-  const { openEyes, closeEyes, isOpen: eyesAreOpen, mode: eyesMode, refreshMode } = eyes;
+  const { openEyes, isOpen: eyesAreOpen, mode: eyesMode, refreshMode } = eyes;
   const seesScreen = eyes.open;
   /** The mic button and the held Space start a take too. */
   const startTake = useCallback(() => {
@@ -696,8 +730,7 @@ export function SummonBar() {
 
   const toggleSeesScreen = useCallback(() => {
     if (eyesAreOpen()) {
-      closeEyes();
-      setCapturedScreen(null);
+      dropEyes();
       if (permissionBanner?.kind === "screen") setPermissionBanner(null);
       return;
     }
@@ -706,7 +739,7 @@ export function SummonBar() {
       setPermissionDeferred(false);
       setPermissionBanner({ kind: "screen", message: "" });
     }
-  }, [closeEyes, eyesAreOpen, openEyes, permissionBanner?.kind, screenRefused]);
+  }, [dropEyes, eyesAreOpen, openEyes, permissionBanner?.kind, screenRefused]);
 
   // One permission at a time, as its own state of the bar (never a banner on top).
   const micRefused = isPermissionRefused(summonState?.permissions.microphone);
@@ -774,8 +807,8 @@ export function SummonBar() {
 
       if (event.type === "hide") {
         planAbortRef.current = true;
-        closeEyes();
-        setCapturedScreen(null);
+        retryPicturesRef.current = null;
+        dropEyes();
         setHandsFreeListening(false);
         audioPlayerRef.current?.stop();
         void summonBridge.stopSpeaking?.();
@@ -824,7 +857,9 @@ export function SummonBar() {
         setHandsFreeListening(false);
         lastKeyupAtRef.current = Date.now();
         autoSendNextTranscriptRef.current = dictation.state === "recording";
-        // Also aborts a microphone that is still opening, so nothing records in the background.
+        // Also aborts a microphone that is still opening, so nothing records in the background:
+        // no words will come from that take, so its camera goes off here.
+        if (dictation.state === "idle") dropEyes();
         dictation.stop();
         return;
       }
@@ -834,7 +869,7 @@ export function SummonBar() {
         setHandsFreeListening(false);
         setPartialTranscript("");
         autoSendNextTranscriptRef.current = false;
-        closeEyes();
+        dropEyes();
         if (dictation.state !== "idle") dictation.cancel();
         return;
       }
@@ -903,8 +938,8 @@ export function SummonBar() {
       }
     });
   }, [
-    closeEyes,
     dictation,
+    dropEyes,
     gateDesktopSignIn,
     openEyes,
     queryClient,

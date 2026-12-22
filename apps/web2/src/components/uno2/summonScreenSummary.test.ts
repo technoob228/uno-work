@@ -15,7 +15,7 @@ const screen = { imageBase64: "AAAA", mimeType: "image/jpeg", sourceTitle: "char
 const seen = "A red line chart falling from 90 to 12";
 
 describe("readScreenSummary", () => {
-  it.each(["Что на экране?", "What does this chart show?", ""])(
+  it.each(["Что на экране?", "What does the chart on my screen show?", ""])(
     "«%s»: with all permissions on, the picture is read and reaches the bot",
     async (text) => {
       const read = vi.fn(async () => ({ description: seen }));
@@ -32,6 +32,23 @@ describe("readScreenSummary", () => {
     const summary = await readScreenSummary({ text, frontmost, screen, describe: read });
     expect(read).not.toHaveBeenCalled();
     expect(summary).toContain("Zoom In");
+  });
+
+  it("«это» is not a question about the screen: no reading, no long wait, no note", async () => {
+    const read = vi.fn(() => new Promise<never>(() => undefined));
+    const input = { text: "Сделай это быстрее", screen, describe: read };
+    expect(await readScreenSummary({ ...input, frontmost })).toContain("Zoom In");
+    expect(read).not.toHaveBeenCalled();
+
+    vi.useFakeTimers();
+    try {
+      let summary: string | null | undefined;
+      void readScreenSummary({ ...input, frontmost: null }).then((value) => (summary = value));
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(summary).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a failed read is said, with the reason, and keeps the labels", async () => {

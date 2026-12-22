@@ -72,6 +72,28 @@ describe("GrowingFile", () => {
     }
   });
 
+  it("writes a quiet recording too, every 5 seconds, not once a megabyte is there", async () => {
+    vi.useFakeTimers();
+    try {
+      const { file, onDisk } = growing();
+      file.push(bytes(1000, 1));
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(onDisk()).toBeUndefined();
+      file.push(bytes(500, 2));
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(onDisk()?.length).toBe(1500);
+      // The next small piece waits its own five seconds.
+      file.push(bytes(10, 3));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(onDisk()?.length).toBe(1500);
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(onDisk()?.length).toBe(1510);
+      expect(await file.finish(1510)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says no when the disk doesn't have it all, so the file is written whole", async () => {
     const away = growing();
     away.on.setOffline(true);
@@ -112,7 +134,12 @@ describe("a recording sent while it goes on", () => {
       copyToCloud: async () => ({ files: 0, skipped: [] }),
       shareCreate: async () => ({ url: "" }),
       describe: describeAnswer,
-      removePaths: vi.fn(async (paths: string[]) => paths.forEach((path) => on.files.delete(path))),
+      removePaths: vi.fn(async (paths: string[]) => {
+        // A folder goes with everything in it, as on the real computer.
+        for (const file of on.files.keys()) {
+          if (paths.some((path) => file === path || file.startsWith(`${path}/`))) on.files.delete(file);
+        }
+      }),
       deleteCloud: async () => ({}),
     };
     const live = new LiveRecording("rec1", deps);
@@ -184,6 +211,101 @@ describe("a recording sent while it goes on", () => {
     await runWatch(finished(live, 1000), deps, (update) => (watch = { ...watch, ...update }));
     expect(describeAnswer).toHaveBeenCalledTimes(4);
     expect(watch).toMatchObject({ status: "done" });
+  });
+
+  it.each(["fails", "comes back empty"])(
+    "a second-long tail that %s doesn't take the watched part with it",
+    async (how) => {
+      const { deps, live, describeAnswer } = setup();
+      live.addPart(part(0));
+      await vi.waitFor(() => expect(describeAnswer).toHaveBeenCalledTimes(1));
+      if (how === "fails") describeAnswer.mockRejectedValue(new Error("nothing in it"));
+      else describeAnswer.mockResolvedValue({ speech: "", visual: "" });
+      const item = finished(live, 1000);
+      const agentParts = [item.agentParts[0]!, { ...item.agentParts[1]!, durationMs: 1_000 }];
+      let watch = {};
+      const patch = (update: object) => (watch = { ...watch, ...update });
+      await runWatch({ ...item, agentParts, durationMs: 91_000 }, deps, patch);
+      expect(watch).toMatchObject({ status: "done", speech: "Words 1.", missed: [], visual: "" });
+    },
+  );
+
+  it("a longer part that can't be watched is marked, the rest is kept", async () => {
+    const { deps, live, describeAnswer } = setup();
+    live.addPart(part(0));
+    await vi.waitFor(() => expect(describeAnswer).toHaveBeenCalledTimes(1));
+    describeAnswer.mockRejectedValue(new Error("busy"));
+    vi.useFakeTimers();
+    let watch: Partial<RecordingItem["watch"]> = {};
+    const run = runWatch(finished(live, 1000), deps, (update) => (watch = { ...watch, ...update }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    vi.useRealTimers();
+    await run;
+    expect(watch).toMatchObject({ status: "done", speech: "Words 1.", missed: ["1:30–1:40"] });
+    expect(watch.visual).toContain("1:30–1:40 couldn't be watched");
+    expect(watch.timeline?.map((entry) => entry.t)).toEqual([90]);
+  });
+
+  it("fails only when no part at all could be watched", async () => {
+    const { deps, live, describeAnswer } = setup();
+    describeAnswer.mockRejectedValue(new Error("Not enough balance"));
+    vi.useFakeTimers();
+    let watch = {};
+    const run = runWatch(finished(live, 1000), deps, (update) => (watch = { ...watch, ...update }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    vi.useRealTimers();
+    await run;
+    expect(watch).toMatchObject({ status: "failed", error: "Not enough balance" });
+  });
+
+  it("Discard stops the part on its way: not described, not tried again", async () => {
+    const { on, deps, live, describeAnswer } = setup();
+    let letGo = () => {};
+    const write = deps.writeFile;
+    const slow: PipelineDeps = {
+      ...deps,
+      writeFile: async (input) => {
+        await new Promise<void>((resolve) => (letGo = resolve));
+        return write(input);
+      },
+    };
+    const staging = new LiveRecording("rec2", slow);
+    staging.addPart(part(0));
+    await vi.waitFor(() => expect(letGo.toString()).not.toBe("() => {}"));
+    const gone = staging.cancel();
+    letGo();
+    expect(await gone).toBe(true);
+    expect(describeAnswer).not.toHaveBeenCalled();
+    expect(on.files.size).toBe(0);
+
+    // Already with the gateway: its failure isn't answered with a second send.
+    vi.useFakeTimers();
+    let fail = () => {};
+    describeAnswer.mockImplementation(
+      () => new Promise((_, reject) => (fail = () => reject(new Error("file is gone")))),
+    );
+    live.addPart(part(0));
+    await vi.advanceTimersByTimeAsync(10);
+    const cancelled = live.cancel();
+    fail();
+    await vi.advanceTimersByTimeAsync(10_000);
+    vi.useRealTimers();
+    await cancelled;
+    expect(describeAnswer).toHaveBeenCalledTimes(1);
+  });
+
+  it("Discard without a connection deletes the file when it is back", async () => {
+    const { on, deps, live } = setup();
+    live.pushMain(bytes(2 * MB, 1));
+    await vi.waitFor(() => expect(on.files.size).toBe(1));
+    vi.useFakeTimers();
+    const remove = vi.mocked(deps.removePaths);
+    remove.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+    const cancelled = live.cancel();
+    await vi.advanceTimersByTimeAsync(10_000);
+    vi.useRealTimers();
+    expect(await cancelled).toBe(true);
+    expect(on.files.size).toBe(0);
   });
 
   it("Discard deletes what was already written", async () => {

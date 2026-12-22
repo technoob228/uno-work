@@ -20,6 +20,7 @@ import {
   type KeyFrameCandidate,
   type RecordingEvent,
   type TimelineEntry,
+  clockSec,
   clicksForDescribe,
   keyFrameBudget,
   normalizeTimeline,
@@ -70,6 +71,8 @@ export interface WatchStep {
   readonly timeline: ReadonlyArray<TimelineEntry>;
   /** The key frames that go with the message as pictures (selected, in order). */
   readonly frames: ReadonlyArray<LiveKeyFrame>;
+  /** Stretches that couldn't be watched ("1:30–3:00") while the rest was. */
+  readonly missed?: ReadonlyArray<string>;
 }
 
 export interface RecordingItem {
@@ -592,6 +595,7 @@ export async function describePart(
     readonly events: ReadonlyArray<RecordingEvent>;
   },
   signal?: AbortSignal,
+  attempts = 2,
 ): Promise<DescribeAnswer> {
   const clicks = clicksForDescribe(
     partEvents(part.events, part.startMs, part.startMs + part.durationMs),
@@ -599,6 +603,7 @@ export async function describePart(
   for (let attempt = 0; ; attempt += 1) {
     let staged: string | null = null;
     try {
+      signal?.throwIfAborted();
       const home = await deps.homePath();
       staged = await stageBlob(
         deps,
@@ -608,6 +613,7 @@ export async function describePart(
         () => undefined,
         signal,
       );
+      signal?.throwIfAborted();
       return await deps.describe({
         path: staged,
         mimeType: part.mimeType,
@@ -616,12 +622,24 @@ export async function describePart(
         ...(clicks.length > 0 ? { events: clicks } : {}),
       });
     } catch (error) {
-      if (attempt >= 1 || signal?.aborted) throw error;
+      if (attempt + 1 >= attempts || signal?.aborted) throw error;
       await new Promise((resolve) => setTimeout(resolve, WATCH_RETRY_MS));
     } finally {
       if (staged) await deps.removePaths([staged]).catch(() => undefined);
     }
   }
+}
+
+/** A tail this short has nothing in it to miss: Done a second after a part was cut. */
+const SHORT_PART_MS = 3_000;
+
+/**
+ * What stands in the answer for a part nobody could watch, so the agent doesn't
+ * guess. Not in `speech`: those are the person's words, they go into their box.
+ */
+function missingPart(span: string): DescribeAnswer {
+  const note = `[${span} couldn't be watched or heard: ask the person, or look at the frames]`;
+  return { speech: "", visual: note, timeline: [{ t: 0, see: note }] };
 }
 
 /** The parts' answers as one: words and pictures in order, the timeline on the recording's clock. */
@@ -650,6 +668,8 @@ export function glueAnswers(
 /**
  * A recording sent while it went on: the parts watched already are taken as
  * they are, the rest (the tail, any that failed) are watched now, each alone.
+ * One part that can't be watched doesn't take the others with it: its place is
+ * marked. Only when nothing at all was watched does the whole step fail.
  */
 async function watchStreamed(
   item: RecordingItem,
@@ -664,19 +684,32 @@ async function watchStreamed(
     clock = startMs + part.durationMs;
     return { ...part, startMs };
   });
-  const answers = await Promise.all(
-    parts.map(async (part) => ({
-      startMs: part.startMs,
-      answer:
+  const isShort = (part: { readonly durationMs: number }) => part.durationMs < SHORT_PART_MS;
+  const results = await Promise.allSettled(
+    parts.map(
+      async (part) =>
         (await streamed.watchedPart(part.startMs)) ??
         (await describePart(
           deps,
           { itemId: item.id, mimeType: mime, events: item.events, ...part },
           signal,
+          isShort(part) ? 1 : 2,
         )),
-    })),
+    ),
   );
-  return await watched(item, deps, glueAnswers(answers));
+  signal?.throwIfAborted();
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure && !results.some((result) => result.status === "fulfilled")) throw failure.reason;
+  const missed: string[] = [];
+  const answers = parts.flatMap((part, index) => {
+    const result = results[index]!;
+    if (result.status === "fulfilled") return { startMs: part.startMs, answer: result.value };
+    if (isShort(part)) return [];
+    const span = `${clockSec(part.startMs / 1000)}–${clockSec((part.startMs + part.durationMs) / 1000)}`;
+    missed.push(span);
+    return { startMs: part.startMs, answer: missingPart(span) };
+  });
+  return { ...(await watched(item, deps, glueAnswers(answers))), missed };
 }
 
 async function watchOnce(

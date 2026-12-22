@@ -240,6 +240,8 @@ function burstOutcome(parts: readonly BotTask[]): TaskOutcome {
   };
 }
 
+const OPEN_STATUSES: ReadonlySet<BotTask["status"]> = new Set(["waiting_user", "running", "queued"]);
+
 /** One group per wish: repeated attempts and parallel parts fold into one row. */
 export function groupTasks(
   bots: readonly BotProfile[],
@@ -278,10 +280,13 @@ export function groupTasks(
       const wish = task.schedule_id ? `schedule:${task.schedule_id}` : normalized(taskTitle(task));
       const sameWish = headByWish.get(wish);
       const gaveUp = task.status === "failed" || task.status === "cancelled";
-      const head =
-        headById.get(task.id) ??
-        (sameWish && (gaveUp || task.schedule_id) ? sameWish : undefined) ??
-        task;
+      // Yesterday's run that still asks or works is current: folded away, nobody would answer it.
+      const open = OPEN_STATUSES.has(task.status) && !task.closed_at;
+      const head = open
+        ? task
+        : (headById.get(task.id) ??
+          (sameWish && (gaveUp || task.schedule_id) ? sameWish : undefined) ??
+          task);
       if (head === task) {
         attempts.set(task.id, []);
         if (!headByWish.has(wish)) headByWish.set(wish, task);
@@ -361,34 +366,43 @@ export function taskSections(
   };
 }
 
-/** One part of a parallel job as a task of its own. */
-export function partGroup(group: TaskAppGroup, part: BotTask): TaskAppGroup {
+/** One task as a page of its own: a part of a parallel job, or a helper's task. */
+export function singleGroup(bot: BotProfile, task: BotTask): TaskAppGroup {
   return {
-    task: part,
-    bot: group.bot,
+    task,
+    bot,
     attempts: [],
     parts: [],
-    title: taskTitle(part),
-    outcome: taskOutcome(part),
-    updatedMs: parseMs(part.updated_at),
+    title: taskTitle(task),
+    outcome: taskOutcome(task),
+    updatedMs: parseMs(task.updated_at),
   };
 }
 
-/** The group that holds this task: itself, an earlier attempt or a part of a job. */
+/**
+ * The group that holds this task: itself, an earlier attempt or a part of a job. A task the
+ * list doesn't show (a helper's, a silent one) still opens when a link leads to it.
+ */
 export function findTaskGroup(
   groups: readonly TaskAppGroup[],
   botId: string,
   taskId: string,
+  all?: {
+    readonly bots: readonly BotProfile[];
+    readonly tasksByBot: Readonly<Record<string, readonly BotTask[]>> | undefined;
+  },
 ): TaskAppGroup | null {
-  return (
-    groups.find(
-      (group) =>
-        group.bot.id === botId &&
-        (group.task.id === taskId ||
-          group.attempts.some((task) => task.id === taskId) ||
-          group.parts.some((task) => task.id === taskId)),
-    ) ?? null
+  const listed = groups.find(
+    (group) =>
+      group.bot.id === botId &&
+      (group.task.id === taskId ||
+        group.attempts.some((task) => task.id === taskId) ||
+        group.parts.some((task) => task.id === taskId)),
   );
+  if (listed) return listed;
+  const bot = all?.bots.find((candidate) => candidate.id === botId);
+  const task = all?.tasksByBot?.[botId]?.find((candidate) => candidate.id === taskId);
+  return bot && task ? singleGroup(bot, task) : null;
 }
 
 /** `/v1/artifacts/nova/files/price-list.csv` → `price-list.csv`. */

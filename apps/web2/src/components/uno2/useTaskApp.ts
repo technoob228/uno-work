@@ -17,7 +17,7 @@ import {
   type TaskAppSections,
   taskSections,
 } from "../../uno2/taskApp.logic";
-import type { BotProfile } from "../../uno2/types";
+import type { BotProfile, BotTask } from "../../uno2/types";
 import { useAllBotTasksMap, useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
 
@@ -29,6 +29,8 @@ export interface LaterEntry {
 export interface TaskAppData {
   readonly bots: readonly BotProfile[];
   readonly groups: readonly TaskAppGroup[];
+  /** Every task as it came, the ones the list leaves out too. */
+  readonly tasksByBot: Readonly<Record<string, readonly BotTask[]>> | undefined;
   readonly sections: TaskAppSections;
   /** Tasks the person put aside; others are in Later only because they got old. */
   readonly parked: ReadonlySet<string>;
@@ -56,6 +58,7 @@ export function useTaskApp(enabled = true): TaskAppData {
     return {
       bots,
       groups,
+      tasksByBot: tasks.data,
       sections: taskSections(groups, { now: Date.now(), parked }),
       parked,
       later: open
@@ -73,6 +76,7 @@ export function useTaskApp(enabled = true): TaskAppData {
     groups,
     laterQuery.data?.failed,
     laterQuery.isError,
+    tasks.data,
     tasks.isError,
     tasks.isLoading,
   ]);

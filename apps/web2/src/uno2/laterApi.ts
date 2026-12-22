@@ -120,6 +120,23 @@ export function useLaterActions() {
   });
 }
 
+export const LATER_SINCE_STORAGE_KEY = "uno-work:later:since";
+
+/** When this device began to fill Later: the first start of a version that does. */
+export function laterCaptureSince(now: number): number {
+  try {
+    const saved = Number(window.localStorage.getItem(LATER_SINCE_STORAGE_KEY));
+    if (Number.isFinite(saved) && saved > 0) return saved;
+    window.localStorage.setItem(LATER_SINCE_STORAGE_KEY, String(now));
+  } catch {
+    // Storage is off: this start of the app is the beginning.
+  }
+  return now;
+}
+
+/** Read once per start, before any conversation is on screen. */
+const captureSince = laterCaptureSince(Date.now());
+
 /**
  * Keeps what was said to this bot and turned into no task: puts it on Later
  * while the conversation is on screen. A failed write is tried again with the
@@ -130,7 +147,7 @@ export function useCaptureLater(botId: string | null, messages: readonly BotMess
   const saved = useRef(new Set<string>());
   useEffect(() => {
     if (!botId || !messages) return;
-    const wishes = wishesWithoutTask(messages, { now: Date.now() }).filter(
+    const wishes = wishesWithoutTask(messages, { now: Date.now(), since: captureSince }).filter(
       (item) => !saved.current.has(`${botId}:${item.id}`),
     );
     if (wishes.length === 0) return;

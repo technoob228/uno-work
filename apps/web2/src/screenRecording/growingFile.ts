@@ -14,8 +14,10 @@ import { readFileAsBase64 } from "../firstProjectFiles";
 import type { ProjectUploadWriteInput } from "../projectUpload";
 import { PROJECT_UPLOAD_CHUNK_BYTES } from "../projectUpload";
 
-/** Not worth a request below this while recording (~3 s of video). */
+/** Less than this waits for more while recording (~3 s of video)... */
 const MIN_WRITE_BYTES = 1024 * 1024;
+/** ...but not longer than this: a still screen makes a megabyte a minute, and a crash would lose it. */
+const MAX_WAIT_MS = 5_000;
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 15_000;
 /** Tries in a row after Done before the whole file is written instead. */
@@ -39,6 +41,9 @@ export class GrowingFile {
   private failures = 0;
   private running: Promise<void> | null = null;
   private wake: (() => void) | null = null;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What is waiting has waited long enough: write it however small. */
+  private due = false;
 
   constructor(
     private readonly target: { readonly cwd: string; readonly relativePath: string },
@@ -49,12 +54,18 @@ export class GrowingFile {
     if (this.closing || this.broken || chunk.size === 0) return;
     this.chunks.push(chunk);
     this.size += chunk.size;
+    this.flushTimer ??= setTimeout(() => {
+      this.flushTimer = null;
+      this.due = true;
+      this.run();
+    }, MAX_WAIT_MS);
     this.run();
   }
 
   /** Writes the tail; true when the whole file is on disk. */
   async finish(expectedBytes: number): Promise<boolean> {
     this.closing = true;
+    this.stopTimer();
     this.failures = 0;
     this.wake?.();
     // A pass that is just ending doesn't take the tail: then one more.
@@ -68,9 +79,15 @@ export class GrowingFile {
   /** Stops writing; resolves when nothing is on its way to the disk any more. */
   async abandon(): Promise<void> {
     this.broken = true;
+    this.stopTimer();
     this.chunks = [];
     this.wake?.();
     await this.running;
+  }
+
+  private stopTimer(): void {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
   }
 
   private run(): void {
@@ -90,7 +107,8 @@ export class GrowingFile {
   private async drain(): Promise<void> {
     while (!this.broken) {
       const waiting = this.size - this.written;
-      if (waiting === 0 || (!this.closing && waiting < MIN_WRITE_BYTES)) return;
+      if (waiting === 0) this.due = false;
+      if (waiting === 0 || (!this.closing && !this.due && waiting < MIN_WRITE_BYTES)) return;
       const from = this.written - this.base;
       const piece = new Blob(this.chunks).slice(from, from + PROJECT_UPLOAD_CHUNK_BYTES);
       try {

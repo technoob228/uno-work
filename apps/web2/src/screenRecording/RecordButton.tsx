@@ -214,7 +214,8 @@ export function RecordButton(props: {
             <span>
               Send while recording
               <span className="block text-xs text-muted-foreground">
-                Saved and heard as you go: after Done only the last minute is left
+                Parts are sent to be watched before you press Done. Discard stops that and deletes
+                the file.
               </span>
             </span>
             <Switch

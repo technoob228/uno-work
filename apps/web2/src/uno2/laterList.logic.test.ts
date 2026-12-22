@@ -59,7 +59,7 @@ describe("the Later doc", () => {
 
 describe("wishesWithoutTask: what was said and nobody started", () => {
   const ids = (...messages: BotMessage[]) =>
-    wishesWithoutTask(messages, { now: NOW }).map((entry) => entry.text);
+    wishesWithoutTask(messages, { now: NOW, since: 0 }).map((entry) => entry.text);
 
   it("keeps a request the bot only talked about", () => {
     const wish = message("user", "Make the task open on the right with its result");
@@ -71,6 +71,20 @@ describe("wishesWithoutTask: what was said and nobody started", () => {
     expect(ids(message("user", "ok"), message("bot", "👍"))).toEqual([]);
     expect(ids(message("user", "What is this grey bar for?"), message("bot", "It shows tasks."))).toEqual([]);
     expect(ids(message("user", "Fix the login page please", { created_at: at(1) }))).toEqual([]);
+  });
+
+  it("skips what the Quick Bar already did", () => {
+    const quick = { surface: "quick" } as const;
+    const said = message("user", "Open the mail and archive the newsletters", quick);
+    expect(ids(said, message("bot", "Archived 12 letters.", quick))).toEqual([]);
+  });
+
+  it("starts from the update, not from the days before it", () => {
+    const since = NOW - 45 * 60_000;
+    const before = message("user", "Move the record button up", { created_at: at(60) });
+    const after = message("user", "Move the camera button down", { created_at: at(30) });
+    const found = wishesWithoutTask([before, after], { now: NOW, since });
+    expect(found.map((entry) => entry.text)).toEqual([after.text]);
   });
 
   it("keeps a message the bot never answered", () => {

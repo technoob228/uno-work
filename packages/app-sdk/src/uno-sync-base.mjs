@@ -94,6 +94,8 @@ export const DEFAULT_EXCLUDES = [
   "target/",
   ".gradle/",
   "*.log",
+  "# Recordings of voice and screen: Uno Drive keeps them, not the project's history:",
+  ".uno/media/",
   ".DS_Store",
   "Thumbs.db",
   ".git/",

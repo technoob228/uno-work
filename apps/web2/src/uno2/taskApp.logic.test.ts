@@ -102,6 +102,31 @@ describe("groupTasks", () => {
     expect(findTaskGroup(list, "uno", "older")).toBe(list[0]);
   });
 
+  it("a run that still asks or works is not folded into a newer one", () => {
+    const daily = { schedule_id: "s", wish: "Morning report" };
+    const list = groups(
+      task("today", "done", { ...daily, result: "All good", created_at: ago(1) }),
+      task("asks", "waiting_user", { ...daily, waiting_question: "Send it?", created_at: ago(25) }),
+      task("runs", "running", { ...daily, created_at: ago(26) }),
+      task("old", "done", { ...daily, created_at: ago(49) }),
+    );
+    expect(list.map((group) => group.task.id)).toEqual(["today", "asks", "runs"]);
+    expect(list[0]!.attempts.map((t) => t.id)).toEqual(["old"]);
+    const { now } = taskSections(list, { now: NOW });
+    expect(now.map((group) => group.task.id)).toContain("asks");
+    expect(taskPillLabel(now)).toBe("1 working · 2 for you");
+  });
+
+  it("a link to a helper's task opens it, though the list doesn't show it", () => {
+    const tasks = [task("p", "running"), task("child", "done", { parent_task_id: "p" })];
+    const list = groups(...tasks);
+    const all = { bots: [bot], tasksByBot: { uno: tasks } };
+    expect(list.map((group) => group.task.id)).toEqual(["p"]);
+    expect(findTaskGroup(list, "uno", "child", all)?.task.id).toBe("child");
+    expect(findTaskGroup(list, "uno", "p", all)).toBe(list[0]);
+    expect(findTaskGroup(list, "uno", "gone", all)).toBeNull();
+  });
+
   it("shows a parallel job as one row and hides helpers' tasks", () => {
     const part = { burst_id: "b", burst_title: "Six checks" };
     const list = groups(

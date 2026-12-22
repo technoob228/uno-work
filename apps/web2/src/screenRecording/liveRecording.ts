@@ -7,10 +7,19 @@
  * Nothing here can lose the recording: the browser keeps the whole video in
  * memory as before, and anything that didn't make it while recording (no
  * connection, an old computer) is done the usual way after Done.
+ *
+ * Discard means gone: the part on its way is stopped, nothing more is sent to
+ * be watched, and the file is deleted, however long the connection is away.
  */
 import { prepareRawMediaLocal, type RawMediaLocalResult } from "../mediaCapture/rawMediaWriter";
 import { GrowingFile } from "./growingFile";
-import { type DescribeAnswer, type PipelineDeps, describePart } from "./pipeline";
+import {
+  cleanupStaging,
+  type DescribeAnswer,
+  type PipelineDeps,
+  describePart,
+  stagingRelativeDir,
+} from "./pipeline";
 import type { LiveAgentPart } from "./recorder";
 
 /** What the pipeline asks of a recording that was sent while it went on. */
@@ -21,6 +30,27 @@ export interface StreamedRecording {
   readonly savedCamera: (expectedBytes: number) => Promise<RawMediaLocalResult | null>;
   /** The gateway's answer for the part that starts at `startMs`; null: watch it now. */
   readonly watchedPart: (startMs: number) => Promise<DescribeAnswer | null>;
+  /** The card was removed: parts still on their way aren't needed any more. */
+  readonly stopWatching: () => void;
+}
+
+const DELETE_RETRY_MIN_MS = 1_000;
+const DELETE_RETRY_MAX_MS = 30_000;
+/** Tries before giving up on deleting a discarded recording (about an hour offline). */
+const DELETE_ATTEMPTS = 125;
+
+/** Tries again until it works: the connection may be away for a while. False: it never did. */
+async function untilDone(action: () => Promise<unknown>): Promise<boolean> {
+  for (let attempt = 0; attempt < DELETE_ATTEMPTS; attempt += 1) {
+    try {
+      await action();
+      return true;
+    } catch {
+      const wait = Math.min(DELETE_RETRY_MAX_MS, DELETE_RETRY_MIN_MS * 2 ** attempt);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+  return false;
 }
 
 class LiveTrack {
@@ -83,7 +113,7 @@ export class LiveRecording implements StreamedRecording {
   private readonly main = new LiveTrack();
   private readonly camera = new LiveTrack();
   private readonly parts = new Map<number, Promise<DescribeAnswer | null>>();
-  private cancelled = false;
+  private readonly watching = new AbortController();
   mainName: string | null = null;
   cameraName: string | null = null;
 
@@ -97,10 +127,10 @@ export class LiveRecording implements StreamedRecording {
   readonly pushMain = (chunk: Blob) => this.main.push(chunk);
   readonly pushCamera = (chunk: Blob) => this.camera.push(chunk);
   readonly addPart = (part: LiveAgentPart) => {
-    if (this.cancelled) return;
+    if (this.watching.signal.aborted) return;
     this.parts.set(
       part.startMs,
-      describePart(this.deps, { itemId: this.id, ...part }).catch(() => null),
+      describePart(this.deps, { itemId: this.id, ...part }, this.watching.signal).catch(() => null),
     );
   };
 
@@ -125,13 +155,29 @@ export class LiveRecording implements StreamedRecording {
   readonly savedCamera = (expectedBytes: number) => this.camera.finish(expectedBytes);
   readonly watchedPart = async (startMs: number) => (await this.parts.get(startMs)) ?? null;
 
-  /** Discard: stop sending and delete what was written. */
-  async cancel(): Promise<void> {
-    this.cancelled = true;
+  /** Nothing more is sent to be watched, and the part on its way is stopped. */
+  stopWatching(): void {
+    this.watching.abort();
+  }
+
+  /** Discard: stop sending and delete what was written. False: a file stayed on the computer. */
+  async cancel(): Promise<boolean> {
+    this.stopWatching();
+    const sending = [...this.parts.values()];
     this.parts.clear();
+    // The staged part goes first: what the computer hasn't read yet can't be sent on.
+    void cleanupStaging({ id: this.id }, this.deps);
     const written = (await Promise.all([this.main.drop(), this.camera.drop()])).filter(
       (path): path is string => path !== null,
     );
-    if (written.length > 0) await this.deps.removePaths(written).catch(() => undefined);
+    const deleted =
+      written.length === 0 || (await untilDone(() => this.deps.removePaths(written)));
+    await Promise.all(sending);
+    if (sending.length === 0) return deleted;
+    const staged = await untilDone(async () => {
+      const home = await this.deps.homePath();
+      await this.deps.removePaths([`${home.replace(/\/+$/, "")}/${stagingRelativeDir(this.id)}`]);
+    });
+    return deleted && staged;
   }
 }

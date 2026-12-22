@@ -37,6 +37,7 @@ import {
   formatSummonShortcutLabel,
   VOICE_PREVIEW_SAMPLE,
 } from "../uno2/summonBar.logic";
+import { readSeesScreenPref } from "../uno2/SummonPrefs";
 import { BotMonogram, QuietButton } from "../uno2/uno2Layout";
 import { type EyesMode, readEyesMode, writeEyesMode } from "../uno2/useSummonEyes";
 import { Button } from "../ui/button";
@@ -69,7 +70,13 @@ export function EyesModeRow() {
   return (
     <SettingsRow
       title="Screen and camera"
-      description="When the bot sees them"
+      description={
+        mode === "always"
+          ? "The bot sees them every time you talk."
+          : readSeesScreenPref()
+            ? "The bot sees them with the shortcut. It also looks at your screen when you say “on my screen”."
+            : "The bot sees them only with the shortcut."
+      }
       control={
         <div
           className="flex items-center gap-1"

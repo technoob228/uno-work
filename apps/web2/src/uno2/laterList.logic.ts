@@ -153,18 +153,22 @@ export function isWish(text: string): boolean {
 
 /**
  * Messages of the person that no task picked up: neither the message nor the
- * replies to it carry a task, and the bot has answered (or never did).
+ * replies to it carry a task, and the bot has answered (or never did). Words
+ * from the Quick Bar are left out: it does things itself and only then writes
+ * them here, so "Start now" would do them twice. `since`: when the list began
+ * on this device; what was said before it has long been dealt with.
  */
 export function wishesWithoutTask(
   messages: readonly BotMessage[],
-  options: { readonly now: number },
+  options: { readonly now: number; readonly since: number },
 ): readonly LaterItem[] {
   const found: LaterItem[] = [];
   const ordered = messages.toSorted((a, b) => a.seq - b.seq);
   for (const [index, message] of ordered.entries()) {
     if (message.sender !== "user" || !Number.isFinite(message.seq) || message.seq <= 0) continue;
     const at = Date.parse(message.created_at);
-    if (!Number.isFinite(at) || options.now - at > CAPTURE_WINDOW_MS) continue;
+    if (!Number.isFinite(at) || at < options.since) continue;
+    if (options.now - at > CAPTURE_WINDOW_MS || message.surface === "quick") continue;
     if ((message.task_ids?.length ?? 0) > 0 || !isWish(message.text)) continue;
     // A reply to the bot's own question belongs to that question.
     if (ordered[index - 1]?.cards?.some((card) => card.kind === "choice")) continue;

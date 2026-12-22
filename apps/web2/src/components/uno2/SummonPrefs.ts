@@ -1,14 +1,26 @@
 /**
- * Quick Bar preferences kept on this computer (voice reply) and small sizing/permission helpers.
+ * Quick Bar preferences kept on this computer (voice reply, the old "Sees your screen"
+ * switch) and small sizing/permission helpers.
  *
  * @module components/uno2/SummonPrefs
  */
 
 export const VOICE_REPLY_STORAGE_KEY = "uno-work:summon:voice-reply";
+/** The switch itself is gone; who turned it off stays off (`readSeesScreenPref`). */
+export const SEES_SCREEN_STORAGE_KEY = "uno-work:summon:sees-screen";
 
 export function readVoiceReplyPref(): boolean {
   try {
     return window.localStorage.getItem(VOICE_REPLY_STORAGE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** False when the person turned "Sees your screen" off: words alone never open the screen then. */
+export function readSeesScreenPref(): boolean {
+  try {
+    return window.localStorage.getItem(SEES_SCREEN_STORAGE_KEY) !== "0";
   } catch {
     return true;
   }
