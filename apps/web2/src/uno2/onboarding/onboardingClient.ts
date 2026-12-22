@@ -1014,6 +1014,29 @@ export interface SynthesizeOnboardingResult {
   readonly source: "live" | "fallback";
 }
 
+/** A JSON answer in the shape of the stream's last event (the proposal may come bare). */
+function answerEvent(raw: unknown): OnboardingSynthesizeSseEvent {
+  if (!raw || typeof raw !== "object") return {};
+  const body = raw as Record<string, unknown>;
+  return "proposal" in body
+    ? { ...(body as OnboardingSynthesizeSseEvent), done: true }
+    : { done: true, proposal: raw as OnboardingProposalV1 };
+}
+
+/**
+ * The proposal in this event when a model designed it. The service's stock
+ * team (no model answered) is not one: it is the same for everybody, while the
+ * team built here follows the projects setup found.
+ */
+function designedProposal(
+  ev: OnboardingSynthesizeSseEvent,
+  context: SanitizeOnboardingProposalContext,
+): OnboardingProposalV1 | null {
+  if (!ev.done || ev.fallback_used === true) return null;
+  const proposal = sanitizeOnboardingProposal(ev.proposal, context);
+  return proposal?.generated_by.provider === "uno_fallback" ? null : proposal;
+}
+
 /**
  * Calls `POST /api/v1/work/onboarding/synthesize` (SSE or JSON) via the active
  * account transport. Falls back cleanly to `buildFallbackOnboardingProposal`
@@ -1034,6 +1057,7 @@ export async function synthesizeOnboardingProposal(
     manifests: request.manifests,
     connectedEnvironments: request.connected_environments,
   };
+  const { existing_bots: _staysInTheApp, ...wireRequest } = request;
 
   if (transport === "work-proxy" && typeof fetchFn === "function") {
     try {
@@ -1045,7 +1069,7 @@ export async function synthesizeOnboardingProposal(
           "Content-Type": "application/json",
           Accept: "text/event-stream, application/json",
         },
-        body: JSON.stringify(request),
+        body: JSON.stringify(wireRequest),
         ...(options.signal ? { signal: options.signal } : {}),
       });
 
@@ -1056,7 +1080,12 @@ export async function synthesizeOnboardingProposal(
           const decoder = new TextDecoder();
           let buffer = "";
           let proposal: OnboardingProposalV1 | null = null;
-          let fallbackProposal: OnboardingProposalV1 | null = null;
+          const take = (events: readonly OnboardingSynthesizeSseEvent[]) => {
+            for (const ev of events) {
+              options.onProgress?.(ev);
+              proposal = designedProposal(ev, sanitizeContext) ?? proposal;
+            }
+          };
 
           while (true) {
             const { value, done } = await reader.read();
@@ -1064,44 +1093,13 @@ export async function synthesizeOnboardingProposal(
             buffer += decoder.decode(value, { stream: true });
             const parsed = parseSseEvents(buffer);
             buffer = parsed.rest;
-            for (const ev of parsed.events) {
-              options.onProgress?.(ev);
-              const sanitizedMain = ev.done
-                ? sanitizeOnboardingProposal(ev.proposal, sanitizeContext)
-                : null;
-              if (sanitizedMain) {
-                proposal = sanitizedMain;
-              }
-              const sanitizedFallback = sanitizeOnboardingProposal(
-                ev.fallback_proposal,
-                sanitizeContext,
-              );
-              if (sanitizedFallback) {
-                fallbackProposal = sanitizedFallback;
-              }
-            }
+            take(parsed.events);
           }
-          if (buffer.trim()) {
-            const tail = parseSseEvents(`${buffer}\n\n`);
-            for (const ev of tail.events) {
-              options.onProgress?.(ev);
-              const sanitizedMain = ev.done
-                ? sanitizeOnboardingProposal(ev.proposal, sanitizeContext)
-                : null;
-              if (sanitizedMain) proposal = sanitizedMain;
-              const sanitizedFallback = sanitizeOnboardingProposal(
-                ev.fallback_proposal,
-                sanitizeContext,
-              );
-              if (sanitizedFallback) fallbackProposal = sanitizedFallback;
-            }
-          }
+          if (buffer.trim()) take(parseSseEvents(`${buffer}\n\n`).events);
           if (proposal) return { proposal, source: "live" };
-          if (fallbackProposal) return { proposal: fallbackProposal, source: "fallback" };
         } else {
           const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-          const candidate = raw && "proposal" in raw ? raw["proposal"] : raw;
-          const sanitized = sanitizeOnboardingProposal(candidate, sanitizeContext);
+          const sanitized = designedProposal(answerEvent(raw), sanitizeContext);
           if (sanitized) {
             options.onProgress?.({ stage: "ready", pct: 100, done: true, proposal: sanitized });
             return { proposal: sanitized, source: "live" };
@@ -1113,13 +1111,18 @@ export async function synthesizeOnboardingProposal(
     }
   } else if (transport === "desktop") {
     try {
-      const raw = (await accountRequest(
+      // The desktop bridge hands a streamed answer over whole, as text.
+      const raw = await accountRequest(
         "POST",
         "/api/v1/work/onboarding/synthesize",
-        request,
-      )) as Record<string, unknown> | null;
-      const candidate = raw && "proposal" in raw ? raw["proposal"] : raw;
-      const sanitized = sanitizeOnboardingProposal(candidate, sanitizeContext);
+        wireRequest,
+      );
+      const events =
+        typeof raw === "string" ? parseSseEvents(`${raw}\n\n`).events : [answerEvent(raw)];
+      const sanitized = events.reduce<OnboardingProposalV1 | null>(
+        (found, ev) => designedProposal(ev, sanitizeContext) ?? found,
+        null,
+      );
       if (sanitized) {
         options.onProgress?.({ stage: "ready", pct: 100, done: true, proposal: sanitized });
         return { proposal: sanitized, source: "live" };

@@ -36,7 +36,6 @@ import {
   buildComputerRows,
   buildConnectorRows,
   buildQuizQuestion,
-  CANON_QUIZ_ORDER,
   type CanonAiFamily,
   type CanonAiSourceRow,
   canonAiReady,
@@ -51,12 +50,11 @@ import {
   failedReads,
   focusBotTempId,
   focusCandidates,
+  focusName,
   mergeSetupScans,
   nextQuizQuestion,
   quizPicked,
-  quizSummary,
   quizToOnboardingAnswers,
-  readAuditLine,
   readChipState,
   readFailureText,
   subscriptionNudges,
@@ -352,19 +350,28 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const quizNowRef = useRef(quizNow);
   quizNowRef.current = quizNow;
 
+  // The bots the person had when setup started: a retried launch must not list
+  // the bots it has just created as "already yours".
+  const [existingBotNames, setExistingBotNames] = useState<readonly string[]>([]);
+
   const startSetup = useCallback(() => {
     const key = targets
       .map((t) => t.id)
       .toSorted()
       .join(",");
-    setup.ensureStarted(key, {
+    const mine = existingBots ?? [];
+    const started = setup.ensureStarted(key, {
       targets,
       connectedAiSources,
       connectedEnvironments: buildConnectedOnboardingEnvironments(computers),
-      connectedConnectors: connectors.filter((c) => c.connected).map((c) => c.provider),
-      existingBotIds: (existingBots ?? []).map((b) => b.id),
+      // Two Google accounts are still one Gmail.
+      connectedConnectors: [
+        ...new Set(connectors.filter((c) => c.connected).map((c) => c.provider)),
+      ],
+      existingBots: mine,
       quiz: () => quizNowRef.current(),
     });
+    if (started) setExistingBotNames(mine.map((bot) => bot.name));
   }, [computers, connectedAiSources, connectors, existingBots, setup, targets]);
 
   const connectedFamilies = useMemo(
@@ -385,9 +392,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const questionId = editing ?? nextQuizQuestion(answers);
   const quizView = {
     question: questionId ? buildQuizQuestion(questionId, projects) : null,
-    index: questionId ? CANON_QUIZ_ORDER.indexOf(questionId) : CANON_QUIZ_ORDER.length,
-    total: CANON_QUIZ_ORDER.length,
-    summary: quizSummary(answers, projects),
+    answer: focusName(answers, projects) ?? null,
     picked: questionId ? quizPicked(questionId, answers) : null,
   };
 
@@ -426,7 +431,6 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const [launching, setLaunching] = useState(false);
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
-  const [skippedBotNames, setSkippedBotNames] = useState<readonly string[]>([]);
 
   const launch = useCallback(async () => {
     const proposal = snap.proposal;
@@ -437,7 +441,14 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     setApplyError(null);
     try {
       const profile = await setup.profileSettled();
-      const quiz = quizNow();
+      const main = proposal.bots.find((bot) => bot.is_main);
+      const routines = main?.starter_schedules.filter((s) => s.enabled) ?? [];
+      const dropped = main ? (selections.bots[main.temp_id]?.skipped_schedules ?? []) : [];
+      const noBrief = routines.length > 0 && routines.every((s) => dropped.includes(s.name));
+      const asked = quizNow();
+      const quiz = noBrief
+        ? { ...asked, enable_morning_brief: false, morning_brief_time: "off" as const }
+        : asked;
       const { apply, importWarnings } = await launchCanonWorkspace({
         proposal,
         selections,
@@ -489,7 +500,6 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         },
       });
 
-      setSkippedBotNames(apply.skippedBots);
       await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
       await queryClient.invalidateQueries({ queryKey: SUMMON_STATE_QUERY_KEY });
 
@@ -546,6 +556,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     void navigate({ to: "/", replace: true });
   }, [navigate, rerun, updateSettings]);
 
+  const shownProposal = useRef<unknown>(null);
+
   // ── Navigation ─────────────────────────────────────────────────────────────
   const gate = {
     aiReady: canonAiReady({ unoAiReady, sources: aiSources }),
@@ -554,12 +566,27 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const go = (target: CanonStepId) => {
     if (!canReachStep(target, gate)) return;
     if (target === "setup") startSetup();
+    if (target === "review") shownProposal.current = snap.proposal;
     setStep(target);
   };
   // A proposal that went away (a new run) can't stay on Review.
   useEffect(() => {
     if (step === "review" && !gate.proposalReady && !launching) setStep("setup");
   }, [gate.proposalReady, launching, step]);
+
+  // The question is answered and the bots are ready: show them, no extra click.
+  // Once per proposal, so Back to this step stays here. While the question is
+  // open or a subscription is offered, the person moves on by the button.
+  const readyToShow =
+    step === "setup" && gate.proposalReady && questionId === null && nudges.length === 0;
+  useEffect(() => {
+    if (!readyToShow || shownProposal.current === snap.proposal) return;
+    const timer = window.setTimeout(() => {
+      shownProposal.current = snap.proposal;
+      setStep("review");
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [readyToShow, snap.proposal]);
 
   return (
     <>
@@ -610,7 +637,6 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           blocked: snap.blocked,
           designError: snap.designError,
           designing: snap.designing,
-          auditLine: readAuditLine(snap.manifests),
           nudges,
           quiz: quizView,
           onAnswer: (id, optionId, text) => {
@@ -631,7 +657,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                 manifests: snap.manifests,
                 computerLabels,
                 unavailableSyncProjects,
-                skippedBotNames,
+                existingBotNames,
                 accountSetup: aiAccount.setup,
                 aiPlans: aiAccount.plans,
                 modelsLoading: yourAi.isLoading,
@@ -642,8 +668,6 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                 onUpdateBot: setup.updateBot,
                 onPickBotModel: setup.pickBotModel,
                 onToggleProject: setup.toggleProject,
-                onToggleWidget: setup.toggleWidget,
-                onTogglePin: setup.togglePin,
                 onLaunch: () => void launch(),
               }
             : null

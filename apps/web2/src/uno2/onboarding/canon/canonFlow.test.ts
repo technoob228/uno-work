@@ -13,6 +13,7 @@ import {
   canLeaveStep,
   canReachStep,
   canonAiReady,
+  CANON_QUIZ_ORDER,
   canonWorkingStyle,
   type CanonComputerRead,
   computeHoursLine,
@@ -22,9 +23,7 @@ import {
   missingAiFamilies,
   nextQuizQuestion,
   quizPicked,
-  quizSummary,
   quizToOnboardingAnswers,
-  readAuditLine,
   readChipState,
   readFailureText,
   readsNeedAttention,
@@ -298,7 +297,7 @@ describe("reading the setup honestly", () => {
       nothingToRead: false,
     });
     expect(phases[0]!.detail).toBe("Claude Code · 140, Codex · 38");
-    expect(phases[1]!.detail).toBe("2 projects found");
+    expect(phases[1]!.detail).toBe("UNO and SITE");
     expect(phases[2]!.state).toBe("running");
   });
 
@@ -362,46 +361,37 @@ describe("personal quiz", () => {
     const q = buildQuizQuestion("focus", projects);
     expect(q.options.map((o) => o.label)).toEqual(["UNO", "SITE"]);
     expect(q.allowText).toBe(true);
-    const titles = (["focus", "replies", "day"] as const).map(
-      (id) => buildQuizQuestion(id, projects).title,
-    );
-    expect(titles.join(" ")).not.toMatch(/own|permission|autonom|ask before/i);
+    // Founder, 21.12: "no dumb questions": everything else has a default.
+    expect(CANON_QUIZ_ORDER).toEqual(["focus"]);
   });
 
-  it("walks the questions in order and maps answers into the setup", () => {
-    let answers = {};
-    expect(nextQuizQuestion(answers)).toBe("focus");
-    answers = applyQuizAnswer(answers, "focus", "project:uno");
-    answers = applyQuizAnswer(answers, "replies", "detailed");
-    expect(nextQuizQuestion(answers)).toBe("day");
-    answers = applyQuizAnswer(answers, "day", "off");
+  it("one answer is enough, and it lands in the setup with the defaults", () => {
+    expect(nextQuizQuestion({})).toBe("focus");
+    const answers = applyQuizAnswer({}, "focus", "project:uno");
     expect(nextQuizQuestion(answers)).toBeNull();
-
-    const quiz = quizToOnboardingAnswers(createDefaultQuizAnswers(), answers, projects, "ru");
-    expect(quiz).toMatchObject({
-      communication_style: "detailed",
-      morning_brief_time: "off",
-      enable_morning_brief: false,
-      weekly_goal: "UNO",
-      lang: "ru",
-    });
+    expect(quizToOnboardingAnswers(createDefaultQuizAnswers(), answers, projects, "ru")).toMatchObject(
+      {
+        communication_style: "direct_brief",
+        morning_brief_time: "09:00",
+        enable_morning_brief: true,
+        weekly_goal: "UNO",
+        lang: "ru",
+      },
+    );
+    expect(
+      quizToOnboardingAnswers(createDefaultQuizAnswers(), { day: "off" }, projects, "en"),
+    ).toMatchObject({ morning_brief_time: "off", enable_morning_brief: false });
   });
 
   it("bots always do the work and ask only at real forks", () => {
-    const style = canonWorkingStyle(
-      { replies: "brief", focus: { text: "Launch" } },
-      projects,
-      "English",
-    );
+    const style = canonWorkingStyle({ focus: { text: "Launch" } }, projects, "English");
     expect(style).toMatchObject({
       freedom: "forks",
       reach: "here",
       focusProject: "Launch",
-      replies: "brief",
     });
     const text = workingStyleSection(style);
     expect(text).toMatch(/Ask me only at real forks/);
-    expect(text).toMatch(/short and direct/);
   });
 });
 
@@ -418,21 +408,8 @@ describe("setup step view models", () => {
     expect(readChipState({ ...base, setup: "unsupported", projects: "error" })).toBe("failed");
   });
 
-  it("keeps the picked option and summarises answers in words", () => {
-    const answers = applyQuizAnswer(applyQuizAnswer({}, "focus", "project:site"), "day", "off");
-    expect(quizPicked("focus", answers)).toBe("project:site");
-    expect(quizPicked("replies", answers)).toBeNull();
-    expect(quizSummary(answers, [{ slug: "site", name: "Site" }])).toEqual([
-      { id: "focus", label: "This week", value: "Site" },
-      { id: "replies", label: "Replies", value: "Short and direct" },
-      { id: "day", label: "Day starts", value: "No morning brief" },
-    ]);
-  });
-
-  it("says what was really read, and nothing before a read", () => {
-    expect(readAuditLine([])).toBeNull();
-    expect(readAuditLine([manifest(), manifest({ environment_id: "box-2" })])).toBe(
-      "This time: 8 project folders and 20 sessions, 2 sensitive files skipped.",
-    );
+  it("keeps the picked option", () => {
+    expect(quizPicked("focus", applyQuizAnswer({}, "focus", "project:site"))).toBe("project:site");
+    expect(quizPicked("focus", applyQuizAnswer({}, "focus", null, "Launch"))).toBeNull();
   });
 });

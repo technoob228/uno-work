@@ -13,6 +13,12 @@ import {
   normalizeOnboardingProjectPath,
   onboardingProjectComparisonPath,
 } from "./onboardingPaths";
+import {
+  designSpecialists,
+  type ExistingBotRef,
+  existingMainBot,
+  rankProjects,
+} from "./teamDesign";
 
 // ── Scanner wire schema (POST /api/manager/onboarding/scan) ──────────────────
 
@@ -181,6 +187,8 @@ export interface OnboardingSynthesizeRequestV1 {
   readonly connected_environments: readonly OnboardingConnectedEnvRef[];
   readonly connected_connectors: readonly string[];
   readonly existing_bot_ids: readonly string[];
+  /** The person's bots with their projects. Stays in the app, never sent with the request. */
+  readonly existing_bots?: readonly ExistingBotRef[] | undefined;
 }
 
 export interface OnboardingMissingAiSuggestion {
@@ -313,6 +321,8 @@ export interface OnboardingSynthesizeSseEvent {
   readonly error?: string | undefined;
   readonly code?: string | undefined;
   readonly fallback_proposal?: OnboardingProposalV1 | undefined;
+  /** No model designed this: the service filled in its stock team. */
+  readonly fallback_used?: boolean | undefined;
 }
 
 // ── Defaults & Pure Helpers ──────────────────────────────────────────────────
@@ -554,33 +564,40 @@ export function buildFallbackOnboardingProposal(
   const existingSet = new Set(req.existing_bot_ids.map((id) => id.trim().toLowerCase()));
   const seenProjectKeys = new Set<string>();
   const proposedProjects: OnboardingProposedProject[] = [];
+  const auto = req.quiz.team_split === "auto";
+  // The projects the person really works in come first; the list is capped.
+  const rank = new Map(rankProjects(req.manifests).map((p, idx) => [p.slug, idx] as const));
+  const candidates = req.manifests.flatMap((manifest) =>
+    manifest.projects.map((proj) => ({ manifest, proj })),
+  );
+  if (auto) {
+    candidates.sort((a, b) => (rank.get(a.proj.slug) ?? 0) - (rank.get(b.proj.slug) ?? 0));
+  }
 
-  for (const manifest of req.manifests) {
-    for (const proj of manifest.projects) {
-      const normalizedPath = normalizeOnboardingProjectPath(proj.path, manifest.home_dir);
-      if (!normalizedPath) continue;
-      const projKey = onboardingProjectSelectionKey(
-        { environment_id: manifest.environment_id, path: normalizedPath },
-        manifest.home_dir,
-        manifest.environment_kind,
-      );
-      if (seenProjectKeys.has(projKey) || proposedProjects.length >= 6) continue;
-      seenProjectKeys.add(projKey);
-      proposedProjects.push({
-        slug: proj.slug,
-        name: proj.name,
-        environment_id: manifest.environment_id,
-        path: normalizedPath,
-        auto_unigit: proj.auto_sync_eligible === true,
-        secrets_deferred: true,
-        reason:
-          proj.session_count_30d > 0
-            ? `${proj.session_count_30d} sessions in the last 30 days`
-            : proj.stack_hints.length > 0
-              ? `Stack: ${proj.stack_hints.slice(0, 3).join(", ")}`
-              : "Active project in your work folder",
-      });
-    }
+  for (const { manifest, proj } of candidates) {
+    const normalizedPath = normalizeOnboardingProjectPath(proj.path, manifest.home_dir);
+    if (!normalizedPath) continue;
+    const projKey = onboardingProjectSelectionKey(
+      { environment_id: manifest.environment_id, path: normalizedPath },
+      manifest.home_dir,
+      manifest.environment_kind,
+    );
+    if (seenProjectKeys.has(projKey) || proposedProjects.length >= 6) continue;
+    seenProjectKeys.add(projKey);
+    proposedProjects.push({
+      slug: proj.slug,
+      name: proj.name,
+      environment_id: manifest.environment_id,
+      path: normalizedPath,
+      auto_unigit: proj.auto_sync_eligible === true,
+      secrets_deferred: true,
+      reason:
+        proj.session_count_30d > 0
+          ? `${proj.session_count_30d} sessions in the last 30 days`
+          : proj.stack_hints.length > 0
+            ? `Stack: ${proj.stack_hints.slice(0, 3).join(", ")}`
+            : "Active project in your work folder",
+    });
   }
 
   const computerHands = req.connected_environments
@@ -657,13 +674,15 @@ export function buildFallbackOnboardingProposal(
       : []),
   ];
 
+  // The person's own main bot stays the main one: Launch finds it by name and leaves it as it is.
+  const currentMain = existingMainBot(req.existing_bots ?? []);
   const bots: OnboardingProposedBot[] = [
     {
       temp_id: mainTempId,
       is_main: true,
-      name: "Uno",
+      name: currentMain?.name ?? "Uno",
       emoji: "🧭",
-      role: "Main coordinator: morning summaries, priorities, and handing tasks to other bots",
+      role: "Your main bot: takes any task, keeps track and hands work to the others",
       character,
       instruction:
         "You are the main bot of this workspace. Keep the big picture across all projects, put together the morning summary, route narrow tasks to the specialist bots, and respect quiet hours.",
@@ -672,7 +691,8 @@ export function buildFallbackOnboardingProposal(
         "Coordinate tasks and this week's priorities",
         "Keep an eye on the Review queue and finished artifacts",
       ],
-      projects: projectSlugs,
+      // A main bot the person already has keeps the projects it had: setup never widens access.
+      projects: currentMain ? currentMain.projects.filter((slug) => slug !== "*") : projectSlugs,
       allowed_computers: allHands,
       default_hand: "ephemeral",
       connectors: [...req.connected_connectors],
@@ -694,7 +714,15 @@ export function buildFallbackOnboardingProposal(
     connectors: readonly string[];
   }> = [];
 
-  if (req.quiz.team_split === "by_project" && proposedProjects.length > 0) {
+  if (auto) {
+    const team = designSpecialists({
+      manifests: req.manifests,
+      projectSlugs,
+      connectors: req.connected_connectors,
+      existingBots: req.existing_bots,
+    });
+    for (const spec of team) specialistBlueprints.push({ ...spec, emoji: "🤖" });
+  } else if (req.quiz.team_split === "by_project" && proposedProjects.length > 0) {
     const seenBotSlugs = new Set<string>();
     for (const proj of proposedProjects) {
       if (seenBotSlugs.has(proj.slug) || specialistBlueprints.length >= 4) continue;

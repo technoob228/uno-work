@@ -21,7 +21,6 @@ import {
   buildComputerRows,
   buildConnectorRows,
   buildQuizQuestion,
-  CANON_QUIZ_ORDER,
   type CanonAccountBoxInput,
   type CanonComputerInput,
   type CanonComputerRead,
@@ -29,10 +28,9 @@ import {
   type CanonStepId,
   failedReads,
   focusCandidates,
+  focusName,
   nextQuizQuestion,
   quizPicked,
-  quizSummary,
-  readAuditLine,
   readChipState,
   readFailureText,
   subscriptionNudges,
@@ -47,6 +45,7 @@ import {
   type OnboardingScanManifestV1,
   type OnboardingScannedProject,
 } from "../../../uno2/onboarding/onboardingContract";
+import type { ExistingBotRef } from "../../../uno2/onboarding/teamDesign";
 import type { CanonOnboardingViewProps } from "./CanonOnboardingView";
 
 export type CanonFixtureScreen =
@@ -58,7 +57,8 @@ export type CanonFixtureScreen =
   | "setup-error"
   | "setup-skipped"
   | "setup-done"
-  | "review";
+  | "review"
+  | "review-rerun";
 
 export const CANON_FIXTURE_SCREENS: readonly CanonFixtureScreen[] = [
   "ai",
@@ -70,6 +70,7 @@ export const CANON_FIXTURE_SCREENS: readonly CanonFixtureScreen[] = [
   "setup-skipped",
   "setup-done",
   "review",
+  "review-rerun",
 ];
 
 const noop = () => undefined;
@@ -243,7 +244,16 @@ const CLAUDE_PLAN: YourAiPlan = {
   models: [OPUS, FABLE],
 };
 
-function proposalFor(manifests: readonly OnboardingScanManifestV1[]): OnboardingProposalV1 {
+/** Setup opened again by someone who already has bots. */
+const EXISTING_BOTS: readonly ExistingBotRef[] = [
+  { id: "bot-uno", name: "Uno", projects: ["*"] },
+  { id: "bot-shop", name: "Shop", projects: ["storefront"] },
+];
+
+function proposalFor(
+  manifests: readonly OnboardingScanManifestV1[],
+  existing: readonly ExistingBotRef[],
+): OnboardingProposalV1 {
   return buildFallbackOnboardingProposal({
     manifests,
     quiz: createDefaultQuizAnswers(),
@@ -267,7 +277,8 @@ function proposalFor(manifests: readonly OnboardingScanManifestV1[]): Onboarding
       },
     ],
     connected_connectors: ["gmail", "github"],
-    existing_bot_ids: [],
+    existing_bot_ids: existing.map((bot) => bot.id),
+    existing_bots: existing,
   });
 }
 
@@ -302,7 +313,6 @@ function setupProps(input: {
     blocked: input.blocked,
     designError: null,
     designing: input.designing,
-    auditLine: readAuditLine(input.manifests),
     nudges: subscriptionNudges({
       usage: agentUsage(scan, input.manifests),
       connected: new Set(["claude"]),
@@ -310,9 +320,7 @@ function setupProps(input: {
     }),
     quiz: {
       question: id ? buildQuizQuestion(id, projects) : null,
-      index: id ? CANON_QUIZ_ORDER.indexOf(id) : CANON_QUIZ_ORDER.length,
-      total: CANON_QUIZ_ORDER.length,
-      summary: quizSummary(input.answers, projects),
+      answer: focusName(input.answers, projects) ?? null,
       picked: id ? quizPicked(id, input.answers) : null,
     },
     onAnswer: noop,
@@ -334,6 +342,7 @@ const STEP: Readonly<Record<CanonFixtureScreen, CanonStepId>> = {
   "setup-skipped": "setup",
   "setup-done": "setup",
   review: "review",
+  "review-rerun": "review",
 };
 
 /**
@@ -345,7 +354,9 @@ export function canonFixture(
   options: { readonly desktop: boolean; readonly advanced: ReactNode },
 ): CanonOnboardingViewProps {
   const full = [MAC_MANIFEST, CLOUD_MANIFEST];
-  const proposal = proposalFor(full);
+  const rerun = screen === "review-rerun";
+  const reviewing = rerun || screen === "review";
+  const proposal = proposalFor(full, rerun ? EXISTING_BOTS : []);
   const selections = withDefaultModelPicks(
     buildInitialReviewSelections(proposal),
     proposal,
@@ -353,11 +364,7 @@ export function canonFixture(
     new Set(),
   );
   const ok = READ_FROM.map((r): CanonComputerRead => ({ ...r, setup: "ok", projects: "ok" }));
-  const allAnswered = applyQuizAnswer(
-    applyQuizAnswer(applyQuizAnswer({}, "focus", "project:storefront"), "replies", "brief"),
-    "day",
-    "09:00",
-  );
+  const allAnswered = applyQuizAnswer({}, "focus", "project:storefront");
 
   const setup =
     screen === "setup-running"
@@ -417,8 +424,8 @@ export function canonFixture(
   return {
     step: STEP[screen],
     desktop: options.desktop,
-    rerun: false,
-    gate: { aiReady: true, proposalReady: screen === "setup-done" || screen === "review" },
+    rerun,
+    gate: { aiReady: true, proposalReady: screen === "setup-done" || reviewing },
     onGo: noop,
     onLater: noop,
     ai: {
@@ -466,14 +473,14 @@ export function canonFixture(
     },
     setup,
     review:
-      screen === "review"
+      reviewing
         ? {
             proposal,
             selections,
             manifests: full,
             computerLabels: COMPUTER_LABELS,
             unavailableSyncProjects: [],
-            skippedBotNames: [],
+            existingBotNames: rerun ? EXISTING_BOTS.map((b) => b.name) : [],
             accountSetup: autoSetup([CLAUDE_PLAN], DEFAULT_ACCOUNT_AI_PREFS),
             aiPlans: [CLAUDE_PLAN],
             shortcutConflicts: {},
@@ -484,8 +491,6 @@ export function canonFixture(
             onUpdateBot: noop,
             onPickBotModel: noop,
             onToggleProject: noop,
-            onToggleWidget: noop,
-            onTogglePin: noop,
             onLaunch: noop,
           }
         : null,

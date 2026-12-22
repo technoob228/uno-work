@@ -85,6 +85,8 @@ export interface OnboardingBotReviewOverride {
   readonly connectors: readonly string[];
   readonly modelPick: AiPick | null;
   readonly shortcut: string | null;
+  /** Names of the bot's starter schedules the person took out. */
+  readonly skipped_schedules?: readonly string[] | undefined;
 }
 
 export interface OnboardingReviewSelections {
@@ -1157,6 +1159,7 @@ export async function applyOnboardingProposal(
       let schedulesFailed = false;
       for (const schedule of proposed.starter_schedules) {
         if (schedule.enabled !== true) continue;
+        if (selections.bots[proposed.temp_id]?.skipped_schedules?.includes(schedule.name)) continue;
         if (existingScheduleNames.has(schedule.name.trim().toLowerCase())) continue;
         try {
           await client.createSchedule(botId, {

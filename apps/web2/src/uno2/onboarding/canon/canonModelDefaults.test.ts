@@ -93,7 +93,7 @@ describe("default picks on the review selections", () => {
     quiz: createDefaultQuizAnswers(),
     connected_ai_sources: [],
     connected_environments: [],
-    connected_connectors: [],
+    connected_connectors: ["gmail"],
     existing_bot_ids: [],
   });
   const [main, second] = proposal.bots;

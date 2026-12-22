@@ -36,6 +36,7 @@ import type {
   OnboardingSynthesizeRequestV1,
   OnboardingSynthesizeSseEvent,
 } from "../onboardingContract";
+import type { ExistingBotRef } from "../teamDesign";
 import {
   type CanonComputerRead,
   type CanonReadStatus,
@@ -80,7 +81,8 @@ export interface CanonSetupRequest {
   readonly connectedAiSources: readonly OnboardingConnectedAiSourceRef[];
   readonly connectedEnvironments: readonly OnboardingConnectedEnvRef[];
   readonly connectedConnectors: readonly string[];
-  readonly existingBotIds: readonly string[];
+  /** The bots the person already has: kept, and never proposed again. */
+  readonly existingBots: readonly ExistingBotRef[];
   /** Read when the model starts, so quiz answers given by then shape the bots. */
   readonly quiz: () => OnboardingQuizAnswers;
 }
@@ -292,7 +294,7 @@ export function createCanonSetupRun(
     set({
       designing: true,
       designError: null,
-      designMessage: "Designing your bots and workspace…",
+      designMessage: "Picking your bots…",
       designPct: Math.max(snap.designPct, 10),
     });
     void io
@@ -303,7 +305,8 @@ export function createCanonSetupRun(
           connected_ai_sources: request.connectedAiSources,
           connected_environments: request.connectedEnvironments,
           connected_connectors: request.connectedConnectors,
-          existing_bot_ids: request.existingBotIds,
+          existing_bot_ids: request.existingBots.map((bot) => bot.id),
+          existing_bots: request.existingBots,
         },
         {
           signal: controller.signal,

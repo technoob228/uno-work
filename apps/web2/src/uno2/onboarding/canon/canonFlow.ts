@@ -14,13 +14,13 @@ import type { SetupAgentId, SetupScanV1 } from "../magic/setupScanTypes";
 import {
   aggregateProviderUsage,
   MISSING_SUBSCRIPTION_THRESHOLD_30D,
-  mergeScanAudits,
   type MorningBriefTimeOption,
   type OnboardingProposalV1,
   type OnboardingQuizAnswers,
   type OnboardingScanManifestV1,
   type OnboardingScannedProject,
 } from "../onboardingContract";
+import { joinNames, rankProjects } from "../teamDesign";
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
@@ -31,7 +31,7 @@ export const CANON_STEPS: readonly { readonly id: CanonStepId; readonly label: s
   { id: "computers", label: "Computers" },
   { id: "connectors", label: "Apps" },
   { id: "setup", label: "Setup" },
-  { id: "review", label: "Review" },
+  { id: "review", label: "Bots" },
 ];
 
 export function canonStepIndex(step: CanonStepId): number {
@@ -475,14 +475,10 @@ export function focusCandidates(
 export type CanonPhaseState = "waiting" | "running" | "done" | "attention";
 
 export interface CanonPhase {
-  readonly id: "history" | "projects" | "bots" | "workspace";
+  readonly id: "history" | "projects" | "bots";
   readonly title: string;
   readonly state: CanonPhaseState;
   readonly detail: string;
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
 }
 
 export interface CanonPhasesInput {
@@ -496,7 +492,7 @@ export interface CanonPhasesInput {
   readonly nothingToRead: boolean;
 }
 
-/** The four lines of the progress rail, each with what was really found. */
+/** The three lines of the progress rail, each with what was really found. */
 export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[] {
   const settled = readsSettled(input.reads);
   const failed = failedReads(input.reads);
@@ -529,16 +525,13 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
             ? "Setup uses your answers and connected apps"
             : "No agent sessions in the last 30 days";
 
-  const projectCount = new Set(input.manifests.flatMap((m) => m.projects.map((p) => p.slug))).size;
-  const syncable = input.proposal
-    ? input.proposal.projects.filter((p) => p.auto_unigit).length
-    : null;
+  const found = rankProjects(input.manifests).map((p) => p.name);
   const projectsDetail = input.nothingToRead
     ? "Add projects later from any computer"
-    : projectCount > 0
-      ? syncable !== null && syncable > 0
-        ? `${plural(projectCount, "project", "projects")} found · ${syncable} to sync, without secrets`
-        : `${plural(projectCount, "project", "projects")} found`
+    : found.length > 0
+      ? found.length > 3
+        ? `${found.slice(0, 2).join(", ")} and ${found.length - 2} more`
+        : joinNames(found)
       : !settled
         ? "Looking only in project folders, never the whole disk"
         : failed.length > 0
@@ -547,7 +540,6 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
             ? "Add projects later from any computer"
             : "No project folders found";
 
-  const specialists = input.proposal ? input.proposal.bots.filter((b) => !b.is_main).length : 0;
   const botsState: CanonPhaseState = input.designError
     ? "attention"
     : input.proposal
@@ -558,56 +550,38 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
   const botsDetail = input.designError
     ? input.designError
     : input.proposal
-      ? `1 main bot + ${plural(specialists, "specialist", "specialists")}`
-      : "A main bot and up to 5 specialists";
-
-  const widgets = input.proposal?.workspace_ui.starter_widgets.length ?? 0;
-  const pins = input.proposal?.workspace_ui.pinned_items.length ?? 0;
-  const workspaceDetail = input.proposal
-    ? [
-        input.proposal.first_dialog.starter_doc.title,
-        widgets > 0 ? plural(widgets, "widget", "widgets") : null,
-        pins > 0 ? plural(pins, "pin", "pins") : null,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "First chat, pinned docs and widgets";
+      ? joinNames(input.proposal.bots.map((b) => b.name))
+      : "From what you work on";
 
   return [
     {
       id: "history",
-      title: "Reading your agents’ history",
+      title: "Looking through your chats",
       state: readState(["setup", "projects"]),
       detail: historyDetail,
     },
     {
       id: "projects",
-      title: "Picking key projects",
+      title: "Finding your projects",
       state: readState(["projects"]),
       detail: projectsDetail,
     },
-    { id: "bots", title: "Designing your bots", state: botsState, detail: botsDetail },
-    {
-      id: "workspace",
-      title: "Building your workspace",
-      state: input.proposal ? "done" : input.designing ? "running" : "waiting",
-      detail: workspaceDetail,
-    },
+    { id: "bots", title: "Picking your bots", state: botsState, detail: botsDetail },
   ];
 }
 
 // ── Step 4: the personal quiz ────────────────────────────────────────────────
 
 /**
- * Personal only: what matters, how to talk, when the day starts. Nothing
- * here can make the product worse (no autonomy or permission questions:
- * bots always run with the best default).
+ * One question while setup runs: what matters this week (founder, 21.12: "no
+ * dumb questions, let it all be automatic"). Everything else has a default the
+ * person can change on the team screen or later.
  */
-export type CanonQuizId = "focus" | "replies" | "day";
+export type CanonQuizId = "focus";
 
 export interface CanonQuizAnswers {
   readonly focus?: { readonly slug?: string | undefined; readonly text?: string | undefined };
-  readonly replies?: "brief" | "detailed";
+  /** Not asked: "off" when the person takes the morning brief off the main bot's card. */
   readonly day?: MorningBriefTimeOption;
 }
 
@@ -625,48 +599,22 @@ export interface CanonQuizQuestion {
   readonly allowText: boolean;
 }
 
-export const CANON_QUIZ_ORDER: readonly CanonQuizId[] = ["focus", "replies", "day"];
+export const CANON_QUIZ_ORDER: readonly CanonQuizId[] = ["focus"];
 
 export function buildQuizQuestion(
   id: CanonQuizId,
   projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
 ): CanonQuizQuestion {
-  if (id === "focus") {
-    return {
-      id,
-      title: "What matters most this week?",
-      options: projects.map((p) => ({ id: `project:${p.slug}`, label: p.name })),
-      allowText: true,
-    };
-  }
-  if (id === "replies") {
-    return {
-      id,
-      title: "How should your bots reply?",
-      options: [
-        { id: "brief", label: "Short and direct", hint: "Result first, no filler" },
-        { id: "detailed", label: "Detailed", hint: "With reasoning and options" },
-      ],
-      allowText: false,
-    };
-  }
   return {
     id,
-    title: "When does your day start?",
-    options: [
-      { id: "08:00", label: "8:00" },
-      { id: "09:00", label: "9:00" },
-      { id: "10:00", label: "10:00" },
-      { id: "off", label: "No morning brief" },
-    ],
-    allowText: false,
+    title: "What matters most this week?",
+    options: projects.map((p) => ({ id: `project:${p.slug}`, label: p.name })),
+    allowText: true,
   };
 }
 
 export function quizAnswered(id: CanonQuizId, answers: CanonQuizAnswers): boolean {
-  if (id === "focus") return Boolean(answers.focus?.slug || answers.focus?.text?.trim());
-  if (id === "replies") return answers.replies !== undefined;
-  return answers.day !== undefined;
+  return id === "focus" && Boolean(answers.focus?.slug || answers.focus?.text?.trim());
 }
 
 export function nextQuizQuestion(answers: CanonQuizAnswers): CanonQuizId | null {
@@ -679,19 +627,10 @@ export function applyQuizAnswer(
   optionId: string | null,
   text?: string,
 ): CanonQuizAnswers {
-  if (id === "focus") {
-    const slug = optionId?.startsWith("project:") ? optionId.slice("project:".length) : undefined;
-    const clean = text?.trim();
-    return { ...answers, focus: { ...(slug ? { slug } : {}), ...(clean ? { text: clean } : {}) } };
-  }
-  if (id === "replies") {
-    return optionId === "brief" || optionId === "detailed"
-      ? { ...answers, replies: optionId }
-      : answers;
-  }
-  return optionId === "08:00" || optionId === "09:00" || optionId === "10:00" || optionId === "off"
-    ? { ...answers, day: optionId }
-    : answers;
+  if (id !== "focus") return answers;
+  const slug = optionId?.startsWith("project:") ? optionId.slice("project:".length) : undefined;
+  const clean = text?.trim();
+  return { ...answers, focus: { ...(slug ? { slug } : {}), ...(clean ? { text: clean } : {}) } };
 }
 
 export function focusName(
@@ -715,12 +654,6 @@ export function quizToOnboardingAnswers(
   const goal = focusName(answers, projects);
   return {
     ...base,
-    communication_style:
-      answers.replies === "detailed"
-        ? "detailed"
-        : answers.replies === "brief"
-          ? "direct_brief"
-          : base.communication_style,
     morning_brief_time: day,
     enable_morning_brief: day !== "off",
     weekly_goal: goal ?? base.weekly_goal ?? "",
@@ -739,7 +672,6 @@ export function canonWorkingStyle(
     ...(focus ? { focusProject: focus } : {}),
     reach: "here",
     freedom: "forks",
-    ...(answers.replies ? { replies: answers.replies } : {}),
     languageName,
   };
 }
@@ -770,40 +702,5 @@ export function readChipState(read: CanonComputerRead): CanonReadChipState {
 
 /** The option already picked for this question (so it shows selected after Change). */
 export function quizPicked(id: CanonQuizId, answers: CanonQuizAnswers): string | null {
-  if (id === "focus") return answers.focus?.slug ? `project:${answers.focus.slug}` : null;
-  if (id === "replies") return answers.replies ?? null;
-  return answers.day ?? null;
-}
-
-const DAY_LABEL: Readonly<Record<MorningBriefTimeOption, string>> = {
-  "08:00": "8:00",
-  "09:00": "9:00",
-  "10:00": "10:00",
-  off: "No morning brief",
-};
-
-/** "Your bots will work this way": the answers in words, each with Change. */
-export function quizSummary(
-  answers: CanonQuizAnswers,
-  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
-): readonly { readonly id: CanonQuizId; readonly label: string; readonly value: string }[] {
-  return [
-    { id: "focus", label: "This week", value: focusName(answers, projects) ?? "Not set" },
-    {
-      id: "replies",
-      label: "Replies",
-      value: answers.replies === "detailed" ? "Detailed" : "Short and direct",
-    },
-    { id: "day", label: "Day starts", value: DAY_LABEL[answers.day ?? "09:00"] },
-  ];
-}
-
-/** What this run really read, for the privacy line. null until something was read. */
-export function readAuditLine(manifests: readonly OnboardingScanManifestV1[]): string | null {
-  if (manifests.length === 0) return null;
-  const audit = mergeScanAudits(manifests);
-  const read = `This time: ${plural(audit.totalProjectsInspected, "project folder", "project folders")} and ${plural(audit.totalSessionFilesPeeked, "session", "sessions")}`;
-  return audit.totalSensitiveSkipped > 0
-    ? `${read}, ${plural(audit.totalSensitiveSkipped, "sensitive file", "sensitive files")} skipped.`
-    : `${read}.`;
+  return id === "focus" && answers.focus?.slug ? `project:${answers.focus.slug}` : null;
 }
