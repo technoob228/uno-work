@@ -159,7 +159,15 @@ export const isZstdPath = (path: string) => path.endsWith(".zst");
 export function isChatFilePath(path: string): boolean {
   const segments = path.split(/[\\/]/);
   if (segments.includes("..")) return false;
-  if (segments.some((segment) => segment.length > 0 && HARD_DENYLIST_SEGMENT.test(segment))) {
+  // `~/.claude/projects/<folder>`: the folder is the person's project path
+  // ("my-oauth-app"), not a secret; everything else on the way is checked.
+  const projectFolder = CLAUDE_SESSION_PATH.test(path) ? segments.length - 2 : -1;
+  if (
+    segments.some(
+      (segment, index) =>
+        index !== projectFolder && segment.length > 0 && HARD_DENYLIST_SEGMENT.test(segment),
+    )
+  ) {
     return false;
   }
   return (

@@ -67,13 +67,7 @@ export function resolveUnoGatewayCredentials(
       isOpenRouter: /openrouter\.ai/i.test(baseUrl),
     };
   }
-  const openRouterKey = process.env["OPENROUTER_API_KEY"]?.trim();
-  if (openRouterKey) {
-    return {
-      baseUrl: "https://openrouter.ai/api/v1",
-      apiKey: openRouterKey,
-      isOpenRouter: true,
-    };
-  }
+  // Never the person's own OPENROUTER_API_KEY: it is theirs, for their tools,
+  // and dictation must not spend it or send their voice there unasked.
   return null;
 }

@@ -62,6 +62,8 @@ export interface FilesSearchState {
   readonly entries: ReadonlyArray<FilesEntry>;
   readonly searching: boolean;
   readonly truncated: boolean;
+  /** Folders the computer did not look into; empty when it looked everywhere. */
+  readonly notSearched: ReadonlyArray<string>;
 }
 
 export function useFilesSearch(input: {
@@ -97,7 +99,14 @@ export function useFilesSearch(input: {
     entries,
     searching: query.length > 0 && (query !== pausedQuery || server.isFetching),
     truncated: query.length > 0 && !server.isPlaceholderData && Boolean(server.data?.truncated),
+    notSearched:
+      query.length > 0 && !server.isPlaceholderData ? (server.data?.notSearched ?? []) : [],
   };
+}
+
+/** "Nothing found" would be a lie about a folder nobody looked into. */
+export function notSearchedText(folders: ReadonlyArray<string>): string {
+  return `Not searched: ${folders.join(", ")}. Open one of them to search inside.`;
 }
 
 /**
@@ -183,6 +192,8 @@ export function FilesSearchResults({
             <Loader2Icon className="size-3.5 animate-spin" />
             Searching…
           </>
+        ) : search.notSearched.length > 0 ? (
+          `Nothing called “${search.query}” here. ${notSearchedText(search.notSearched)}`
         ) : (
           `Nothing called “${search.query}” here`
         )}
@@ -220,6 +231,11 @@ export function FilesSearchResults({
       {search.truncated ? (
         <li className="list-none px-2 py-2 text-xs text-muted-foreground">
           Showing the first matches. Type more of the name to narrow it down.
+        </li>
+      ) : null}
+      {search.notSearched.length > 0 ? (
+        <li className="list-none px-2 py-2 text-xs text-muted-foreground">
+          {notSearchedText(search.notSearched)}
         </li>
       ) : null}
     </ul>

@@ -57,6 +57,16 @@ export const MACOS_HOME_TCC_SKIP_DIRS: ReadonlySet<string> = new Set([
   "Public",
 ]);
 
+/** Those of them where a person keeps files: a search that skipped them says so. */
+const MACOS_HOME_PERSONAL_DIRS: ReadonlySet<string> = new Set([
+  "Desktop",
+  "Documents",
+  "Downloads",
+  "Movies",
+  "Music",
+  "Pictures",
+]);
+
 async function resolveMacOsHomePaths(): Promise<{
   readonly resolved: string;
   readonly real: string;
@@ -469,6 +479,7 @@ export async function searchByName(
   let head = 0;
   let visited = 0;
   let truncated = false;
+  const notSearched: string[] = [];
 
   while (head < queue.length) {
     if (results.length >= limit || visited >= SEARCH_MAX_VISITED || Date.now() > deadline) {
@@ -501,15 +512,15 @@ export async function searchByName(
         if (!input.showHidden && dirent.name.startsWith(".")) continue;
         const fullPath = nodePath.join(directory, dirent.name);
         // Real folders only: following symlinked folders could loop or leave the root.
-        if (
-          dirent.isDirectory() &&
-          !SEARCH_SKIP_DIRS.has(dirent.name) &&
-          !(
+        if (dirent.isDirectory() && !SEARCH_SKIP_DIRS.has(dirent.name)) {
+          if (
             isMacOsHomeDirectory(directory, macOsHomePaths) &&
             MACOS_HOME_TCC_SKIP_DIRS.has(dirent.name)
-          )
-        ) {
-          queue.push(fullPath);
+          ) {
+            if (MACOS_HOME_PERSONAL_DIRS.has(dirent.name)) notSearched.push(dirent.name);
+          } else {
+            queue.push(fullPath);
+          }
         }
         if (fileNameMatches(dirent.name, needles)) {
           waveMatches.push({ directory, dirent });
@@ -554,5 +565,9 @@ export async function searchByName(
     if (truncated) break;
   }
 
-  return { entries: sortEntries(results), truncated };
+  return {
+    entries: sortEntries(results),
+    truncated,
+    ...(notSearched.length > 0 ? { notSearched: notSearched.toSorted() } : {}),
+  };
 }

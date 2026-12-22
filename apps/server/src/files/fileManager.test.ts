@@ -301,6 +301,7 @@ describe("searchByName", () => {
         "uno-v35-qa-proj.md",
         "uno-v35-qa-tmp.md",
       ]);
+      expect(fromHome.notSearched).toEqual(["Desktop", "Documents", "Downloads"]);
       const readDirs = readdirSpy.mock.calls.map((call) => String(call[0]));
       expect(readDirs).not.toContain(nodePath.join(root, "Desktop"));
       expect(readDirs).not.toContain(nodePath.join(root, "Documents"));

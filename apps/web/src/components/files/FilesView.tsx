@@ -117,6 +117,7 @@ import {
   FilesSearchField,
   filesSearchScope,
   focusFilesSearchOnFind,
+  notSearchedText,
   resultLocation,
   useFilesSearch,
 } from "./FilesSearch";
@@ -1273,6 +1274,11 @@ function FolderBrowser({
         {search.truncated ? (
           <p className="px-5 py-3 text-xs text-muted-foreground">
             Showing the first matches. Type more of the name to narrow it down.
+          </p>
+        ) : null}
+        {search.notSearched.length > 0 ? (
+          <p className="px-5 py-3 text-xs text-muted-foreground">
+            {notSearchedText(search.notSearched)}
           </p>
         ) : null}
       </div>

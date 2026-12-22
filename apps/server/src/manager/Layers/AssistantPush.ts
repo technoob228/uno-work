@@ -121,6 +121,7 @@ import {
   settleChatWatch,
 } from "../chatPush.ts";
 import { countSelfTurn, makeChatHold, noteHoldEvent, noteStarterAsk } from "../chatHold.ts";
+import { makeBotChatsLook } from "../botChatsLook.ts";
 import { makeChatReads } from "../chatReads.ts";
 import { makeIsStarter } from "../chatStarter.ts";
 import { pushStateFile, readPushState, writePushState } from "../pushStateFile.ts";
@@ -208,6 +209,12 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const file = serverConfig === null ? null : pushStateFile(serverConfig.stateDir);
     const botHandedHost = makeBotHandedHost({ engine, projections });
     const lastBotPullAtRef = yield* Ref.make<number>(0);
+    const botChats = yield* makeBotChatsLook(
+      projections.getShellSnapshot().pipe(
+        Effect.map((snapshot) => snapshot.threads),
+        Effect.orElseSucceed(() => []),
+      ),
+    );
     const botEventsInFlightRef = yield* Ref.make<ReadonlySet<string>>(new Set());
     const botEventAttemptsRef = yield* Ref.make<
       ReadonlyMap<string, { readonly attempts: number; readonly nextRetryAtMs: number }>
@@ -1035,6 +1042,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
 
     const handleEvent = (event: OrchestrationEvent) =>
       Effect.gen(function* () {
+        yield* botChats.noteEvent(event);
         if (event.type === "thread.turn-start-requested") {
           yield* exclusive(onTurnStart(event));
           yield* noteUnoTurn(event);
@@ -1725,25 +1733,9 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         if (nowMs - lastPull < BOT_PULL_EVERY_MS) return;
         const { token, boxId, computerId } = yield* readBotConsoleIdentity;
         if (boxId !== null || token.length === 0) return;
-        const snapshot = yield* projections.getShellSnapshot().pipe(
-          Effect.orElseSucceed(() => ({
-            threads: [] as ReadonlyArray<OrchestrationThreadShell>,
-          })),
-        );
-        let hasActiveBotThread = false;
-        let hasPausedBotThread = false;
-        for (const thread of snapshot.threads) {
-          if (thread.archivedAt !== null) continue;
-          if (thread.handler?.kind !== "bot") continue;
-          if (thread.handler.pausedByHuman === true) {
-            hasPausedBotThread = true;
-          } else {
-            hasActiveBotThread = true;
-            break;
-          }
-        }
-        if (!hasActiveBotThread && !hasPausedBotThread) return;
-        if (!hasActiveBotThread && nowMs - lastPull < botPullPausedEveryMs) return;
+        const chats = yield* botChats.look(nowMs);
+        if (chats === "none") return;
+        if (chats === "paused" && nowMs - lastPull < botPullPausedEveryMs) return;
         yield* Ref.set(lastBotPullAtRef, nowMs);
         yield* Effect.forkScoped(
           pullBotHandedReplies({

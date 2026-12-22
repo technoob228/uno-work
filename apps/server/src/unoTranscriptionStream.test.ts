@@ -322,6 +322,26 @@ describe("runUnoTranscriptionStream", () => {
 });
 
 describe("resolveUnoGatewayCredentials", () => {
+  it("never takes the person's own OPENROUTER_API_KEY", () => {
+    const names = [
+      "OPENROUTER_API_KEY",
+      "UNO_WORK_STAGE_GATEWAY_CONFIG_FILE",
+      "UNO_GATEWAY_API_KEY",
+    ] as const;
+    const before = names.map((name) => process.env[name]);
+    try {
+      for (const name of names) delete process.env[name];
+      process.env["OPENROUTER_API_KEY"] = "sk-or-theirs";
+      expect(resolveUnoGatewayCredentials("")).toBeNull();
+    } finally {
+      names.forEach((name, index) => {
+        const value = before[index];
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      });
+    }
+  });
+
   it("resolves OpenRouter stage gateway config file when settings.uno.apiKey is empty", () => {
     const tmpFile = Path.join(OS.tmpdir(), `uno-stage-gw-${Date.now()}.json`);
     const prevEnv = process.env["UNO_WORK_STAGE_GATEWAY_CONFIG_FILE"];

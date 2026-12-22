@@ -126,6 +126,11 @@ export const FilesSearchResult = Schema.Struct({
   entries: Schema.Array(FilesEntry),
   /** The walk stopped early (result limit or time budget). */
   truncated: Schema.Boolean,
+  /**
+   * Folders of the home folder the walk did not enter (macOS asks the person
+   * before an app may read them), so "nothing found" can say where it didn't look.
+   */
+  notSearched: Schema.optional(Schema.Array(Schema.String)),
 });
 export type FilesSearchResult = typeof FilesSearchResult.Type;
 

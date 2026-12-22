@@ -44,6 +44,9 @@ proxy/browser headers, and never trusts caller-supplied `approved`/
 No server2-only background cycle exists in the merged codebase — grepped
 the whole `apps/server/src` tree for any `uno2`-conditioned loop
 (`setInterval`/`Schedule.*`/`Effect.repeat`/`Effect.forever`): none found.
+One loop without such a condition did come from server2: the assistant push
+tick looks for chats handed to a bot (`pollBotRepliesForMac`). It read the whole
+chat list every second; now it looks once a minute and right after a hand-over.
 Collapsing to one process means there's now exactly one set of background
 services (prewarm, compactor, telemetry flush, etc.) shared by both
 interfaces — there was never a second copy to accidentally run on classic.

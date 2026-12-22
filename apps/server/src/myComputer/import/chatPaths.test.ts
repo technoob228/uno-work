@@ -88,3 +88,17 @@ describe("environmentProbe", () => {
     expect(environmentProbe("windows")).toContain("Get-Command sqlite3");
   });
 });
+
+describe("isChatFilePath and folder names", () => {
+  it("reads a chat of a project whose folder happens to be called like a secret", () => {
+    expect(
+      isChatFilePath(`/home/kate/.claude/projects/-home-kate-my-oauth-app/${SESSION}.jsonl`),
+    ).toBe(true);
+    expect(isChatFilePath(`/home/kate/.claude/projects/credentials/${SESSION}.jsonl`)).toBe(true);
+  });
+
+  it("still refuses a secret's own folder on the way", () => {
+    expect(isChatFilePath(`/home/kate/oauth/projects/app/${SESSION}.jsonl`)).toBe(false);
+    expect(isChatFilePath("/home/kate/.claude/projects/app/.credentials.json")).toBe(false);
+  });
+});

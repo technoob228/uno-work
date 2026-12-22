@@ -1444,4 +1444,122 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
       ),
     );
   });
+
+  it("reads the chat list once while no chat is with a bot, and again right after one is handed", async () => {
+    const polledUrls: Array<string> = [];
+    const dispatched: Array<OrchestrationCommand> = [];
+    let shell: OrchestrationThreadShell = makeShell(THREAD_ID, {});
+    let looks = 0;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const eventQueue = yield* Queue.unbounded<OrchestrationEvent>();
+          const baseLayer = Layer.mergeAll(
+            SqlitePersistenceMemory.pipe(Layer.orDie),
+            Layer.succeed(OrchestrationEngineService, {
+              streamDomainEvents: Stream.fromQueue(eventQueue),
+              dispatch: (command: OrchestrationCommand) =>
+                Effect.sync(() => {
+                  dispatched.push(command);
+                  return { sequence: dispatched.length };
+                }),
+            } as never),
+            Layer.succeed(ProjectionSnapshotQuery, {
+              getThreadShellById: (id: ThreadId) =>
+                Effect.succeed(id === THREAD_ID ? Option.some(shell) : Option.none()),
+              getThreadDetailById: (id: ThreadId) =>
+                Effect.succeed(
+                  id === THREAD_ID
+                    ? Option.some({
+                        ...shell,
+                        messages: [],
+                        proposedPlans: [],
+                        activities: [],
+                        checkpoints: [],
+                      } as never)
+                    : Option.none(),
+                ),
+              getProjectShellById: () =>
+                Effect.succeed(Option.some({ id: PROJECT_ID, title: "fishcode" } as never)),
+              getShellSnapshot: () =>
+                Effect.sync(() => {
+                  looks += 1;
+                  return { threads: [shell] } as never;
+                }),
+            } as never),
+            Layer.succeed(ProjectionTurnRepository, {
+              listByThreadId: () => Effect.succeed([]),
+            } as never),
+            Layer.succeed(ProjectionPendingApprovalRepository, {
+              listByThreadId: () => Effect.succeed([]),
+            } as never),
+            Layer.succeed(ManagerCapabilityTokenRepository, {
+              list: () => Effect.succeed([]),
+            } as never),
+            Layer.succeed(ManagerConnectorPendingReplyRepository, {
+              listByThread: () => Effect.succeed([]),
+              get: () => Effect.succeed(Option.none()),
+            } as never),
+            Layer.succeed(ManagerTelegramService, {} as never),
+            Layer.succeed(ManagerSlackService, {} as never),
+            Layer.succeed(ServerSettingsService, {
+              getSettings: Effect.succeed({
+                uno: { apiKey: "uno_usr_mac", boxToken: "", boxId: null },
+              }),
+            } as never),
+            Layer.succeed(ServerEnvironment, {
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("env-mac-live-99")),
+            } as never),
+          );
+
+          yield* makeAssistantPush({
+            env: {},
+            tick: "20 millis",
+            botEventBaseUrl: "http://console.test",
+            botEventFetch: async (url) => {
+              polledUrls.push(url);
+              return new Response(JSON.stringify({ replies: [] }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              });
+            },
+          }).pipe(Effect.provide(baseLayer));
+
+          yield* Effect.sleep("400 millis");
+          // One look by the tick, one by the reconcile at the start; not one per tick.
+          expect(looks).toBeLessThanOrEqual(2);
+          expect(polledUrls).toHaveLength(0);
+
+          shell = makeShell(THREAD_ID, { handler: botHandlerOf() });
+          yield* Queue.offer(eventQueue, {
+            type: "thread.handler-changed",
+            eventId: EventId.make("evt-look-again"),
+            sequence: 1,
+            aggregateKind: "thread",
+            aggregateId: THREAD_ID,
+            occurredAt: T1,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            payload: {
+              threadId: THREAD_ID,
+              handler: botHandlerOf(),
+              previousHandler: null,
+              reason: "handed",
+              updatedAt: T1,
+            },
+          });
+          yield* Effect.promise(async () => {
+            for (let i = 0; i < 100; i += 1) {
+              if (polledUrls.some((url) => url.includes("pending-replies"))) return;
+              await new Promise((r) => setTimeout(r, 20));
+            }
+          });
+          expect(polledUrls.some((url) => url.includes("pending-replies"))).toBe(true);
+        }),
+      ),
+    );
+  });
 });
