@@ -183,6 +183,22 @@ describe("AI Sources routing policy & multi-account spillover", () => {
         harness_host_box_id: 101,
       }),
     ).toBeNull();
+
+    // Antigravity picks its own model: a plan may leave it empty, a key can't.
+    const antigravity = {
+      label: "Antigravity · Personal",
+      provider: "gemini",
+      account_tag: "personal",
+      priority: 10,
+      roles: ["coder"],
+      default_model: "",
+    } as const;
+    expect(
+      validateCreateAISourceInput({ ...antigravity, kind: "harness_host", computer_id: "env-mac" }),
+    ).toBeNull();
+    expect(
+      validateCreateAISourceInput({ ...antigravity, kind: "api_key", api_key: "k" }),
+    ).toContain("default model");
   });
 });
 

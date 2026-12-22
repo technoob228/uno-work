@@ -30,6 +30,7 @@ import { useRefreshMyComputers } from "../../../localComputer/useMyComputers";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import { getSharedFluidBotsClient } from "../../../uno2/fluidBotsClient";
+import { useWorkConnectorSignInWatch } from "../../../uno2/useConnectorSignInWatch";
 import {
   agentUsage,
   buildCanonPhases,
@@ -239,7 +240,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
 
   // ── Step 3: Apps ───────────────────────────────────────────────────────────
   const primaryEnvId = usePrimaryEnvironmentId();
-  const { connectors, refetch: refetchConnectors } = useWorkConnectors();
+  const { connectors } = useWorkConnectors();
+  const { watch: watchSignIn, stop: stopWatching } = useWorkConnectorSignInWatch();
   const connectorRows = useMemo(
     () =>
       buildConnectorRows(
@@ -266,16 +268,16 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         return;
       }
       setConnectorBusy(id);
+      // The row flips to Connected on its own once the sign-in lands.
+      watchSignIn(id);
       try {
         const { authorizeUrl } =
           id === "github"
             ? await connectGithubAccount({ environmentId: primaryEnvId })
             : await startConnector({ environmentId: primaryEnvId, provider: id });
-        void openAuthWindow(authorizeUrl, "uno-connector").then(() => void refetchConnectors());
-        // The row flips to Connected on its own once the sign-in lands.
-        window.setTimeout(() => void refetchConnectors(), 3_500);
-        window.setTimeout(() => void refetchConnectors(), 8_000);
+        void openAuthWindow(authorizeUrl, "uno-connector");
       } catch (error) {
+        stopWatching(id);
         toastManager.add({
           type: "error",
           title: "Couldn’t open the sign-in",
@@ -285,7 +287,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         setConnectorBusy(null);
       }
     },
-    [connectorBusy, primaryEnvId, refetchConnectors],
+    [connectorBusy, primaryEnvId, stopWatching, watchSignIn],
   );
 
   // ── Step 4: Auto-setup ─────────────────────────────────────────────────────

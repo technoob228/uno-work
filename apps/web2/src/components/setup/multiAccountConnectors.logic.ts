@@ -68,23 +68,3 @@ export function isDefaultAccountRow(
   const anyExplicit = entries.some((item) => item.connected && item.isDefault === true);
   return !anyExplicit && index === 0;
 }
-
-/**
- * Detects when an OAuth connect / reconnect / add-another-account flow has
- * landed cleanly without short-circuiting immediately on an already-connected
- * first account.
- */
-export function hasConnectorAuthLanded(input: {
-  readonly entries: ReadonlyArray<SetupConnector>;
-  readonly beforeSignedInCount: number;
-  readonly targetConnectorId?: number | string | null;
-}): boolean {
-  if (input.targetConnectorId != null) {
-    const match = input.entries.find(
-      (entry) => entry.id != null && String(entry.id) === String(input.targetConnectorId),
-    );
-    return connectorSignedIn(match);
-  }
-  const signedInNow = input.entries.filter((entry) => connectorSignedIn(entry)).length;
-  return signedInNow > input.beforeSignedInCount;
-}

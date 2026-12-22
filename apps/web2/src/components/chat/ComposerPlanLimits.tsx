@@ -1,6 +1,7 @@
 /**
- * How much of the person's own Claude or ChatGPT plan is left, right in the
- * chat (upstream `ComposerUsageLimits`, `/usage-limits`; here the daemon's
+ * How much of the person's own AI plan (Claude, ChatGPT, Antigravity, Cursor,
+ * Grok, Gemini CLI, Hermes, custom harnesses) is left, right in the chat
+ * (upstream `ComposerUsageLimits`, `/usage-limits`; here the daemon's
  * `planLimits`, the same numbers as Home's widget): a quiet chip beside Send,
  * details on click or with `/limits`. Nothing shows for chats on Uno AI, or
  * where the computer doesn't read limits.
@@ -13,8 +14,10 @@ import { memo, useMemo } from "react";
 import { useEnvironmentSupportsPlanLimits } from "../../environments/planLimitsSupport";
 import { useMinuteClock } from "../../hooks/useMinuteClock";
 import { cn } from "../../lib/utils";
-import { planProviderForDriver } from "../../planRoom/planRoom.logic";
-import { PlanLimitsAccountBlock } from "../computer/home/PlanLimitsAccountBlock";
+import {
+  PlanLimitsAccountBlock,
+  PlanLimitsHarnessBlock,
+} from "../computer/home/PlanLimitsAccountBlock";
 import { planLimitsQueryOptions } from "../computer/home/useHomeInfo";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { type ChatPlanLimits, chatPlanLimitsFrom } from "./composerPlanLimits.logic";
@@ -29,11 +32,11 @@ export function useChatPlanLimits(input: {
   readonly model: string | null;
 }): ChatPlanLimits {
   const supported = useEnvironmentSupportsPlanLimits(input.environmentId);
-  const hasPlan = planProviderForDriver(input.driver) !== null;
+  const canHavePlan = input.driver !== "uno";
   const { data } = useQuery({
     ...planLimitsQueryOptions(input.environmentId, {
       signInsOnly: false,
-      enabled: supported && hasPlan,
+      enabled: supported && canHavePlan,
     }),
     refetchInterval: CHAT_PLAN_LIMITS_REFETCH_MS,
   });
@@ -42,12 +45,13 @@ export function useChatPlanLimits(input: {
     () =>
       chatPlanLimitsFrom({
         accounts: data?.accounts,
+        harnesses: data?.harnesses,
         driver: input.driver,
         instanceId: input.instanceId,
         model: input.model,
         now: Date.parse(clock),
       }),
-    [clock, data?.accounts, input.driver, input.instanceId, input.model],
+    [clock, data?.accounts, data?.harnesses, input.driver, input.instanceId, input.model],
   );
 }
 
@@ -63,10 +67,13 @@ export const ComposerPlanLimits = memo(function ComposerPlanLimits(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const { account, accounts, roomPercent, roomScope, now } = props.limits;
-  if (!account) return null;
+  const { account, harness, accounts, harnesses, roomPercent, roomScope, now } = props.limits;
+  if (!account && !harness) return null;
   const label =
     roomPercent === null ? "AI plan limits" : `${roomPercent}% of ${roomScope ?? "your plan"} left`;
+  const otherHarnesses = harness
+    ? harnesses.filter((entry) => entry.instanceId !== harness.instanceId)
+    : harnesses;
   return (
     <Popover open={props.open} onOpenChange={props.onOpenChange}>
       <PopoverTrigger
@@ -85,8 +92,12 @@ export const ComposerPlanLimits = memo(function ComposerPlanLimits(props: {
       </PopoverTrigger>
       <PopoverPopup side="top" align="end" className="w-80">
         <div className="flex flex-col gap-3" data-testid="composer-plan-limits">
+          {harness ? <PlanLimitsHarnessBlock harness={harness} now={now} /> : null}
           {accounts.map((entry) => (
             <PlanLimitsAccountBlock key={entry.id} account={entry} now={now} />
+          ))}
+          {otherHarnesses.map((entry) => (
+            <PlanLimitsHarnessBlock key={entry.instanceId} harness={entry} now={now} />
           ))}
         </div>
       </PopoverPopup>

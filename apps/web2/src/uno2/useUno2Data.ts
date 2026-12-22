@@ -712,6 +712,8 @@ export interface WorkConnector {
   readonly accountKey?: string | null;
   readonly label?: string | null;
   readonly isDefault?: boolean;
+  readonly connectedAt?: string;
+  readonly needsReconnect?: boolean;
 }
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
@@ -781,6 +783,8 @@ export function parseWorkConnectors(body: unknown): readonly WorkConnector[] {
         : typeof item["isDefault"] === "boolean"
           ? item["isDefault"]
           : undefined;
+    const connectedAt = item["connected_at"] ?? item["connectedAt"];
+    const needsReconnect = item["needs_reconnect"] === true || item["needsReconnect"] === true;
     return [
       {
         ...(id !== undefined ? { id } : {}),
@@ -792,23 +796,24 @@ export function parseWorkConnectors(body: unknown): readonly WorkConnector[] {
         ...(accountKey !== undefined ? { accountKey } : {}),
         ...(label !== undefined ? { label } : {}),
         ...(isDefault !== undefined ? { isDefault } : {}),
+        ...(typeof connectedAt === "string" ? { connectedAt } : {}),
+        ...(needsReconnect ? { needsReconnect } : {}),
       },
     ];
   });
+}
+
+/** Throws when the account doesn't answer, so the list on screen stays as it was. */
+export async function fetchWorkConnectors(): Promise<readonly WorkConnector[]> {
+  if (accountTransport() === "none") return [];
+  return parseWorkConnectors(await accountRequest("GET", "/api/v1/work/connectors"));
 }
 
 /** The account's connectors (Gmail, Drive, Notion, GitHub); empty when the account isn't reachable. */
 export function useWorkConnectors() {
   const query = useQuery({
     queryKey: uno2QueryKeys.workConnectors,
-    queryFn: async (): Promise<readonly WorkConnector[]> => {
-      if (accountTransport() === "none") return [];
-      try {
-        return parseWorkConnectors(await accountRequest("GET", "/api/v1/work/connectors"));
-      } catch {
-        return [];
-      }
-    },
+    queryFn: fetchWorkConnectors,
     staleTime: 60_000,
     retry: false,
   });

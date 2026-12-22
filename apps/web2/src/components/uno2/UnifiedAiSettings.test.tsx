@@ -40,9 +40,26 @@ vi.mock("../../computersLifecycle/desktop", () => ({
 vi.mock("../../hooks/useActiveMachine", () => ({
   useActiveMachine: () => ({ environmentId: "env-mac", isCloud: false }),
 }));
+const machineRow = (key: string, label: string, kind: string, box: object | null) => ({
+  key,
+  label,
+  kind,
+  status: "online",
+  detail: "",
+  environmentId: key,
+  box,
+});
+const machineRows = [
+  machineRow("env-work", "uno-work", "uno_box", { id: 1, name: "uno-work", status: "running" }),
+  machineRow("env-mac", "MacBook", "computer", null),
+];
 vi.mock("../../hooks/useMachineRows", () => ({
-  useMachineRows: () => [],
-  useMachineLabels: () => new Map([["env-work", "uno-work"]]),
+  useMachineRows: () => machineRows,
+  useMachineLabels: () =>
+    new Map([
+      ["env-work", "uno-work"],
+      ["env-mac", "MacBook"],
+    ]),
 }));
 vi.mock("../../environments/primary", () => ({
   usePrimaryEnvironmentDescriptor: () => null,
@@ -219,6 +236,26 @@ describe("Settings → AI: one screen, three parts", () => {
     expect(html).toContain("Best for each job");
     expect(html).toContain("Save limits");
     expect(html).toContain("Prefer one");
+  });
+
+  it("shows no plans at all until the account answers, not the Mac's first", () => {
+    runtime.byId = {
+      "env-mac": { serverConfig: { providers: [provider("antigravity", "me@example.com")] } },
+    };
+    const waiting = render(
+      <UnifiedAiSettings />,
+      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    );
+    expect(waiting).toContain('data-testid="your-ai-loading"');
+    expect(waiting).not.toContain("me@example.com");
+    expect(waiting).not.toContain('data-testid="your-ai-empty"');
+
+    // Answered: a plan that is only on the Mac says so and offers to add it.
+    const html = render(<UnifiedAiSettings />);
+    expect(html).not.toContain('data-testid="your-ai-loading"');
+    expect(html).toContain("Only on MacBook · not added for bots");
+    expect(html).toContain("Add for bots");
+    expect(html).not.toContain("Ready · Signed in on MacBook");
   });
 
   it("one plan: nothing to juggle", () => {

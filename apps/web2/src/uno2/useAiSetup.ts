@@ -142,14 +142,21 @@ export function usePlanNumbers(nowMs: number): readonly PlanNumbers[] {
   );
 }
 
-/** "Your AI": saved plans, plans found on computers, API keys. */
+const NOTHING_YET: YourAi = { plans: [], keys: [] };
+
+/** "Your AI": saved plans, plans found on computers, API keys. Empty while `isLoading`. */
 export function useYourAi(nowMs: number = Date.now()): YourAi & {
   readonly isLoading: boolean;
   readonly isError: boolean;
   readonly refetch: () => void;
   readonly isRefetching: boolean;
 } {
-  const { sources, isLoading, isError, refetch, isRefetching } = useAISources();
+  const account = useAISources();
+  const { sources, isError, refetch, isRefetching } = account;
+  // Only the first answer is waited for: offline or refused, the list on the
+  // computers is what there is.
+  const waiting =
+    account.isPending && account.fetchStatus !== "paused" && account.errorUpdateCount === 0;
   const computers = useConnectedComputers();
   const signIns = useComputerSignIns();
   const numbers = usePlanNumbers(nowMs);
@@ -193,8 +200,10 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
     [sources, computers, signIns, numbers, modelsBySourceId, tick],
   );
   return {
-    ...yourAi,
-    isLoading,
+    // Until the account answers, no list at all: the plans on the person's
+    // computers alone would show first and then be replaced by the real list.
+    ...(waiting ? NOTHING_YET : yourAi),
+    isLoading: waiting,
     isError,
     refetch: () => void refetch(),
     isRefetching,

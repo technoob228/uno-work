@@ -826,6 +826,12 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         ...(reqSignal ? { signal: reqSignal } : {}),
       });
       if (!response.ok) {
+        // A gateway error can come after the bot took the message: posting it
+        // again would send it twice.
+        if (response.status >= 500 && !fallbackToDemo) {
+          mode = "live";
+          throw new Error(`HTTP ${response.status}`);
+        }
         return requestJson<SendBotMessageResponse>(
           path,
           { method: "POST", body: JSON.stringify(input) },

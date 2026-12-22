@@ -46,8 +46,7 @@ const { botSettingsPartOf, parseBotSettingsTab } = await import("./BotSettingsVi
 const { BotSettingsBody } = await import("./BotSettingsSheet");
 const { NewBotForm } = await import("./BotDialogs");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
-const { ActiveTasksBar, TraceSteps, summarizeTaskBar, traceStepTitle } =
-  await import("./BotTaskTrace");
+const { ActiveTasksBar, TraceSteps, traceStepTitle } = await import("./BotTaskTrace");
 const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./BotMemoryDrawer");
 const { BotMessageContent } = await import("./BotMessageContent");
 const { BotOnboardingSetupCard } = await import("./BotOnboardingSetupCard");
@@ -502,15 +501,6 @@ describe("Task bar and trace", () => {
     updated_at: "2026-12-10T00:00:00Z",
   });
 
-  it("folds tasks into one line with the waiting one first", () => {
-    expect(summarizeTaskBar([task("Build", "running"), task("Rollout", "waiting_user")])).toEqual({
-      lead: "1 needs input, 1 active",
-      titles: "Rollout, Build",
-      needsInput: true,
-    });
-    expect(summarizeTaskBar([task("Build", "running")]).needsInput).toBe(false);
-  });
-
   it("renders trace steps in plain words with where and how long", () => {
     const entries: TaskTraceEntry[] = [
       { step: 1, kind: "think", provider: "gemini" },
@@ -536,40 +526,50 @@ describe("Task bar and trace", () => {
     expect(html).not.toContain("computer:395");
   });
 
-  it("uses attention/off dot on finished failed/cancelled tasks and avoids duplicating inline choice cards", () => {
-    const failedHtml = renderToStaticMarkup(
+  const bar = (props: Partial<Parameters<typeof ActiveTasksBar>[0]>) =>
+    renderToStaticMarkup(
       <ActiveTasksBar
         botId="cooper"
         activeTasks={[]}
-        finishedTasks={[task("Deploy", "failed")]}
+        finishedTasks={[]}
         computers={[]}
         expanded={false}
         onExpandedChange={() => undefined}
-        focusTaskId="Deploy"
+        focusTaskId={null}
         busy={false}
         onSteer={async () => undefined}
         onStop={async () => undefined}
+        {...props}
       />,
     );
+
+  it("is absent with nothing to say, faint while working, noticeable when a person is needed", () => {
+    expect(bar({})).toBe("");
+    expect(bar({ finishedTasks: [task("Build", "done"), task("Old", "failed")] })).toBe("");
+
+    const working = bar({ activeTasks: [task("Build", "running")] });
+    expect(working).toContain("Working on: Build");
+    expect(working).toContain('data-tone="quiet"');
+    expect(working).not.toContain("bg-warning");
+
+    const waiting = bar({ activeTasks: [task("Rollout", "waiting_user")] });
+    expect(waiting).toContain("Needs your answer: Rollout");
+    expect(waiting).toContain("bg-warning");
+
+    const failed = { ...task("Deploy", "failed"), updated_at: new Date().toISOString() };
+    const failedHtml = bar({ finishedTasks: [failed] });
+    expect(failedHtml).toContain("finish: Deploy");
     expect(failedHtml).toContain("bg-warning");
-    expect(failedHtml).not.toContain("bg-success");
+  });
 
-    const cancelledHtml = renderToStaticMarkup(
-      <ActiveTasksBar
-        botId="cooper"
-        activeTasks={[]}
-        finishedTasks={[task("Build", "cancelled")]}
-        computers={[]}
-        expanded={false}
-        onExpandedChange={() => undefined}
-        focusTaskId="Build"
-        busy={false}
-        onSteer={async () => undefined}
-        onStop={async () => undefined}
-      />,
-    );
-    expect(cancelledHtml).not.toContain("bg-success");
+  it("opens into a list where a task can be changed, stopped and looked into", () => {
+    const html = bar({ activeTasks: [task("Build", "running")], expanded: true });
+    expect(html).toContain(">Change</");
+    expect(html).toContain(">Stop</");
+    expect(html).toContain(">Steps</");
+  });
 
+  it("does not repeat a question the chat already shows", () => {
     // When the waiting task already has an inline choice card in chat, expanding does not duplicate its Answer panel.
     const waitingTask: BotTask = {
       ...task("Rollout", "waiting_user"),

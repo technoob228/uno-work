@@ -72,6 +72,7 @@ import {
 import { useSourceControlDiscovery } from "../../../lib/sourceControlDiscoveryState";
 import { cn } from "../../../lib/utils";
 import { useMyComputers } from "../../../localComputer/useMyComputers";
+import { useConnectorSignInWatches } from "../../../uno2/useConnectorSignInWatch";
 import { uno2QueryKeys } from "../../../uno2/useUno2Data";
 import { GitHubIcon } from "../../Icons";
 import { CopyButton } from "../../computer/computerUi";
@@ -105,7 +106,6 @@ import {
 import {
   canAddAnotherAccount,
   connectorAccountCaption,
-  hasConnectorAuthLanded,
   isDefaultAccountRow,
 } from "../multiAccountConnectors.logic";
 import { ConnectedBadge, SetupHeading, SetupShell, SoonBadge } from "../SetupShell";
@@ -1173,7 +1173,6 @@ export function useConnectorActions(environmentId: ReturnType<typeof usePrimaryE
     provider: ConnectorProvider;
     account?: string | null;
     connectorId?: number | string | null;
-    beforeSignedInCount?: number;
     adding?: boolean;
     action: "connect" | "disconnect" | "update";
   } | null>(null);
@@ -1193,45 +1192,42 @@ export function useConnectorActions(environmentId: ReturnType<typeof usePrimaryE
     ]);
   };
 
-  // While a consent window is open, look for the grant every two seconds: the
-  // desktop app opens it in the system browser, which can't message back.
-  useEffect(() => {
-    if (pending?.action !== "connect") return;
-    const timer = window.setInterval(() => {
-      void queryClient.invalidateQueries({ queryKey: CONNECTORS_KEY });
-      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.workConnectors });
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [pending, queryClient]);
-  useEffect(() => {
-    if (pending?.action !== "connect") return;
-    const entries = byProviderAll.get(pending.provider) ?? [];
-    if (
-      hasConnectorAuthLanded({
-        entries,
-        beforeSignedInCount: pending.beforeSignedInCount ?? 0,
-        targetConnectorId: pending.connectorId ?? null,
-      })
-    ) {
-      toastManager.add({
-        type: "success",
-        title: `${PROVIDERS.find((meta) => meta.provider === pending.provider)?.name} connected`,
-      });
-      setPending(null);
-    }
-  });
+  const signInWatches = useConnectorSignInWatches();
+  const watchSignIn = (provider: ConnectorProvider) => {
+    if (!environmentId) return;
+    signInWatches.start({
+      provider,
+      read: async () => {
+        const state = await queryClient.fetchQuery({
+          queryKey: [...CONNECTORS_KEY, environmentId],
+          queryFn: () => listConnectors({ environmentId, refresh: true }),
+          staleTime: 0,
+          retry: false,
+        });
+        return state.available ? state.connectors : null;
+      },
+      onLanded: () => {
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.workConnectors });
+        toastManager.add({
+          type: "success",
+          title: `${PROVIDERS.find((meta) => meta.provider === provider)?.name} connected`,
+        });
+        clearConnecting(provider);
+      },
+    });
+  };
+  const clearConnecting = (provider: ConnectorProvider) =>
+    setPending((now) => (now?.action === "connect" && now.provider === provider ? null : now));
 
   const connect = async (
     provider: ConnectorProvider,
     opts?: { readonly connectorId?: number | string | null; readonly adding?: boolean },
   ) => {
     if (!environmentId) return;
-    const existing = byProviderAll.get(provider) ?? [];
-    const beforeSignedInCount = existing.filter((entry) => connectorSignedIn(entry)).length;
+    watchSignIn(provider);
     setPending({
       provider,
       connectorId: opts?.connectorId ?? null,
-      beforeSignedInCount,
       adding: opts?.adding === true,
       action: "connect",
     });
@@ -1241,12 +1237,12 @@ export function useConnectorActions(environmentId: ReturnType<typeof usePrimaryE
         provider,
         ...(opts?.connectorId != null ? { connectorId: opts.connectorId } : {}),
       });
-      const result = await openAuthWindow(authorizeUrl, "uno-connector");
-      await refreshAllConnectorQueries();
-      // A closed window without a word back: give the list one more look.
-      if (!result.ok) window.setTimeout(() => setPending(null), 2500);
+      await openAuthWindow(authorizeUrl, "uno-connector");
+      // The button is free again soon; the watch goes on until the grant lands.
+      window.setTimeout(() => clearConnecting(provider), 2500);
     } catch (cause) {
-      setPending(null);
+      signInWatches.stop(provider);
+      clearConnecting(provider);
       toastManager.add({
         type: "error",
         title: "Couldn't start the sign-in",

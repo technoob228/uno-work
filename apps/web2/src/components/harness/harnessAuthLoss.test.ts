@@ -139,6 +139,10 @@ describe("detectHarnessAuthLoss — error text", () => {
     ["codex", "unexpected status 401 Unauthorized"],
     ["codex", "Your refresh token was already used. Please log out and sign in again."],
     ["codex", "Your access token expired"],
+    [
+      "codex",
+      "Your access token could not be refreshed. Please log out and sign in again.",
+    ],
     ["claudeAgent", "Invalid API key · Please run /login"],
     ["claudeAgent", 'API Error: 401 {"type":"error","error":{"type":"authentication_error"}}'],
     [

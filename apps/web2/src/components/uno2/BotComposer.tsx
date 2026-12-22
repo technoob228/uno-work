@@ -45,7 +45,7 @@ import {
 } from "../../appCommands/spokenPhrase";
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
 import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { realRawMediaWriterDeps } from "../../mediaCapture/rawMediaRuntime";
 import { appendVoiceRecordingsToPrompt } from "../../mediaCapture/voiceRecording";
 import { VoiceRecordingChips } from "../../mediaCapture/VoiceRecordingChips";
@@ -54,6 +54,11 @@ import {
   ensureVoiceRecordingRuntime,
   useVoiceRecordingStore,
 } from "../../mediaCapture/voiceRecordingStore";
+import {
+  createSendQueue,
+  type OutgoingBotMessage,
+  previewWithFiles,
+} from "../../uno2/outgoingBotMessage";
 import { homeRecordingPrefill, homeSendCheck } from "../../screenRecording/homeRecording";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
@@ -276,7 +281,7 @@ export function BotComposer(props: {
   readonly draft: string;
   readonly onDraftChange: (draft: string) => void;
   readonly busy: boolean;
-  readonly onSend: (text: string) => Promise<boolean>;
+  readonly onSend: (message: OutgoingBotMessage) => Promise<boolean>;
   /** "Стоп" said into this chat: stop the bot's running work; false when nothing ran. */
   readonly onVoiceStop?: (() => boolean) | undefined;
   /** First in the footer: optional extra control. */
@@ -461,9 +466,17 @@ export function BotComposer(props: {
   // backend queues concurrent sends via Single-Flight 202.
   const canSend = hasContent;
 
+  // Everything the message needs is taken out of the box before the first wait:
+  // a second Enter finds an empty box, so one press is one message.
+  const sendQueueRef = useRef(createSendQueue());
+  // …even one that lands before the emptied box is drawn.
+  const boxTakenRef = useRef(false);
+  useLayoutEffect(() => {
+    boxTakenRef.current = false;
+  });
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (!canSend) return;
+    if (!canSend || boxTakenRef.current) return;
     if (recording) {
       const check = homeSendCheck({
         text: props.draft,
@@ -476,38 +489,70 @@ export function BotComposer(props: {
       }
     }
     historyPosRef.current = null;
-    if (voiceClips.length > 0) {
-      await useVoiceRecordingStore.getState().waitForLocalSaves(recordingKey);
-    }
-    const currentImages = images;
-    const savedImages = (await Promise.all(currentImages.map((image) => image.saved))).filter(
-      (image): image is SavedBotImage => image !== null,
-    );
-    if (currentImages.length > 0 && savedImages.length === 0 && !props.draft.trim()) {
-      setImages([]);
-      return;
-    }
-    const withFiles = appendImagesToMessage(
-      composeMessageWithAttachments(props.draft, attachments),
-      savedImages,
-    );
-    const withQuotes = appendQuotesToPrompt(withFiles, quotes);
+    const sentImages = images;
+    const sentAttachments = attachments;
+    const text = composeMessageWithAttachments(props.draft, attachments);
     const takenRecording = recording ? useScreenRecordingStore.getState().take(recordingKey) : null;
-    const takenVoice =
-      voiceClips.length > 0 ? useVoiceRecordingStore.getState().take(recordingKey) : null;
-    const withRecording = appendRecordingToPrompt(withQuotes, takenRecording?.forAgent ?? null);
-    const finalPayload = appendVoiceRecordingsToPrompt(withRecording, takenVoice?.forAgent ?? []);
-    const currentAttachments = attachments;
+    const compose = (
+      savedImages: readonly SavedBotImage[],
+      savedVoice: Parameters<typeof appendVoiceRecordingsToPrompt>[1],
+    ) =>
+      appendVoiceRecordingsToPrompt(
+        appendRecordingToPrompt(
+          appendQuotesToPrompt(appendImagesToMessage(text, savedImages), quotes),
+          takenRecording?.forAgent ?? null,
+        ),
+        savedVoice,
+      );
+    // Clips still being written wait under a key of their own, out of the box.
+    const voiceStore = useVoiceRecordingStore.getState();
+    const voiceKey = voiceClips.length > 0 ? `sending:${randomUUID()}` : null;
+    if (voiceKey) voiceStore.moveTo(recordingKey, voiceKey);
+    const voice: { taken: ReturnType<typeof voiceStore.take> | null } = { taken: null };
+
+    const prepare = async (): Promise<string | null> => {
+      if (voiceKey) {
+        await voiceStore.waitForLocalSaves(voiceKey);
+        voice.taken = voiceStore.take(voiceKey);
+      }
+      const savedImages = (await Promise.all(sentImages.map((image) => image.saved))).filter(
+        (image): image is SavedBotImage => image !== null,
+      );
+      // Only pictures, and none could be saved (each said so in a toast): nothing to send.
+      const ready = compose(savedImages, voice.taken?.forAgent ?? []).trim() || null;
+      if (ready === null && voice.taken && voice.taken.items.length > 0) {
+        // A clip alone that couldn't be saved goes back to the box of the bot's chat.
+        voiceStore.restore(recordingKey, voice.taken.items);
+        voice.taken = null;
+        toastManager.add({
+          type: "error",
+          title: "Voice message not sent",
+          description: "It couldn't be saved. Connect a computer and send it again.",
+        });
+      }
+      return ready;
+    };
+    const queue = sendQueueRef.current;
+    const message: OutgoingBotMessage =
+      voiceKey || sentImages.length > 0 || queue.waiting
+        ? {
+            preview: previewWithFiles(compose([], []), {
+              imageNames: sentImages.map((image) => image.name),
+              voiceClips: voiceClips.length,
+            }),
+            typed: props.draft,
+            text: queue.add(prepare),
+          }
+        : compose([], []);
+    boxTakenRef.current = true;
     setAttachments([]);
     setImages([]);
-    const sent = await props.onSend(finalPayload);
+    const sent = await props.onSend(message);
     if (!sent) {
-      setAttachments((prev) => (prev.length === 0 ? currentAttachments : prev));
-      setImages((prev) => (prev.length === 0 ? currentImages : prev));
+      setAttachments((prev) => (prev.length === 0 ? sentAttachments : prev));
+      setImages((prev) => (prev.length === 0 ? sentImages : prev));
       if (takenRecording) useScreenRecordingStore.getState().restore(takenRecording.item);
-      if (takenVoice && takenVoice.items.length > 0) {
-        useVoiceRecordingStore.getState().restore(recordingKey, takenVoice.items);
-      }
+      if (voice.taken) voiceStore.restore(recordingKey, voice.taken.items);
     }
   };
 
@@ -617,11 +662,6 @@ export function BotComposer(props: {
     if (!draggingFiles) setDraggingFiles(true);
   };
 
-  const onDragLeave = (event: DragEvent<HTMLFormElement>) => {
-    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-    setDraggingFiles(false);
-  };
-
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
     setDraggingFiles(false);
     const files = Array.from(event.dataTransfer?.files ?? []);
@@ -642,7 +682,13 @@ export function BotComposer(props: {
       if (!carries(event) || event.defaultPrevented) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      setDraggingFiles(true);
     };
+    // The box lights up for the whole window, and goes out when the drag leaves it or ends.
+    const onWindowDragLeave = (event: globalThis.DragEvent) => {
+      if (event.relatedTarget === null) setDraggingFiles(false);
+    };
+    const onAnyDrop = () => setDraggingFiles(false);
     const onWindowDrop = (event: globalThis.DragEvent) => {
       if (!carries(event) || event.defaultPrevented || !event.dataTransfer) return;
       const files = Array.from(event.dataTransfer.files);
@@ -652,9 +698,13 @@ export function BotComposer(props: {
     };
     window.addEventListener("dragover", onWindowDragOver);
     window.addEventListener("drop", onWindowDrop);
+    window.addEventListener("dragleave", onWindowDragLeave);
+    window.addEventListener("drop", onAnyDrop, true);
     return () => {
       window.removeEventListener("dragover", onWindowDragOver);
       window.removeEventListener("drop", onWindowDrop);
+      window.removeEventListener("dragleave", onWindowDragLeave);
+      window.removeEventListener("drop", onAnyDrop, true);
     };
   }, []);
 
@@ -698,7 +748,6 @@ export function BotComposer(props: {
     <form
       onSubmit={(event) => void send(event)}
       onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
         props.docked

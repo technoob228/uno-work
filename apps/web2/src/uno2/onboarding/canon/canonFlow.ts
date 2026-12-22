@@ -75,7 +75,7 @@ export const CANON_AI_FAMILIES: readonly {
   { family: "gemini", title: "Antigravity", pitch: "Google AI · long context and media" },
 ];
 
-export type CanonAiRowState = "ready" | "signin" | "resting" | "starting" | "paused" | "missing";
+export type CanonAiRowState = "ready" | "local" | "signin" | "resting" | "starting" | "paused" | "missing";
 
 export interface CanonAiSourceRow {
   readonly key: string;

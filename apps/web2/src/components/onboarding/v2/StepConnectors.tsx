@@ -26,6 +26,7 @@ import {
   openAuthWindow,
   startConnector,
 } from "../../../lib/setupApi";
+import { useWorkConnectorSignInWatch } from "../../../uno2/useConnectorSignInWatch";
 import { useWorkConnectors } from "../../../uno2/useUno2Data";
 import { toastManager } from "../../ui/toast";
 import { QuietButton, TextAction, Uno2IconTile, Uno2Row, Uno2Section } from "../../uno2/uno2Layout";
@@ -84,6 +85,7 @@ const ONBOARDING_CONNECTORS: readonly ConnectorRowSpec[] = [
 export function StepConnectors() {
   const primaryEnvId = usePrimaryEnvironmentId();
   const { connectors, refetch, isFetching } = useWorkConnectors();
+  const { watch: watchSignIn, stop: stopWatching } = useWorkConnectorSignInWatch();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingTipId, setPendingTipId] = useState<string | null>(null);
 
@@ -110,6 +112,8 @@ export function StepConnectors() {
       return;
     }
     setBusyId(spec.id);
+    // The row flips to Connected on its own once the sign-in lands.
+    watchSignIn(spec.oauthProvider);
     try {
       const { authorizeUrl } =
         spec.oauthProvider === "github"
@@ -118,11 +122,9 @@ export function StepConnectors() {
               environmentId: primaryEnvId,
               provider: spec.oauthProvider,
             });
-      void openAuthWindow(authorizeUrl, "uno-connector").then(() => void refetch());
-      // Poll briefly after opening OAuth popup so the row flips to Connected automatically.
-      window.setTimeout(() => void refetch(), 3_500);
-      window.setTimeout(() => void refetch(), 8_000);
+      void openAuthWindow(authorizeUrl, "uno-connector");
     } catch (error) {
+      stopWatching(spec.oauthProvider);
       toastManager.add({
         type: "error",
         title: `Couldn't open ${spec.title} sign-in`,

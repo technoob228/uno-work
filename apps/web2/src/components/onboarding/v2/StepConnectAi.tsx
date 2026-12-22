@@ -19,6 +19,7 @@ import { type AiHoursSummary, aiHoursSummary, formatAiMinutes } from "../../../a
 import { formatUsd } from "../../../account/billingModel";
 import { planAccount } from "../../../uno2/aiSetup.logic";
 import { useYourAi } from "../../../uno2/useAiSetup";
+import { Skeleton } from "../../ui/skeleton";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
 import { AddAISourceDialog, type ConnectChoice } from "../../uno2/AddAISourceDialog";
 import { planStateLine, ProviderLogo, useNowTick } from "../../uno2/AISourcesView";
@@ -61,6 +62,20 @@ export function formatUnoAiStatusLine(input: {
   return "Available on your Uno account";
 }
 
+const PLAN_ROWS = [
+  { family: "claude", title: "Claude", pitch: "Claude Pro or Max, for deep coding and writing" },
+  {
+    family: "chatgpt",
+    title: "ChatGPT (Codex)",
+    pitch: "ChatGPT Plus or Pro, for Codex and quick reviews",
+  },
+  {
+    family: "gemini",
+    title: "Antigravity (Gemini)",
+    pitch: "Google AI or Antigravity, for long context and media",
+  },
+] as const;
+
 export function StepConnectAi(props: { readonly readiness: StepConnectAiReadiness }) {
   const nowMs = useNowTick();
   const yourAi = useYourAi(nowMs);
@@ -73,9 +88,6 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
 
   const unoAiLine = formatUnoAiStatusLine({ hours, balance, subscription });
 
-  const hasClaude = yourAi.plans.some((p) => p.family === "claude" && p.state === "ready");
-  const hasChatgpt = yourAi.plans.some((p) => p.family === "chatgpt" && p.state === "ready");
-  const hasGemini = yourAi.plans.some((p) => p.family === "gemini" && p.state === "ready");
   const hasPersonalSub = props.readiness.readyPlansCount > 0;
 
   return (
@@ -107,81 +119,45 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
       <Uno2Section
         label="Your subscriptions"
         aside={
-          hasPersonalSub ? `${props.readiness.readyPlansCount} connected` : "We suggest adding one"
+          yourAi.isLoading
+            ? null
+            : hasPersonalSub ? `${props.readiness.readyPlansCount} connected` : "We suggest adding one"
         }
         testId="onboarding-ai-plans"
       >
-        <Uno2Row
-          leading={<ProviderLogo family="claude" />}
-          title="Claude"
-          description={
-            hasClaude ? "Connected and ready" : "Claude Pro or Max, for deep coding and writing"
-          }
-          trailing={
-            hasClaude ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <CheckCircle2Icon className="size-3.5 text-success" />
-                Ready
-              </span>
-            ) : (
-              <QuietButton
-                onClick={() => setDialogChoice("claude")}
-                data-testid="onboarding-connect-claude"
-              >
-                <PlusIcon />
-                Connect
-              </QuietButton>
-            )
-          }
-        />
-        <Uno2Row
-          leading={<ProviderLogo family="chatgpt" />}
-          title="ChatGPT (Codex)"
-          description={
-            hasChatgpt ? "Connected and ready" : "ChatGPT Plus or Pro, for Codex and quick reviews"
-          }
-          trailing={
-            hasChatgpt ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <CheckCircle2Icon className="size-3.5 text-success" />
-                Ready
-              </span>
-            ) : (
-              <QuietButton
-                onClick={() => setDialogChoice("chatgpt")}
-                data-testid="onboarding-connect-chatgpt"
-              >
-                <PlusIcon />
-                Connect
-              </QuietButton>
-            )
-          }
-        />
-        <Uno2Row
-          leading={<ProviderLogo family="gemini" />}
-          title="Antigravity (Gemini)"
-          description={
-            hasGemini
-              ? "Connected and ready"
-              : "Google AI or Antigravity, for long context and media"
-          }
-          trailing={
-            hasGemini ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <CheckCircle2Icon className="size-3.5 text-success" />
-                Ready
-              </span>
-            ) : (
-              <QuietButton
-                onClick={() => setDialogChoice("gemini")}
-                data-testid="onboarding-connect-gemini"
-              >
-                <PlusIcon />
-                Connect
-              </QuietButton>
-            )
-          }
-        />
+        {PLAN_ROWS.map((row) => {
+          const ready = yourAi.plans.some((p) => p.family === row.family && p.state === "ready");
+          return (
+            <Uno2Row
+              key={row.family}
+              leading={<ProviderLogo family={row.family} />}
+              title={row.title}
+              description={ready ? "Connected and ready" : row.pitch}
+              trailing={
+                yourAi.isLoading ? (
+                  // The account hasn't said yet: neither "Ready" nor "Connect".
+                  <Skeleton
+                    className="h-7 w-20 rounded-lg"
+                    data-testid={`onboarding-ai-loading-${row.family}`}
+                  />
+                ) : ready ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <CheckCircle2Icon className="size-3.5 text-success" />
+                    Ready
+                  </span>
+                ) : (
+                  <QuietButton
+                    onClick={() => setDialogChoice(row.family)}
+                    data-testid={`onboarding-connect-${row.family}`}
+                  >
+                    <PlusIcon />
+                    Connect
+                  </QuietButton>
+                )
+              }
+            />
+          );
+        })}
       </Uno2Section>
 
       {yourAi.plans.length > 0 || yourAi.keys.length > 0 ? (

@@ -50,6 +50,7 @@ import {
 } from "../../store";
 import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Skeleton } from "../ui/skeleton";
 import { AiSetupRows } from "./AiModelPicker";
 import { useAddAiPlanDialog, YourAISection } from "./AISourcesView";
 import { SettingsFold } from "./UnifiedAppSettings";
@@ -118,13 +119,20 @@ export function HowUnoUsesThem() {
       >
         <div className="divide-y divide-border/60">
           {/* Talking is each bot's own (its settings); the account sets the work. */}
-          <AiSetupRows
-            setup={account.setup}
-            groupsFor={groupsFor}
-            onPick={account.pick}
-            testIdPrefix="ai-setup"
-            roles={WORK_ROLES}
-          />
+          {account.yourAi.isLoading ? (
+            <div className="flex flex-col gap-4 px-5 py-4" aria-busy="true">
+              <Skeleton className="h-5 w-full rounded" />
+              <Skeleton className="h-5 w-full rounded" />
+            </div>
+          ) : (
+            <AiSetupRows
+              setup={account.setup}
+              groupsFor={groupsFor}
+              onPick={account.pick}
+              testIdPrefix="ai-setup"
+              roles={WORK_ROLES}
+            />
+          )}
           {usable.length >= 2 ? (
             <Uno2Row
               testId="ai-juggle"

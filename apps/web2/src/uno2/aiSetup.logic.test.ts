@@ -80,7 +80,21 @@ function numbers(patch: Partial<PlanNumbers> & Pick<PlanNumbers, "id" | "provide
   };
 }
 
-const none = { sources: [], computers: [], signIns: [], numbers: [], nowMs: NOW } as const;
+/** Where `signIn` and `numbers` are: a cloud computer, so bots can use what is there. */
+const cloudComputer = {
+  id: "env-work",
+  name: "uno-work",
+  kind: "cloud_vm",
+  environmentId: "env-work",
+  boxId: 1,
+} as const;
+const none = {
+  sources: [],
+  computers: [cloudComputer],
+  signIns: [],
+  numbers: [],
+  nowMs: NOW,
+} as const;
 
 describe("Your AI: everything the person has, each account once", () => {
   it("shows plans already signed in on computers, without a saved record (Misha's empty list)", () => {
@@ -111,6 +125,24 @@ describe("Your AI: everything the person has, each account once", () => {
       environmentId: "env-work",
     });
     expect(plans[0]!.windows).toHaveLength(1);
+  });
+
+  it("a plan signed in only on the person's Mac is never ready for bots", () => {
+    const { plans } = buildYourAi({
+      ...none,
+      computers: [{ ...cloudComputer, name: "MacBook", kind: "mac" }],
+      signIns: [
+        signIn({ driver: "antigravity", email: "me@example.com", computerName: "MacBook" }),
+      ],
+    });
+    expect(plans.map((plan) => [plan.title, plan.state])).toEqual([["Antigravity", "local"]]);
+    // Bots keep to Uno AI, and the picker says why the plan can't be picked.
+    const setup = autoSetup(plans, DEFAULT_ACCOUNT_AI_PREFS);
+    expect(setup.work.source).toBe("uno");
+    expect(
+      modelGroupsForRole("work", plans).find((group) => group.source === plans[0]!.key)
+        ?.unavailable,
+    ).toBe("Not added for bots");
   });
 
   it("lists a plan Home's limits know about even when the computer's agents are not read yet", () => {

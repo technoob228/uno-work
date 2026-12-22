@@ -156,12 +156,18 @@ function isDaemonSignInError(error: unknown): boolean {
   return false;
 }
 
-export async function listConnectors(input: EnvironmentScoped): Promise<SetupConnectorsState> {
+export async function listConnectors(
+  input: EnvironmentScoped & {
+    /** Past the server's 30-second copy: while a sign-in is awaited. */
+    readonly refresh?: boolean;
+  },
+): Promise<SetupConnectorsState> {
   let daemonState: SetupConnectorsState | null = null;
   try {
     daemonState = await environmentFetchJson<SetupConnectorsState>({
       environmentId: input.environmentId,
       pathname: "/api/manager/connectors",
+      ...(input.refresh ? { searchParams: { refresh: "1" } } : {}),
     });
     if (daemonState.available || !isLocalDaemonUnauthenticated(daemonState.reason)) {
       return daemonState;

@@ -184,7 +184,6 @@
     "apps/web2/src/components/ChatView.tsx": 11,
     "apps/web2/src/components/preview/FileBrowser.tsx": 1,
     "apps/web2/src/components/settings/BrowserSettingsPanel.tsx": 1,
-    "apps/web2/src/components/setup/steps/ConnectorsStep.tsx": 1,
     "apps/web2/src/components/sidebar/SpacesRail.tsx": 4
   },
   "eslint-plugin-unicorn(no-thenable)": {
