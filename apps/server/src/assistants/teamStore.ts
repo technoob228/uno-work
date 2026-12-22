@@ -168,6 +168,17 @@ export function withActivity(
   };
 }
 
+/** What a form of the page really says: it sends every field, the untouched ones empty. */
+export function filledFields<T extends object>(input: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(input).filter(([, value]) => {
+      if (value === undefined || value === null) return false;
+      if (typeof value === "string") return value.trim().length > 0;
+      return !Array.isArray(value) || value.length > 0;
+    }),
+  ) as Partial<T>;
+}
+
 /**
  * The setup steps a saved answer belongs to, read from what was saved. The
  * model often saves the answer and forgets `step`; without this the step

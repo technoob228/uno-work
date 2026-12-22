@@ -23,6 +23,34 @@ export function controlPlaneBaseUrl(): string {
     : UNO_CONTROL_PLANE_BASE_URL;
 }
 
+/** The fields of a refusal that say why; the rest is numbers for a screen. */
+const REFUSAL_FIELDS = ["error", "message", "detail", "hint"] as const;
+
+/**
+ * The body of a refusal, short enough for one line. A refusal over the plan
+ * starts with a long `budget` block, and a plain cut left only that: neither
+ * the code nor the reason reached the person or the agent (22.12).
+ */
+export function shortRefusalBody(body: string): string {
+  const text = body.trim();
+  if (text.length <= 200) return text;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const kept = Object.fromEntries(
+        REFUSAL_FIELDS.flatMap((key) => {
+          const value = (parsed as Record<string, unknown>)[key];
+          return typeof value === "string" && value.length > 0 ? [[key, value.slice(0, 400)]] : [];
+        }),
+      );
+      if (Object.keys(kept).length > 0) return JSON.stringify(kept);
+    }
+  } catch {
+    // Not JSON: cut it like any text.
+  }
+  return text.slice(0, 200);
+}
+
 /**
  * One request to the control plane. Non-2xx answers become an `Error` whose
  * message carries the status and (trimmed) body, which is what both the panel
@@ -46,7 +74,7 @@ export async function fetchControlPlaneJson(
     throw new ControlPlaneHttpError(
       response.status,
       detail.trim().length > 0
-        ? `${response.status}: ${detail.slice(0, 200)}`
+        ? `${response.status}: ${shortRefusalBody(detail)}`
         : `HTTP ${response.status}`,
     );
   }

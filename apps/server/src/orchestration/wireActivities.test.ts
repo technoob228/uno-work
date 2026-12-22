@@ -70,6 +70,9 @@ describe("tool steps on the wire", () => {
       "const a = 1;\n".repeat(1_000),
       JSON.stringify({ rows: Array.from({ length: 1_000 }, (_, id) => ({ id })) }),
       "/home/user/projects/app/src/index.ts\n".repeat(500),
+      // Output with no spaces or dots: `seq`, `git rev-list`.
+      Array.from({ length: 2_000 }, (_, line) => line).join("\n"),
+      `${"a1b2c3d4".repeat(5)}\n`.repeat(200),
     ]) {
       const original = step({ data: { rawOutput: { stdout: text } } });
       expect(toWireActivity(original)).toBe(original);

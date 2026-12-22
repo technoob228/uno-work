@@ -37,6 +37,18 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
   };
 }
 
+it("a full storage keeps the other settings loading", () => {
+  const storage = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("QuotaExceededError");
+    },
+    removeItem: () => {},
+  };
+  const saved = { "uno-work:sidebar:project-filter": '["landing"]' };
+  expect(reconcileViewState(saved, storage)).toEqual({ next: saved, changed: false, restored: [] });
+});
+
 describe("view state across updates", () => {
   it("covers the filters and folds", () => {
     expect(VIEW_STATE_KEYS).toContain(PROJECTS);

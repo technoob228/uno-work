@@ -60,8 +60,13 @@ export function reconcileViewState(
       continue;
     }
     if (kept === (current ?? CLEARED)) continue;
-    if (kept === CLEARED) storage.removeItem(key);
-    else storage.setItem(key, kept);
+    try {
+      if (kept === CLEARED) storage.removeItem(key);
+      else storage.setItem(key, kept);
+    } catch {
+      // Storage is full: this filter stays as it is, the other settings load.
+      continue;
+    }
     restored.push(key);
   }
   return { next, changed, restored };

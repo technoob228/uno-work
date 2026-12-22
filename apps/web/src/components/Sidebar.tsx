@@ -5043,10 +5043,12 @@ export default function Sidebar() {
                   dFilterProjectKeys.includes(option.key),
                 )}
                 pickedProjects={dProjectPicks}
+                savedProjects={dStoredProjectPicks}
                 onProjectsChange={setDProjectPicks}
                 computers={dComputerOptions}
                 asleepComputers={dAsleepComputerOptions}
                 pickedComputers={dComputerPicks}
+                savedComputers={dStoredComputerPicks}
                 onComputersChange={setDComputerPicks}
                 onlyMine={dListIsMine}
                 inlineAgentThreads={dInlineAgentThreadsChoice}

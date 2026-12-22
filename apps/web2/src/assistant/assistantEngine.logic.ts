@@ -164,7 +164,7 @@ export function assistantEngineNotice(
         variant: "info",
         title: "Uno can't reply on the computer yet",
         description:
-          "You're signed in. Choose which AI Uno uses here in Settings, or write to Uno on your cloud computer.",
+          "You're signed in. Choose which AI Uno uses here in Settings.",
         detail: null,
         action: "settings",
         busy: false,

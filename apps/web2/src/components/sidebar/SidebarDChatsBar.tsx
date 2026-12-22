@@ -311,6 +311,8 @@ function PickSubmenu(props: {
   testId: string;
   options: ReadonlyArray<SidebarDPickOption>;
   picked: ReadonlyArray<string> | null;
+  /** The picks as saved, with those not in the list right now (a computer still connecting). */
+  saved: ReadonlyArray<string> | null;
   onChange: (picked: ReadonlyArray<string> | null) => void;
   /** Computers (keyed by environment id): Work 2.0 shows each one's load. */
   load?: boolean;
@@ -358,7 +360,7 @@ function PickSubmenu(props: {
             <MenuCheckboxItem
               key={option.key}
               checked={props.picked?.includes(option.key) ?? false}
-              onCheckedChange={() => props.onChange(toggleFilter(props.picked, option.key, all))}
+              onCheckedChange={() => props.onChange(toggleFilter(props.saved, option.key, all))}
               data-testid={`${props.testId}-${option.label}`}
             >
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -395,6 +397,8 @@ const FUNNEL_SEARCH_FROM = 4;
 function ProjectFilter(props: {
   options: ReadonlyArray<SidebarDPickOption>;
   picked: ReadonlyArray<string> | null;
+  /** The picks as saved, with those not in the list right now (a computer still connecting). */
+  saved: ReadonlyArray<string> | null;
   onChange: (picked: ReadonlyArray<string> | null) => void;
   /** Two or more, or nothing: then the funnel is about projects alone. */
   computers: ReadonlyArray<SidebarDPickOption>;
@@ -429,7 +433,7 @@ function ProjectFilter(props: {
   const toggle = (key: string) =>
     onChange(
       toggleFilter(
-        picked,
+        props.saved,
         key,
         options.map((option) => option.key),
       ),
@@ -700,11 +704,14 @@ export function SidebarDChatsBar(props: {
   filterProjects: ReadonlyArray<SidebarDPickOption>;
   pickedProjects: ReadonlyArray<string> | null;
   onProjectsChange: (picked: ReadonlyArray<string> | null) => void;
+  /** The picks as saved, with those not in the list right now (a computer still connecting). */
+  savedProjects?: ReadonlyArray<string> | null;
   computers: ReadonlyArray<SidebarDPickOption>;
   /** Computers nothing is connected to: grey in the funnel, no chats to pick. */
   asleepComputers?: ReadonlyArray<SidebarDPickOption>;
   pickedComputers: ReadonlyArray<string> | null;
   onComputersChange: (picked: ReadonlyArray<string> | null) => void;
+  savedComputers?: ReadonlyArray<string> | null;
   /**
    * The list holds only the person's chats: the agents' ones are all behind
    * "Agents' chats" (0.0.204: the "Only mine" switch became that button).
@@ -999,6 +1006,7 @@ export function SidebarDChatsBar(props: {
           testId="sidebar-d-pick-project"
           options={props.projects}
           picked={props.pickedProjects}
+          saved={props.savedProjects ?? props.pickedProjects}
           onChange={props.onProjectsChange}
         />
         {showComputers ? (
@@ -1008,6 +1016,7 @@ export function SidebarDChatsBar(props: {
             testId="sidebar-d-pick-computer"
             options={props.computers}
             picked={props.pickedComputers}
+            saved={props.savedComputers ?? props.pickedComputers}
             onChange={props.onComputersChange}
             load
           />
@@ -1049,6 +1058,7 @@ export function SidebarDChatsBar(props: {
           <ProjectFilter
             options={props.filterProjects}
             picked={props.pickedProjects}
+            saved={props.savedProjects ?? props.pickedProjects}
             onChange={props.onProjectsChange}
             computers={showComputers ? props.computers : []}
             asleepComputers={props.asleepComputers ?? []}

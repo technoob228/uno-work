@@ -24,8 +24,12 @@ import type {
 export const WIRE_BINARY_MIN_CHARS = 4_096;
 
 const DATA_URL_RE = /^data:[^,]{0,200};base64,/i;
-/** No text runs this long without a space, a dot or a quote. */
-const BASE64_RE = /^[A-Za-z0-9+/_\r\n-]+$/;
+/**
+ * No text runs this long without a space, a dot, a quote or a new line. Lines of
+ * numbers, words or hashes (`seq`, `git rev-list`) are a command's output, so a
+ * new line means text, even though base64 may be wrapped.
+ */
+const BASE64_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
 function isBinaryText(value: string): boolean {
   if (value.length < WIRE_BINARY_MIN_CHARS) return false;

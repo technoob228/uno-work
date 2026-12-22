@@ -752,7 +752,7 @@ function shouldSuppressChildConversationNotification(
   );
 }
 
-/** A turn, usage or status event of a thread other than the chat's own. */
+/** A turn, error, usage or status event of a thread other than the chat's own. */
 function isHelperThreadLifecycle(
   notification: Pick<CodexServerNotification, "method" | "params">,
   chatThreadId: string | undefined,
@@ -760,6 +760,8 @@ function isHelperThreadLifecycle(
   switch (notification.method) {
     case "turn/started":
     case "turn/completed":
+    // Its error without its end would leave the chat failed on a turn nobody closes.
+    case "error":
     case "thread/status/changed":
     case "thread/tokenUsage/updated": {
       const { threadId } = notification.params as { readonly threadId: string };

@@ -7,7 +7,27 @@ import {
   controlPlaneErrorStatus,
   ControlPlaneHttpError,
   parseUnoWorkImage,
+  shortRefusalBody,
 } from "./unoCloudParse.ts";
+
+describe("shortRefusalBody", () => {
+  it("keeps the reason of a refusal that starts with a long list of numbers", () => {
+    const body = JSON.stringify({
+      always_on_ram_mb: 4096,
+      budget: { period_start: "2026-12-01", rows: Array.from({ length: 40 }, (_, id) => ({ id })) },
+      error: "BOX_DISK_QUOTA",
+      message: "Your plan has 100 GB of disk and 90 GB is taken.",
+    });
+    expect(JSON.parse(shortRefusalBody(body))).toEqual({
+      error: "BOX_DISK_QUOTA",
+      message: "Your plan has 100 GB of disk and 90 GB is taken.",
+    });
+  });
+  it("leaves a short body alone and cuts a long page", () => {
+    expect(shortRefusalBody(' {"error":"NOPE"} ')).toBe('{"error":"NOPE"}');
+    expect(shortRefusalBody("<html>".repeat(100))).toHaveLength(200);
+  });
+});
 
 describe("parseUnoBox", () => {
   it("maps a control-plane box record to the contract shape", () => {

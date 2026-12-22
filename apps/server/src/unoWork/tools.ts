@@ -1321,6 +1321,36 @@ function accountAccess(settings: ServerSettings) {
   return { linked, level };
 }
 
+/** How long computer_create waits for the console's yes or no: 40 looks, 20 s. */
+const LAUNCH_LOOKS = 40;
+const LAUNCH_LOOK_MS = 500;
+
+/** Whether the console took the computer: it did, it refused, or it hasn't said yet. */
+function launchOutcome(
+  deps: UnoWorkToolDeps,
+  jobId: string,
+): Effect.Effect<
+  | { readonly state: "created" | "pending" }
+  | { readonly state: "refused"; readonly message: string }
+> {
+  return Effect.gen(function* () {
+    for (let look = 0; look < LAUNCH_LOOKS; look += 1) {
+      const job = yield* deps.account
+        .createBoxStatus({ jobId })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (job?.boxId != null) return { state: "created" as const };
+      if (job?.state === "failed") {
+        return {
+          state: "refused" as const,
+          message: job.message ?? "Uno could not create the computer.",
+        };
+      }
+      yield* Effect.sleep(Duration.millis(LAUNCH_LOOK_MS));
+    }
+    return { state: "pending" as const };
+  });
+}
+
 const ACCESS_OFF_MESSAGE =
   "The person turned agent access to their Uno account off (Settings → Uno account → Agent access). Tell them what you wanted to look up; don't try other ways.";
 
@@ -5463,7 +5493,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "computer_create",
     group: "account",
     description:
-      "Create a new Uno cloud computer with Uno Work on it (it appears in the person's computer switcher). Starts at once, temporary or permanent, without asking Allow and without switching Agent access to Manage (refused only when Agent access is Off). The account is the limit: beyond the plan's size or its cloud hours Uno refuses and computer_create_status says why. Pass temporary: true for throwaway/hand machines so you can delete them later with computer_delete. Returns a jobId for computer_create_status.",
+      "Create a new Uno cloud computer with Uno Work on it (it appears in the person's computer switcher). Starts at once, temporary or permanent, without asking Allow and without switching Agent access to Manage (refused only when Agent access is Off). The account is the limit: beyond the plan's size, disk or cloud hours this fails and says why; take a smaller size or tell the person. Pass temporary: true for throwaway/hand machines so you can delete them later with computer_delete. Returns a jobId for computer_create_status.",
     inputSchema: {
       type: "object",
       properties: {
@@ -5529,6 +5559,10 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             ...(expiresInS ? { expiresInS } : {}),
           }),
         );
+        // The console answers in seconds. Refused (plan size, hours, disk): say so
+        // here and leave no "Created" line about a computer that isn't there.
+        const launch = yield* launchOutcome(deps, created.jobId);
+        if (launch.state === "refused") return yield* toolError(launch.message);
         // Beyond the included hours the person pays per hour, because they turned
         // that on for the account; nothing asks, so the note says it.
         const pool = yield* deps.account.computePool ?? Effect.succeed(null);
@@ -5555,9 +5589,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
               name: deps.caller.threadTitle,
               icon: null,
             },
-            title: isTemporary
-              ? `Created temporary computer “${name}”`
-              : `Created computer “${name}”`,
+            title: `${launch.state === "created" ? "Created" : "Creating"} ${isTemporary ? "temporary " : ""}computer “${name}”`,
             body: `Started by ${deps.caller.threadTitle} (${shapeParts}).${paidHours ? " The plan's cloud hours are used up: this one is paid by the hour." : ""}`,
             open: { kind: "thread", threadId: deps.caller.threadId },
             groupKey: null,

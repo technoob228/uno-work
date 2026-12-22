@@ -13,6 +13,7 @@ import {
   ThreadId,
   type UnoBoxConnection,
 } from "@t3tools/contracts";
+import { controlPlaneErrorStatus } from "@t3tools/shared/unoCloud";
 import { coalesceOrchestrationMessageDeltas } from "@t3tools/shared/orchestrationEvents";
 import { type QueryClient } from "@tanstack/react-query";
 import { Throttler } from "@tanstack/react-pacer";
@@ -2094,9 +2095,11 @@ function describeRenewFailure(error: unknown): string {
 /**
  * A fresh one-time link to a cloud computer. The Uno account lives in the
  * interface (account/unoAccount), so that is who asks. The local daemon is
- * asked only when nobody is signed in here: it may hold an account key pasted
- * into its settings. Asking it first is what told a signed-in person "Not
- * signed in to Uno" on the desktop (22.12): that daemon has no account.
+ * asked when nobody is signed in here, or the computer isn't this account's:
+ * it may hold another account's key, pasted into its settings. Asking it first
+ * is what told a signed-in person "Not signed in to Uno" on the desktop
+ * (22.12): that daemon has no account. So its refusal is never shown over the
+ * account's own.
  */
 async function mintUnoBoxLink(unoBoxId: number): Promise<UnoBoxConnection> {
   let accountError: unknown = null;
@@ -2104,9 +2107,9 @@ async function mintUnoBoxLink(unoBoxId: number): Promise<UnoBoxConnection> {
     try {
       return await interfaceUnoCloud.connectBox({ boxId: unoBoxId });
     } catch (error) {
-      // Signed in, but the console refused or is down: that is the reason to
-      // show. The daemon could only replace it with a wrong one.
-      if (!(error instanceof AccountSignInRequiredError)) throw error;
+      const status = controlPlaneErrorStatus(error);
+      const notThisAccounts = status === 403 || status === 404;
+      if (!(error instanceof AccountSignInRequiredError) && !notThisAccounts) throw error;
       accountError = error;
     }
   }

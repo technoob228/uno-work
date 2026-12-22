@@ -82,6 +82,7 @@ import {
   readTeam,
   updateTeam,
   withActivity,
+  filledFields,
   setupStepsOf,
   withSetupStep,
   withStepsAnswered,
@@ -983,7 +984,7 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
       return yield* Effect.promise(() =>
         updateTeam(deps.stateDir, member.projectId, (current) => ({
           // Set on the page = answered: the setup chat doesn't ask it again.
-          ...withStepsAnswered(current, setupStepsOf(input), now, {
+          ...withStepsAnswered(current, setupStepsOf(filledFields(input)), now, {
             isUno: member.projectId === ASSISTANT_PROJECT_ID,
           }),
           ...(input.name !== undefined ? { name: input.name } : {}),

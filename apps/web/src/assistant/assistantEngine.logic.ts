@@ -163,8 +163,7 @@ export function assistantEngineNotice(
         id: "gateway-missing",
         variant: "info",
         title: "Uno can't reply on this computer yet",
-        description:
-          "You're signed in. Choose which AI Uno uses here in Settings, or write to Uno on your cloud computer.",
+        description: "You're signed in. Choose which AI Uno uses here in Settings.",
         detail: null,
         action: "settings",
         busy: false,

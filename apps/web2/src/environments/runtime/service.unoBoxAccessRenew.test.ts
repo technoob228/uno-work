@@ -289,6 +289,43 @@ describe("renewing a cloud computer's expired access", () => {
       await import("./service");
 
     await expect(reconnectSavedEnvironment(BOX_ENVIRONMENT_ID)).rejects.toThrow("ACCOUNT_BLOCKED");
+
+    await resetEnvironmentServiceForTests();
+  });
+
+  it("another account's computer: the daemon that holds its key renews it", async () => {
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        unoAccount: {
+          request: vi.fn(async () => ({ status: 404, body: { error: "NOT_FOUND" } })),
+        },
+      },
+    });
+    mockFetchRemoteSessionState.mockRejectedValueOnce(AUTH_ERROR);
+
+    const { reconnectSavedEnvironment, resetEnvironmentServiceForTests } =
+      await import("./service");
+
+    await reconnectSavedEnvironment(BOX_ENVIRONMENT_ID);
+    expect(mockConnectBox).toHaveBeenCalledTimes(1);
+
+    await resetEnvironmentServiceForTests();
+  });
+
+  it("the console is down: the daemon isn't asked and the reason is shown", async () => {
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        unoAccount: {
+          request: vi.fn(async () => ({ status: 503, body: { error: "TRY_LATER" } })),
+        },
+      },
+    });
+    mockFetchRemoteSessionState.mockRejectedValueOnce(AUTH_ERROR);
+
+    const { reconnectSavedEnvironment, resetEnvironmentServiceForTests } =
+      await import("./service");
+
+    await expect(reconnectSavedEnvironment(BOX_ENVIRONMENT_ID)).rejects.toThrow("TRY_LATER");
     expect(mockConnectBox).not.toHaveBeenCalled();
 
     await resetEnvironmentServiceForTests();

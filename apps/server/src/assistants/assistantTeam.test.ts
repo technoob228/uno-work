@@ -574,6 +574,12 @@ describe("the setup chat", () => {
     for (const step of ["character", "channel", "access"]) expect(text).not.toContain(`${step} —`);
   });
 
+  it("an empty field of the page's form is not an answer", async () => {
+    const s = stand();
+    await run(s.team.update({ projectId: UNO, character: "Calm", roles: [], channel: undefined }));
+    expect((await readTeam(s.stateDir, UNO)).setup.answered).toEqual(["character"]);
+  });
+
   it("Uno's setup is over once its own steps are answered (no computer step)", async () => {
     const s = stand();
     await Effect.runPromise(s.team.startSetupChat(UNO));

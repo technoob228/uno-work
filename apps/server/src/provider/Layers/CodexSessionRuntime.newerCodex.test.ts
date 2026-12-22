@@ -34,7 +34,8 @@ rl.on("line", (line) => {
     send({ id, result: { turn: turn("t2", "inProgress") } });
     send({ method: "turn/started", params: { threadId: "chat", turn: turn("t2", "inProgress") } });
     send({ method: "turn/started", params: { threadId: "helper", turn: turn("h1", "inProgress") } });
-    send({ method: "turn/completed", params: { threadId: "helper", turn: turn("h1", "completed") } });
+    send({ method: "error", params: { threadId: "helper", turnId: "h1", willRetry: false, error: { message: "Helper hit a limit", codexErrorInfo: null, additionalDetails: null } } });
+    send({ method: "turn/completed", params: { threadId: "helper", turn: turn("h1", "failed") } });
     send({ method: "turn/completed", params: { threadId: "chat", turn: turn("t2", "failed", {
       items: [history[1]],
       itemsView: "summary",
@@ -88,6 +89,11 @@ describe("a chat of a Codex newer than our schema", () => {
         ["turn/started", "t2"],
         ["turn/completed", "t2"],
       ],
+    );
+    // A helper's error would leave the chat failed on a turn that never ends.
+    assert.deepStrictEqual(
+      events.filter((event) => event.method === "error"),
+      [],
     );
     const ended = events.at(-1)?.payload as { turn: { error: { message: string } } };
     assert.equal(ended.turn.error.message, "Slow down");

@@ -10,7 +10,12 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import type { RuntimeMode, ServerSettings, UnoMachineApp } from "@t3tools/contracts";
+import type {
+  RuntimeMode,
+  ServerSettings,
+  UnoBoxCreateJobStatus,
+  UnoMachineApp,
+} from "@t3tools/contracts";
 import { describeToolActivity } from "@t3tools/shared/toolResultPresentation";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
@@ -137,6 +142,7 @@ function makeDeps(
       readonly balanceUsd: number;
     } | null;
     planMax?: { readonly ramMb: number; readonly vcpu: number; readonly diskGb: number } | null;
+    createJob?: UnoBoxCreateJobStatus;
     planMaxFallback?: {
       readonly ramMb: number;
       readonly vcpu: number;
@@ -345,7 +351,8 @@ function makeDeps(
           recorded.createdBoxInputs.push(input as Record<string, unknown>);
           return { jobId: "job-1" };
         }),
-      createBoxStatus: () => Effect.succeed({} as never),
+      createBoxStatus: ({ jobId }) =>
+        Effect.succeed(options.createJob ?? { jobId, state: "starting", boxId: 900 }),
       deleteBox: (input) =>
         Effect.sync(() => {
           recorded.deletedBoxIds.push(input.boxId);
@@ -1917,6 +1924,18 @@ describe("account safety", () => {
         expect(note?.body?.includes("paid by the hour") ?? false, name).toBe(paidByHour === true);
       }
     }
+  });
+
+  it('tells the agent why Uno refused, and leaves no "Created" line', async () => {
+    const { deps, recorded } = makeDeps({
+      agentAccess: "read",
+      createJob: { jobId: "job-1", state: "failed", message: "Could not create the box: too big" },
+    });
+    const result = await run("computer_create", deps, { name: "huge", ramMb: 262144 });
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") expect(result.failure.message).toContain("too big");
+    expect(recorded.approvals).toHaveLength(0);
+    expect(recorded.inbox).toHaveLength(0);
   });
 
   it("creates nothing when the account settings can't be read", async () => {
