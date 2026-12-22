@@ -90,6 +90,8 @@ const BootstrapEnvelopeSchema = Schema.Struct({
    * air, apps/desktop/src/uiOta). Served while it holds an index.html.
    */
   uiStaticDir: Schema.optional(Schema.String),
+  /** Which bundled interface `resolveStaticDir` falls back to: `dist/client` or `dist/client2`. */
+  uiVariant: Schema.optional(Schema.Literals(["classic", "uno2"])),
   autoBootstrapProjectFromCwd: Schema.optional(Schema.Boolean),
   logWebSocketEvents: Schema.optional(Schema.Boolean),
   tailscaleServeEnabled: Schema.optional(Schema.Boolean),
@@ -378,7 +380,9 @@ export const resolveServerConfig = (
       ),
       () => 443,
     );
-    const staticDir = devUrl ? undefined : yield* resolveStaticDir();
+    const staticDir = devUrl
+      ? undefined
+      : yield* resolveStaticDir(bootstrap?.uiVariant === "uno2" ? "uno2" : "classic");
     const uiOverlayDir =
       !devUrl && mode === "desktop" && bootstrap?.uiStaticDir ? bootstrap.uiStaticDir : undefined;
     const host = Option.getOrElse(

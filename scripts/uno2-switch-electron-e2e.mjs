@@ -7,20 +7,22 @@
  * flavor with an isolated temporary `T3CODE_HOME` and Chromium profile per
  * scenario (never touching user data):
  *
- *   (a)  Clean start (switch OFF): classic UI (`/assets/`), release `apps/server`
- *        running, `apps/server2` and `uno-hotkey-helper` not running, Quick Bar
- *        (`summon`) window & IPC handlers not registered.
+ *   (a)  Clean start (switch OFF): classic UI (`/assets/`), one `apps/server`
+ *        process running (serving classic), `uno-hotkey-helper` not running,
+ *        Quick Bar (`summon`) window & IPC handlers not registered.
  *   (b)  Enable via real `window.desktopBridge.uno2`: `setEnabled(true)` returns
  *        `restartRequired: true`, current launch stays classic; after restart
  *        (`uno2.restart()` / relaunch) boots into 2.0 UI (`/assets2/`,
- *        `uno2First=1`), `apps/server2` running, release server not running.
+ *        `uno2First=1`), the same one `apps/server` process now serving 2.0.
  *   (c)  Return to classic: `setEnabled(false)` -> restart -> classic mode with
  *        summon IPC removed and chat created before enabling still intact.
- *   (d1) Server 2.0 fails to start (crashes AFTER draining bootstrap fd 3):
- *        restarts into classic mode, window opens, switch OFF, `lastError`
- *        persisted, subsequent launch does not loop.
- *   (d2) Server 2.0 fails to start (crashes BEFORE reading bootstrap fd 3):
- *        same recovery expectations as (d1).
+ *   (d1) The 2.0 launch's backend fails to start (crashes AFTER draining
+ *        bootstrap fd 3 — simulated via a one-shot flag file the real
+ *        bin.mjs consumes, apps/server/src/e2eCrashOnce.ts): restarts into
+ *        classic mode, window opens, switch OFF, `lastError` persisted,
+ *        subsequent launch does not loop.
+ *   (d2) Same, but the backend crashes BEFORE reading bootstrap fd 3: same
+ *        recovery expectations as (d1).
  *   (e)  Ineligible account (console stub returns 404, 500, and 200 HTML):
  *        `getEligibility() === false`, `setEnabled(true)` rejected, stays classic.
  *   (f)  Eligibility revoked while 2.0 is running: 404 and 502 keep 2.0 running;
@@ -36,16 +38,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { createRequire } from "node:module";
@@ -62,15 +55,13 @@ const macosHotkeyHelperBinary = join(
 );
 const releaseServerEntry = join(repoRoot, "apps/server/dist/bin.mjs");
 const releaseClientIndex = join(repoRoot, "apps/server/dist/client/index.html");
-const uno2ServerEntry = join(repoRoot, "apps/server2/dist/bin.mjs");
-const uno2ClientIndex = join(repoRoot, "apps/server2/dist/client/index.html");
+const uno2ClientIndex = join(repoRoot, "apps/server/dist/client2/index.html");
 
 for (const required of [
   desktopMainEntry,
   desktopPreloadEntry,
   releaseServerEntry,
   releaseClientIndex,
-  uno2ServerEntry,
   uno2ClientIndex,
 ]) {
   if (!existsSync(required)) {
@@ -211,15 +202,19 @@ function listDescendantProcesses(rootPid) {
   return descendants;
 }
 
+/**
+ * There is one server entry (`apps/server/dist/bin.mjs`) for both classic
+ * and 2.0 now — which UI it serves is a runtime bootstrap choice
+ * (`uiVariant`), invisible in `ps` args. So this only counts backend
+ * processes; which bundle the running one serves is verified separately,
+ * from the outside, via `probeHttpBundle`/`waitForMainWindowReady`.
+ */
 function inspectChildProcesses(electronPid) {
   const descendants = listDescendantProcesses(electronPid);
-  const releaseServers = descendants.filter((proc) =>
-    proc.args.includes("apps/server/dist/bin.mjs"),
-  );
-  const uno2Servers = descendants.filter((proc) => proc.args.includes("apps/server2/dist/bin.mjs"));
+  const servers = descendants.filter((proc) => proc.args.includes("apps/server/dist/bin.mjs"));
   const hotkeyHelpers = descendants.filter((proc) => proc.args.includes("uno-hotkey-helper"));
   const renderers = descendants.filter((proc) => proc.args.includes("--type=renderer"));
-  return { descendants, releaseServers, uno2Servers, hotkeyHelpers, renderers };
+  return { descendants, servers, hotkeyHelpers, renderers };
 }
 
 function isPidAlive(pid) {
@@ -452,7 +447,7 @@ async function dumpFailureDiagnostics(label, handles, workspace, extraNotes = []
       mainEval = { alive: false, exited: true };
     }
     push(
-      `\n[${label}] Launch #${index + 1} state: pid=${handle.pid} exitCode=${proc.exitCode} signal=${proc.signalCode} tag=${handle.tag} port=${handle.port} mainEval=${JSON.stringify(mainEval)} windows=${JSON.stringify(windowUrls)} releaseServers=${procs.releaseServers.length} uno2Servers=${procs.uno2Servers.length} hotkeyHelpers=${procs.hotkeyHelpers.length} descendants=${procs.descendants.length}`,
+      `\n[${label}] Launch #${index + 1} state: pid=${handle.pid} exitCode=${proc.exitCode} signal=${proc.signalCode} tag=${handle.tag} port=${handle.port} mainEval=${JSON.stringify(mainEval)} windows=${JSON.stringify(windowUrls)} servers=${procs.servers.length} hotkeyHelpers=${procs.hotkeyHelpers.length} descendants=${procs.descendants.length}`,
     );
     for (const d of procs.descendants) {
       push(`  descendant pid=${d.pid} ppid=${d.ppid} args=${d.args.slice(0, 220)}`);
@@ -694,12 +689,11 @@ async function waitForMainWindowReady(
 
 async function assertBackendProcesses(electronPid, expected) {
   await waitForCondition(
-    `backend processes release=${expected.release} uno2=${expected.uno2} hotkey=${expected.hotkey}`,
+    `backend processes servers=${expected.servers} hotkey=${expected.hotkey}`,
     () => {
       const procs = inspectChildProcesses(electronPid);
       return (
-        procs.releaseServers.length === expected.release &&
-        procs.uno2Servers.length === expected.uno2 &&
+        procs.servers.length === expected.servers &&
         (expected.hotkey === undefined || procs.hotkeyHelpers.length === expected.hotkey)
       );
     },
@@ -708,14 +702,9 @@ async function assertBackendProcesses(electronPid, expected) {
   );
   const finalProcs = inspectChildProcesses(electronPid);
   assert.equal(
-    finalProcs.releaseServers.length,
-    expected.release,
-    `Expected ${expected.release} release server process(es), found ${finalProcs.releaseServers.length}`,
-  );
-  assert.equal(
-    finalProcs.uno2Servers.length,
-    expected.uno2,
-    `Expected ${expected.uno2} Uno 2.0 server process(es), found ${finalProcs.uno2Servers.length}`,
+    finalProcs.servers.length,
+    expected.servers,
+    `Expected ${expected.servers} server process(es), found ${finalProcs.servers.length}`,
   );
   if (expected.hotkey !== undefined) {
     assert.equal(
@@ -820,12 +809,9 @@ async function observeRealRelaunch({
       activeRelaunchedPids.add(candidate.pid);
       const httpProbe = await probeHttpBundle(handle.port, expectedBundle);
       const children = inspectChildProcesses(candidate.pid);
-      const expectedRelease = expectedBundle === "classic" ? 1 : 0;
-      const expectedUno2 = expectedBundle === "uno2" ? 1 : 0;
       if (
         httpProbe &&
-        children.releaseServers.length === expectedRelease &&
-        children.uno2Servers.length === expectedUno2 &&
+        children.servers.length === 1 &&
         (expectedBundle === "uno2" || children.hotkeyHelpers.length === 0)
       ) {
         httpResult = httpProbe;
@@ -862,8 +848,7 @@ async function observeRealRelaunch({
       hasPortArg,
       hasSafeArg,
       rendererCount: childProcs.renderers.length,
-      releaseServers: childProcs.releaseServers.length,
-      uno2Servers: childProcs.uno2Servers.length,
+      servers: childProcs.servers.length,
       hotkeyHelpers: childProcs.hotkeyHelpers.length,
     };
     relaunchRecords.push(record);
@@ -927,60 +912,6 @@ async function fetchOrchestrationSnapshot(page) {
   });
   assert.equal(res.status, 200, `GET /api/orchestration/snapshot failed with HTTP ${res.status}`);
   return res.json;
-}
-
-function createTempBrokenServer2AppRoot(tempRoot, { drainFd3 }) {
-  const appRoot = join(tempRoot, drainFd3 ? "broken-app-root-after-fd3" : "broken-app-root-no-fd3");
-  mkdirSync(join(appRoot, "apps", "desktop"), { recursive: true });
-  mkdirSync(join(appRoot, "apps", "server2", "dist"), { recursive: true });
-
-  symlinkSync(join(repoRoot, "package.json"), join(appRoot, "package.json"));
-  symlinkSync(join(repoRoot, "node_modules"), join(appRoot, "node_modules"));
-  symlinkSync(join(repoRoot, "apps", "server"), join(appRoot, "apps", "server"));
-  symlinkSync(join(repoRoot, "apps", "web"), join(appRoot, "apps", "web"));
-  if (existsSync(join(repoRoot, "packages"))) {
-    symlinkSync(join(repoRoot, "packages"), join(appRoot, "packages"));
-  }
-
-  // Copy dist-electron as real files so `__dirname` resolves inside `appRoot`
-  // and `resolveAppRoot()` resolves to `appRoot` instead of `repoRoot`.
-  cpSync(
-    join(repoRoot, "apps/desktop/dist-electron"),
-    join(appRoot, "apps/desktop/dist-electron"),
-    { recursive: true },
-  );
-  cpSync(join(repoRoot, "apps/desktop/package.json"), join(appRoot, "apps/desktop/package.json"));
-  if (existsSync(join(repoRoot, "apps/desktop/node_modules"))) {
-    symlinkSync(
-      join(repoRoot, "apps/desktop/node_modules"),
-      join(appRoot, "apps/desktop/node_modules"),
-    );
-  }
-  if (existsSync(join(repoRoot, "apps/desktop/resources"))) {
-    symlinkSync(join(repoRoot, "apps/desktop/resources"), join(appRoot, "apps/desktop/resources"));
-  }
-
-  symlinkSync(
-    join(repoRoot, "apps/server2/dist/client"),
-    join(appRoot, "apps/server2/dist/client"),
-  );
-
-  const stubSource = drainFd3
-    ? [
-        'import { readFileSync } from "node:fs";',
-        'try { readFileSync(3, "utf8"); } catch {}',
-        'console.error("E2E simulated server2 failure AFTER reading fd 3");',
-        "setTimeout(() => process.exit(1), 200);",
-        "",
-      ].join("\n")
-    : [
-        'console.error("E2E simulated server2 failure BEFORE reading fd 3");',
-        "process.exit(1);",
-        "",
-      ].join("\n");
-
-  writeFileSync(join(appRoot, "apps/server2/dist/bin.mjs"), stubSource, "utf8");
-  return join(appRoot, "apps/desktop/dist-electron/main.cjs");
 }
 
 async function startConsoleStubServer({
@@ -1056,7 +987,7 @@ async function scenarioA_CleanStartOff() {
       `Expected clean classic state, got: ${JSON.stringify(state)}`,
     );
 
-    await assertBackendProcesses(handle.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle.pid, { servers: 1, hotkey: 0 });
 
     const windows = handle.electronApp.windows();
     assert.equal(
@@ -1084,7 +1015,7 @@ async function scenarioB_EnableAndRestart() {
   try {
     handle1 = await launchDesktopApp({ workspace, port: port1, allowUno2: true });
     const classicPage = await waitForMainWindowReady(handle1, { expectedBundle: "classic" });
-    await assertBackendProcesses(handle1.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle1.pid, { servers: 1, hotkey: 0 });
 
     // Enabling writes choice and requests restart without changing current run.
     const nextState = await classicPage.evaluate(() => window.desktopBridge.uno2.setEnabled(true));
@@ -1099,7 +1030,7 @@ async function scenarioB_EnableAndRestart() {
     );
     assert.equal(stillClassicState.enabled, true);
     assert.equal(stillClassicState.restartRequired, true);
-    await assertBackendProcesses(handle1.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle1.pid, { servers: 1, hotkey: 0 });
     await expectSummonHandlersDisabled(classicPage);
 
     // Trigger real bridge restart.
@@ -1131,9 +1062,9 @@ async function scenarioB_EnableAndRestart() {
       `Expected active Uno 2.0 state after restart, got: ${JSON.stringify(uno2State)}`,
     );
 
-    const procs = await assertBackendProcesses(handle2.pid, { release: 0, uno2: 1 });
+    const procs = await assertBackendProcesses(handle2.pid, { servers: 1 });
     console.log(
-      `[uno2-electron-e2e] (b) Uno 2.0 active processes: uno2=${procs.uno2Servers.length} release=${procs.releaseServers.length} hotkey=${procs.hotkeyHelpers.length}`,
+      `[uno2-electron-e2e] (b) Uno 2.0 active processes: servers=${procs.servers.length} hotkey=${procs.hotkeyHelpers.length}`,
     );
 
     const summonState = await uno2Page.evaluate(() => window.desktopBridge.summon.getState());
@@ -1220,7 +1151,7 @@ async function scenarioC_ReturnToClassicPreservesChat() {
     // 2. Verify Uno 2.0 sees the chat -> disable 2.0 -> stays 2.0 until restart -> restart.
     handle2 = await launchDesktopApp({ workspace, port: port2, allowUno2: true });
     const uno2Page = await waitForMainWindowReady(handle2, { expectedBundle: "uno2" });
-    await assertBackendProcesses(handle2.pid, { release: 0, uno2: 1 });
+    await assertBackendProcesses(handle2.pid, { servers: 1 });
 
     const uno2Snapshot = await fetchOrchestrationSnapshot(uno2Page);
     assert.ok(
@@ -1234,7 +1165,7 @@ async function scenarioC_ReturnToClassicPreservesChat() {
       { enabled: false, restartRequired: true, lastError: null },
       `Expected restartRequired=true after setEnabled(false), got: ${JSON.stringify(disabledRes)}`,
     );
-    await assertBackendProcesses(handle2.pid, { release: 0, uno2: 1 });
+    await assertBackendProcesses(handle2.pid, { servers: 1 });
 
     await uno2Page.evaluate(() => {
       void window.desktopBridge.uno2.restart();
@@ -1251,7 +1182,7 @@ async function scenarioC_ReturnToClassicPreservesChat() {
     // 3. Back in classic -> verify servers, summon IPC removed, chat preserved.
     handle3 = await launchDesktopApp({ workspace, port: port3, allowUno2: true });
     const backClassicPage = await waitForMainWindowReady(handle3, { expectedBundle: "classic" });
-    await assertBackendProcesses(handle3.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle3.pid, { servers: 1, hotkey: 0 });
     await expectSummonHandlersDisabled(backClassicPage);
 
     const finalState = await backClassicPage.evaluate(() => window.desktopBridge.uno2.getState());
@@ -1278,7 +1209,12 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
   const { accountId } = seedSignedInAccount(workspace, { userId: drainFd3 ? 999031 : 999032 });
   seedEnabledUno2Settings(workspace, accountId);
 
-  const brokenMainEntry = createTempBrokenServer2AppRoot(workspace.tempRoot, { drainFd3 });
+  // One server now, so a crashing "server2" cannot be a separate stub binary.
+  // Instead: a one-shot flag file the real bin.mjs consumes on its very
+  // first read and self-destructs (apps/server/src/e2eCrashOnce.ts) — the
+  // classic-mode relaunch that follows finds no flag and starts for real.
+  const crashOnceFlag = join(workspace.tempRoot, "crash-once.flag");
+  writeFileSync(crashOnceFlag, "", "utf8");
   const port1 = await pickFreePort();
   const port2 = await pickFreePort();
   let handle1 = null;
@@ -1287,11 +1223,14 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
     handle1 = await launchDesktopApp({
       workspace,
       port: port1,
-      mainEntry: brokenMainEntry,
       allowUno2: true,
+      extraEnv: {
+        UNO_E2E_CRASH_ONCE_FLAG: crashOnceFlag,
+        UNO_E2E_CRASH_AFTER_FD3: drainFd3 ? "1" : "0",
+      },
     });
 
-    // Broken server2 must trigger failUno2Launch -> disableUno2 -> restartForMode(true)
+    // A broken 2.0 launch must trigger failUno2Launch -> disableUno2 -> restartForMode(true)
     // (exiting Launch #1 cleanly with code 0 and relaunching with --uno2-safe).
     await observeRealRelaunch({
       scenarioId,
@@ -1307,12 +1246,12 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
     assert.equal(
       persisted?.uno2Enabled,
       false,
-      `Expected uno2Enabled=false after server2 crash, got: ${JSON.stringify(persisted)}`,
+      `Expected uno2Enabled=false after the simulated crash, got: ${JSON.stringify(persisted)}`,
     );
     assert.ok(
       typeof persisted?.uno2LastFailureReason === "string" &&
         persisted.uno2LastFailureReason.length > 0,
-      `Expected non-empty uno2LastFailureReason after server2 crash, got: ${JSON.stringify(persisted)}`,
+      `Expected non-empty uno2LastFailureReason after the simulated crash, got: ${JSON.stringify(persisted)}`,
     );
     assert.equal(
       existsSync(workspace.markerPath),
@@ -1325,11 +1264,10 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
     handle2 = await launchDesktopApp({
       workspace,
       port: port2,
-      mainEntry: brokenMainEntry,
       allowUno2: true,
     });
     const classicPage = await waitForMainWindowReady(handle2, { expectedBundle: "classic" });
-    await assertBackendProcesses(handle2.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle2.pid, { servers: 1, hotkey: 0 });
     await expectSummonHandlersDisabled(classicPage);
 
     const state = await classicPage.evaluate(() => window.desktopBridge.uno2.getState());
@@ -1353,7 +1291,7 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
       "Expected recovered classic app to stay running without looping",
     );
     assert.equal(handle2.electronApp.process().exitCode, null);
-    await assertBackendProcesses(handle2.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle2.pid, { servers: 1, hotkey: 0 });
   } catch (error) {
     await dumpFailureDiagnostics(scenarioId, [handle1, handle2], workspace);
     throw error;
@@ -1452,7 +1390,7 @@ async function scenarioE_IneligibleRejected() {
       );
     }
 
-    await assertBackendProcesses(handle.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle.pid, { servers: 1, hotkey: 0 });
   } catch (error) {
     await dumpFailureDiagnostics("e-ineligible", [handle], workspace);
     throw error;
@@ -1488,7 +1426,7 @@ async function scenarioF_RevocationWhileRunning() {
       extraEnv: { UNO_WORK_DEV_CONSOLE_URL: consoleStub.url },
     });
     const uno2Page = await waitForMainWindowReady(handle1, { expectedBundle: "uno2" });
-    await assertBackendProcesses(handle1.pid, { release: 0, uno2: 1 });
+    await assertBackendProcesses(handle1.pid, { servers: 1 });
 
     await waitForCondition(
       "startup console verify() probe",
@@ -1534,7 +1472,7 @@ async function scenarioF_RevocationWhileRunning() {
     assert.equal(dialogsAfter404, 0, "404 must not show revocation dialog");
     const stateAfter404 = await uno2Page.evaluate(() => window.desktopBridge.uno2.getState());
     assert.equal(stateAfter404.enabled, true, "404 must keep uno2Enabled=true");
-    await assertBackendProcesses(handle1.pid, { release: 0, uno2: 1 });
+    await assertBackendProcesses(handle1.pid, { servers: 1 });
     const summonAfter404 = await uno2Page.evaluate(() => window.desktopBridge.summon.getState());
     assert.equal(typeof summonAfter404, "object");
 
@@ -1550,7 +1488,7 @@ async function scenarioF_RevocationWhileRunning() {
     assert.equal(dialogsAfter502, 0, "502 must not show revocation dialog");
     const stateAfter502 = await uno2Page.evaluate(() => window.desktopBridge.uno2.getState());
     assert.equal(stateAfter502.enabled, true, "502 must keep uno2Enabled=true");
-    await assertBackendProcesses(handle1.pid, { release: 0, uno2: 1 });
+    await assertBackendProcesses(handle1.pid, { servers: 1 });
     const summonAfter502 = await uno2Page.evaluate(() => window.desktopBridge.summon.getState());
     assert.equal(typeof summonAfter502, "object");
 
@@ -1610,7 +1548,7 @@ async function scenarioF_RevocationWhileRunning() {
       extraEnv: { UNO_WORK_DEV_CONSOLE_URL: consoleStub.url },
     });
     const classicPage = await waitForMainWindowReady(handle2, { expectedBundle: "classic" });
-    await assertBackendProcesses(handle2.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle2.pid, { servers: 1, hotkey: 0 });
     await expectSummonHandlersDisabled(classicPage);
 
     const classicState = await classicPage.evaluate(() => window.desktopBridge.uno2.getState());
@@ -1643,7 +1581,7 @@ async function scenarioG_CleanQuitAfter5sStaysUno2() {
   try {
     handle1 = await launchDesktopApp({ workspace, port: port1, allowUno2: true });
     await waitForMainWindowReady(handle1, { expectedBundle: "uno2" });
-    await assertBackendProcesses(handle1.pid, { release: 0, uno2: 1 });
+    await assertBackendProcesses(handle1.pid, { servers: 1 });
 
     assert.equal(
       existsSync(workspace.markerPath),
@@ -1682,7 +1620,7 @@ async function scenarioG_CleanQuitAfter5sStaysUno2() {
     // Next launch must boot into Uno 2.0 (not treated as a crash).
     handle2 = await launchDesktopApp({ workspace, port: port2, allowUno2: true });
     const uno2Page = await waitForMainWindowReady(handle2, { expectedBundle: "uno2" });
-    await assertBackendProcesses(handle2.pid, { release: 0, uno2: 1 });
+    await assertBackendProcesses(handle2.pid, { servers: 1 });
 
     const state = await uno2Page.evaluate(() => window.desktopBridge.uno2.getState());
     assert.deepEqual(
@@ -1711,7 +1649,7 @@ async function scenarioH_ForceKillAfter5sFallsBackToClassic() {
   try {
     handle1 = await launchDesktopApp({ workspace, port: port1, allowUno2: true });
     await waitForMainWindowReady(handle1, { expectedBundle: "uno2" });
-    await assertBackendProcesses(handle1.pid, { release: 0, uno2: 1 });
+    await assertBackendProcesses(handle1.pid, { servers: 1 });
 
     await sleep(STABILITY_WAIT_MS);
 
@@ -1734,7 +1672,7 @@ async function scenarioH_ForceKillAfter5sFallsBackToClassic() {
     // Next launch must detect unfinished startup marker and boot in classic mode with reason.
     handle2 = await launchDesktopApp({ workspace, port: port2, allowUno2: true });
     const classicPage = await waitForMainWindowReady(handle2, { expectedBundle: "classic" });
-    await assertBackendProcesses(handle2.pid, { release: 1, uno2: 0, hotkey: 0 });
+    await assertBackendProcesses(handle2.pid, { servers: 1, hotkey: 0 });
     await expectSummonHandlersDisabled(classicPage);
 
     const state = await classicPage.evaluate(() => window.desktopBridge.uno2.getState());
@@ -1780,11 +1718,7 @@ async function scenarioH_ForceKillAfter5sFallsBackToClassic() {
 // ---------------------------------------------------------------------------
 
 const SCENARIOS = [
-  [
-    "a",
-    "clean start (switch OFF, release server, no server2/hotkey/summon)",
-    scenarioA_CleanStartOff,
-  ],
+  ["a", "clean start (switch OFF, classic server, no hotkey/summon)", scenarioA_CleanStartOff],
   [
     "b",
     "enable via window.desktopBridge.uno2 (restartRequired -> restart -> 2.0 active)",
@@ -1797,12 +1731,12 @@ const SCENARIOS = [
   ],
   [
     "d1",
-    "broken server2 (crash AFTER reading fd 3 -> restart to classic, no loop)",
+    "broken 2.0 launch (crash AFTER reading fd 3 -> restart to classic, no loop)",
     scenarioD1_BrokenServer2AfterFd3,
   ],
   [
     "d2",
-    "broken server2 (crash BEFORE reading fd 3 -> restart to classic, no loop)",
+    "broken 2.0 launch (crash BEFORE reading fd 3 -> restart to classic, no loop)",
     scenarioD2_BrokenServer2BeforeFd3,
   ],
   [
