@@ -109,6 +109,8 @@ vi.mock("../../computersLifecycle/useComputers", () => ({
 
 vi.mock("../../localComputer/useMyComputers", () => ({
   useMyComputers: () => ({ enabled: false, computers: [], updatedAt: 0, settled: true }),
+  usePairStatus: () => ({ data: undefined }),
+  useRefreshMyComputers: () => () => {},
 }));
 
 const { AISourcesView } = await import("./AISourcesView");
