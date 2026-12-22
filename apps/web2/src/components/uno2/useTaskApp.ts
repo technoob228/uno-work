@@ -1,7 +1,8 @@
 /**
  * The data and the actions of the Tasks mini-app: every bot's tasks folded
  * into one line per wish, with the Later lists beside them. The header pill
- * and the panel read the same thing, so their numbers always agree.
+ * and the panel read the same thing, so their numbers always agree. In a bot's
+ * window both show that bot's tasks only (`tasksOfBot`); Home has all of them.
  *
  * @module components/uno2/useTaskApp
  */
@@ -80,6 +81,22 @@ export function useTaskApp(enabled = true): TaskAppData {
     tasks.isError,
     tasks.isLoading,
   ]);
+}
+
+/** The same data with one bot's tasks and words only; null leaves every bot in. */
+export function tasksOfBot(data: TaskAppData, botId: string | null): TaskAppData {
+  if (botId === null) return data;
+  const own = (groups: readonly TaskAppGroup[]) => groups.filter(({ bot }) => bot.id === botId);
+  return {
+    ...data,
+    groups: own(data.groups),
+    sections: {
+      now: own(data.sections.now),
+      later: own(data.sections.later),
+      done: own(data.sections.done),
+    },
+    later: data.later.filter(({ bot }) => bot.id === botId),
+  };
 }
 
 /** Runs an action and says so when it didn't work; true when it did. */

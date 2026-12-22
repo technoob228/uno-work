@@ -11,7 +11,7 @@
  *
  * @module components/uno2/BotSharedBoardPanel
  */
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -39,6 +39,7 @@ import { BotMonogram, QuietButton, StatusDot, TextAction } from "./uno2Layout";
 import {
   type LaterEntry,
   type TaskAppData,
+  tasksOfBot,
   useLaterEntryActions,
   useParkTask,
   useTaskApp,
@@ -61,7 +62,7 @@ export function BotReviewPill(props: {
       onClick={props.onToggle}
       aria-pressed={props.reviewOpen}
       data-testid="bot-review-pill"
-      title={props.reviewOpen ? "Back" : "Tasks of all bots"}
+      title={props.reviewOpen ? "Back" : "Tasks of this bot"}
       // ui-primitives-ok: a status pill in the header
       className={cn(
         "no-drag inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
@@ -315,6 +316,8 @@ export function BotSharedBoardPanel(props: {
 }) {
   const navigate = useNavigate();
   const data = useTaskApp();
+  // In a bot's window the list is that bot's; a task opened by a link may be another's.
+  const botId = useParams({ strict: false, select: (params) => params.botId ?? null });
   const location = useBotReviewPanelStore((s) => s.task);
   const showTask = useBotReviewPanelStore((s) => s.showTask);
   const activeTab = useBotReviewPanelStore((s) => s.tab);
@@ -387,7 +390,7 @@ export function BotSharedBoardPanel(props: {
             </p>
           ) : null}
           <TaskListBody
-            data={data}
+            data={tasksOfBot(data, botId)}
             onOpenTask={(task) => {
               setInsidePart(false);
               showTask(task);

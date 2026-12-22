@@ -11,6 +11,7 @@
 ## v0.0.222 — 2026-12-22
 
 - **Lighter on the computer.** The classic interface and Uno Work 2.0 now run on one server instead of two copies of it, and the list of chats is no longer read again every second. With thousands of chats this frees a noticeable part of a processor core.
+- **Uno Work 2.0 early access: a bot's window shows only its own tasks.** The counter in the header and the list no longer mix in other bots. Home still shows everything.
 - **Search on Mac says where it didn't look.** A search from the home folder names the folders it skipped, such as Documents and Downloads. Open one of them to search inside.
 - **Voice input uses only your Uno account.** It no longer picks up an OpenRouter key that happens to be set on the computer.
 - **Importing Claude chats** works for projects whose folder name contains words like "oauth".

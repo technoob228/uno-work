@@ -152,7 +152,7 @@ import {
   Uno2TopBar,
 } from "./uno2Layout";
 import { BotShortcutHint } from "./BotShortcutHint";
-import { useTaskApp } from "./useTaskApp";
+import { tasksOfBot, useTaskApp } from "./useTaskApp";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -1368,7 +1368,7 @@ export function FluidBotView(props: {
   }, [liveReply?.replyId, liveReply?.token]);
 
   const ready = Boolean(activeBot) && !authRequired;
-  const { sections: taskSections } = useTaskApp(ready);
+  const { sections: taskSections } = tasksOfBot(useTaskApp(ready), botId ?? null);
   // What was said here and became no task is kept in Later.
   useCaptureLater(ready ? botId : null, streamQuery.data?.messages);
   const toggleReviewBoard = () => {
