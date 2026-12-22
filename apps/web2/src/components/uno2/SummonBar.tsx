@@ -90,6 +90,7 @@ import {
   type ScreenPermissionBanner,
   SummonBoardDot,
   SummonBotPill,
+  SummonCamera,
   SummonControls,
   SummonMorePanel,
   SummonSignInCard,
@@ -104,10 +105,8 @@ import {
 } from "./SummonReplyPane";
 import {
   isPermissionRefused,
-  readSeesScreenPref,
   readVoiceReplyPref,
   replyMaxHeightPx,
-  SEES_SCREEN_STORAGE_KEY,
   VOICE_REPLY_STORAGE_KEY,
   writePref,
 } from "./SummonPrefs";
@@ -116,6 +115,8 @@ import { deriveSummonSlotState, SummonSlot } from "./SummonSlot";
 import { pillCommandHandled, pillExactCommand, runPillCommand } from "./summonExactCommand";
 import { TextAction } from "./uno2Layout";
 import { useReportSummonProjectRoot } from "./useReportSummonProjectRoot";
+import { takeOpensEyes, useSummonEyes } from "./useSummonEyes";
+import { refersToScreen } from "./summonLiveBrain";
 import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
@@ -167,7 +168,6 @@ export function SummonBar() {
   const botCueTimerRef = useRef<number | null>(null);
   const [creatingBot, setCreatingBot] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(() => readVoiceReplyPref());
-  const [seesScreen, setSeesScreen] = useState<boolean>(() => readSeesScreenPref());
   // "Not now" on a permission state holds until the next open.
   const [permissionDeferred, setPermissionDeferred] = useState(false);
   const showTimings = useDevMode();
@@ -490,11 +490,14 @@ export function SummonBar() {
     voiceReplyEnabled,
   });
 
-  // "Sees your screen": every turn carries the active window unless it is off.
+  // The turn carries the window when the eyes are on, or when the words point at it.
   const screenRefused = isPermissionRefused(summonState?.permissions.screen);
-  const grabScreenForTurn = useCallback(async (): Promise<ScreenCaptureSuccess | null> => {
-    if (capturedScreen) return capturedScreen;
-    if (!seesScreen || screenRefused || !summonBridge) return null;
+  const eyesRef = useRef<ReturnType<typeof useSummonEyes> | null>(null);
+  const grabScreenForTurn = useCallback(
+    async (text: string): Promise<ScreenCaptureSuccess | null> => {
+      if (capturedScreen) return capturedScreen;
+      if (screenRefused || !summonBridge) return null;
+      if (!eyesRef.current?.isOpen() && !refersToScreen(text)) return null;
     try {
       const result = await summonBridge.captureScreen("window");
       if (result.ok) return result;
@@ -505,7 +508,7 @@ export function SummonBar() {
       // A turn without the screen is better than no turn.
     }
     return null;
-  }, [capturedScreen, screenRefused, seesScreen, summonBridge]);
+  }, [capturedScreen, screenRefused, summonBridge]);
 
   const sendToBot = useCallback(
     async (
@@ -551,9 +554,17 @@ export function SummonBar() {
           return true;
         }
       }
+      const eyes = eyesRef.current;
+      const looks = options?.includeScreen !== false;
+      const pointed = looks && Boolean(eyes?.isOpen());
+      const camera = pointed ? (eyes?.cameraStill() ?? null) : null;
+      const screen = looks ? await grabScreenForTurn(rawText) : null;
+      eyes?.closeEyes();
       return await runJarvisTurn({
         text: rawText,
-        screen: options?.includeScreen === false ? null : await grabScreenForTurn(),
+        screen,
+        camera,
+        pointed,
         ...(options?.cardId ? { cardId: options.cardId } : {}),
         ...(options?.forceBotDirect ? { forceBotDirect: true } : {}),
       });
@@ -669,22 +680,32 @@ export function SummonBar() {
     [capturingScreen, summonBridge],
   );
 
+  const lookAtScreen = useCallback(() => {
+    if (!screenRefused && !capturedScreen) void captureScreen("window");
+  }, [captureScreen, capturedScreen, screenRefused]);
+  const eyes = useSummonEyes({ listening: dictation.state === "recording", lookAtScreen });
+  eyesRef.current = eyes;
+  const { openEyes, closeEyes, isOpen: eyesAreOpen, mode: eyesMode, refreshMode } = eyes;
+  const seesScreen = eyes.open;
+  /** The mic button and the held Space start a take too. */
+  const startTake = useCallback(() => {
+    if (takeOpensEyes({ mode: "voice" }, eyesMode.current)) openEyes();
+    void dictation.start();
+  }, [dictation, eyesMode, openEyes]);
+
   const toggleSeesScreen = useCallback(() => {
-    const next = !seesScreen;
-    setSeesScreen(next);
-    writePref(SEES_SCREEN_STORAGE_KEY, next);
-    if (!next) {
+    if (eyesAreOpen()) {
+      closeEyes();
       setCapturedScreen(null);
       if (permissionBanner?.kind === "screen") setPermissionBanner(null);
       return;
     }
+    openEyes();
     if (screenRefused) {
       setPermissionDeferred(false);
       setPermissionBanner({ kind: "screen", message: "" });
-      return;
     }
-    void captureScreen("window");
-  }, [captureScreen, permissionBanner?.kind, screenRefused, seesScreen]);
+  }, [closeEyes, eyesAreOpen, openEyes, permissionBanner?.kind, screenRefused]);
 
   // One permission at a time, as its own state of the bar (never a banner on top).
   const micRefused = isPermissionRefused(summonState?.permissions.microphone);
@@ -752,6 +773,7 @@ export function SummonBar() {
 
       if (event.type === "hide") {
         planAbortRef.current = true;
+        closeEyes();
         setCapturedScreen(null);
         setHandsFreeListening(false);
         audioPlayerRef.current?.stop();
@@ -770,6 +792,11 @@ export function SummonBar() {
         return;
       }
 
+      if (event.type === "add-screen") {
+        openEyes();
+        return;
+      }
+
       if (event.type === "ptt-hands-free") {
         if (dictation.state === "recording") setHandsFreeListening(true);
         return;
@@ -778,9 +805,6 @@ export function SummonBar() {
       if (event.type === "ptt-start") {
         // Also sent mid-take when another bot's hotkey switches the target: keep recording.
         setHandsFreeListening(false);
-        if (!event.deferReveal) {
-          if (seesScreen && !screenRefused && !capturedScreen) void captureScreen("window");
-        }
         if (event.botId && event.botId !== selectedBotId) {
           setSelectedBotId(event.botId);
           writeLastBotId(event.botId);
@@ -809,6 +833,7 @@ export function SummonBar() {
         setHandsFreeListening(false);
         setPartialTranscript("");
         autoSendNextTranscriptRef.current = false;
+        closeEyes();
         if (dictation.state !== "idle") dictation.cancel();
         return;
       }
@@ -865,10 +890,8 @@ export function SummonBar() {
         void summonBridge.reportReadyMetric(elapsedMs);
       });
 
-      // "Sees your screen": grab the window the person is looking at now, before they speak or type.
-      if (event.mode !== "screen" && seesScreen && !screenRefused && !capturedScreen) {
-        void captureScreen("window");
-      }
+      // Eyes first: the window the person is looking at now, before they speak.
+      if (takeOpensEyes(event, refreshMode())) openEyes();
 
       if (event.mode === "voice") {
         // The main process already decided this is a "start": open the mic (no-op if it is on).
@@ -876,18 +899,15 @@ export function SummonBar() {
           setHandsFreeListening(false);
           void dictation.start();
         }
-      } else if (event.mode === "screen") {
-        void captureScreen("window");
       }
     });
   }, [
-    captureScreen,
-    capturedScreen,
+    closeEyes,
     dictation,
     gateDesktopSignIn,
-    screenRefused,
-    seesScreen,
+    openEyes,
     queryClient,
+    refreshMode,
     refetchAllBotTasks,
     refetchDesktopAccount,
     selectedBotId,
@@ -1187,7 +1207,7 @@ export function SummonBar() {
         spaceHoldTimerRef.current = window.setTimeout(() => {
           spaceHoldTimerRef.current = null;
           spaceHoldActiveRef.current = true;
-          void dictation.start();
+          startTake();
         }, SPACE_PTT_ARM_DELAY_MS);
         return;
       }
@@ -1236,7 +1256,7 @@ export function SummonBar() {
     const now = Date.now();
     pointerHoldStartedAtRef.current = now;
     lastKeydownAtRef.current = now;
-    void dictation.start();
+    startTake();
   };
 
   const handleMicPointerUp = () => {
@@ -1405,6 +1425,8 @@ export function SummonBar() {
             onOpenInMain={handleOpenInMain}
           />
 
+          {eyes.camera ? <SummonCamera stream={eyes.camera} videoRef={eyes.videoRef} /> : null}
+
           <SummonControls
             dictationSupported={dictationSupported}
             isListening={isListening}
@@ -1417,6 +1439,9 @@ export function SummonBar() {
             onMicPointerUp={handleMicPointerUp}
             showScreenControl={Boolean(summonBridge)}
             seesScreen={seesScreen}
+            cameraOn={eyes.camera !== null}
+            screenKey={summonState?.shortcuts.screenShortcut}
+            listenKey={summonState?.shortcuts.toggleShortcut}
             screenMissing={screenRefused}
             screenSource={screenSource}
             onToggleScreen={toggleSeesScreen}

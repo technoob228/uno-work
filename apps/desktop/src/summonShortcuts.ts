@@ -363,7 +363,7 @@ export function summonTargetLabel(target: DesktopSummonShortcutTarget): string {
     case "voice":
       return "Hold to talk";
     case "screen":
-      return "Ask about screen";
+      return "Talk with screen and camera";
     case "bot":
       return `Bot (${target.botId})`;
   }

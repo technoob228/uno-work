@@ -74,7 +74,7 @@ import {
   isSummonLiveBrainOn,
   refersToScreen,
 } from "./summonLiveBrain";
-import { readScreenSummary } from "./summonScreenSummary";
+import { readCameraSummary, readScreenSummary, type ScreenPicture } from "./summonScreenSummary";
 import { visualToChatBlock } from "./summonVisualStore";
 
 export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
@@ -378,6 +378,10 @@ export function useSummonTurn(deps: {
       readonly audioMimeType?: string;
       readonly language?: string;
       readonly screen?: ScreenCaptureSuccess | null;
+      /** A still from the camera, when the take had eyes. */
+      readonly camera?: ScreenPicture | null;
+      /** The take had eyes: the pictures are what it is about. */
+      readonly pointed?: boolean;
       readonly forceBotDirect?: boolean;
       readonly cardId?: string;
     }): Promise<boolean> => {
@@ -416,12 +420,17 @@ export function useSummonTurn(deps: {
       };
 
       const journalBefore = readActionJournal(activeBotId);
-      const screenSummaryPromise = readScreenSummary({
-        text: typed,
-        frontmost: frontmostApp,
-        screen,
-        describe: readLocalApi()?.server.describeScreen,
-      });
+      const describe = readLocalApi()?.server.describeScreen;
+      const screenSummaryPromise = Promise.all([
+        readScreenSummary({
+          text: typed,
+          frontmost: frontmostApp,
+          screen,
+          describe,
+          pointed: input.pointed === true,
+        }),
+        readCameraSummary({ text: typed, camera: input.camera ?? null, describe }),
+      ]).then((parts) => parts.filter(Boolean).join("\n") || null);
       const panelFor = async (journal: readonly string[]) =>
         buildPillActivePanel({
           frontmost: frontmostApp,

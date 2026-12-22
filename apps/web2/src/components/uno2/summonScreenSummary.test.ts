@@ -2,7 +2,7 @@ import type { DesktopFrontmostAppInfo } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { buildPillActivePanel } from "./jarvisContract";
-import { readScreenSummary } from "./summonScreenSummary";
+import { readCameraSummary, readScreenSummary } from "./summonScreenSummary";
 
 const label = (name: string) => ({ role: "AXButton", name });
 // Every macOS permission granted: Accessibility gives the UI list, Screen Recording the picture.
@@ -66,5 +66,41 @@ describe("readScreenSummary", () => {
       describe: undefined,
     });
     expect(summary).toMatch(/^Zoom In/);
+  });
+});
+
+describe("a take with eyes", () => {
+  const picture = { imageBase64: "AAAA", mimeType: "image/jpeg", sourceTitle: "Camera" };
+
+  it("reads the screen even when the words don't mention it", async () => {
+    const axTree = ["A", "B", "C", "D"].map((name) => ({ role: "AXButton", name }));
+    const read = (pointed: boolean) =>
+      readScreenSummary({
+        text: "Make it bigger",
+        frontmost: { appName: "App", axTree } as never,
+        screen: picture,
+        describe: async () => ({ description: "A button in the corner" }),
+        pointed,
+      });
+    expect(await read(true)).toBe("A button in the corner");
+    expect(await read(false)).toBe("A · B · C · D");
+  });
+
+  it("says what the camera saw, and says so when it could not be read", async () => {
+    const hints: string[] = [];
+    const camera = (fail: boolean) =>
+      readCameraSummary({
+        text: "What is this cable?",
+        camera: picture,
+        describe: async (input) => {
+          hints.push(input.promptHint);
+          if (fail) throw new Error("no credit");
+          return { description: "A USB-C cable" };
+        },
+      });
+    expect(await camera(false)).toBe("Camera: A USB-C cable");
+    expect(hints[0]).toContain("What is this cable?");
+    expect(await camera(true)).toContain("Camera: (A photo was taken but could not be read: no credit");
+    expect(await readCameraSummary({ text: "", camera: null, describe: undefined })).toBeNull();
   });
 });

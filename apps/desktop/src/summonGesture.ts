@@ -16,6 +16,9 @@
  * - A lone modifier (Right ⌘) starts the microphone at once but shows the bar
  *   only if no other key joins within ~150 ms; a chord (Right ⌘ + C) drops the
  *   take silently.
+ * - The second key ("screen") is the same gesture with eyes: it starts listening
+ *   with the screen and camera on, or adds them to a take already going in the
+ *   Quick Bar. Pressed again (or the first key pressed), it sends.
  * - Esc = cancel.
  *
  * @module summonGesture
@@ -67,9 +70,15 @@ export type SummonGestureCommand =
       /** "now": show the bar at once; "after-clean": microphone only, bar after the wait. */
       readonly reveal: "now" | "after-clean";
       readonly ts: number;
+      /** The second key: the take also sees the screen and the camera. */
+      readonly withScreen?: true;
     }
   | { readonly type: "schedule-reveal"; readonly delayMs: number }
-  | { readonly type: "reveal"; readonly destination: SummonGestureDestination }
+  | {
+      readonly type: "reveal";
+      readonly destination: SummonGestureDestination;
+      readonly withScreen?: true;
+    }
   | { readonly type: "send"; readonly destination: SummonGestureDestination }
   | {
       readonly type: "cancel";
@@ -90,7 +99,8 @@ export type SummonGestureCommand =
       readonly destination: SummonGestureDestination;
       readonly botId: string | null;
     }
-  | { readonly type: "open-screen" };
+  /** Screen and camera join a take that is already going. */
+  | { readonly type: "add-screen" };
 
 export type SummonGestureState =
   | {
@@ -110,6 +120,7 @@ export type SummonGestureState =
       readonly held: boolean;
       readonly bareModifier: boolean;
       readonly revealed: boolean;
+      readonly withScreen: boolean;
       readonly gesture: DesktopSummonShortcutGesture;
       readonly lastDown: { readonly shortcut: string; readonly ts: number };
       /**
@@ -162,11 +173,11 @@ export function reduceSummonGesture(
     const lastDown = { shortcut: event.shortcut, ts: event.ts };
     // Sliding window: a burst of deliveries for one press stays one press.
     if (isDebounced(state.lastDown, event.shortcut, event.ts)) return none({ ...state, lastDown });
-    if (event.target.kind === "screen") {
-      return { state: { phase: "idle", lastDown }, commands: [{ type: "open-screen" }] };
-    }
+    // The screen and camera are the Quick Bar's: over Uno Work it opens on top too.
+    const withScreen = event.target.kind === "screen";
+    const destination = withScreen ? "pill" : event.destination;
     const gesture: DesktopSummonShortcutGesture =
-      event.target.kind === "voice" ? "listen" : (event.gesture ?? "smart");
+      event.target.kind === "voice" ? "listen" : withScreen ? "smart" : (event.gesture ?? "smart");
     if (gesture === "open") {
       return {
         state: { phase: "idle", lastDown },
@@ -180,23 +191,25 @@ export function reduceSummonGesture(
     const commands: SummonGestureCommand[] = [
       {
         type: "start",
-        destination: event.destination,
+        destination,
         botId: event.target.botId,
         reveal: deferReveal ? "after-clean" : "now",
         ts: event.ts,
+        ...(withScreen ? { withScreen } : {}),
       },
     ];
     if (deferReveal) commands.push({ type: "schedule-reveal", delayMs: SUMMON_CLEAN_MODIFIER_MS });
     return {
       state: {
         phase: "listening",
-        destination: event.destination,
+        destination,
         shortcut: event.shortcut,
         target: event.target,
         pressedAt: event.ts,
         held: true,
         bareModifier: Boolean(event.bareModifier),
         revealed: !deferReveal,
+        withScreen,
         gesture,
         lastDown,
         pendingBare: null,
@@ -211,7 +224,25 @@ export function reduceSummonGesture(
     commands,
   });
   const revealFirst = (): SummonGestureCommand[] =>
-    state.revealed ? [] : [{ type: "reveal", destination: state.destination }];
+    state.revealed
+      ? []
+      : [
+          {
+            type: "reveal",
+            destination: state.destination,
+            ...(state.withScreen ? { withScreen: true as const } : {}),
+          },
+        ];
+  /** The second key joins a take: only the Quick Bar can look, a chat's take goes on as it is. */
+  const addsScreen = (target: SummonGestureTarget): boolean =>
+    target.kind === "screen" && !(state.withScreen && state.destination === "pill");
+  const addScreen = (next: SummonGestureState & { phase: "listening" }): SummonGestureStep =>
+    state.destination === "work"
+      ? none(next)
+      : {
+          state: { ...next, withScreen: true, revealed: true },
+          commands: [...revealFirst(), { type: "add-screen" }],
+        };
 
   switch (event.type) {
     case "down": {
@@ -219,9 +250,7 @@ export function reduceSummonGesture(
       const lastDown = { shortcut: event.shortcut, ts: event.ts };
       if (isDebounced(state.lastDown, event.shortcut, event.ts))
         return none({ ...state, lastDown });
-      if (event.target.kind === "screen") {
-        return none({ ...state, lastDown });
-      }
+      if (!event.bareModifier && addsScreen(event.target)) return addScreen({ ...state, lastDown });
       if (event.bareModifier) {
         return none({
           ...state,
@@ -258,6 +287,7 @@ export function reduceSummonGesture(
       const pending = state.pendingBare;
       if (pending && event.shortcut === pending.shortcut) {
         // A clean second tap of a lone modifier.
+        if (addsScreen(pending.target)) return addScreen({ ...state, pendingBare: null });
         if (isSameTarget(state.target, pending.target)) {
           return idle([...revealFirst(), { type: "send", destination: state.destination }]);
         }
@@ -308,7 +338,7 @@ export function reduceSummonGesture(
       if (state.revealed) return none();
       return {
         state: { ...state, revealed: true },
-        commands: [{ type: "reveal", destination: state.destination }],
+        commands: revealFirst(),
       };
     }
     case "escape":

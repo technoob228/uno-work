@@ -413,8 +413,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   ): void {
     if (command.type === "schedule-reveal") return; // the driver owns the timer
     const trigger = hotkeyTrigger(context.targetKind);
-    if (command.type === "open-screen") {
-      open({ mode: "screen", allowToggleHide: false, trigger });
+    if (command.type === "add-screen") {
+      sendSummonEvent({ type: "add-screen" });
       return;
     }
     if (command.destination === "work") {
@@ -452,6 +452,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
             allowToggleHide: false,
             triggeredAtMs: command.ts,
             trigger,
+            withScreen: command.withScreen,
           });
         } else {
           // Microphone at once, bar only once the press is clean (no ⌘C surprise).
@@ -467,7 +468,13 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         }
         return;
       case "reveal":
-        open({ botId: context.botId, mode: "voice", allowToggleHide: false, trigger });
+        open({
+          botId: context.botId,
+          mode: "voice",
+          allowToggleHide: false,
+          trigger,
+          withScreen: command.withScreen,
+        });
         return;
       case "send":
         isListening = false;
@@ -833,6 +840,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     readonly allowToggleHide?: boolean | undefined;
     readonly triggeredAtMs?: number | undefined;
     readonly trigger?: SummonOpenTrigger | undefined;
+    readonly withScreen?: boolean | undefined;
   }): void {
     const mode = options?.mode ?? "type";
     const requestedBotId = options?.botId ?? null;
@@ -909,6 +917,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       mode,
       botId: requestedBotId,
       triggeredAtMs,
+      ...(options?.withScreen ? { withScreen: true } : {}),
     };
 
     if (win.webContents.isLoadingMainFrame()) {
@@ -1111,8 +1120,10 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   async function captureScreen(
-    mode: DesktopSummonCaptureMode = "window",
+    requestedMode: DesktopSummonCaptureMode = "window",
   ): Promise<DesktopSummonCaptureResult> {
+    // Called over Uno Work: the person looks at Uno Work, not at a window hidden behind it.
+    const mode = summonedOverWork ? "screen" : requestedMode;
     if (process.platform === "darwin") {
       const status = readPermissionStatus("screen");
       if (status === "denied" || status === "restricted") {

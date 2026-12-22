@@ -45,12 +45,15 @@ export async function readScreenSummary(input: {
   readonly frontmost: DesktopFrontmostAppInfo | null;
   readonly screen: ScreenPicture | null;
   readonly describe: DescribeScreen | undefined;
+  /** The person turned the eyes on for this take: the picture is the point. */
+  readonly pointed?: boolean;
   readonly waitMs?: number;
 }): Promise<string | null> {
   const { screen, describe } = input;
   const fromAx = screenSummaryFromAx(input.frontmost);
   // No words at all is "What's on my screen right now?".
-  const asksAboutScreen = !input.text.trim() || refersToScreen(input.text);
+  const asksAboutScreen =
+    input.pointed === true || !input.text.trim() || refersToScreen(input.text);
   if (fromAx && !asksAboutScreen) return fromAx;
   // No picture was taken (screen view off or refused): the bar already asks for it.
   if (!screen) return fromAx;
@@ -85,4 +88,26 @@ export async function readScreenSummary(input: {
   if (!asksAboutScreen) return fromAx;
   const note = `(A picture of the window was taken but could not be read: ${failure.slice(0, 200)}. Say so; do not guess what it shows.)`;
   return fromAx ? `${note} Window labels only: ${fromAx}` : note;
+}
+
+/** What the camera saw, in words. Never rejects; a failure is said, not guessed over. */
+export async function readCameraSummary(input: {
+  readonly text: string;
+  readonly camera: ScreenPicture | null;
+  readonly describe: DescribeScreen | undefined;
+  readonly waitMs?: number;
+}): Promise<string | null> {
+  if (!input.camera) return null;
+  const words = input.text.trim();
+  const summary = await readScreenSummary({
+    text: `A photo from the person's own camera, not their screen. ${
+      words ? `They said: ${words}` : "What are they showing?"
+    }`,
+    frontmost: null,
+    screen: input.camera,
+    describe: input.describe,
+    pointed: true,
+    ...(input.waitMs !== undefined ? { waitMs: input.waitMs } : {}),
+  });
+  return summary ? `Camera: ${summary.replace("picture of the window", "photo")}` : null;
 }
