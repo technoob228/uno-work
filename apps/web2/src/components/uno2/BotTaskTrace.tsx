@@ -242,7 +242,7 @@ export function TraceSteps(props: {
   );
 }
 
-function TaskTraceTimeline(props: {
+export function TaskTraceTimeline(props: {
   readonly botId: string;
   readonly taskId: string;
   readonly active: boolean;
@@ -430,6 +430,8 @@ export function ActiveTasksBar(props: {
   readonly computers: readonly ConnectedComputer[];
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
+  /** The list opens in the right panel, not above the line: a click is "seen". */
+  readonly opensPanel?: boolean | undefined;
   readonly focusTaskId: string | null;
   readonly focusNonce?: number | undefined;
   /** Tasks whose unanswered choice card is already shown in the latest chat message. */
@@ -464,8 +466,8 @@ export function ActiveTasksBar(props: {
   if (!visible) return null;
 
   const toggle = () => {
-    // Opened and closed again: the person has seen what failed.
-    if (expanded && failures.length > 0) {
+    // Opened in the panel, or here and closed again: the person has seen what failed.
+    if ((expanded || props.opensPanel) && failures.length > 0) {
       const ids = failures.map((task) => task.id);
       setSeen({ botId, ids: rememberSeenFailures(botId, seenIds, ids) });
     }

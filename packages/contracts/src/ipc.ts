@@ -1020,6 +1020,8 @@ export type DesktopSummonEvent =
       readonly triggerKey?: string;
       /** True when a shortcut opened in smart tap/hold mode: quick tap types, holding starts voice push-to-talk. */
       readonly holdToTalkArmed?: boolean;
+      /** The second key: this take also sees the screen and the camera. */
+      readonly withScreen?: boolean;
     }
   | { readonly type: "hide" }
   | { readonly type: "ptt-key-up"; readonly key: string }
@@ -1033,6 +1035,8 @@ export type DesktopSummonEvent =
        */
       readonly deferReveal?: boolean;
     }
+  /** The second key while listening: the screen and the camera join the take. */
+  | { readonly type: "add-screen" }
   | { readonly type: "ptt-hands-free" }
   | { readonly type: "ptt-release" }
   /** Drop the take silently (the hotkey turned out to be part of another shortcut). */

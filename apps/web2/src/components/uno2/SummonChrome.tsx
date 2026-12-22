@@ -254,6 +254,28 @@ function ControlButton(props: {
   );
 }
 
+/** What the camera sees, while it is on: small, so the bar stays a bar. */
+export function SummonCamera(props: {
+  readonly stream: MediaStream;
+  readonly videoRef: RefObject<HTMLVideoElement | null>;
+}) {
+  const { stream, videoRef } = props;
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.srcObject = stream;
+  }, [stream, videoRef]);
+  return (
+    <video
+      ref={videoRef}
+      autoPlay
+      muted
+      playsInline
+      aria-label="Your camera"
+      data-testid="summon-camera"
+      className="size-9 shrink-0 -scale-x-100 rounded-full bg-muted object-cover"
+    />
+  );
+}
+
 export function SummonControls(props: {
   readonly dictationSupported: boolean;
   readonly isListening: boolean;
@@ -266,6 +288,9 @@ export function SummonControls(props: {
   readonly onMicPointerUp: () => void;
   readonly showScreenControl: boolean;
   readonly seesScreen: boolean;
+  readonly cameraOn: boolean;
+  readonly screenKey: string | undefined;
+  readonly listenKey: string | undefined;
   readonly screenMissing: boolean;
   readonly screenSource: string | null;
   readonly onToggleScreen: () => void;
@@ -275,17 +300,20 @@ export function SummonControls(props: {
   const seesLabel = props.seesScreen
     ? props.screenMissing
       ? "Screen view — needs permission"
-      : props.screenSource
-        ? `Sees screen · ${props.screenSource}`
-        : "Sees your screen"
-    : "Screen view off";
+      : [
+          props.cameraOn ? "Sees your screen and camera" : "Sees your screen",
+          props.screenSource,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+    : "Show my screen and camera";
 
   return (
     <div className="flex shrink-0 items-center gap-0.5" data-testid="summon-controls">
       {props.showScreenControl ? (
         <ControlButton
           label={seesLabel}
-          keys="⌘⇧S"
+          keys={props.screenKey ? formatSummonShortcutLabel(props.screenKey) : "⌘⇧S"}
           on={props.seesScreen && !props.screenMissing}
           warn={props.seesScreen && props.screenMissing}
           testId="summon-capture-screen"
@@ -332,7 +360,7 @@ export function SummonControls(props: {
       ) : (
         <ControlButton
           label={props.micMissing ? "Listen — needs microphone access" : "Listen"}
-          keys="Right ⌥"
+          keys={props.listenKey ? formatSummonShortcutLabel(props.listenKey) : undefined}
           warn={props.micMissing}
           disabled={props.isTranscribing}
           testId="summon-mic"

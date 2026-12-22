@@ -210,6 +210,20 @@ export function RecordButton(props: {
               onCheckedChange={(checked) => setOptions({ microphone: checked })}
             />
           </label>
+          <label className="flex items-center justify-between gap-2 text-sm">
+            <span>
+              Send while recording
+              <span className="block text-xs text-muted-foreground">
+                Parts are sent to be watched before you press Done. Discard stops that and deletes
+                the file.
+              </span>
+            </span>
+            <Switch
+              data-testid="record-send-live"
+              checked={options.sendWhileRecording !== false}
+              onCheckedChange={(checked) => setOptions({ sendWhileRecording: checked })}
+            />
+          </label>
           <Button data-testid="record-start" onClick={begin} className="w-full">
             <span className="size-2.5 rounded-full bg-red-400 ring-2 ring-primary-foreground/30" />
             Start recording

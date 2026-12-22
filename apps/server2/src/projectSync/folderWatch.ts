@@ -47,6 +47,8 @@ export function changeMatters(relative: string | null): boolean {
   if (!relative) return true;
   const parts = relative.split(/[\\/]/);
   if (parts.some((part) => SKIPPED_DIRS.has(part))) return false;
+  // A recording grows here every few seconds; it never syncs with the project.
+  if (parts.some((part, index) => part === ".uno" && parts[index + 1] === "media")) return false;
   const base = parts.at(-1) ?? "";
   // Keys (never synced; Uno writes them itself), editors' swap/backup files, the OS's own.
   return !/^(\.env.*|\.DS_Store|.*\.swp|.*~|\.#.*|#.*#)$/.test(base);

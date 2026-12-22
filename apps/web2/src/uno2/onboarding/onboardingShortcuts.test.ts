@@ -102,7 +102,7 @@ function createFakeDesktopSummonBridge(
 
     tryClaim({ kind: "toggle" }, "Open Quick Bar", cfg.toggleShortcut);
     tryClaim({ kind: "voice" }, "Hold to talk", cfg.voiceShortcut);
-    tryClaim({ kind: "screen" }, "Ask about screen", cfg.screenShortcut);
+    tryClaim({ kind: "screen" }, "Talk with screen and camera", cfg.screenShortcut);
 
     const sortedBotIds = Object.keys(cfg.botShortcuts).toSorted((a, b) => a.localeCompare(b));
     for (const botId of sortedBotIds) {

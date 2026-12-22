@@ -72,40 +72,21 @@ import {
   cancelRunningBotTasks,
   EMPTY_BRAIN_REPLY,
   isSummonLiveBrainOn,
-  refersToScreen,
 } from "./summonLiveBrain";
+import { readCameraSummary, readScreenSummary, type ScreenPicture } from "./summonScreenSummary";
 import { visualToChatBlock } from "./summonVisualStore";
+import { turnLooksAtScreen } from "./useSummonEyes";
 
 export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
 
 const BOTS_UNAVAILABLE_LINE = "Bots are unavailable right now — try again in a moment.";
 const QUEUED_POLL_MS = 500;
 const QUEUED_POLL_MAX_MS = 90_000;
-const SCREEN_SUMMARY_WAIT_MS = 1_500;
 /** Longer than this, the router's "one short phrase" is an explanation, not a phrase. */
 const INSTANT_PHRASE_MAX_CHARS = 48;
 
 function emptyReply(): DirectReplyState {
   return { text: "", model: "" };
-}
-
-/** A short "what is on screen" from the window's UI list — no extra model call. */
-function screenSummaryFromAx(frontmost: DesktopFrontmostAppInfo | null): string | null {
-  const nodes = (frontmost?.axTree ?? []).filter((n) => !/secure|password/i.test(n.role));
-  if (nodes.length < 4) return null;
-  const parts: string[] = [];
-  for (const n of nodes.slice(0, 80)) {
-    const label = [n.name, n.value].filter(Boolean).join(": ").trim();
-    if (label && !parts.includes(label)) parts.push(label.slice(0, 80));
-  }
-  return parts.join(" · ").slice(0, 2_000) || null;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return Promise.race([
-    promise.catch(() => fallback),
-    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
-  ]);
 }
 
 export function useSummonTurn(deps: {
@@ -271,7 +252,7 @@ export function useSummonTurn(deps: {
         readonly switchBot?: boolean;
         readonly mirror?: boolean;
       },
-    ): Promise<string> => {
+    ): Promise<{ readonly text: string; readonly taskIds: readonly string[] }> => {
       if (options?.switchBot && targetBotId !== activeBotId) {
         setSelectedBotId(targetBotId);
         writeLastBotId(targetBotId);
@@ -339,7 +320,13 @@ export function useSummonTurn(deps: {
       void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(targetBotId) });
       setAwaitingSince(null);
       setOptimisticUser(null);
-      return replyText;
+      return {
+        text: replyText,
+        taskIds: [
+          ...(response.spawned_tasks ?? []).map((task) => task.id),
+          ...(response.steered_tasks ?? []),
+        ],
+      };
     },
     [
       activeBotId,
@@ -397,6 +384,10 @@ export function useSummonTurn(deps: {
       readonly audioMimeType?: string;
       readonly language?: string;
       readonly screen?: ScreenCaptureSuccess | null;
+      /** A still from the camera, when the take had eyes. */
+      readonly camera?: ScreenPicture | null;
+      /** The take had eyes: the pictures are what it is about. */
+      readonly pointed?: boolean;
       readonly forceBotDirect?: boolean;
       readonly cardId?: string;
     }): Promise<boolean> => {
@@ -434,25 +425,24 @@ export function useSummonTurn(deps: {
         if (firstAudioMs === null) firstAudioMs = Date.now() - originAt;
       };
 
+      const looksAtScreen = (text: string) =>
+        turnLooksAtScreen({ eyesOpen: input.pointed === true, text });
       const journalBefore = readActionJournal(activeBotId);
-      const screenSummaryPromise: Promise<string | null> = (() => {
-        const fromAx = screenSummaryFromAx(frontmostApp);
-        if (fromAx) return Promise.resolve(fromAx);
-        const describe = readLocalApi()?.server.describeScreen;
-        if (!screen || !describe) return Promise.resolve(null);
-        return describe({
-          imageBase64: screen.imageBase64,
-          mimeType: screen.mimeType,
-          sourceTitle: screen.sourceTitle,
-          promptHint: typed || "What is on screen?",
-        })
-          .then((r) => r.description)
-          .catch(() => null);
-      })();
+      const describe = readLocalApi()?.server.describeScreen;
+      const screenSummaryPromise = Promise.all([
+        readScreenSummary({
+          text: typed,
+          frontmost: frontmostApp,
+          screen,
+          describe,
+          pointed: input.pointed === true,
+        }),
+        readCameraSummary({ text: typed, camera: input.camera ?? null, describe }),
+      ]).then((parts) => parts.filter(Boolean).join("\n") || null);
       const panelFor = async (journal: readonly string[]) =>
         buildPillActivePanel({
           frontmost: frontmostApp,
-          screenSummary: await withTimeout(screenSummaryPromise, SCREEN_SUMMARY_WAIT_MS, null),
+          screenSummary: await screenSummaryPromise,
           sourceTitle: screen?.sourceTitle ?? null,
           journal,
         });
@@ -653,10 +643,10 @@ export function useSummonTurn(deps: {
         };
         const liveCards: JarvisRichCard[] = [];
         // The window snapshot goes to the model only without bots (as before) or, for the live
-        // brain, when the phrase points at the screen: mail or a bank may be on it.
+        // brain, when the turn is about the screen: mail or a bank may be on it.
         const sendScreen = (useLive: boolean) =>
           Boolean(screen) &&
-          (botsUnavailable || !activeBotId || (useLive && refersToScreen(typed)));
+          (botsUnavailable || !activeBotId || (useLive && looksAtScreen(typed)));
         const ask = (useLive: boolean) => {
           brainCalls += 1;
           if (!useLive) {
@@ -753,6 +743,15 @@ export function useSummonTurn(deps: {
         if (steps.length > 0 || lookAgain) planReceivedMs = Date.now() - originAt;
 
         const jobs: Promise<unknown>[] = [];
+        /** Tasks this turn started: its words in the history carry them, so nobody starts them again. */
+        const startedTaskIds: string[] = [];
+        const saidItem = (): RecordBotMessageItem => ({
+          id: `${commandId}-u`,
+          sender: "user",
+          text: words,
+          surface: "quick",
+          ...(startedTaskIds.length > 0 ? { task_ids: [...new Set(startedTaskIds)] } : {}),
+        });
 
         // 2) Microthreads / other bots.
         for (const d of delegates) {
@@ -769,10 +768,14 @@ export function useSummonTurn(deps: {
                     .catch(() => false)
                 : false;
               if (intercepted) return;
-              await dispatchToFluidBot(target.id, d.task || words, {
+              // "Make a page from this mock-up": the one who does it needs to see it too.
+              const activePanel = await panelFor(journalBefore);
+              const { taskIds } = await dispatchToFluidBot(target.id, d.task || words, {
                 mirror: target.id === activeBotId,
                 switchBot: false,
+                ...(activePanel ? { activePanel } : {}),
               });
+              startedTaskIds.push(...taskIds);
             })().catch(() => setStatusError(BOTS_UNAVAILABLE_LINE)),
           );
         }
@@ -789,11 +792,12 @@ export function useSummonTurn(deps: {
                   `… the quick bar is doing this on the Mac right now (don't refuse or repeat it): ${describeComputerAction(s.action)}`,
               );
               const activePanel = await panelFor([...journalBefore, ...plannedLines]);
-              botReply = await dispatchToFluidBot(
+              const sent = await dispatchToFluidBot(
                 activeBotId,
                 words,
                 activePanel ? { activePanel } : undefined,
               );
+              botReply = sent.text;
             })().catch(() => {
               setAwaitingSince(null);
               setOptimisticUser(null);
@@ -838,7 +842,9 @@ export function useSummonTurn(deps: {
                   if (frontmost) setFrontmostApp(frontmost);
                   let shot: ScreenCaptureSuccess | null = null;
                   if (
-                    (!frontmost?.axTree || frontmost.axTree.length === 0) &&
+                    (!frontmost?.axTree ||
+                      frontmost.axTree.length === 0 ||
+                      looksAtScreen(words)) &&
                     summonState?.permissions.screen === "granted"
                   ) {
                     const r = await bridge.captureScreen("window").catch(() => null);
@@ -870,9 +876,14 @@ export function useSummonTurn(deps: {
                   if (d.kind === "delegate") {
                     const target = resolveDelegatedBot(bots, d.botId, activeBotId);
                     if (target) {
-                      void dispatchToFluidBot(target.id, d.task, { mirror: false }).catch(
-                        () => undefined,
-                      );
+                      void (async () => {
+                        const activePanel = await panelFor(journalBefore);
+                        const { taskIds } = await dispatchToFluidBot(target.id, d.task, {
+                          mirror: false,
+                          ...(activePanel ? { activePanel } : {}),
+                        });
+                        startedTaskIds.push(...taskIds);
+                      })().catch(() => undefined);
                     }
                   } else {
                     handleInstantDirective(d);
@@ -906,16 +917,7 @@ export function useSummonTurn(deps: {
           // already); the step details stay in the action journal the bot sees next turn.
           if (activeBotId)
             recordToBot(activeBotId, [
-              ...(converse
-                ? []
-                : [
-                    {
-                      id: `${commandId}-u`,
-                      sender: "user" as const,
-                      text: words,
-                      surface: "quick" as const,
-                    },
-                  ]),
+              ...(converse ? [] : [saidItem()]),
               {
                 id: `${commandId}-b`,
                 sender: "bot",
@@ -942,7 +944,7 @@ export function useSummonTurn(deps: {
           patchReply({ text: phrase, phrase: undefined });
           if (activeBotId)
             recordToBot(activeBotId, [
-              { id: `${commandId}-u`, sender: "user", text: words, surface: "quick" },
+              saidItem(),
               {
                 id: `${commandId}-b`,
                 sender: "bot",
@@ -960,7 +962,7 @@ export function useSummonTurn(deps: {
         ) {
           // Pictures / Uno Work / microthreads only: keep the exchange in the bot's history.
           recordToBot(activeBotId, [
-            { id: `${commandId}-u`, sender: "user", text: words, surface: "quick" },
+            saidItem(),
             ...(phrase
               ? [
                   {

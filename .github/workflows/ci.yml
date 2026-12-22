@@ -264,11 +264,18 @@ jobs:
       - name: Install Xvfb and Electron runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb
+          sudo apt-get install -y --no-install-recommends xvfb xdotool
           cd apps/web && bunx playwright install-deps chromium
       - name: Build desktop (apps/desktop, apps/server, apps/server2)
         run: bun run build:desktop
+      - name: Click Done on the recording bar with a real pointer (Linux)
+        id: recording_bar
+        timeout-minutes: 4
+        env:
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-e2e-logs
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node scripts/recording-bar-electron-e2e.mjs
       - name: Run Uno2 switch E2E on real Electron (Linux)
+        if: ${{ !cancelled() }}
         id: e2e
         timeout-minutes: 12
         env:
@@ -317,7 +324,14 @@ jobs:
         run: |
           bun run build:desktop
           test -x apps/desktop/dist-electron/native/uno-hotkey-helper
+      - name: Click Done on the recording bar with a real pointer (macOS)
+        id: recording_bar
+        timeout-minutes: 4
+        env:
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-e2e-logs
+        run: node scripts/recording-bar-electron-e2e.mjs
       - name: Run Uno2 switch E2E on real Electron (macOS)
+        if: ${{ !cancelled() }}
         id: e2e
         timeout-minutes: 12
         env:

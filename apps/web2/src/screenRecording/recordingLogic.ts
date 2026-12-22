@@ -46,6 +46,11 @@ export interface RecordingOptions {
    * Defaults to true.
    */
   readonly separateCameraTrack?: boolean;
+  /**
+   * Save the file and let the agent watch it while the recording is still
+   * going, so only the tail is left after Done. Off: everything after Done.
+   */
+  readonly sendWhileRecording?: boolean;
 }
 
 export const DEFAULT_RECORDING_OPTIONS: RecordingOptions = {
@@ -53,6 +58,7 @@ export const DEFAULT_RECORDING_OPTIONS: RecordingOptions = {
   camera: true,
   microphone: true,
   separateCameraTrack: true,
+  sendWhileRecording: true,
 };
 
 /**

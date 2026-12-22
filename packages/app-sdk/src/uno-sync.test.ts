@@ -116,6 +116,7 @@ describe("a folder without git", { timeout: 60_000 }, () => {
     write(path.join(notes, "node_modules", "x", "index.js"), "x\n");
     write(path.join(notes, "package.json"), "{}\n");
     write(path.join(notes, "dist", "app.js"), "built\n");
+    write(path.join(notes, ".uno", "media", "2026-12", "screen.webm"), "video\n");
 
     const saved = await sync(laptop, notes);
     expect(saved).toMatchObject({ ok: true, state: "synced", mode: "snapshot", name: "notes" });
@@ -144,6 +145,7 @@ describe("a folder without git", { timeout: 60_000 }, () => {
       "node_modules",
       "dist",
       ".git",
+      ".uno/media",
     ]) {
       expect(exists(path.join(there, never)), never).toBe(false);
     }

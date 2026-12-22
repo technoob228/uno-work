@@ -22,11 +22,12 @@ export function isSummonLiveBrainOn(
 }
 
 /**
- * The phrase points at the screen ("это", "тут", "посмотри", "on the screen"): only then
- * does a window snapshot go to the model — mail or a bank may be on screen, and it costs.
+ * The phrase names the screen ("на экране", "on my screen"): only then does a take without
+ * open eyes picture the window — mail or a bank may be on it, and reading it costs. "Это",
+ * "тут", "this", "here" are in half of all phrases and don't count.
  */
 const SCREEN_WORDS =
-  /(?:^|[^\p{L}])(?:это|этот|эта|эту|этого|этой|эти|этих|тут|здесь|вот|посмотри|глянь|взгляни|видишь|на экране|экран[а-я]*|в окне|this|that|these|those|here|look|see|screen|window)(?=$|[^\p{L}])/iu;
+  /(?:^|[^\p{L}])(?:экран(?:а|е|у|ом|ы|ов|ах)?|в (?:этом |моём |моем )?окне|screen|(?:in|on) (?:this|the|my) window)(?=$|[^\p{L}])/iu;
 
 export function refersToScreen(text: string): boolean {
   return SCREEN_WORDS.test(text);

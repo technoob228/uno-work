@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AwaySummary, DeliverableItem } from "../../uno2/proactive/proactiveContract";
-import type { AccountSharedBoard, BotProfile } from "../../uno2/types";
-import { SharedBoardViewBody } from "./BotSharedBoardPanel";
+import type { BotProfile } from "../../uno2/types";
+import { TaskPanelHeader } from "./BotSharedBoardPanel";
 import {
   decodeDeliverableText,
   DeliverableReaderView,
@@ -168,33 +168,19 @@ describe("Wave 2 Proactivity & Deliverables UI", () => {
     expect(sitesOnlyHtml).not.toContain("План релиза Wave 2");
   });
 
-  it("mounts the Ready tab right alongside Review in SharedBoardViewBody", () => {
-    const emptyBoard: AccountSharedBoard = {
-      updated_at: "2026-12-16T10:00:00Z",
-      bots_count: 1,
-      active_count: 0,
-      waiting_review_count: 0,
-      tasks: [],
-      bursts: [],
-    };
-    const html = renderWithQuery(
-      <SharedBoardViewBody
-        board={emptyBoard}
-        bots={BOTS}
-        activeTab="deliverables"
-        deliverablesCount={2}
-        onChangeTab={() => undefined}
-        deliverablesNode={<div data-testid="deliverables-slot">Ready shelf</div>}
-        onClose={() => undefined}
-        onOpenChat={() => undefined}
-        onOpenArtifact={() => undefined}
-      />,
-    );
-    expect(html).toContain('data-testid="right-panel-tab-review"');
-    expect(html).toContain('data-testid="right-panel-tab-deliverables"');
-    expect(html).toContain("Ready");
-    expect(html).toContain('data-testid="deliverables-slot"');
-    expect(html).not.toMatch(SIDE_STRIPE_RE);
+  it("puts the Ready tab next to Tasks only when the shelf is on", () => {
+    const header = (withShelf: boolean) =>
+      renderToStaticMarkup(
+        <TaskPanelHeader
+          activeTab="review"
+          {...(withShelf ? { deliverablesCount: 2, onChangeTab: () => undefined } : {})}
+          onClose={() => undefined}
+        />,
+      );
+    expect(header(true)).toContain('data-testid="right-panel-tab-review"');
+    expect(header(true)).toContain('data-testid="right-panel-tab-deliverables"');
+    expect(header(false)).not.toContain('data-testid="right-panel-tab-deliverables"');
+    expect(header(true)).not.toMatch(SIDE_STRIPE_RE);
   });
 
   it("renders WhileYouWereAwayStrip only when there are updates and links to Review & Ready", () => {

@@ -671,7 +671,12 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       if (input.card_id) {
         rec.messages = markChoiceAnswered(rec.messages, { cardId: input.card_id }, text);
       }
-      const userMessage = appendMessage(rec, { sender: "user", text, created_at: now });
+      const userMessage = appendMessage(rec, {
+        sender: "user",
+        text,
+        ...(input.surface === "quick" ? { surface: "quick" as const } : {}),
+        created_at: now,
+      });
       const aboutWorkspace = workspaceReply(rec, input, now);
       if (aboutWorkspace) {
         const reply = appendMessage(rec, aboutWorkspace);
@@ -737,6 +742,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
             sender: item.sender,
             text: clean,
             ...(item.task_ids && item.task_ids.length > 0 ? { task_ids: item.task_ids } : {}),
+            ...(item.surface ? { surface: item.surface } : {}),
             created_at: now,
           }),
         );
@@ -985,7 +991,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const rec = requireBot(botId);
       const now = new Date().toISOString();
       return saveDoc(rec, {
-        id: nextId("doc"),
+        id: input.id ?? nextId("doc"),
         bot_id: botId,
         title: input.title.trim() || "Untitled",
         kind: input.kind,

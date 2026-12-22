@@ -282,6 +282,14 @@ function SortableBotRow(props: {
           >
             {item.activeTaskCount}
           </span>
+        ) : props.shortcutLabel ? (
+          // Faint: the key that calls this bot from anywhere.
+          <span
+            data-testid={`uno2-bot-key-${item.bot.id}`}
+            className="text-xs font-normal text-muted-foreground/60 transition-opacity group-hover/bot:opacity-0 group-focus-within/bot:opacity-0"
+          >
+            {props.shortcutLabel}
+          </span>
         ) : null}
       </button>
       <div className="absolute inset-y-0 end-1 flex items-center">

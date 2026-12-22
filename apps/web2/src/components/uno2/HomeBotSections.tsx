@@ -102,7 +102,12 @@ function BotNeedsYouRow(props: { readonly item: BotInboxItem; readonly now: numb
     if (await send(reply)) setReply("");
   };
 
-  const open = () => void navigate({ to: "/bots/$botId", params: { botId: item.bot_id } });
+  const open = () =>
+    void navigate({
+      to: "/bots/$botId",
+      params: { botId: item.bot_id },
+      search: { task: item.task_id },
+    });
 
   return (
     <div

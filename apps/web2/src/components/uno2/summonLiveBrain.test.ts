@@ -28,13 +28,13 @@ describe("live brain switch", () => {
   });
 });
 
-describe("screen snapshot only when the phrase points at the screen", () => {
+describe("screen snapshot only when the phrase names the screen", () => {
   it.each([
-    "Что это за ошибка?",
-    "Посмотри, что тут не так",
     "Переведи текст на экране",
-    "What does this say?",
+    "Посмотри на мой экран",
+    "Что в этом окне?",
     "Look at my screen",
+    "What's in this window?",
   ])("«%s» — snapshot", (phrase) => expect(refersToScreen(phrase)).toBe(true));
 
   it.each([
@@ -42,6 +42,10 @@ describe("screen snapshot only when the phrase points at the screen", () => {
     "Скажи Куперу проверить deploy",
     "Open my work email",
     "Сколько у нас платящих клиентов?",
+    "Сделай это быстрее",
+    "Вот тут поправь и отправь",
+    "See if this works here",
+    "Open a new window",
   ])("«%s» — no snapshot", (phrase) => expect(refersToScreen(phrase)).toBe(false));
 });
 

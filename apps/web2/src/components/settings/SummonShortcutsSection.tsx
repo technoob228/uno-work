@@ -37,7 +37,9 @@ import {
   formatSummonShortcutLabel,
   VOICE_PREVIEW_SAMPLE,
 } from "../uno2/summonBar.logic";
+import { readSeesScreenPref } from "../uno2/SummonPrefs";
 import { BotMonogram, QuietButton } from "../uno2/uno2Layout";
+import { type EyesMode, readEyesMode, writeEyesMode } from "../uno2/useSummonEyes";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Switch } from "../ui/switch";
@@ -60,6 +62,52 @@ function defaultQuickBarShortcuts() {
     voice: "alt+space",
     screen: "ctrl+shift+space",
   } as const;
+}
+
+/** When the bot sees the screen and the camera: with the second key, or on every take. */
+export function EyesModeRow() {
+  const [mode, setMode] = useState<EyesMode>(() => readEyesMode());
+  return (
+    <SettingsRow
+      title="Screen and camera"
+      description={
+        mode === "always"
+          ? "The bot sees them every time you talk."
+          : readSeesScreenPref()
+            ? "The bot sees them with the shortcut. It also looks at your screen when you say “on my screen”."
+            : "The bot sees them only with the shortcut."
+      }
+      control={
+        <div
+          className="flex items-center gap-1"
+          role="group"
+          aria-label="Screen and camera"
+          data-testid="summon-eyes-mode"
+        >
+          {(
+            [
+              { id: "shortcut", label: "With the shortcut" },
+              { id: "always", label: "Always with voice" },
+            ] as const
+          ).map((option) => (
+            <Button
+              key={option.id}
+              type="button"
+              size="xs"
+              variant={mode === option.id ? "secondary" : "ghost"}
+              aria-pressed={mode === option.id}
+              onClick={() => {
+                writeEyesMode(option.id);
+                setMode(option.id);
+              }}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
+      }
+    />
+  );
 }
 
 function ShortcutCaptureRow(props: {
@@ -294,7 +342,7 @@ export function SummonShortcutsSection(props: {
 
   const showToggle = matches("Open Quick Bar", shortcuts.toggleShortcut);
   const showVoice = matches("Hold to talk (voice)", shortcuts.voiceShortcut);
-  const showScreen = matches("Ask about screen", shortcuts.screenShortcut);
+  const showScreen = matches("Talk with screen and camera", shortcuts.screenShortcut);
   const visibleBots = bots.filter((bot) =>
     matches(`Summon ${bot.name}`, listBotShortcutValues(shortcuts.botShortcuts[bot.id]).join(" ")),
   );
@@ -400,8 +448,8 @@ export function SummonShortcutsSection(props: {
         {showScreen ? (
           <ShortcutCaptureRow
             testId="summon-row-screen"
-            label="Ask about screen"
-            description="Open the Quick Bar with your active window attached"
+            label="Talk with screen and camera"
+            description="Same as talking, and the bot also sees your screen and camera. Works mid-sentence too."
             shortcut={shortcuts.screenShortcut}
             defaultShortcut={defaults.screen}
             warning={describeSummonRegistrationConflict(
@@ -419,6 +467,7 @@ export function SummonShortcutsSection(props: {
             onReset={() => updateConfig({ screenShortcut: defaults.screen })}
           />
         ) : null}
+        {showScreen ? <EyesModeRow /> : null}
       </SettingsSection>
 
       {visibleBots.length > 0 ? (

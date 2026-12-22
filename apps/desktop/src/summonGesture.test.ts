@@ -172,17 +172,79 @@ describe("summon gesture", () => {
     expect(commands[0]).toMatchObject({ type: "start", destination: "work", botId: "cooper" });
   });
 
-  it("keeps the 'open only' and screen shortcuts as plain opens", () => {
+  it("keeps the 'open only' shortcut a plain open", () => {
     expect(runSummonGesture([down("alt+c", 0, { gesture: "open" })]).commands[0]).toMatchObject({
       type: "open-type",
       botId: "cooper",
     });
-    expect(
-      types(
-        runSummonGesture([down("ctrl+shift+space", 0, { target: { kind: "screen", botId: null } })])
-          .commands,
-      ),
-    ).toEqual(["open-screen"]);
+  });
+
+  describe("the second key: talk with screen and camera", () => {
+    const EYES = "ctrl+shift+space";
+    const eyes = (ts: number, extra: Parameters<typeof down>[2] = {}) =>
+      down(EYES, ts, { target: { kind: "screen", botId: null }, ...extra });
+
+    it("starts listening with eyes; pressed again, sends", () => {
+      const { state, commands } = runSummonGesture([
+        eyes(0),
+        { type: "up", shortcut: EYES, ts: 90 },
+        eyes(2_000),
+      ]);
+      expect(types(commands)).toEqual(["start", "hands-free", "send"]);
+      expect(commands[0]).toMatchObject({ withScreen: true, reveal: "now", botId: null });
+      expect(state.phase).toBe("idle");
+    });
+
+    it("joins a take already going, then either key sends", () => {
+      for (const last of [down("meta+/", 3_000), eyes(3_000)]) {
+        const { commands } = runSummonGesture([
+          down("meta+/", 0),
+          { type: "up", shortcut: "meta+/", ts: 90 },
+          eyes(1_000),
+          { type: "up", shortcut: EYES, ts: 1_100 },
+          last,
+        ]);
+        expect(types(commands)).toEqual(["start", "hands-free", "add-screen", "send"]);
+      }
+    });
+
+    it("the first key alone never looks", () => {
+      const { commands } = runSummonGesture([down("meta+/", 0)]);
+      expect(commands[0]).not.toHaveProperty("withScreen");
+    });
+
+    it("opens over Uno Work too, but leaves a take in its chat alone", () => {
+      expect(runSummonGesture([eyes(0, { destination: "work" })]).commands[0]).toMatchObject({
+        type: "start",
+        destination: "pill",
+        withScreen: true,
+      });
+      const { state, commands } = runSummonGesture([
+        down("meta+/", 0, { destination: "work" }),
+        eyes(1_000, { destination: "work" }),
+      ]);
+      expect(types(commands)).toEqual(["start"]);
+      expect(state.phase).toBe("listening");
+    });
+
+    it("as a lone modifier it looks only after a clean press", () => {
+      const bare = (ts: number) =>
+        down("right-command", ts, { target: { kind: "screen", botId: null }, bareModifier: true });
+      const chord = runSummonGesture([
+        bare(0),
+        { type: "chord", shortcut: "right-command", ts: 60 },
+      ]);
+      expect(chord.commands.at(-1)).toMatchObject({ type: "cancel", silent: true });
+      expect(types(chord.commands)).not.toContain("reveal");
+      const clean = runSummonGesture([bare(0), { type: "reveal-timeout", ts: 150 }]);
+      expect(clean.commands.at(-1)).toMatchObject({ type: "reveal", withScreen: true });
+      const joined = runSummonGesture([
+        down("meta+/", 0),
+        bare(1_000),
+        { type: "up", shortcut: "right-command", ts: 1_080 },
+      ]);
+      expect(types(joined.commands)).toEqual(["start", "add-screen"]);
+    });
   });
 
   it("'always listen' sends on any release", () => {

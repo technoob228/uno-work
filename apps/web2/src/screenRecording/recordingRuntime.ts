@@ -57,6 +57,11 @@ export function realPipelineDeps(environmentId: string): PipelineDeps {
     grabFrames: grabFramesFromBlob,
     removePaths: (paths) => filesApi(id).delete({ paths }),
     deleteCloud: (input) => filesApi(id).cloudDelete(input),
+    fileSize: (path) =>
+      filesApi(id)
+        .stat({ path })
+        .then((entry) => (entry.kind === "file" ? entry.size : null))
+        .catch(() => null),
     folderExists: (path) =>
       filesApi(id)
         .stat({ path })
