@@ -88,6 +88,7 @@ const clientSettings: ClientSettings = {
   sidebarProjectSortOrder: "manual",
   sidebarThreadSortOrder: "created_at",
   timestampFormat: "24-hour",
+  sidebarViewState: { "uno-work:sidebar:project-filter": '["a"]' },
 };
 
 const savedRegistryRecord: PersistedSavedEnvironmentRecord = {
@@ -271,5 +272,19 @@ describe("clientPersistence", () => {
         secretStorage,
       }),
     ).toBe("bearer-token");
+  });
+
+  it("keeps the readable settings when one value is from another version", () => {
+    const settingsPath = makeTempPath("client-settings.json");
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        settings: { sidebarProjectSortOrder: "manual", sidebarThreadSortOrder: "newer", extra: 1 },
+      }),
+    );
+    const read = readClientSettings(settingsPath)!;
+    expect(read.sidebarProjectSortOrder).toBe("manual");
+    writeClientSettings(settingsPath, read);
+    expect(JSON.parse(fs.readFileSync(settingsPath, "utf8")).settings.extra).toBe(1);
   });
 });
