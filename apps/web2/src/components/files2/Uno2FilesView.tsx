@@ -130,6 +130,7 @@ import { CloudVersionsButton } from "./CloudVersionsButton";
 import { FinderItemViewer } from "./FinderItemViewer";
 import { FinderNewProjectButton } from "./FinderNewProjectButton";
 import { QuickLook } from "./FinderPreview";
+import { moveDraggedFile } from "./moveByDrag";
 import { Uno2FilesDialogs, type Files2Dialog } from "./Uno2FilesDialogs";
 import { Uno2FilesOfflineState } from "./Uno2FilesOfflineState";
 import {
@@ -900,6 +901,12 @@ export function Uno2FilesView() {
   };
 
   const handlersFor = (column: number | null): ItemHandlers => ({
+    onMoveInto: async (moved, folder) => {
+      flushOpenFile();
+      const to = await moveDraggedFile(queryClient, moved, folder);
+      if (to === null || search.file !== moved.path) return;
+      setPlace(searchFromLocation(locationOfFsPath(to.environmentId, to.folder), to.path));
+    },
     onPrefetch: prefetchItem,
     onPick: (item) => {
       if (column === null) {

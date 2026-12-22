@@ -127,6 +127,7 @@ import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFullscreenFiles } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
+import { useBotChatDrop } from "../sidebar/useSidebarChatDrag";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -218,6 +219,7 @@ function SortableBotRow(props: {
   readonly jumpBadge?: string | null;
 }) {
   const { item } = props;
+  const chatDrop = useBotChatDrop(item.bot.id, props.onOpen);
   const {
     attributes,
     listeners,
@@ -237,8 +239,10 @@ function SortableBotRow(props: {
       }}
       {...attributes}
       {...listeners}
+      {...chatDrop}
       className={cn(
         "group/bot relative list-none rounded-lg select-none",
+        "data-[chat-drop-target]:bg-sidebar-row-hover data-[chat-drop-target]:ring-1 data-[chat-drop-target]:ring-primary/60",
         isDragging && "z-20 bg-card shadow-md ring-1 ring-border",
       )}
       data-testid={`uno2-bot-item-${item.bot.id}`}
@@ -295,7 +299,16 @@ function SortableBotRow(props: {
   );
 }
 
-function SortableSidebarSection(props: {
+/**
+ * The section drags from anywhere inside it, except from a row that is itself
+ * something to drag (a chat, carried onto another chat or a bot): dnd-kit
+ * cancels every native drag that starts after it took the pointer.
+ */
+export function startsOnNativeDragSource(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[draggable="true"]') !== null;
+}
+
+export function SortableSidebarSection(props: {
   readonly block: WorkspaceBlock;
   readonly isTrailingThreads: boolean;
   readonly canMoveUp: boolean;
@@ -322,6 +335,10 @@ function SortableSidebarSection(props: {
       style={{ transform: CSS.Translate.toString(transform), transition }}
       {...attributes}
       {...listeners}
+      onPointerDown={(event) => {
+        if (startsOnNativeDragSource(event.target)) return;
+        listeners?.onPointerDown?.(event);
+      }}
       data-testid={`uno2-section-${block.id}`}
       className={cn(
         "group/sec relative rounded-lg select-none outline-none focus-visible:ring-1 focus-visible:ring-ring",

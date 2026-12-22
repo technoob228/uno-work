@@ -5184,12 +5184,8 @@ export default function Sidebar() {
       <SidebarGroup className="min-h-full flex-1 px-[var(--sidebar-content-inset)] pt-1 pb-1">
         {/* A cloud chat asks to start a chat here (chatRequests/): above everything else.
             2.0 shows these requests in Home → Needs you, not in Threads. */}
-        {unoWorkV2 ? null : (
-          <>
-            <SidebarChatRequests />
-            <SidebarSharedWithMe />
-          </>
-        )}
+        {unoWorkV2 ? null : <SidebarChatRequests />}
+        <SidebarSharedWithMe />
         <SidebarDraftsBlock />
         <TooltipProvider delay={150} closeDelay={0} timeout={400}>
           <ul
@@ -5414,7 +5410,7 @@ export default function Sidebar() {
           )}
           <SidebarFooter className="gap-1 px-[var(--sidebar-content-inset)] py-1 empty:hidden">
             <SidebarThreadUndoNotice />
-            {unoWorkV2 ? null : <SidebarUpdatePill />}
+            <SidebarUpdatePill />
           </SidebarFooter>
           {showPanel
             ? createPortal(
@@ -5686,7 +5682,7 @@ export default function Sidebar() {
       )}
       <SidebarFooter className="gap-1 px-[var(--sidebar-content-inset)] py-1.5">
         <SidebarThreadUndoNotice />
-        {unoWorkV2 ? null : <SidebarUpdatePill />}
+        <SidebarUpdatePill />
       </SidebarFooter>
 
       {sharedDialogs}

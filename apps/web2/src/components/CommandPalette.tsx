@@ -42,6 +42,7 @@ import {
   SparklesIcon,
   SquarePenIcon,
   TerminalIcon,
+  WorkflowIcon,
   TextSearchIcon,
 } from "lucide-react";
 import {
@@ -162,6 +163,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { openNewProject } from "../navigation/newProjectStore";
+import { useAutomationsShown } from "./automations/useAutomations";
 import { useWorkspaceUiStore } from "../uno2/workspaceUiStore";
 import { useFeatureFlag } from "../hooks/useFeatureFlags";
 import { isUno2ThreadsChat } from "../uno2/sidebar2.logic";
@@ -491,6 +493,7 @@ function OpenCommandPaletteDialog() {
   const assistantChat = useAssistantChat();
   const assistantConversations = useAssistantConversations();
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const automationsShown = useAutomationsShown();
   const {
     activeDraftThread,
     activeThread,
@@ -1244,6 +1247,18 @@ function OpenCommandPaletteDialog() {
               ? { on: !useDocumentDictationStore.getState().wanted }
               : {};
           await runAppCommand(command.id, args, { source: "palette" });
+        },
+      });
+    }
+    if (automationsShown) {
+      actionItems.push({
+        kind: "action",
+        value: "action:go-automations",
+        searchTerms: ["automations", "recurring", "schedule", "every day", "repeat", "tasks"],
+        title: "Automations",
+        icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({ to: "/automations" });
         },
       });
     }

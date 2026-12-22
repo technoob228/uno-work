@@ -12,6 +12,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import {
   acceptsChatDrop,
+  botComposerDropKey,
   readChatDrag,
   useComposerDropStore,
   writeChatDrag,
@@ -68,4 +69,30 @@ export function useSidebarChatDrag(threadRef: ScopedThreadRef) {
     }),
     [dropTarget, onDragLeave, onDragOver, onDragStart, onDrop],
   );
+}
+
+/** A bot's row takes the same drops: they wait in that bot's message box. */
+export function useBotChatDrop(botId: string, onOpen: () => void) {
+  const [dropTarget, setDropTarget] = useState(false);
+  return {
+    onDragOver: (event: DragEvent<HTMLElement>) => {
+      if (!acceptsChatDrop(event.dataTransfer)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setDropTarget(true);
+    },
+    onDragLeave: () => setDropTarget(false),
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      setDropTarget(false);
+      if (!acceptsChatDrop(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const chats = readChatDrag(event.dataTransfer);
+      const files = Array.from(event.dataTransfer.files);
+      if (chats.length === 0 && files.length === 0) return;
+      useComposerDropStore.getState().offer(botComposerDropKey(botId), { files, chats });
+      onOpen();
+    },
+    "data-chat-drop-target": dropTarget ? "" : undefined,
+  };
 }

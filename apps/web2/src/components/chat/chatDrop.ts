@@ -75,6 +75,9 @@ export interface ComposerDrop {
   readonly chats: ReadonlyArray<ScopedThreadRef>;
 }
 
+/** A bot's message box in the same store (a chat's key is `environment:thread`). */
+export const botComposerDropKey = (botId: string): string => `bot/${botId}`;
+
 interface ComposerDropState {
   /** By composer key: a draft's id or a chat's scoped key. */
   readonly pending: Readonly<Record<string, ComposerDrop>>;

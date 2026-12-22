@@ -19,6 +19,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  type DragEvent,
 } from "react";
 
 import { cn } from "../../lib/utils";
@@ -33,6 +34,7 @@ import {
   type ResizeCssVarTarget,
 } from "./FinderChrome";
 import { kindLabel } from "./FinderPreview";
+import { FILE_DRAG_TYPE, readFileDrag, type DraggedFile } from "./moveByDrag";
 import { sortItems, type SortKey } from "./finderModel";
 import type { FinderItem, FolderListing } from "./useFinderData";
 
@@ -42,7 +44,46 @@ export interface ItemHandlers {
   readonly onMenu: (item: FinderItem, event: ReactMouseEvent) => void;
   /** Pointer hover / down / focus prefetch so opening a file feels instant. */
   readonly onPrefetch?: (item: FinderItem) => void;
+  /** An item dragged onto a folder of the same computer. */
+  readonly onMoveInto?: (moved: DraggedFile, folder: FinderItem) => void;
 }
+
+/** Files and folders on a computer are picked up with the mouse and dropped onto a folder. */
+function dragProps(item: FinderItem, handlers: ItemHandlers) {
+  const target = item.target;
+  if (target.type !== "fs" || !handlers.onMoveInto) return {};
+  const mark = (event: DragEvent<HTMLElement>, on: boolean) =>
+    event.currentTarget.toggleAttribute("data-drop-target", on);
+  return {
+    draggable: true,
+    onDragStart: (event: DragEvent<HTMLElement>) => {
+      const dragged: DraggedFile = { environmentId: target.environmentId, path: target.path };
+      event.dataTransfer.setData(FILE_DRAG_TYPE, JSON.stringify(dragged));
+      event.dataTransfer.effectAllowed = "move";
+    },
+    ...(item.isFolder
+      ? {
+          onDragOver: (event: DragEvent<HTMLElement>) => {
+            if (!event.dataTransfer.types.includes(FILE_DRAG_TYPE)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            mark(event, true);
+          },
+          onDragLeave: (event: DragEvent<HTMLElement>) => mark(event, false),
+          onDrop: (event: DragEvent<HTMLElement>) => {
+            if (!event.dataTransfer.types.includes(FILE_DRAG_TYPE)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            mark(event, false);
+            const moved = readFileDrag(event.dataTransfer, item);
+            if (moved) handlers.onMoveInto?.(moved, item);
+          },
+        }
+      : {}),
+  };
+}
+
+const DROP_TARGET_CLASS = "data-drop-target:bg-primary/15 data-drop-target:ring-1 data-drop-target:ring-primary/60";
 
 export interface GridLayout {
   readonly ids: ReadonlyArray<string>;
@@ -195,13 +236,17 @@ export function IconsView(props: {
               role="option"
               aria-selected={selected}
               data-item-id={item.id}
+              {...dragProps(item, props.handlers)}
               onPointerEnter={() => props.handlers.onPrefetch?.(item)}
               onPointerDown={() => props.handlers.onPrefetch?.(item)}
               onFocus={() => props.handlers.onPrefetch?.(item)}
               onClick={() => props.handlers.onPick(item)}
               onDoubleClick={() => props.handlers.onOpen(item)}
               onContextMenu={(event) => props.handlers.onMenu(item, event)}
-              className="group/tile flex h-[104px] min-w-0 cursor-default flex-col items-center gap-1 rounded-lg p-1.5 outline-none"
+              className={cn(
+                "group/tile flex h-[104px] min-w-0 cursor-default flex-col items-center gap-1 rounded-lg p-1.5 outline-none",
+                DROP_TARGET_CLASS,
+              )}
               title={item.where ? `${item.name} — ${item.where}` : item.name}
             >
               <span
@@ -370,6 +415,7 @@ export function ListView(props: {
               <tr
                 key={item.id}
                 data-item-id={item.id}
+                {...dragProps(item, props.handlers)}
                 aria-selected={selected}
                 onPointerEnter={() => props.handlers.onPrefetch?.(item)}
                 onPointerDown={() => props.handlers.onPrefetch?.(item)}
@@ -378,6 +424,7 @@ export function ListView(props: {
                 onContextMenu={(event) => props.handlers.onMenu(item, event)}
                 className={cn(
                   "h-7 cursor-default select-none",
+                  DROP_TARGET_CLASS,
                   selected
                     ? "bg-muted group-focus-within/finder:bg-primary group-focus-within/finder:text-primary-foreground group-focus-within/finder:[&_svg]:text-primary-foreground"
                     : index % 2 === 0
@@ -524,6 +571,7 @@ export function FinderColumn(props: {
                   role="option"
                   aria-selected={picked}
                   data-item-id={item.id}
+                  {...dragProps(item, props.handlers)}
                   onPointerEnter={() => props.handlers.onPrefetch?.(item)}
                   onPointerDown={() => props.handlers.onPrefetch?.(item)}
                   onFocus={() => props.handlers.onPrefetch?.(item)}
@@ -533,6 +581,7 @@ export function FinderColumn(props: {
                   title={item.name}
                   className={cn(
                     "mx-1 flex h-7 w-[calc(100%-0.5rem)] cursor-default items-center gap-2 rounded-md px-2 text-left text-sm select-none",
+                    DROP_TARGET_CLASS,
                     picked
                       ? props.focused
                         ? "bg-muted group-focus-within/finder:bg-primary group-focus-within/finder:text-primary-foreground group-focus-within/finder:[&_svg]:text-primary-foreground"

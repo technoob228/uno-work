@@ -53,3 +53,45 @@ describe("bot composer pictures", () => {
     expect(appendImagesToMessage("hi", [])).toBe("hi");
   });
 });
+
+describe("a chat attached to a bot message", () => {
+  it("is named as a transcript to read, with no public link", () => {
+    const text = appendImagesToMessage("go on", [
+      {
+        kind: "chat",
+        name: "Chat - Fix the login page.md",
+        localPath: "/Users/me/Recordings/2026-12/Chat - Fix the login page.md",
+        driveKey: null,
+        shareUrl: null,
+      },
+    ]);
+    expect(text).toContain("another chat's transcript, read it for context");
+    expect(text).toContain("/Users/me/Recordings/2026-12/Chat - Fix the login page.md");
+    expect(text).not.toContain("- Link:");
+  });
+});
+
+describe("a file attached to a bot message", () => {
+  it("keeps its name and gets no public link", async () => {
+    const createShareLink = vi.fn(async () => "https://example.com/x");
+    const saved = await saveBotImage(
+      {
+        homePath: async () => "/home/me",
+        writeFile: vi.fn(async () => undefined),
+        uploadToDrive: vi.fn(async () => "a/Report.pdf"),
+        createShareLink,
+      } as never,
+      { file: new File(["%PDF"], "Report.pdf", { type: "application/pdf" }), kind: "file" },
+    );
+    expect(saved.localPath).toMatch(/Report\.pdf$/);
+    expect(saved.shareUrl).toBeNull();
+    expect(createShareLink).not.toHaveBeenCalled();
+    expect(appendImagesToMessage("look", [saved])).toContain("**Report.pdf** (file)");
+  });
+
+  it("doesn't make up an extension for a file without one", () => {
+    expect(botImageFileName({ name: "Makefile", type: "" }, new Date(2026, 11, 22))).toMatch(
+      / Makefile$/,
+    );
+  });
+});

@@ -1821,6 +1821,7 @@ export function FluidBotView(props: {
                 key={activeBot.id}
                 botId={activeBot.id}
                 botName={activeBot.name}
+                takesSidebarDrops
                 projectCwd={activeBotProjectCwd}
                 draft={draft}
                 onDraftChange={setDraft}
