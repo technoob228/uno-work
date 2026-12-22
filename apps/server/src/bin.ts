@@ -1,3 +1,4 @@
+import { ignoreClosedOutput, watchDesktopParent } from "./desktopParentWatch.ts";
 import { guardNodeStatsPrototype } from "./nodeStatsGuard.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,6 +12,10 @@ import packageJson from "../package.json" with { type: "json" };
 
 // Before anything can format an error that holds an fs.Stats (see the module).
 guardNodeStatsPrototype();
+// The desktop is gone: its closed output is not an error, and this server stops
+// too instead of living on next to the next one (see the module).
+ignoreClosedOutput();
+watchDesktopParent();
 
 const CliRuntimeLayer = Layer.mergeAll(NodeServices.layer, NetService.layer);
 

@@ -5,6 +5,8 @@
  *
  * Both run only where Uno Work updates itself (a cloud computer installed
  * with the updater drop-in); on a desktop or in dev they return at once.
+ * Chats cut off by a plain restart are continued on a desktop too: there every
+ * app update and "Restart now" is one ({@link continuesAfterRestart}).
  */
 import { CommandId, MessageId, type OrchestrationThread, type ThreadId } from "@t3tools/contracts";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
@@ -216,14 +218,22 @@ const sendContinuation = (thread: OrchestrationThread, noteBody: string) =>
   );
 
 /**
+ * Where a clean restart continues the chats it cut off: a cloud computer with
+ * the updater and, since 22.12, the desktop app — the person had to notice the
+ * silence and press Try again after every update. Not a dev or headless server.
+ */
+export const continuesAfterRestart = (mode: "web" | "desktop", hasUpdater: boolean): boolean =>
+  hasUpdater || mode === "desktop";
+
+/**
  * While this daemon stops (a restart, a deploy, the computer shutting down):
  * who was working, for the next one. Runs before the provider sessions are
  * torn down, and nothing has marked those turns as failed: runtime events are
  * ignored from the first moment of the stop (daemonStopping.ts).
  */
 export const rememberWorkingTurnsAtStop = Effect.gen(function* () {
-  if (!selfUpdatePathsFromEnv()) return;
   const config = yield* ServerConfig;
+  if (!continuesAfterRestart(config.mode, selfUpdatePathsFromEnv() !== null)) return;
   const turns = yield* workingTurnsNow;
   if (turns.length === 0) return;
   yield* Effect.promise(() => writeRestartTurns(config.stateDir, turns, Date.now()));
@@ -235,8 +245,8 @@ export const rememberWorkingTurnsAtStop = Effect.gen(function* () {
  * to read after a crash.
  */
 export const continueTurnsAfterRestart = Effect.gen(function* () {
-  if (!selfUpdatePathsFromEnv()) return;
   const config = yield* ServerConfig;
+  if (!continuesAfterRestart(config.mode, selfUpdatePathsFromEnv() !== null)) return;
   yield* continueTurnsAfterRestartWith({ stateDir: config.stateDir });
 });
 
