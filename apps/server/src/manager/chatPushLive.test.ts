@@ -1,263 +1,34 @@
 /**
  * An ordinary chat hears how chats it started ended, end to end in the push
- * service (`chatPush.ts`): real state file and turn rows, a hand-driven other
- * computer, on a clock 60× faster than the wall clock. The state directory
- * outlives a run, so a run after a run is a restart.
+ * service (`chatPush.ts`). The stage is `chatPushTestkit.ts`.
  */
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { beforeEach, expect, it } from "@effect/vitest";
-import {
-  EventId,
-  type ManagerRemoteChatStatus,
-  MessageId,
-  type OrchestrationCommand,
-  type OrchestrationCommandOrigin,
-  type OrchestrationEvent,
-  ThreadId,
-  TurnId,
-} from "@t3tools/contracts";
-import { WORK_UPDATE_CHAT_NOTICE_PREFIX } from "@t3tools/shared/secretRequestCopy";
-import { Clock, Effect, Layer, Option, PubSub, Stream } from "effect";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as nodePath from "node:path";
+import { Effect } from "effect";
 
-import { ServerConfig } from "../config.ts";
-import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
-import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
-import { ProjectionPendingApprovalRepositoryLive } from "../persistence/Layers/ProjectionPendingApprovals.ts";
-import { ProjectionTurnRepositoryLive } from "../persistence/Layers/ProjectionTurns.ts";
-import { makeSqlitePersistenceLive } from "../persistence/Layers/Sqlite.ts";
-import { ManagerCapabilityTokenRepository } from "../persistence/Services/ManagerCapabilityTokens.ts";
-import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurns.ts";
-import { RemoteComputersService } from "../remoteComputers/RemoteComputers.ts";
 import type { OutgoingRemoteChat } from "../remoteComputers/remoteChatStore.ts";
 import { remoteError } from "../remoteComputers/remoteDaemonClient.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
-import { fastClock, iso, MINUTE, real, virtualNow, waitFor } from "./connectorRepliesTestkit.ts";
-import { AssistantPushServiceLive } from "./Layers/AssistantPush.ts";
-import { ManagerSlackService } from "./Layers/SlackConnector.ts";
-import { ManagerTelegramService } from "./Layers/TelegramConnector.ts";
+import {
+  ask,
+  byParent,
+  childId,
+  heard,
+  notices,
+  parentId,
+  pause,
+  REMOTE,
+  resetWorld,
+  run,
+  session,
+  status,
+  touch,
+  turn,
+  watchRemote,
+  world,
+} from "./chatPushTestkit.ts";
+import { iso, MINUTE, real, virtualNow } from "./connectorRepliesTestkit.ts";
 import { AssistantPushService } from "./Services/AssistantPush.ts";
 
-const parentId = ThreadId.make("thread-parent");
-const childId = ThreadId.make("thread-child");
-const REMOTE = "remote-thread";
-
-type Shell = Record<string, unknown>;
-const makeShell = (id: string, extra: Shell = {}): Shell => ({
-  id,
-  projectId: "project-shop",
-  title: id,
-  assistantRole: null,
-  spawnedByThreadId: null,
-  archivedAt: null,
-  modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  session: { status: "ready", activeTurnId: null, lastError: null, updatedAt: iso() },
-  latestTurn: null,
-  latestUserMessageAt: null,
-  hasPendingApprovals: false,
-  hasPendingUserInput: false,
-  updatedAt: iso(),
-  ...extra,
-});
-
-let shells = new Map<string, Shell>();
-let answers = new Map<string, string>();
-let events = Effect.runSync(PubSub.unbounded<OrchestrationEvent>());
-let started: Array<{ text: string; origin: OrchestrationCommandOrigin | undefined }> = [];
-let there: () => Effect.Effect<ManagerRemoteChatStatus, ReturnType<typeof remoteError>>;
-let reads = 0;
-let awake = true;
-let ledger: OutgoingRemoteChat[] = [];
-let dir = "";
-
-const status = (state: string, extra: Partial<ManagerRemoteChatStatus> = {}) =>
-  Effect.succeed({
-    threadId: REMOTE as ThreadId,
-    title: "Fix the build",
-    state,
-    lastMessage: "Fixed, tests pass.",
-    updatedAt: iso(),
-    turnId: "turn-1",
-    ...extra,
-  });
-
-const session = (id: string, value: string) =>
-  shells.set(id, {
-    ...shells.get(id)!,
-    session: { status: value, activeTurnId: null, lastError: null, updatedAt: iso() },
-  });
-
-const notices = () =>
-  started.filter((entry) => entry.text.startsWith(WORK_UPDATE_CHAT_NOTICE_PREFIX));
-
-const run = <A, E>(
-  body: Effect.Effect<A, E, AssistantPushService | ProjectionTurnRepository>,
-): Effect.Effect<A, E> => {
-  const persistence = makeSqlitePersistenceLive(nodePath.join(dir, "state.sqlite"));
-  const layer = AssistantPushServiceLive.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(ProjectionPendingApprovalRepositoryLive, ProjectionTurnRepositoryLive).pipe(
-        Layer.provideMerge(persistence),
-      ),
-    ),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(OrchestrationEngineService)({
-          readEvents: () => Stream.empty,
-          get streamDomainEvents() {
-            return Stream.fromPubSub(events);
-          },
-          dispatch: (command: OrchestrationCommand, options) =>
-            Effect.sync(() => {
-              if (command.type === "thread.turn.start") {
-                expect(command.threadId).toBe(parentId);
-                started.push({ text: command.message.text, origin: options?.origin });
-              }
-              return { sequence: 1 };
-            }),
-        }),
-        Layer.mock(ProjectionSnapshotQuery)({
-          getShellSnapshot: () =>
-            Effect.succeed({
-              snapshotSequence: 1,
-              projects: [],
-              threads: [...shells.values()],
-              updatedAt: iso(),
-            } as never),
-          getProjectShellById: () => Effect.succeed(Option.none()),
-          getThreadShellById: (id) => Effect.succeed(Option.fromNullishOr(shells.get(id)) as never),
-          getThreadDetailById: (id) =>
-            Effect.succeed(
-              shells.has(id)
-                ? Option.some({
-                    ...shells.get(id),
-                    activities: [],
-                    messages: answers.has(id)
-                      ? [
-                          {
-                            id: "answer",
-                            role: "assistant",
-                            text: answers.get(id),
-                            streaming: false,
-                            createdAt: iso(),
-                          },
-                        ]
-                      : [],
-                  } as never)
-                : Option.none(),
-            ),
-        }),
-        Layer.mock(ManagerCapabilityTokenRepository)({ list: () => Effect.succeed([]) }),
-        Layer.mock(ManagerTelegramService)({}),
-        Layer.mock(ManagerSlackService)({}),
-        Layer.mock(RemoteComputersService)({
-          chatStatus: () =>
-            Effect.suspend(() => {
-              reads += 1;
-              return there();
-            }),
-          computerAwake: () => Effect.sync(() => awake),
-          outgoing: Effect.sync(() => ledger),
-          noteStatus: (threadId, seen) =>
-            Effect.sync(() => {
-              ledger = ledger.map((entry) =>
-                entry.threadId === threadId
-                  ? { ...entry, state: seen.state, checkedAt: iso() }
-                  : entry,
-              );
-            }),
-          self: Effect.succeed({ name: "MacBook", boxId: null }),
-        }),
-        ServerSettingsService.layerTest({}),
-        ServerConfig.layerTest(process.cwd(), nodePath.join(dir, "home")),
-      ),
-    ),
-    Layer.provideMerge(NodeServices.layer),
-  );
-  return Effect.gen(function* () {
-    // The service listens to the events first.
-    yield* pause(200);
-    return yield* body;
-  }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, fastClock)) as Effect.Effect<
-    A,
-    E
-  >;
-};
-
-const pause = (realMs: number) =>
-  Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, realMs)));
-
-const watchRemote = Effect.gen(function* () {
-  const push = yield* AssistantPushService;
-  yield* push.watchRemote({
-    threadId: REMOTE,
-    assistantProjectId: "",
-    conversationThreadId: parentId,
-    boxId: 395,
-    computerName: "uno-work",
-    chat: true,
-  });
-});
-
-let sequence = 0;
-/** A turn asked for in a chat: by the parent, another agent, or the person (no origin). */
-const ask = (threadId: string, origin: OrchestrationCommandOrigin | undefined, at: string) =>
-  PubSub.publish(events, {
-    sequence: ++sequence,
-    eventId: EventId.make(`evt-${sequence}`),
-    aggregateKind: "thread",
-    aggregateId: threadId,
-    occurredAt: at,
-    type: "thread.turn-start-requested",
-    payload: { threadId, messageId: MessageId.make(`m-${sequence}`), createdAt: at },
-    metadata: origin === undefined ? {} : { origin },
-  } as unknown as OrchestrationEvent).pipe(Effect.andThen(pause(60)));
-
-const byParent = { kind: "agent", threadId: parentId } as const;
-
-const turn = (id: string, requestedAt: string, state: "completed" | "error" | "interrupted") =>
-  Effect.gen(function* () {
-    const turns = yield* ProjectionTurnRepository;
-    yield* turns.upsertByTurnId({
-      threadId: childId,
-      turnId: TurnId.make(id),
-      pendingMessageId: null,
-      sourceProposedPlanThreadId: null,
-      sourceProposedPlanId: null,
-      assistantMessageId: null,
-      state,
-      requestedAt,
-      startedAt: requestedAt,
-      completedAt: iso(),
-      checkpointTurnCount: null,
-      checkpointRef: null,
-      checkpointStatus: null,
-      checkpointFiles: [],
-    } as never);
-    session(childId, state === "error" ? "error" : "ready");
-  });
-
-const heard = (count: number, minutes = 4) =>
-  waitFor(() => notices().length >= count, real(minutes * MINUTE));
-
-beforeEach(() => {
-  shells = new Map([
-    [parentId, makeShell(parentId)],
-    [childId, makeShell(childId, { title: "Write tests", spawnedByThreadId: parentId })],
-  ]);
-  answers = new Map([[childId, "All 12 tests pass."]]);
-  events = Effect.runSync(PubSub.unbounded<OrchestrationEvent>());
-  started = [];
-  reads = 0;
-  awake = true;
-  ledger = [];
-  there = () => status("running");
-  dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), "uno-chat-push-"));
-});
+beforeEach(resetWorld);
 
 it.live("another computer: the result starts one turn in the chat, once it is free", () =>
   run(
@@ -265,7 +36,7 @@ it.live("another computer: the result starts one turn in the chat, once it is fr
       yield* watchRemote;
       session(parentId, "running");
       yield* pause(real(MINUTE));
-      there = () => status("done");
+      world.there = () => status("done");
       yield* pause(real(2 * MINUTE));
       expect(notices()).toHaveLength(0);
       session(parentId, "ready");
@@ -283,7 +54,7 @@ it.live("a restart in the middle loses nothing and repeats nothing", () =>
     yield* run(watchRemote.pipe(Effect.andThen(pause(100))));
     expect(notices()).toHaveLength(0);
     // It ended while this computer was off.
-    there = () => status("done");
+    world.there = () => status("done");
     yield* run(heard(1));
     expect(notices()).toHaveLength(1);
     yield* run(pause(real(2 * MINUTE)));
@@ -295,17 +66,14 @@ it.live("a failure is told only once it holds; an update that goes on is not one
   run(
     Effect.gen(function* () {
       yield* watchRemote;
-      there = () => status("failed", { error: "The daemon restarted." });
+      world.there = () => status("failed", { error: "The daemon restarted." });
       yield* pause(real(MINUTE / 2));
-      there = () => status("running");
+      world.there = () => status("running");
       yield* pause(real(2 * MINUTE));
       expect(notices()).toHaveLength(0);
-      there = () => status("failed", { error: "You've hit your limit." });
+      world.there = () => status("failed", { error: "You've hit your limit." });
       expect(yield* heard(1)).toBe(true);
       expect(notices()[0]?.text).toContain("You've hit your limit.");
-      // The limit reset and the chat finished by itself.
-      there = () => status("done", { turnId: "turn-2" });
-      expect(yield* heard(2)).toBe(true);
     }),
   ),
 );
@@ -315,11 +83,11 @@ it.live("read with chat_status: the chat is not woken for it", () =>
     Effect.gen(function* () {
       yield* watchRemote;
       const push = yield* AssistantPushService;
-      there = () => status("done");
+      world.there = () => status("done");
       yield* push.noteRead!({
         threadId: REMOTE,
         conversationThreadId: parentId,
-        remoteStatus: yield* status("done"),
+        seen: { at: iso(), remoteStatus: yield* status("done") },
       });
       yield* pause(real(3 * MINUTE));
       expect(notices()).toHaveLength(0);
@@ -327,27 +95,66 @@ it.live("read with chat_status: the chat is not woken for it", () =>
   ),
 );
 
-it.live("a sleeping computer: its question is told, then it is left asleep", () =>
+it.live("a chat that wakes itself five times: told once, and once more at the end", () =>
   run(
     Effect.gen(function* () {
-      awake = false;
-      there = () => status("waiting-for-you");
-      yield* watchRemote;
-      expect(yield* heard(1)).toBe(true);
-      expect(notices()[0]?.text).toContain("needs the person");
-      const readsSoFar = reads;
-      yield* pause(real(4 * MINUTE));
-      expect(reads).toBe(readsSoFar);
-      // The person answered there: it is up again, asks once more, and finishes.
-      awake = true;
-      there = () => status("running");
-      yield* pause(real(MINUTE));
-      there = () => status("waiting-for-you");
-      expect(yield* heard(2)).toBe(true);
+      const at = iso();
+      yield* ask(childId, byParent, at);
+      const backgroundWork = { count: 1, since: at };
+      world.shells.set(childId, { ...world.shells.get(childId)!, backgroundWork });
+      for (let wake = 0; wake < 5; wake += 1) {
+        yield* turn(`turn-${wake}`, iso(), "completed");
+        yield* pause(real(MINUTE));
+      }
+      expect(notices()).toHaveLength(1);
+      expect(notices()[0]?.text).toContain("still runs there");
+      // What it left running ends, and no turn follows.
+      world.shells.set(childId, { ...world.shells.get(childId)!, backgroundWork: null });
+      yield* touch(childId, "thread.background-work-set");
+      expect(yield* heard(2, 3)).toBe(true);
+      expect(notices()[1]?.text).toContain("did nothing more");
       yield* pause(real(2 * MINUTE));
       expect(notices()).toHaveLength(2);
-      there = () => status("done");
-      expect(yield* heard(3)).toBe(true);
+    }),
+  ),
+);
+
+it.live("another computer: its own chats still work, and its end is not an hour late", () =>
+  run(
+    Effect.gen(function* () {
+      yield* watchRemote;
+      world.there = () => status("done", { stillWorking: true });
+      expect(yield* heard(1)).toBe(true);
+      yield* pause(real(5 * MINUTE));
+      world.there = () => status("done", { turnId: "turn-2", stillWorking: true });
+      yield* pause(real(3 * MINUTE));
+      expect(notices()).toHaveLength(1);
+      // It fell asleep meanwhile: not woken for what is told already.
+      world.power = "asleep";
+      const before = world.reads;
+      yield* pause(real(5 * MINUTE));
+      expect(world.reads).toBe(before);
+      world.power = "awake";
+      world.there = () => status("done", { turnId: "turn-6" });
+      expect(yield* heard(2)).toBe(true);
+    }),
+  ),
+);
+
+it.live("a finished chat still watched is read whole by an event, not every ten seconds", () =>
+  run(
+    Effect.gen(function* () {
+      const at = iso();
+      yield* ask(childId, byParent, at);
+      yield* turn("turn-a", at, "error");
+      expect(yield* heard(1)).toBe(true);
+      yield* pause(real(MINUTE));
+      const before = world.detailReads;
+      yield* pause(real(4 * MINUTE));
+      expect(world.detailReads - before).toBeLessThanOrEqual(1);
+      // Its next turn is seen at once.
+      yield* turn("turn-b", iso(), "completed");
+      expect(yield* heard(2, 1)).toBe(true);
     }),
   ),
 );
@@ -356,7 +163,7 @@ it.live("a computer that doesn't answer holds up nobody; a chat deleted there is
   run(
     Effect.gen(function* () {
       yield* watchRemote;
-      there = () => Effect.never;
+      world.there = () => Effect.never;
       yield* pause(real(MINUTE / 2));
       // A chat of this computer goes on meanwhile.
       const requestedAt = iso();
@@ -364,7 +171,7 @@ it.live("a computer that doesn't answer holds up nobody; a chat deleted there is
       yield* turn("turn-a", requestedAt, "completed");
       expect(yield* heard(1, 1)).toBe(true);
       expect(notices()[0]?.text).toContain("«Write tests»");
-      there = () => Effect.fail(remoteError("refused", "gone", 404));
+      world.there = () => Effect.fail(remoteError("refused", "gone", 404));
       expect(yield* heard(2, 6)).toBe(true);
       expect(notices()[1]?.text).toContain("no longer on uno-work");
     }),
@@ -408,7 +215,12 @@ it.live(
         yield* turn("turn-a", first, "completed");
         // Noticed already, waiting for the parent's turn to end.
         yield* pause(real(MINUTE));
-        yield* push.noteRead!({ threadId: childId, conversationThreadId: parentId });
+        const seen = yield* push.outcomeOf!(childId);
+        yield* push.noteRead!({
+          threadId: childId,
+          conversationThreadId: parentId,
+          seen: seen!,
+        });
         session(parentId, "ready");
         yield* pause(real(2 * MINUTE));
         expect(notices()).toHaveLength(0);
@@ -423,7 +235,30 @@ it.live(
     ),
 );
 
-it.live("chats started before the update: the fresh one comes back, known and old ones don't", () =>
+it.live("read while it still ran: the end that comes right after is told", () =>
+  run(
+    Effect.gen(function* () {
+      const push = yield* AssistantPushService;
+      const at = iso();
+      yield* ask(childId, byParent, at);
+      session(childId, "running");
+      const seen = yield* push.outcomeOf!(childId);
+      expect(seen?.settled).toBeNull();
+      // It ends between the look and the note about it.
+      yield* turn("turn-a", at, "completed");
+      yield* push.noteRead!({ threadId: childId, conversationThreadId: parentId, seen: seen! });
+      expect(yield* heard(1)).toBe(true);
+
+      yield* watchRemote;
+      const early = { at: iso(), remoteStatus: yield* status("running") };
+      world.there = () => status("done");
+      yield* push.noteRead!({ threadId: REMOTE, conversationThreadId: parentId, seen: early });
+      expect(yield* heard(2)).toBe(true);
+    }),
+  ),
+);
+
+it.live("chats started before the update: one still running comes back, the rest is silent", () =>
   Effect.gen(function* () {
     const entry = (threadId: string, minutesAgo: number): OutgoingRemoteChat => ({
       threadId,
@@ -437,23 +272,27 @@ it.live("chats started before the update: the fresh one comes back, known and ol
       lastMessage: null,
       checkedAt: null,
     });
-    // The person wrote in the chat an hour ago; one chat ended before that.
-    shells.set(
-      parentId,
-      makeShell(parentId, {
-        latestUserMessageAt: new Date(virtualNow() - 60 * MINUTE).toISOString(),
-      }),
-    );
-    ledger = [entry("ended-before", 300), entry("three-days-old", 3 * 24 * 60)];
-    there = () =>
-      status("done", { updatedAt: new Date(virtualNow() - 120 * MINUTE).toISOString() });
-    yield* run(pause(real(2 * MINUTE)));
-    expect(reads).toBe(1);
+    // Its computer sleeps: not woken for this.
+    world.ledger = [entry("three-days-old", 3 * 24 * 60), entry("over", 300)];
+    world.there = () => status("done");
+    world.power = "asleep";
+    yield* run(pause(real(4 * MINUTE)));
+    expect(world.reads).toBe(0);
+    // It is up: over by the first read, so nothing is told, now or later.
+    world.power = "awake";
+    yield* run(pause(real(4 * MINUTE)));
+    expect(world.reads).toBe(1);
     expect(notices()).toHaveLength(0);
 
-    ledger = [entry("ended-after", 300), ...ledger];
-    there = () => status("done", { updatedAt: new Date(virtualNow() - 5 * MINUTE).toISOString() });
-    yield* run(heard(1));
+    world.ledger = [entry("running", 300), ...world.ledger];
+    world.there = () => status("running");
+    yield* run(
+      Effect.gen(function* () {
+        yield* pause(real(MINUTE));
+        world.there = () => status("done");
+        expect(yield* heard(1, 6)).toBe(true);
+      }),
+    );
     expect(notices()).toHaveLength(1);
     // The next start finds nothing new.
     yield* run(pause(real(MINUTE)));

@@ -26,6 +26,7 @@ import { Context, Effect, Layer, Option } from "effect";
 
 import { readAppAccess } from "../assistants/localAssistantStore.ts";
 import { clipMiddle } from "../manager/assistantPush.ts";
+import { computerPowerOf, type ComputerPower } from "../manager/chatRemoteReads.ts";
 import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
@@ -52,9 +53,6 @@ import { resolveComputerRef } from "./target.ts";
 export const REMOTE_CHAT_LEDGER_MESSAGE_CHARS = 1_200;
 
 export const REMOTE_CHATS_PATH = "/api/manager/remote-chats";
-
-/** Box statuses of a computer that is up (the web's `isBoxRunning`). */
-const AWAKE_STATUSES: ReadonlySet<string> = new Set(["running", "active", "on"]);
 
 export type RemoteTarget =
   | { readonly kind: "this" }
@@ -140,6 +138,8 @@ export interface RemoteComputersServiceShape {
    * from a sleeping computer only when there is something to bring there.
    */
   readonly computerAwake: (boxId: number) => Effect.Effect<boolean>;
+  /** The same list, finer: asleep (a read wakes it) or off (a read would start it). */
+  readonly computerPower: (boxId: number) => Effect.Effect<ComputerPower>;
 }
 
 export class RemoteComputersService extends Context.Service<
@@ -453,14 +453,18 @@ export const makeRemoteComputersService = (options?: {
       return { name: yield* ownName, boxId: ownBoxId };
     }).pipe(Effect.orElseSucceed(() => ({ name: "Computer", boxId: null })));
 
-    const computerAwake: RemoteComputersServiceShape["computerAwake"] = (boxId) =>
+    const computerPower: RemoteComputersServiceShape["computerPower"] = (boxId) =>
       cloud.getState().pipe(
-        Effect.map((state) => {
-          const status = state.boxes.find((box) => box.id === boxId)?.status ?? "";
-          return AWAKE_STATUSES.has(status.trim().toLowerCase());
+        Effect.map((state): ComputerPower => {
+          const box = state.boxes.find((entry) => entry.id === boxId);
+          if (box !== undefined) return computerPowerOf(box.status);
+          return state.connected && state.error === null ? "off" : "unknown";
         }),
-        Effect.orElseSucceed(() => false),
+        Effect.orElseSucceed((): ComputerPower => "unknown"),
       );
+
+    const computerAwake: RemoteComputersServiceShape["computerAwake"] = (boxId) =>
+      computerPower(boxId).pipe(Effect.map((power) => power === "awake"));
 
     return {
       resolveTarget,
@@ -472,6 +476,7 @@ export const makeRemoteComputersService = (options?: {
       request,
       self,
       computerAwake,
+      computerPower,
     } satisfies RemoteComputersServiceShape;
   });
 

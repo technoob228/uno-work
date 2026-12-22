@@ -1699,7 +1699,7 @@ describe("agent threads bridge: chats on another computer (assistants D)", () =>
       const { handlers, reads } = remoteChat(true, ["running", "done"]);
       yield* handlers.getThread(scoped(CALLER), { ...statusInput, waitMs: "60000" });
       assert.strictEqual(reads.length, 1);
-      assert.strictEqual(reads[0]?.remoteStatus?.state, "done");
+      assert.nestedPropertyVal(reads[0], "seen.remoteStatus.state", "done");
       const asleep = remoteChat(false);
       yield* asleep.handlers.getThread(scoped(CALLER), statusInput);
       assert.strictEqual(asleep.reads.length, 0);

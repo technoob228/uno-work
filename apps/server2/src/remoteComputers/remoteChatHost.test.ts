@@ -375,7 +375,7 @@ describe("a chat started from another computer goes on", () => {
     let settled: unknown = null;
     const { set, status, incoming } = await start({
       messages: () => messages,
-      outcomeOf: () => Effect.succeed({ settled: settled as never, awaitsChats: false }),
+      outcomeOf: () => Effect.succeed({ at: T0, settled: settled as never, stillWorking: false }),
     });
     expect(await status()).toMatchObject({ state: "running" });
     messages = [{ id: incoming[0]!.messageIds![0], role: "user", text: "Fix", createdAt: "x" }];

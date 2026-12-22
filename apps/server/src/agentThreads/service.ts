@@ -238,8 +238,10 @@ export interface AgentThreadsDeps {
    * (manager/chatPush.ts). False (the push is off) or absent: it reads it.
    */
   readonly outcomesComeBack?: boolean;
-  /** The caller read a chat it started: that outcome is not told again. */
+  /** The caller read a chat it started: the outcome it saw is not told again. */
   readonly noteRead?: AssistantPushServiceShape["noteRead"];
+  /** How a chat here stands right before it is read (for `noteRead`). */
+  readonly outcomeOf?: AssistantPushServiceShape["outcomeOf"];
   /** Long-poll step; injectable so tests do not wait for real seconds. */
   readonly pollIntervalMs?: number;
   readonly sleep?: (ms: number) => Effect.Effect<void>;
@@ -1037,16 +1039,21 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
           shell = yield* loadReachable(caller, shell.id);
         }
 
+        // Before its messages are read: what ends later is not in them, and a
+        // caller told "running" has seen no outcome.
+        const seen =
+          deps.outcomeOf !== undefined &&
+          before === 0 &&
+          deriveAgentThreadStatus(shell) !== "running" &&
+          threadRelation(caller, shell) === "child"
+            ? yield* deps.outcomeOf(shell.id)
+            : null;
         const detail = yield* deps.projections.getThreadDetailById(shell.id);
         const allMessages = Option.isSome(detail) ? detail.value.messages : [];
         const end = Math.max(0, allMessages.length - before);
         const messages = allMessages.slice(Math.max(0, end - limit), end);
-        if (
-          deps.noteRead !== undefined &&
-          before === 0 &&
-          threadRelation(caller, shell) === "child"
-        ) {
-          yield* deps.noteRead({ threadId: shell.id, conversationThreadId: caller.id });
+        if (deps.noteRead !== undefined && seen !== null) {
+          yield* deps.noteRead({ threadId: shell.id, conversationThreadId: caller.id, seen });
         }
         return {
           status: 200,
@@ -1178,18 +1185,20 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
         computerName: chat.computerName,
         threadId: chat.threadId,
       };
-      let lastRead: ManagerRemoteChatStatus | undefined;
+      let lastRead: { readonly at: string; readonly remoteStatus: ManagerRemoteChatStatus } | null =
+        null;
       const read = Effect.gen(function* () {
         const awake = remote.computerAwake ? yield* remote.computerAwake(chat.boxId) : true;
         if (!awake) {
           return { title: chat.title, state: chat.state, lastMessage: chat.lastMessage, awake };
         }
+        const at = new Date(nowMs()).toISOString();
         const status = yield* readStatus(target).pipe(
           Effect.catch((error) =>
             fail(error.code === "not_found" ? 404 : 409, `computer_${error.code}`, error.message),
           ),
         );
-        lastRead = status;
+        lastRead = { at, remoteStatus: status };
         return { ...status, awake };
       });
       const waitMs = clampInteger(input.waitMs, {
@@ -1205,11 +1214,11 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
         );
         status = yield* read;
       }
-      if (deps.noteRead !== undefined && lastRead !== undefined) {
+      if (deps.noteRead !== undefined && lastRead !== null) {
         yield* deps.noteRead({
           threadId: chat.threadId,
           conversationThreadId: caller.id,
-          remoteStatus: lastRead,
+          seen: lastRead,
         });
       }
       return {
@@ -1241,6 +1250,15 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
       const remote = deps.remote;
       if (chat === null || remote?.sendMessage === undefined) return null;
       const send = remote.sendMessage;
+      // The boundary of a start holds for every later message too: the
+      // assistant may have been held to its projects since.
+      const permission = remoteChatPermission({
+        allowlist: assistant === null ? null : assistant.allowlist,
+        assistantName: assistant === null ? null : yield* remote.assistantName(assistant.projectId),
+        computerName: chat.computerName,
+        action: "write into chats",
+      });
+      if (!permission.ok) return yield* fail(403, permission.code, permission.message);
       const body = asBody(input.body);
       const text = checkMessageText(body?.text);
       if (!text.ok) return yield* fail(400, "invalid_payload", text.message);

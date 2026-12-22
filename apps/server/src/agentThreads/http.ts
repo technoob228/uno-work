@@ -64,6 +64,7 @@ const makeRequestContext = Effect.gen(function* () {
     ...(push?.noteRead
       ? {
           noteRead: (input) => push.noteRead!(input).pipe(Effect.forkDetach, Effect.asVoid),
+          ...(push.outcomeOf ? { outcomeOf: push.outcomeOf } : {}),
         }
       : {}),
     ...(push?.tellRemoteHandler ? { toRemoteHandler: push.tellRemoteHandler } : {}),

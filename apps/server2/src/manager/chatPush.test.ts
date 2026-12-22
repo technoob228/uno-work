@@ -1,4 +1,4 @@
-import type { OrchestrationCommandOrigin } from "@t3tools/contracts";
+import type { ManagerRemoteChatStatus, OrchestrationCommandOrigin } from "@t3tools/contracts";
 import { parseUnoWorkNote } from "@t3tools/shared/secretRequestCopy";
 import { describe, expect, it } from "vitest";
 
@@ -15,14 +15,12 @@ import {
 import {
   adoptableRemoteChats,
   awaitsChats,
-  CHAT_REMOTE_RETRY_MAX_MS,
   dropReadNotices,
-  isOldNews,
   noteWroteToStarter,
-  remoteRetryMs,
   reportedItself,
   settleChatWatch,
 } from "./chatPush.ts";
+import { applyChatRead } from "./chatReads.ts";
 
 const T0 = "2026-12-21T10:00:00.000Z";
 const at = (minutes: number) => new Date(Date.parse(T0) + minutes * 60_000).toISOString();
@@ -125,8 +123,8 @@ describe("one outcome, told once", () => {
     expect(read(remote, done({ stillWorking: true }), state.sentKeys)).toBeNull();
     const second = read(remote, done({ turnId: "turn-2" }), state.sentKeys)!;
     expect(second.endsWatch).toBe(true);
-    expect(formatPushNotice([first.notice])).toContain("still running");
-    expect(formatPushNotice([second.notice])).not.toContain("still running");
+    expect(formatPushNotice([first.notice])).toContain("still runs there");
+    expect(formatPushNotice([second.notice])).not.toContain("still runs there");
   });
 
   it("a failure is told and still watched: a plan limit resets, the chat goes on", () => {
@@ -152,6 +150,77 @@ describe("one outcome, told once", () => {
     expect(later.notice.outcome).toBe("completed");
   });
 
+  it("a chat that keeps waking itself is told once, and once more at its clean end", () => {
+    let state = watching(remote);
+    const see = (status: ReturnType<typeof done>, minutes: number) => {
+      const watch = state.watches[0]!;
+      const result = read(watch, status, state.sentKeys);
+      if (result !== null) {
+        state = settleChatWatch(state, watch, result, { nowMs: ms(minutes), silent: false });
+      }
+      return result;
+    };
+    for (let turn = 1; turn <= 5; turn += 1) {
+      see(done({ turnId: `turn-${turn}`, stillWorking: true }), 5 + turn);
+    }
+    expect(state.outbox).toHaveLength(1);
+    see(done({ turnId: "turn-6" }), 20);
+    expect(state.outbox).toHaveLength(2);
+    expect(state.watches).toEqual([]);
+  });
+
+  it("a server it left on: the answer can be taken now, and its end is told once", () => {
+    const first = read(remote, done({ stillWorking: true }))!;
+    expect(formatPushNotice([first.notice])).toContain("take it as the result and go on");
+    const state = settleChatWatch(watching(remote), remote, first, {
+      nowMs: ms(5),
+      silent: false,
+    });
+    const over = read(state.watches[0]!, done(), state.sentKeys)!;
+    expect(over.endsWatch).toBe(true);
+    expect(over.notice.workEnded).toBe(true);
+    expect(formatPushNotice([over.notice])).toContain("did nothing more");
+    // Nothing had been left running: the same turn stays told.
+    expect(read(remote, done(), [read(remote, done())!.notice.key])).toBeNull();
+  });
+
+  it("Claude's limit line is not the end: here and on another computer, the real one follows", () => {
+    const line = "You've hit your limit · resets 3pm (Europe/Berlin)";
+    const there = read(remote, done({ lastMessage: line }))!;
+    const probe = settled("completed", "turn-1", 1);
+    const here = noticeFromProbe({
+      watch: local,
+      probe: { ...probe, reply: { ...probe.reply!, text: line } },
+      title: "Tests",
+      project: null,
+      sentKeys: new Set(),
+      nowMs: ms(3),
+    })!;
+    for (const { endsWatch, notice } of [there, here]) {
+      expect(endsWatch).toBe(false);
+      expect(notice).toMatchObject({ outcome: "failed", planLimit: true, excerpt: null });
+      expect(formatPushNotice([notice])).toContain("may go on by itself after the reset");
+      expect(formatPushNotice([notice])).not.toContain("finished");
+    }
+    const state = settleChatWatch(watching(remote), remote, there, {
+      nowMs: ms(5),
+      silent: false,
+    });
+    const end = read(state.watches[0]!, done({ turnId: "turn-2" }), state.sentKeys)!;
+    expect(end).toMatchObject({ endsWatch: true, notice: { outcome: "completed" } });
+    // An older turn that ended on the line is not this ask's outcome.
+    expect(
+      noticeFromProbe({
+        watch: { ...local, since: at(30) },
+        probe: { ...probe, reply: { ...probe.reply!, text: line } },
+        title: "Tests",
+        project: null,
+        sentKeys: new Set(),
+        nowMs: ms(31),
+      }),
+    ).toBeNull();
+  });
+
   it("a question keeps the outcome owed", () => {
     const asks = read(remote, done({ state: "waiting-for-you" }))!;
     const state = settleChatWatch(watching(remote), remote, asks, { nowMs: ms(5), silent: false });
@@ -165,11 +234,19 @@ describe("one outcome, told once", () => {
       silent: false,
     });
     expect(
-      dropReadNotices(queued, { threadId: "child", conversationThreadId: "parent" }).outbox,
+      dropReadNotices(queued, {
+        threadId: "child",
+        conversationThreadId: "parent",
+        seenAt: at(5),
+      }).outbox,
     ).toEqual([]);
-    expect(dropReadNotices(queued, { threadId: "child", conversationThreadId: "someone" })).toBe(
-      queued,
-    );
+    expect(
+      dropReadNotices(queued, {
+        threadId: "child",
+        conversationThreadId: "someone",
+        seenAt: at(5),
+      }),
+    ).toBe(queued);
     const silent = settleChatWatch(watching(remote), remote, result, {
       nowMs: ms(5),
       silent: true,
@@ -178,13 +255,43 @@ describe("one outcome, told once", () => {
     expect(silent.watches).toEqual([]);
   });
 
+  it("read with chat_status while the push looks too: the same end is not told, a later one is", () => {
+    // The question went out at 5 min, the push noticed that end a moment later.
+    const queued = (status: ReturnType<typeof done>, before = watching(remote)) =>
+      settleChatWatch(
+        before,
+        before.watches[0]!,
+        read(before.watches[0]!, status, before.sentKeys)!,
+        {
+          nowMs: ms(5),
+          silent: false,
+        },
+      );
+    const seen = (status: ReturnType<typeof done>) => ({
+      threadId: "child",
+      conversationThreadId: "parent",
+      seen: { at: at(4.99), remoteStatus: status as unknown as ManagerRemoteChatStatus },
+    });
+    expect(queued(done()).outbox).toHaveLength(1);
+    expect(applyChatRead(queued(done()), seen(done()), ms(5)).outbox).toEqual([]);
+    // What it saw was the failure before: the turn that followed is news.
+    const failed = seen(done({ state: "failed" }));
+    expect(applyChatRead(queued(done({ turnId: "turn-2" })), failed, ms(5)).outbox).toHaveLength(1);
+    // It saw the turn's end with work left running; that the work is over is news.
+    const working = done({ stillWorking: true });
+    const ended = queued(done(), { ...queued(working), outbox: [] });
+    expect(ended.outbox[0]).toMatchObject({ workEnded: true });
+    expect(applyChatRead(ended, seen(working), ms(5)).outbox).toHaveLength(1);
+    expect(applyChatRead(ended, seen(done()), ms(5)).outbox).toEqual([]);
+  });
+
   it("a chat that wrote to its starter right before it ended has reported itself", () => {
-    const state = noteWroteToStarter(watching(local), { from: "child", to: "parent", at: at(9) });
+    const state = noteWroteToStarter(watching(local), { from: "child", to: "parent", at: at(9.8) });
     const turn = (from: number, to: number) => ({ requestedAt: at(from), completedAt: at(to) });
     expect(reportedItself(state.watches[0]!, turn(1, 10))).toBe(true);
-    // An interim question long before the end, or in an earlier turn, is no report.
-    expect(reportedItself(state.watches[0]!, turn(1, 40))).toBe(false);
-    expect(reportedItself(state.watches[0]!, turn(9.5, 10))).toBe(false);
+    // "Started" a minute before the end, or a message in an earlier turn, is no report.
+    expect(reportedItself(state.watches[0]!, turn(1, 11))).toBe(false);
+    expect(reportedItself(state.watches[0]!, turn(9.9, 10))).toBe(false);
     expect(reportedItself(local, turn(1, 10))).toBe(false);
     expect(noteWroteToStarter(state, { from: "child", to: "peer", at: at(9) })).toBe(state);
   });
@@ -200,10 +307,25 @@ describe("how long, how often", () => {
     expect(pruneWatches(watching(told), ms(8.5 * day)).watches).toHaveLength(0);
   });
 
-  it("a computer that doesn't answer is asked more rarely, at most every 10 minutes", () => {
-    expect(remoteRetryMs(10_000, 0)).toBe(10_000);
-    expect(remoteRetryMs(10_000, 3)).toBe(80_000);
-    expect(remoteRetryMs(180_000, 50)).toBe(CHAT_REMOTE_RETRY_MAX_MS);
+  it("two days are counted from the first outcome told, not the last", () => {
+    const day = 24 * 60;
+    let state = watching(local);
+    for (const days of [0, 1, 1.9]) {
+      const failed = noticeFromProbe({
+        watch: state.watches[0]!,
+        probe: settled("error", `turn-${days}`, days * day),
+        title: "Tests",
+        project: null,
+        sentKeys: new Set(state.sentKeys),
+        nowMs: ms(days * day),
+      })!;
+      state = settleChatWatch(state, state.watches[0]!, failed, {
+        nowMs: ms(days * day),
+        silent: false,
+      });
+    }
+    expect(state.watches[0]?.toldAt).toBe(at(0));
+    expect(pruneWatches(state, ms(2.1 * day)).watches).toEqual([]);
   });
 
   it("a chat waits for chats it started while their outcome is owed", () => {
@@ -239,13 +361,6 @@ describe("chats started before this version", () => {
     expect(
       adoptableRemoteChats(ledger, watching(remote), now).map((found) => found.threadId),
     ).toEqual(["fresh"]);
-  });
-
-  it("one that ended before its starter's latest turn is old news", () => {
-    const adopted = { ...remote, adopted: true as const };
-    expect(isOldNews(adopted, at(4), at(30))).toBe(true);
-    expect(isOldNews(adopted, at(40), at(30))).toBe(false);
-    expect(isOldNews(remote, at(4), at(30))).toBe(false);
   });
 });
 

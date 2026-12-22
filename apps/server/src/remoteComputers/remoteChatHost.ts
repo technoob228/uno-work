@@ -510,7 +510,7 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
           turnEndedAt: turn?.completedAt ?? null,
           error: verdict?.error ?? null,
           ...(verdict?.notStarted === true ? { notStarted: true } : {}),
-          ...((shell.value.backgroundWork ?? null) !== null || outcome?.awaitsChats === true
+          ...((shell.value.backgroundWork ?? null) !== null || outcome?.stillWorking === true
             ? { stillWorking: true }
             : {}),
           ...(newestAsk !== undefined && isPersonsMessage(newestAsk, entry)

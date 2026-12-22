@@ -26,13 +26,15 @@ export function remoteChatPermission(input: {
   readonly allowlist: ManagerProjectAllowlist | null;
   readonly assistantName: string | null;
   readonly computerName: string;
+  /** What it was about to do there. */
+  readonly action?: "start chats" | "write into chats";
 }): RemoteChatPermission {
   if (input.allowlist === null || input.allowlist === "all") return { ok: true };
   const who = input.assistantName ?? "This assistant";
   return {
     ok: false,
     code: "remote_not_allowed",
-    message: `${who} works only in its selected projects on this computer, so it can't start chats on ${input.computerName} (that boundary doesn't reach another computer). Start the chat here, or tell the person: they can give ${who} every project on its page in Uno Work.`,
+    message: `${who} works only in its selected projects on this computer, so it can't ${input.action ?? "start chats"} on ${input.computerName} (that boundary doesn't reach another computer). Start the chat here, or tell the person: they can give ${who} every project on its page in Uno Work.`,
   };
 }
 

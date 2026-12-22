@@ -7,7 +7,8 @@
  * The reads go several at once and outside the push's state lock, so a
  * computer that doesn't answer holds up nobody; the lock is taken to apply
  * an answer, and the watch is looked up again then (it may be renewed or
- * gone meanwhile). The rules for ordinary chats are in `chatPush.ts`.
+ * gone meanwhile). The rules for ordinary chats are in `chatPush.ts`, when
+ * their computers are read in `chatRemoteReads.ts`.
  *
  * @module manager/remoteWatches
  */
@@ -20,7 +21,6 @@ import {
   noticeFromRemoteStatus,
   pruneWatches,
   rememberSent,
-  remotePollEveryMs,
   upsertWatch,
   type PushNotice,
   type PushState,
@@ -30,10 +30,17 @@ import {
   adoptableRemoteChats,
   CHAT_TROUBLE_HOLD_MS,
   forgetQuestion,
-  isOldNews,
-  remoteRetryMs,
+  forgetStarter,
   settleChatWatch,
 } from "./chatPush.ts";
+import {
+  atRest,
+  idleForGood,
+  mayReadRemote,
+  notAtRest,
+  noteWake,
+  remoteReadDue,
+} from "./chatRemoteReads.ts";
 
 /** Chats on other computers read at the same time. */
 const READS_AT_ONCE = 4;
@@ -55,7 +62,8 @@ export const makeTroubleHold = Effect.gen(function* () {
   /** True: trouble too fresh to tell (chatPush.ts); it is looked at again. */
   const held = (threadId: string, notice: PushNotice, nowMs: number) =>
     Effect.gen(function* () {
-      if (notice.outcome === "completed" || notice.notStarted === true) {
+      // "What it left running is over" must hold too: a new turn may follow at once.
+      if ((notice.outcome === "completed" && notice.workEnded !== true) || notice.notStarted) {
         yield* forget(threadId);
         return false;
       }
@@ -81,26 +89,25 @@ export interface RemoteWatchesDeps {
   /** The push's state lock. */
   readonly exclusive: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly shellOf: (threadId: string) => Effect.Effect<OrchestrationThreadShell | null>;
+  /** The chat that waits was deleted or archived (not merely unreadable right now). */
+  readonly starterGone: (threadId: string) => Effect.Effect<boolean>;
   readonly isAssistantConversation: (shell: OrchestrationThreadShell) => boolean;
   readonly trouble: Effect.Success<typeof makeTroubleHold>;
 }
 
 export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
   Effect.gen(function* () {
-    const { remotes, getState, commit, exclusive, shellOf, isAssistantConversation, trouble } =
-      deps;
+    const { remotes, getState, commit, exclusive, shellOf, starterGone, trouble } = deps;
     const readAtRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const failuresRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
 
-    /** When the conversation last got a turn (its newest message or turn). */
-    const latestTurnAt = (conversationThreadId: string) =>
-      shellOf(conversationThreadId).pipe(
-        Effect.map((shell) => {
-          const times = [shell?.latestUserMessageAt, shell?.latestTurn?.requestedAt].filter(
-            (at): at is NonNullable<typeof at> => at != null,
-          );
-          return times.toSorted().at(-1) ?? null;
-        }),
+    /** The watch as it is now; gone or renewed since it was picked: undefined. */
+    const stillThere = (state: PushState, watch: PushWatch) =>
+      state.watches.find(
+        (entry) =>
+          entry.threadId === watch.threadId &&
+          entry.since === watch.since &&
+          entry.remote !== undefined,
       );
 
     /** One look at a chat on another computer; the state is locked only to apply it. */
@@ -109,8 +116,28 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
         const remote = watch.remote;
         if (remote === undefined) return;
         const isChat = watch.chat === true;
-        const awake = isChat ? yield* remotes.computerAwake(remote.boxId) : true;
-        if (!awake && watch.sleptRead === true) return;
+        if (isChat && (yield* starterGone(watch.conversationThreadId))) {
+          yield* exclusive(
+            Effect.flatMap(getState, (state) =>
+              commit(forgetStarter(state, watch.conversationThreadId)),
+            ),
+          );
+          return;
+        }
+        const power = yield* remotes.computerPower(remote.boxId);
+        if (!mayReadRemote(watch, power)) return;
+        const asleep = isChat && power === "asleep";
+        if (asleep) {
+          // Written first: a read that never answers has woken it all the same.
+          yield* exclusive(
+            Effect.gen(function* () {
+              const state = yield* getState;
+              if (stillThere(state, watch) !== undefined) {
+                yield* commit(noteWake(state, watch.threadId));
+              }
+            }),
+          );
+        }
         const read = yield* remotes
           .chatStatus({
             boxId: remote.boxId,
@@ -152,26 +179,9 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
         yield* exclusive(
           Effect.gen(function* () {
             let state = yield* getState;
-            const current = state.watches.find(
-              (entry) =>
-                entry.threadId === watch.threadId &&
-                entry.since === watch.since &&
-                entry.remote !== undefined,
-            );
+            const current = stillThere(state, watch);
             // Renewed or dropped while the other computer answered.
             if (current === undefined) return;
-            // Said once its status is dealt with: trouble still on hold needs another read.
-            const seenAsleep = (from: PushState): PushState =>
-              !isChat || (current.sleptRead === true) !== awake
-                ? from
-                : {
-                    ...from,
-                    watches: from.watches.map((entry) =>
-                      entry.threadId === watch.threadId
-                        ? { ...entry, sleptRead: awake ? undefined : true }
-                        : entry,
-                    ),
-                  };
             // Already told, and the person writes there now: the chat is theirs.
             if (isChat && current.toldAt !== undefined && read.status?.byPerson === true) {
               yield* commit(dropWatch(state, watch.threadId));
@@ -183,38 +193,53 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
               sentKeys: new Set(state.sentKeys),
               nowMs,
             });
+            // Its turn ended, its own chats or work go on: the end is still owed.
+            const goesOn = status.state === "done" && read.status?.stillWorking === true;
             if (result === null) {
               yield* trouble.forget(watch.threadId);
-              const next = read.gone
-                ? dropWatch(state, watch.threadId)
-                : seenAsleep(
-                    isChat && status.state === "running"
-                      ? forgetQuestion(state, watch.threadId)
-                      : state,
-                  );
+              let next = state;
+              if (read.gone) next = dropWatch(state, watch.threadId);
+              else if (isChat && status.state === "running") {
+                next = notAtRest(forgetQuestion(state, watch.threadId), watch.threadId);
+              } else if (isChat && goesOn) {
+                next = notAtRest(state, watch.threadId);
+              } else if (isChat && (status.state !== "idle" || idleForGood(current, nowMs))) {
+                next = atRest(state, watch.threadId, nowMs);
+              }
               if (next !== state) yield* commit(next);
               return;
             }
             if (isChat) {
-              const oldNews = isOldNews(
-                current,
-                read.status?.turnEndedAt ?? status.updatedAt,
-                yield* latestTurnAt(current.conversationThreadId),
-              );
-              if (!oldNews && (yield* trouble.held(watch.threadId, result.notice, nowMs))) return;
+              // Over before this version first looked: known by now, or old news.
+              const oldNews = current.adopted === true;
+              // On a computer that slept, trouble has held long enough.
+              if (
+                !oldNews &&
+                !asleep &&
+                (yield* trouble.held(watch.threadId, result.notice, nowMs))
+              ) {
+                return;
+              }
+              const { outcome, stillWorking } = result.notice;
               state = settleChatWatch(
                 state,
                 current,
-                // Gone, or known before this version: nothing follows.
-                read.gone || oldNews ? { ...result, endsWatch: true } : result,
+                {
+                  ...result,
+                  endsWatch:
+                    read.gone ||
+                    (oldNews ? outcome !== "needs_you" && stillWorking !== true : result.endsWatch),
+                },
                 { nowMs, silent: oldNews },
               );
-              yield* commit(seenAsleep(state));
+              yield* commit(
+                goesOn ? notAtRest(state, watch.threadId) : atRest(state, watch.threadId, nowMs),
+              );
               yield* Effect.logInfo("chat push: remote outcome noticed").pipe(
                 Effect.annotateLogs({
                   threadId: watch.threadId,
                   boxId: remote.boxId,
-                  outcome: result.notice.outcome,
+                  outcome,
                   conversation: watch.conversationThreadId,
                   silent: oldNews,
                 }),
@@ -250,17 +275,15 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
       const readAt = yield* Ref.get(readAtRef);
       const failures = yield* Ref.get(failuresRef);
       const pending = yield* trouble.pending;
-      const due = watches.filter((watch) => {
-        // Work asked for again is young again.
-        const from = watch.chat === true ? watch.since : watch.startedAt;
-        const every = remotePollEveryMs(nowMs - Date.parse(from));
-        const step = pending.has(watch.threadId)
-          ? Math.min(every, CHAT_TROUBLE_HOLD_MS / 2)
-          : watch.chat === true
-            ? remoteRetryMs(every, failures.get(watch.threadId) ?? 0)
-            : every;
-        return nowMs - (readAt.get(watch.threadId) ?? 0) >= step;
-      });
+      const due = watches.filter((watch) =>
+        remoteReadDue({
+          watch,
+          nowMs,
+          readAtMs: readAt.get(watch.threadId) ?? 0,
+          failures: failures.get(watch.threadId) ?? 0,
+          troublePending: pending.has(watch.threadId),
+        }),
+      );
       const live = new Set(watches.map((watch) => watch.threadId));
       const keepLive = <A>(map: ReadonlyMap<string, A>) =>
         new Map([...map].filter(([threadId]) => live.has(threadId)));
@@ -283,7 +306,9 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
 
     /**
      * Chats that ordinary chats started on other computers before this
-     * version (chatPush.ts): the recent ones are watched from now on.
+     * version (chatPush.ts): the recent ones are watched from now on. Only
+     * the ones still running at the first read are told; what was over by then
+     * is old news, and no computer is woken to find that out.
      */
     const adopt = Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
@@ -294,7 +319,7 @@ export const makeRemoteWatches = (deps: RemoteWatchesDeps) =>
         if (
           conversation === null ||
           conversation.archivedAt !== null ||
-          isAssistantConversation(conversation)
+          deps.isAssistantConversation(conversation)
         ) {
           continue;
         }
