@@ -19,7 +19,11 @@ import type {
   MyComputerTier,
 } from "@t3tools/contracts";
 
-import { consoleRequest, type ConsoleRequest } from "../unoWork/consoleClient.ts";
+import {
+  consoleRequest,
+  type ConsoleReply,
+  type ConsoleRequest,
+} from "../unoWork/consoleClient.ts";
 import { makeActivityLog, type ActivityFinish, type ActivityLog } from "./activityLog.ts";
 import {
   MAX_DATA_CHUNK_BYTES,
@@ -94,10 +98,13 @@ export type MyComputerFailureKind =
 /** A failure with a sentence the agent (or the person) can act on. */
 export class MyComputerFailure extends Error {
   readonly kind: MyComputerFailureKind;
-  constructor(kind: MyComputerFailureKind, message: string) {
+  /** The helper's own code (`always_closed`, `not_found`…), when it gave one. */
+  readonly code: string | null;
+  constructor(kind: MyComputerFailureKind, message: string, code: string | null = null) {
     super(message);
     this.name = "MyComputerFailure";
     this.kind = kind;
+    this.code = code;
   }
 }
 
@@ -168,6 +175,23 @@ export interface ListInput {
   readonly threadId?: string | undefined;
   /** See ExecInput.quiet. */
   readonly quiet?: boolean | undefined;
+}
+
+/**
+ * One `look`: reading inside `roots` only. The helper resolves the path on the
+ * computer and checks the folders itself; there is no shell behind it.
+ */
+export interface LookInput {
+  readonly computerId: string;
+  readonly act: "list" | "read";
+  readonly roots: ReadonlyArray<string>;
+  readonly path: string;
+  readonly offset?: number | undefined;
+  readonly length?: number | undefined;
+  /** `list`: everything below, the newest first. */
+  readonly deep?: boolean | undefined;
+  /** `list`: changed after this time, ms. */
+  readonly since?: number | undefined;
 }
 
 /** Shape of an answer from the helper: the contract leaves it open. */
@@ -253,6 +277,17 @@ export interface MyComputerCore {
     signal?: AbortSignal,
   ) => Promise<HelperAnswer>;
   readonly info: (computerId: string, signal?: AbortSignal) => Promise<HelperAnswer>;
+  /**
+   * Runs one bot's reading job (`botLook.ts`): one journal line for all of its
+   * `look` calls; "Stop all agents" stops it like any agent's call.
+   */
+  readonly looking: <T>(
+    input: { readonly computerId: string; readonly summary: string; readonly botId: string },
+    body: (look: (input: Omit<LookInput, "computerId">) => Promise<HelperAnswer>) => Promise<T>,
+    signal?: AbortSignal,
+  ) => Promise<T>;
+  /** One console request with this computer's own token. */
+  readonly console: (request: ConsoleRequest, what: string) => Promise<ConsoleReply>;
   /** A call the trust gate refused: one journal line, nothing runs. */
   readonly refused: (input: {
     readonly computerId: string;
@@ -460,6 +495,7 @@ function remoteFailure(frame: HelperFrame): MyComputerFailure {
   return new MyComputerFailure(
     "remote",
     `The computer answered: ${message?.slice(0, 500) ?? "it couldn't do that."}`,
+    code,
   );
 }
 
@@ -780,11 +816,12 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
     }
   };
 
-  /** One request, one `result` frame. */
+  /** One request, one `result` frame. `killOnAbort`: the helper stops it too. */
   const ask = (
     channel: ComputerChannel,
     frame: HelperRequest,
     signal: AbortSignal | undefined,
+    killOnAbort = false,
   ): Promise<HelperFrame> =>
     new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -798,7 +835,10 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
         call?.end();
         finish();
       };
-      const onAbort = () => settle(() => reject(cancelled()));
+      const onAbort = () => {
+        if (killOnAbort) call?.send({ op: "kill" });
+        settle(() => reject(cancelled()));
+      };
       const timer = setTimeout(
         () =>
           settle(() =>
@@ -1169,6 +1209,32 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
         Object.entries(answer).filter(([field]) => !FRAME_FIELDS.has(field)),
       );
     },
+    looking: (input, body, outerSignal) =>
+      tracked(
+        outerSignal,
+        async (signal, line) => {
+          // Never `v: 1`: only a signed request proves it came from this computer.
+          const meta = await metaOf(input.computerId);
+          if (meta?.signedFrames !== true || (await keyOf()) === null) {
+            throw new MyComputerFailure(
+              "remote",
+              "The Uno helper on this computer is too old for this. It updates by itself while the computer is on.",
+              "helper_update_needed",
+            );
+          }
+          const channel = await channelFor(input.computerId);
+          line(
+            input.computerId,
+            await record(input.computerId, "read", input.summary, undefined, {
+              tier: "free",
+              threadTitle: `Bot ${input.botId}`,
+            }),
+          );
+          return body((look) => ask(channel, { op: "look", ...look }, signal, true));
+        },
+        ran,
+      ),
+    console: consoleCall,
     refused: async (input) => {
       await journal
         .record(input.computerId, {

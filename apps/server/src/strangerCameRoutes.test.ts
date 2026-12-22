@@ -113,9 +113,9 @@ function extractRegisteredRoutes(): ReadonlyArray<RegisteredRoute> {
  *   daemon's own user.
  * - "method-not-allowed-stub": fixed text for the wrong HTTP verb on an
  *   endpoint that is itself gated; carries no data.
- * - "disabled-by-default": unmounted (404) unless an env var the desktop
- *   never sets is present; even then, loopback + internal-protocol header
- *   only, caller-supplied approval flags ignored.
+ * - "console-ticket": the body is a one-time ticket and nothing else in it is
+ *   read; what to do comes from the console, over this computer's own token.
+ *   The answer goes to the console too: the caller gets an empty 204 or 404.
  */
 const REVIEWED_PUBLIC_ROUTES: ReadonlyArray<{
   readonly method: string;
@@ -138,7 +138,7 @@ const REVIEWED_PUBLIC_ROUTES: ReadonlyArray<{
   { method: '"POST"', path: "`${FILES_SHARE_ROUTE_PREFIX}/*`", reason: "possession-token" },
   { method: '"GET"', path: '"/api/manager/mcp"', reason: "method-not-allowed-stub" },
   { method: '"DELETE"', path: '"/api/manager/mcp"', reason: "method-not-allowed-stub" },
-  { method: '"POST"', path: "INTERNAL_MY_COMPUTER_EXEC_PATH", reason: "disabled-by-default" },
+  { method: '"POST"', path: "COMPUTER_TICKET_PATH", reason: "console-ticket" },
   {
     method: '"GET"',
     path: "`${PLUGIN_PANEL_ROUTE_PREFIX}/:pluginId/panel/*`",
