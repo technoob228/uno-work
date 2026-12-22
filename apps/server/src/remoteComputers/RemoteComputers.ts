@@ -462,7 +462,7 @@ export const makeRemoteComputersService = (options?: {
     const self: RemoteComputersServiceShape["self"] = Effect.gen(function* () {
       const { ownBoxId } = yield* identity;
       return { name: yield* ownName, boxId: ownBoxId };
-    }).pipe(Effect.orElseSucceed(() => ({ name: "this computer", boxId: null })));
+    }).pipe(Effect.orElseSucceed(() => ({ name: "Computer", boxId: null })));
 
     const listComputers = (refresh: boolean): Effect.Effect<ComputersSeen> =>
       cloud.getState({ refresh }).pipe(

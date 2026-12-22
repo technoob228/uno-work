@@ -318,3 +318,98 @@ describe("OpenCode through the computer's own commands", () => {
     expect(openCode.unavailableReason).toMatch(/version/);
   });
 });
+
+describe("Antigravity & Gemini CLI scanning in chatScan", () => {
+  it("skips antigravity and gemini by default in scanComputer, and scans them when includeExtraTools is true while skipping denylist siblings", async () => {
+    const agUuid = session(10);
+    const agTranscript = `${HOME}/.gemini/antigravity-cli/brain/${agUuid}/.system_generated/logs/transcript.jsonl`;
+    const geminiSession = `${HOME}/.gemini/tmp/hash42/chats/session-2026-12-18-abc.json`;
+    const geminiProjectRoot = `${HOME}/.gemini/tmp/hash42/.project_root`;
+
+    const computer = fakeComputer({
+      home: HOME,
+      files: {
+        [agTranscript]: [
+          JSON.stringify({
+            step_index: 0,
+            type: "USER_INPUT",
+            created_at: "2026-12-18T10:00:00Z",
+            workspace_uri: "file:///Users/test/projects/uno-ag",
+            content: "Check antigravity integration",
+          }),
+          JSON.stringify({
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            created_at: "2026-12-18T10:02:00Z",
+            content: "Antigravity looks good.",
+          }),
+        ].join("\n"),
+        [geminiSession]: JSON.stringify({
+          sessionId: "gem-via-scan",
+          startTime: "2026-12-18T11:00:00Z",
+          lastUpdated: "2026-12-18T11:10:00Z",
+          messages: [
+            { type: "user", content: "Inspect Gemini CLI sessions" },
+            { type: "gemini", content: "All sessions verified." },
+          ],
+        }),
+        [geminiProjectRoot]: "/Users/test/projects/uno-gemini\n",
+        // Sensitive siblings must never be read
+        [`${HOME}/.gemini/oauth.json`]: "SECRET",
+        [`${HOME}/.gemini/accounts.json`]: "SECRET",
+        [`${HOME}/.gemini/google_accounts.json`]: "SECRET",
+        [`${HOME}/.gemini/antigravity-cli/brain/${agUuid}/.system_generated/logs/transcript_full.jsonl`]:
+          "SECRET",
+        [`${HOME}/.gemini/tmp/hash42/chats/auth.json`]: "SECRET",
+        [`${HOME}/.gemini/tmp/hash42/chats/foo.pb`]: "SECRET",
+        [`${HOME}/.gemini/tmp/hash42/chats/.env`]: "SECRET",
+      },
+    });
+
+    // Default scanComputer must NOT touch Antigravity or Gemini files
+    const defaultResult = await scan(computer);
+    expect(defaultResult.extraTools).toBeUndefined();
+    expect(computer.reads.map((r) => r.path)).not.toContain(agTranscript);
+    expect(computer.reads.map((r) => r.path)).not.toContain(geminiSession);
+
+    computer.reads.length = 0;
+
+    // Opt-in includeExtraTools: true scans Antigravity + Gemini while honoring hard denylist
+    const result = await scanComputer({
+      access: computer.access,
+      known: () => null,
+      onProgress: () => undefined,
+      includeExtraTools: true,
+    });
+    const agTool = result.extraTools?.find((t) => t.tool === "antigravity");
+    const geminiTool = result.extraTools?.find((t) => t.tool === "gemini");
+
+    expect(agTool?.chats).toHaveLength(1);
+    expect(agTool?.chats[0]).toMatchObject({
+      tool: "antigravity",
+      sessionId: agUuid,
+      cwd: "/Users/test/projects/uno-ag",
+      firstUserMessage: "Check antigravity integration",
+      lastAssistantMessage: "Antigravity looks good.",
+    });
+
+    expect(geminiTool?.chats).toHaveLength(1);
+    expect(geminiTool?.chats[0]).toMatchObject({
+      tool: "gemini",
+      sessionId: "gem-via-scan",
+      cwd: "/Users/test/projects/uno-gemini",
+      firstUserMessage: "Inspect Gemini CLI sessions",
+      lastAssistantMessage: "All sessions verified.",
+    });
+
+    const readPaths = computer.reads.map((r) => r.path);
+    expect(readPaths).toContain(agTranscript);
+    expect(readPaths).toContain(geminiSession);
+    expect(readPaths).not.toContain(`${HOME}/.gemini/oauth.json`);
+    expect(readPaths).not.toContain(`${HOME}/.gemini/accounts.json`);
+    expect(readPaths).not.toContain(`${HOME}/.gemini/google_accounts.json`);
+    expect(readPaths).not.toContain(`${HOME}/.gemini/tmp/hash42/chats/auth.json`);
+    expect(readPaths).not.toContain(`${HOME}/.gemini/tmp/hash42/chats/foo.pb`);
+    expect(readPaths).not.toContain(`${HOME}/.gemini/tmp/hash42/chats/.env`);
+  });
+});

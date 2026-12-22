@@ -40,7 +40,7 @@
     "start:mock-update-server": "node scripts/mock-update-server.ts",
     "build": "turbo run build",
     "build:marketing": "turbo run build --filter=@t3tools/marketing",
-    "build:desktop": "turbo run build --filter=@t3tools/desktop --filter=t3 --filter=@t3tools/server2",
+    "build:desktop": "turbo run build --filter=@t3tools/desktop --filter=t3",
     "typecheck": "turbo run typecheck",
     "lint": "node scripts/lint-ratchet.mjs && node scripts/check-no-side-stripe.mjs apps && node scripts/check-no-this-computer.mjs && node scripts/check-ui-primitives.mjs",
     "test": "turbo run test --concurrency=1",

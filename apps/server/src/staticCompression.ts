@@ -24,16 +24,16 @@ export const STATIC_REVALIDATE_CACHE = "no-cache";
 
 /** Vite's hashed build output: safe to cache forever. */
 export function isHashedStaticAsset(pathname: string): boolean {
-  return /^\/assets\/[^/]+-[A-Za-z0-9_-]{6,}\.[a-z0-9]+$/.test(pathname);
+  return /^\/assets2?\/[^/]+-[A-Za-z0-9_-]{6,}\.[a-z0-9]+$/.test(pathname);
 }
 
 /**
- * Build output lives under `/assets/` only; no app route starts there. A file
+ * Build output lives under `/assets/` or `/assets2/` only; no app route starts there. A file
  * that is not on disk is a stale chunk of an older bundle — answer 404, never
  * the SPA shell (HTML parsed as a module breaks the page, 0.0.117).
  */
 export function isMissingStaticAssetPath(pathname: string): boolean {
-  return pathname.startsWith("/assets/");
+  return pathname.startsWith("/assets/") || pathname.startsWith("/assets2/");
 }
 
 const COMPRESSIBLE_TYPES =

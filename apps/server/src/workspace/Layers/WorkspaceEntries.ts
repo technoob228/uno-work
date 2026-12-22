@@ -38,6 +38,26 @@ const IGNORED_DIRECTORY_NAMES = new Set([
   ".cache",
 ]);
 
+/**
+ * macOS TCC-protected top-level home subdirectories.
+ * Scanning them recursively from `os.homedir()` triggers OS permission dialogs
+ * that can permanently block Node's libuv worker pool and freeze the embedded
+ * server. Only skipped when the workspace root itself is `os.homedir()`; if a
+ * user explicitly opens e.g. `~/Desktop` as the workspace root, it works as usual.
+ */
+export const MACOS_HOME_TCC_SKIP_DIRS: ReadonlySet<string> = new Set([
+  "Desktop",
+  "Documents",
+  "Downloads",
+  "Library",
+  "Movies",
+  "Music",
+  "Pictures",
+  "Applications",
+  ".Trash",
+  "Public",
+]);
+
 interface WorkspaceIndex {
   scannedAt: number;
   entries: SearchableWorkspaceEntry[];
@@ -294,6 +314,18 @@ export const makeWorkspaceEntries = Effect.gen(function* () {
     "WorkspaceEntries.buildWorkspaceIndexFromFilesystem",
   )(function* (cwd: string): Effect.fn.Return<WorkspaceIndex, WorkspaceEntriesError> {
     const shouldFilterWithGitIgnore = yield* isInsideVcsWorkTree(cwd);
+    const normalizedCwd = path.resolve(cwd);
+    const isMacOsHomeRoot =
+      process.platform === "darwin" &&
+      (yield* Effect.promise(async () => {
+        const normalizedHome = path.resolve(OS.homedir());
+        if (normalizedCwd === normalizedHome) return true;
+        const [realCwd, realHome] = await Promise.all([
+          fsPromises.realpath(normalizedCwd).catch(() => normalizedCwd),
+          fsPromises.realpath(normalizedHome).catch(() => normalizedHome),
+        ]);
+        return realCwd === realHome;
+      }));
 
     let pendingDirectories: string[] = [""];
     const entries: SearchableWorkspaceEntry[] = [];
@@ -320,6 +352,14 @@ export const makeWorkspaceEntries = Effect.gen(function* () {
             continue;
           }
           if (dirent.isDirectory() && IGNORED_DIRECTORY_NAMES.has(dirent.name)) {
+            continue;
+          }
+          if (
+            isMacOsHomeRoot &&
+            relativeDir === "" &&
+            dirent.isDirectory() &&
+            MACOS_HOME_TCC_SKIP_DIRS.has(dirent.name)
+          ) {
             continue;
           }
           if (!dirent.isDirectory() && !dirent.isFile()) {

@@ -22,7 +22,7 @@ import {
   ResolvedKeybindingRule,
   ThreadId,
   WS_METHODS,
-  WsRpcGroup,
+  WsUno2RpcGroup,
   EditorId,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
@@ -973,7 +973,7 @@ const wsRpcProtocolLayer = (wsUrl: string) => {
   );
 };
 
-const makeWsRpcClient = RpcClient.make(WsRpcGroup);
+const makeWsRpcClient = RpcClient.make(WsUno2RpcGroup);
 type WsRpcClient =
   typeof makeWsRpcClient extends Effect.Effect<infer Client, any, any> ? Client : never;
 
@@ -1168,6 +1168,37 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       const response = yield* HttpClient.get("/");
       assert.equal(response.status, 200);
       assert.include(yield* response.text, "router-static-ok");
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("desktop UI pointer: served while it holds a UI, built-in otherwise, per request", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ui-builtin-" });
+      yield* fileSystem.writeFileString(
+        path.join(staticDir, "index.html"),
+        "<html>builtin-ui</html>",
+      );
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ui-ota-" });
+      const uiOverlayDir = path.join(root, "current");
+
+      yield* buildAppUnderTest({ config: { staticDir, uiOverlayDir } });
+
+      const before = yield* HttpClient.get("/");
+      assert.include(yield* before.text, "builtin-ui");
+
+      yield* fileSystem.makeDirectory(uiOverlayDir);
+      yield* fileSystem.writeFileString(
+        path.join(uiOverlayDir, "index.html"),
+        "<html>ota-ui</html>",
+      );
+      const after = yield* HttpClient.get("/");
+      assert.include(yield* after.text, "ota-ui");
+
+      yield* fileSystem.remove(uiOverlayDir, { recursive: true });
+      const back = yield* HttpClient.get("/");
+      assert.include(yield* back.text, "builtin-ui");
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
@@ -1635,29 +1666,6 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.effect("serves the onboarding setup scan to the owner only, after consent", () =>
-    Effect.gen(function* () {
-      yield* buildAppUnderTest();
-      const post = (headers: Record<string, string>, body: unknown) =>
-        HttpClient.post("/api/manager/onboarding/setup-scan", {
-          headers,
-          body: HttpBody.text(JSON.stringify(body), "application/json"),
-        });
-
-      assert.equal((yield* post({}, { consent: true })).status, 401);
-      assert.equal(
-        (yield* post({ authorization: "Bearer uwm_not-a-session" }, { consent: true })).status,
-        401,
-      );
-
-      // Without consent nothing is read: the owner gets 400, never a 404.
-      const cookie = yield* getAuthenticatedSessionCookieHeader();
-      const denied = yield* post({ cookie }, {});
-      assert.equal(denied.status, 400);
-      assert.equal(((yield* denied.json) as { code: string }).code, "CONSENT_REQUIRED");
-    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  );
-
   it.effect("serves an assistant's manager token only to agents on this machine", () =>
     Effect.gen(function* () {
       yield* buildAppUnderTest({
@@ -2082,7 +2090,10 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           "authorization",
           "b3",
           "content-type",
+          "if-match",
+          "if-none-match",
           "traceparent",
+          "x-expected-sha256",
         ]);
       }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -3057,7 +3068,10 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         "authorization",
         "b3",
         "content-type",
+        "if-match",
+        "if-none-match",
         "traceparent",
+        "x-expected-sha256",
       ]);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -3672,6 +3686,51 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         "Workspace file path must stay within the project root.",
       );
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "routes websocket rpc projects.writeFile conflict errors with structured metadata",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-ws-project-conflict-",
+        });
+
+        yield* buildAppUnderTest();
+
+        const wsUrl = yield* getWsServerUrl("/ws");
+        const result = yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            Effect.gen(function* () {
+              const first = yield* client[WS_METHODS.projectsWriteFile]({
+                cwd: workspaceDir,
+                relativePath: "doc.md",
+                contents: "v1",
+              });
+              yield* client[WS_METHODS.projectsWriteFile]({
+                cwd: workspaceDir,
+                relativePath: "doc.md",
+                contents: "v2",
+                expectedSha256: first.sha256,
+              });
+              return yield* client[WS_METHODS.projectsWriteFile]({
+                cwd: workspaceDir,
+                relativePath: "doc.md",
+                contents: "v3-stale",
+                expectedSha256: first.sha256,
+              }).pipe(Effect.result);
+            }),
+          ),
+        );
+
+        assertTrue(result._tag === "Failure");
+        assertTrue(result.failure._tag === "ProjectWriteFileError");
+        assert.equal(result.failure.code, "CONFLICT");
+        assertTrue(result.failure.conflict !== undefined);
+        assert.equal(result.failure.conflict.size, 2);
+        assert.equal(result.failure.conflict.currentSha256.length, 64);
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("routes websocket rpc shell.openInEditor", () =>

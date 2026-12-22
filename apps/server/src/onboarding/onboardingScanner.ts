@@ -15,10 +15,6 @@
  *   - Applies local `secretRedactor` before returning bounded metadata (<= 64 KB)
  *     plus transparent `scan_audit` ("What was read").
  *
- * Cloud copy of `apps/server2/src/onboarding/onboardingScanner.ts`: apps/server
- * uses only the session signals and project candidates for the setup scan
- * (the `/scan` route itself is not served here yet). Keep both in sync.
- *
  * @module onboarding/onboardingScanner
  */
 import { execFile } from "node:child_process";

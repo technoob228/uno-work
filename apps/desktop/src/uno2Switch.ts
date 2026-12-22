@@ -189,18 +189,18 @@ export interface DesktopStaticDirs {
 }
 
 /**
- * Resolves the child backend entry script for the active mode:
- * - `uno2Enabled === false`: exact release server (`apps/server/dist/bin.mjs`)
- * - `uno2Enabled === true`: isolated Uno Work 2.0 server (`apps/server2/dist/bin.mjs`)
+ * Resolves the child backend entry script. There is only one server process
+ * (`apps/server/dist/bin.mjs`); `uno2Enabled` only picks which bundled UI it
+ * serves (`resolveDesktopStaticDirs`), not which server runs.
  */
-export function resolveDesktopBackendEntry(appRoot: string, uno2Enabled: boolean): string {
-  return Path.join(appRoot, uno2Enabled ? "apps/server2/dist/bin.mjs" : "apps/server/dist/bin.mjs");
+export function resolveDesktopBackendEntry(appRoot: string, _uno2Enabled: boolean): string {
+  return Path.join(appRoot, "apps/server/dist/bin.mjs");
 }
 
 /**
- * Resolves both bundled UI static directories (release `apps/server/dist/client`
- * and Uno 2.0 `apps/server2/dist/client`) under the desktop app root, falling
- * back to monorepo `apps/web/dist` and `apps/web2/dist` in unpackaged runs.
+ * Resolves both bundled UI static directories (classic `apps/server/dist/client`
+ * and Uno 2.0 `apps/server/dist/client2`), served by the same server process,
+ * falling back to monorepo `apps/web/dist` and `apps/web2/dist` in unpackaged runs.
  */
 export function resolveDesktopStaticDirs(appRoot: string): DesktopStaticDirs {
   const pickFirstExisting = (candidates: ReadonlyArray<string>): string | null => {
@@ -217,7 +217,7 @@ export function resolveDesktopStaticDirs(appRoot: string): DesktopStaticDirs {
       Path.join(appRoot, "apps/web/dist"),
     ]),
     uno2: pickFirstExisting([
-      Path.join(appRoot, "apps/server2/dist/client"),
+      Path.join(appRoot, "apps/server/dist/client2"),
       Path.join(appRoot, "apps/web2/dist"),
     ]),
   };
@@ -251,9 +251,9 @@ export function selectDesktopStaticRoot(input: {
 /**
  * Computes the URL that Electron's main BrowserWindow loads.
  *
- * In packaged mode the desktop starts the matching server (`apps/server` or
- * `apps/server2`), so the window simply loads `backendHttpUrl` (only appending
- * `?uno2First=1` while the first-enable transition marker is pending).
+ * In packaged mode the desktop starts the single `apps/server` process, so
+ * the window simply loads `backendHttpUrl` (only appending `?uno2First=1`
+ * while the first-enable transition marker is pending).
  */
 export function resolveDesktopMainWindowUrl(input: {
   readonly isDevelopment: boolean;
@@ -295,7 +295,7 @@ export function resolveDesktopMainWindowUrl(input: {
 
 /**
  * Computes the base URL for the Quick Bar (`#/summon`) window: served directly
- * by `apps/server2`, and available only when Uno Work 2.0 is enabled.
+ * by `apps/server`, and available only when Uno Work 2.0 is enabled.
  */
 export function resolveDesktopSummonBaseUrl(input: {
   readonly isDevelopment: boolean;

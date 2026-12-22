@@ -13,10 +13,14 @@
  *
  * @module files/http
  */
+import * as NFS from "node:fs";
+import type { Stats } from "node:fs";
 import fsPromises from "node:fs/promises";
 import nodePath from "node:path";
+import zlib from "node:zlib";
 
 import Mime from "@effect/platform-node/Mime";
+import * as NodeStream from "@effect/platform-node/NodeStream";
 import {
   FILES_OFFICE_VERSIONS_ROUTE_PATH,
   FILES_RAW_ROUTE_PATH,
@@ -27,13 +31,16 @@ import { Cause, Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/unstable/http";
 
 import { respondToAuthError } from "../auth/http.ts";
-import { resolveStaticDir, ServerConfig } from "../config.ts";
+import { activeUiOverlayDir, resolveStaticDir, ServerConfig } from "../config.ts";
 import { OFFICE_ENGINE_API_SCRIPT } from "../officeEngine.ts";
-import { ServerAuth } from "../auth/Services/ServerAuth.ts";
+import { negotiateOfficeEncoding } from "../officeEngineAssets.ts";
+import { AuthError, ServerAuth } from "../auth/Services/ServerAuth.ts";
 import { InboxService } from "../inbox/InboxService.ts";
 import { type InboxPost, cleanInboxText } from "../inbox/inboxModel.ts";
 import type { FileShareRow } from "../persistence/Services/FileShares.ts";
 import { FilesService } from "./FilesService.ts";
+import { etagMatches, weakFileEtag } from "./filesCaches.ts";
+import { FilesPathError } from "./filesPaths.ts";
 import {
   encodeSegment,
   renderFilePage,
@@ -152,12 +159,105 @@ export function parseRangeHeader(
   return { start, end };
 }
 
+const RAW_COMPRESS_MIN_BYTES = 2048;
+const FILES_RAW_WRITE_MAX_BYTES = 100 * 1024 * 1024;
+const RAW_COMPRESSIBLE_CONTENT_TYPES =
+  /^(text\/|application\/(json|javascript|xml|yaml|x-yaml|typescript|xhtml\+xml)|image\/svg\+xml)/;
+const RAW_COMPRESSIBLE_EXTENSIONS = new Set([
+  ".md",
+  ".markdown",
+  ".csv",
+  ".tsv",
+  ".yaml",
+  ".yml",
+  ".html",
+  ".htm",
+  ".txt",
+  ".json",
+  ".jsonl",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".jsx",
+  ".css",
+  ".scss",
+  ".xml",
+  ".svg",
+  ".toml",
+  ".ini",
+  ".log",
+  ".sql",
+  ".sh",
+  ".py",
+  ".go",
+  ".rs",
+]);
+
+export function isRawFileCompressible(
+  filePath: string,
+  contentType: string,
+  size: number,
+): boolean {
+  if (size <= RAW_COMPRESS_MIN_BYTES) return false;
+  if (RAW_COMPRESSIBLE_CONTENT_TYPES.test(contentType)) return true;
+  return RAW_COMPRESSIBLE_EXTENSIONS.has(nodePath.extname(filePath).toLowerCase());
+}
+
+function matchesVersionParam(versionParam: string | null, stats: Stats): boolean {
+  if (!versionParam) return false;
+  if (versionParam === String(Math.trunc(stats.mtimeMs))) return true;
+  if (versionParam === String(Math.round(stats.mtimeMs))) return true;
+  if (versionParam === String(stats.mtimeMs)) return true;
+  return versionParam === new Date(Math.round(stats.mtimeMs)).toISOString();
+}
+
+function isFileNotFoundError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("code" in error && (error as { code?: unknown }).code === "ENOENT") return true;
+  if ("reason" in error) {
+    const reason = (error as { reason?: unknown }).reason;
+    if (typeof reason === "object" && reason !== null && "_tag" in reason) {
+      return (reason as { _tag?: unknown })._tag === "NotFound";
+    }
+  }
+  return false;
+}
+
+function statusForFilesWriteError(cause: unknown): number {
+  if (cause instanceof FilesPathError) {
+    switch (cause.code) {
+      case "outside_root":
+      case "forbidden":
+        return 403;
+      case "not_found":
+        return 404;
+      case "exists":
+        return 409;
+      case "invalid_path":
+      case "invalid_name":
+      case "not_a_file":
+      case "not_a_folder":
+        return 400;
+    }
+  }
+  const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "EACCES" || code === "EPERM") return 403;
+  if (code === "ENOENT") return 404;
+  if (code === "EISDIR") return 400;
+  if (code === "ENOSPC") return 507;
+  return 500;
+}
+
 function serveFile(input: {
   readonly filePath: string;
   readonly size: number;
   readonly request: HttpServerRequest.HttpServerRequest;
   readonly download: boolean;
   readonly extraHeaders: Record<string, string>;
+  readonly etag?: string;
+  readonly compress?: boolean;
 }) {
   return Effect.gen(function* () {
     const name = nodePath.basename(input.filePath);
@@ -165,6 +265,7 @@ function serveFile(input: {
     const policy = input.download ? "attachment" : inlinePolicy(contentType);
     const headers: Record<string, string> = {
       ...input.extraHeaders,
+      ...(input.etag ? { etag: input.etag } : {}),
       "accept-ranges": "bytes",
       "content-disposition": contentDisposition(
         policy === "attachment" ? "attachment" : "inline",
@@ -181,6 +282,46 @@ function serveFile(input: {
         headers: { ...headers, "content-range": `bytes */${input.size}` },
       });
     }
+
+    if (
+      range === null &&
+      input.compress === true &&
+      isRawFileCompressible(input.filePath, contentType, input.size)
+    ) {
+      const encoding = negotiateOfficeEncoding(input.request.headers["accept-encoding"]);
+      if (encoding !== null) {
+        const compressedStream = NodeStream.fromReadable({
+          evaluate: () => {
+            const source = NFS.createReadStream(input.filePath);
+            const compressor =
+              encoding === "br"
+                ? zlib.createBrotliCompress({
+                    params: {
+                      [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
+                      [zlib.constants.BROTLI_PARAM_SIZE_HINT]: input.size,
+                    },
+                  })
+                : zlib.createGzip({ level: 6 });
+            source.on("error", (err) => compressor.destroy(err));
+            compressor.on("close", () => {
+              if (!source.destroyed) source.destroy();
+            });
+            return source.pipe(compressor);
+          },
+          onError: (cause) => cause,
+        });
+        return HttpServerResponse.stream(compressedStream, {
+          status: 200,
+          contentType: withCharset(contentType),
+          headers: {
+            ...headers,
+            "content-encoding": encoding,
+            vary: "Accept-Encoding",
+          },
+        });
+      }
+    }
+
     const options = {
       contentType: withCharset(contentType),
       headers: range
@@ -190,14 +331,26 @@ function serveFile(input: {
       ...(range ? { offset: range.start, bytesToRead: range.end - range.start + 1 } : {}),
     };
     return yield* HttpServerResponse.file(input.filePath, options).pipe(
-      Effect.catch(() =>
-        Effect.succeed(HttpServerResponse.text("Couldn't read the file.", { status: 500 })),
+      // `HttpServerResponse.file` attaches Effect's default ETag after building
+      // the response, which would clobber our stat-based weak ETag unless set here.
+      Effect.map((response) =>
+        input.etag ? HttpServerResponse.setHeader(response, "etag", input.etag) : response,
+      ),
+      Effect.catch((error) =>
+        Effect.succeed(
+          isFileNotFoundError(error)
+            ? HttpServerResponse.jsonUnsafe(
+                { error: "This file or folder no longer exists." },
+                { status: 404 },
+              )
+            : HttpServerResponse.text("Couldn't read the file.", { status: 500 }),
+        ),
       ),
     );
   });
 }
 
-// ── Owner download ─────────────────────────────────────────────────────────
+// ── Owner download & atomic write ──────────────────────────────────────────
 
 export const filesRawRouteLayer = HttpRouter.add(
   "GET",
@@ -216,14 +369,126 @@ export const filesRawRouteLayer = HttpRouter.add(
     if (resolved._tag === "Failure") {
       return HttpServerResponse.jsonUnsafe({ error: resolved.failure.message }, { status: 404 });
     }
-    const stats = yield* Effect.promise(() => fsPromises.stat(resolved.success));
+    const { resolved: filePath, stats } = resolved.success;
+    const etag = weakFileEtag(stats);
+    const cacheControl = matchesVersionParam(url.value.searchParams.get("v"), stats)
+      ? "private, max-age=31536000, immutable"
+      : "private, no-cache";
+
+    if (etagMatches(request.headers["if-none-match"], etag)) {
+      return HttpServerResponse.empty({
+        status: 304,
+        headers: {
+          etag,
+          "cache-control": cacheControl,
+          vary: "Accept-Encoding",
+        },
+      });
+    }
+
     return yield* serveFile({
-      filePath: resolved.success,
+      filePath,
       size: stats.size,
       request,
       download: url.value.searchParams.get("download") === "1",
-      extraHeaders: { "cache-control": "private, no-store" },
+      etag,
+      compress: true,
+      extraHeaders: {
+        "cache-control": cacheControl,
+        vary: "Accept-Encoding",
+      },
     });
+  }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
+);
+
+export const filesRawPutRouteLayer = HttpRouter.add(
+  "PUT",
+  FILES_RAW_ROUTE_PATH,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const serverAuth = yield* ServerAuth;
+    const session = yield* serverAuth.authenticateHttpRequest(request);
+    if (session.role !== "owner") {
+      return yield* new AuthError({
+        message: "Only owner sessions can write files.",
+        status: 403,
+      });
+    }
+    const url = HttpServerRequest.toURL(request);
+    if (Option.isNone(url)) {
+      return HttpServerResponse.jsonUnsafe({ error: "Bad Request" }, { status: 400 });
+    }
+    const requested = url.value.searchParams.get("path");
+    if (!requested || requested.length > 4096) {
+      return HttpServerResponse.jsonUnsafe({ error: "Missing or invalid path." }, { status: 400 });
+    }
+
+    const declaredLength = Number(request.headers["content-length"] ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > FILES_RAW_WRITE_MAX_BYTES) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "File is too large to save." },
+        { status: 413 },
+      );
+    }
+
+    const body = yield* request.arrayBuffer.pipe(Effect.orElseSucceed(() => null));
+    if (body === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Couldn't read request body." },
+        { status: 400 },
+      );
+    }
+    if (body.byteLength > FILES_RAW_WRITE_MAX_BYTES) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "File is too large to save." },
+        { status: 413 },
+      );
+    }
+
+    const files = yield* FilesService;
+    const written = yield* files
+      .writeOwnerFile({
+        path: requested,
+        bytes: new Uint8Array(body),
+        expectedSha256: request.headers["x-expected-sha256"],
+        ifMatch: request.headers["if-match"],
+      })
+      .pipe(Effect.result);
+
+    if (written._tag === "Failure") {
+      const status = statusForFilesWriteError(written.failure.cause);
+      return HttpServerResponse.jsonUnsafe(
+        { error: written.failure.message },
+        { status, headers: { "cache-control": "private, no-store" } },
+      );
+    }
+
+    if (written.success.kind === "conflict") {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          error: "File changed on disk since it was read.",
+          code: "CONFLICT",
+          conflict: written.success.conflict,
+        },
+        { status: 409, headers: { "cache-control": "private, no-store" } },
+      );
+    }
+
+    return HttpServerResponse.jsonUnsafe(
+      {
+        entry: written.success.entry,
+        sha256: written.success.sha256,
+        mtimeMs: written.success.mtimeMs,
+        etag: written.success.etag,
+      },
+      {
+        status: 200,
+        headers: {
+          etag: written.success.etag,
+          "cache-control": "private, no-store",
+        },
+      },
+    );
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
 );
 
@@ -337,8 +602,9 @@ export const filesOfficeVersionsRouteLayer = HttpRouter.add(
     }
     const config = yield* ServerConfig;
     const versionsDir = nodePath.join(config.baseDir, "share-versions");
+    const ownerFilePath = resolved.success.resolved;
     const shareIds = yield* files
-      .shareIdsForPath(resolved.success)
+      .shareIdsForPath(ownerFilePath)
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
     const versionId = url.value.searchParams.get("version");
     if (versionId === null) {
@@ -364,10 +630,7 @@ export const filesOfficeVersionsRouteLayer = HttpRouter.add(
       contentType: "application/octet-stream",
       headers: {
         "cache-control": "private, no-store",
-        "content-disposition": contentDisposition(
-          "attachment",
-          nodePath.basename(resolved.success),
-        ),
+        "content-disposition": contentDisposition("attachment", nodePath.basename(ownerFilePath)),
         "x-content-type-options": "nosniff",
       },
     }).pipe(
@@ -493,7 +756,10 @@ function jsonReply(body: unknown, status = 200) {
 /** `<staticDir>/office-share.html`, or null (dev without a build, old client). */
 const readOfficeSharePage = Effect.gen(function* () {
   const config = yield* ServerConfig;
+  // The page names hashed chunks of the UI build it ships with: read it from
+  // the build the static handler serves now (a downloaded UI, else built-in).
   const staticDir =
+    (yield* activeUiOverlayDir(config.uiOverlayDir)) ??
     config.staticDir ??
     (config.devUrl
       ? yield* resolveStaticDir().pipe(Effect.orElseSucceed(() => undefined))

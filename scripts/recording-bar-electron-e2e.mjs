@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const mainEntry = join(repoRoot, "apps/desktop/dist-electron/main.cjs");
-for (const required of [mainEntry, join(repoRoot, "apps/server2/dist/client/index.html")]) {
+for (const required of [mainEntry, join(repoRoot, "apps/server/dist/client2/index.html")]) {
   if (!existsSync(required)) {
     throw new Error(`Missing built file: ${required}. Run \`bun run build:desktop\` first.`);
   }

@@ -20,14 +20,33 @@ import {
   joinPath,
   osOf,
   parseEnvironmentProbe,
-  resolveChatRoots,
+  resolveExtendedChatRoots,
   type ChatEnvironment,
-  type ChatRoots,
   type ComputerOs,
+  type ExtendedChatRoots,
 } from "./chatPaths.ts";
-import { peekClaudeSession } from "./claudeSessions.ts";
-import { parseCodexIndex, peekCodexSession } from "./codexSessions.ts";
+import {
+  ANTIGRAVITY_PEEK_HEAD_BYTES,
+  ANTIGRAVITY_PEEK_TAIL_BYTES,
+  extractAntigravityExcerpts,
+  isSensitiveAntigravityEntry,
+  parseAntigravityHistoryTail,
+  peekAntigravityTranscript,
+  scanAntigravitySessionsLocal,
+} from "./antigravitySessions.ts";
+import { extractClaudeExcerpts, peekClaudeSession } from "./claudeSessions.ts";
+import { extractCodexExcerpts, parseCodexIndex, peekCodexSession } from "./codexSessions.ts";
 import { isFileFailure, type ComputerAccess, type ListEntry } from "./computerAccess.ts";
+import {
+  GEMINI_SESSION_MAX_READ_BYTES,
+  geminiSessionIdFromFileName,
+  isSensitiveGeminiEntry,
+  parseGeminiProjectRootText,
+  parseGeminiSessionJson,
+  peekGeminiSession,
+  scanGeminiSessionsLocal,
+} from "./geminiSessions.ts";
+import type { SecretRedactor } from "../../onboarding/secretRedactor.ts";
 import {
   OPENCODE_PAGE_ROWS,
   openCodeDbCommand,
@@ -80,17 +99,67 @@ export interface ToolScan {
   readonly unavailableReason: string | null;
 }
 
+export type ExtraCliTool = "antigravity" | "gemini";
+
+export interface ExtraScannedChat {
+  readonly tool: ExtraCliTool;
+  readonly sessionId: string;
+  readonly path: string;
+  readonly title: string;
+  readonly titled: boolean;
+  readonly cwd: string | null;
+  readonly firstUserMessage: string | null;
+  readonly lastAssistantMessage: string | null;
+  readonly startedAt: string;
+  readonly lastActiveAt: string;
+  readonly fingerprint: string;
+}
+
+export interface ExtraToolScan {
+  readonly tool: ExtraCliTool;
+  readonly chats: ReadonlyArray<ExtraScannedChat>;
+  readonly available: boolean;
+  readonly unavailableReason: string | null;
+}
+
 export interface ScanResult {
   readonly tools: ReadonlyArray<ToolScan>;
+  readonly extraTools?: ReadonlyArray<ExtraToolScan>;
   readonly alsoFound: ReadonlyArray<string>;
   readonly skipped: { readonly unreadable: number; readonly unknownFormat: number };
+}
+
+export type CliSessionProvider = "claude" | "codex" | "antigravity" | "gemini";
+
+export interface ScannedCliSession {
+  readonly provider: CliSessionProvider;
+  readonly sessionId: string;
+  readonly path: string;
+  readonly title: string;
+  readonly cwd: string | null;
+  readonly firstUserMessage: string | null;
+  readonly lastAssistantMessage: string | null;
+  readonly startedAt: string;
+  readonly lastActiveAt: string;
+  readonly fileMtimeMs: number | null;
+}
+
+export interface ScanAllCliSessionsOptions {
+  readonly access: ComputerAccess;
+  readonly homeDir: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly maxDays: number;
+  readonly maxPerProvider: number;
+  readonly nowMs: number;
+  readonly redactor?: SecretRedactor;
+  readonly skipAntigravitySqlite?: boolean;
 }
 
 export interface ComputerProbe {
   readonly os: ComputerOs;
   readonly home: string;
   readonly env: ChatEnvironment;
-  readonly roots: ChatRoots;
+  readonly roots: ExtendedChatRoots;
 }
 
 export interface ScanOptions {
@@ -102,6 +171,8 @@ export interface ScanOptions {
     readonly fingerprint: string;
   }) => ScannedChat | null;
   readonly onProgress: (done: number, total: number) => void;
+  /** Opt-in scan for extra CLIs (Antigravity + Gemini). Disabled by default so My Computer import only reads disclosed tools. */
+  readonly includeExtraTools?: boolean;
 }
 
 /** Runs `work` over `items`, a few at a time; the first failure stops it all. */
@@ -134,7 +205,12 @@ export async function probeComputer(access: ComputerAccess): Promise<ComputerPro
   } catch (cause) {
     if (!isFileFailure(cause)) throw cause;
   }
-  return { os, home: info.home, env, roots: resolveChatRoots({ os, home: info.home, env }) };
+  return {
+    os,
+    home: info.home,
+    env,
+    roots: resolveExtendedChatRoots({ os, home: info.home, env }),
+  };
 }
 
 /** How this computer can read OpenCode's database, or null when it can't. */
@@ -425,6 +501,286 @@ async function foundApps(
   return found;
 }
 
+const BRAIN_UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const MAX_EXTRA_FILES_PER_TOOL = 60;
+const ANTIGRAVITY_HISTORY_TAIL_BYTES = 64 * 1024;
+const GEMINI_PROJECT_ROOT_MAX_BYTES = 1024;
+
+interface ExtraSessionFile {
+  readonly tool: ExtraCliTool;
+  readonly sessionId: string;
+  readonly path: string;
+  readonly size: number;
+  readonly mtime: string | null;
+  readonly projectHashDir?: string;
+}
+
+async function listAntigravityFiles(
+  access: ComputerAccess,
+  probe: ComputerProbe,
+): Promise<Array<ExtraSessionFile>> {
+  const brainRoot = joinPath(probe.os, probe.roots.antigravityRoot, "brain");
+  const dirs = (await listOrEmpty(access, brainRoot)).filter(
+    (entry) =>
+      entry.type === "dir" &&
+      !isSensitiveAntigravityEntry(entry.name) &&
+      BRAIN_UUID_RE.test(entry.name),
+  );
+  const files: Array<ExtraSessionFile> = [];
+  await mapPool(dirs, READ_CONCURRENCY, async (dir) => {
+    const transcriptPath = joinPath(
+      probe.os,
+      brainRoot,
+      dir.name,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl",
+    );
+    const st = await access.stat(transcriptPath).catch((cause: unknown) => {
+      if (isFileFailure(cause)) return null;
+      throw cause;
+    });
+    if (st === null || !st.exists || st.kind !== "file" || st.size === 0) return;
+    files.push({
+      tool: "antigravity",
+      sessionId: dir.name,
+      path: transcriptPath,
+      size: st.size,
+      mtime: st.mtime,
+    });
+  });
+  files.sort((a, b) => (b.mtime ?? "").localeCompare(a.mtime ?? ""));
+  return files.slice(0, MAX_EXTRA_FILES_PER_TOOL);
+}
+
+async function listGeminiFiles(
+  access: ComputerAccess,
+  probe: ComputerProbe,
+): Promise<Array<ExtraSessionFile>> {
+  const tmpRoot = probe.roots.geminiTmp;
+  const hashDirs = (await listOrEmpty(access, tmpRoot)).filter(
+    (entry) => entry.type === "dir" && !isSensitiveGeminiEntry(entry.name),
+  );
+  const files: Array<ExtraSessionFile> = [];
+  await mapPool(hashDirs, READ_CONCURRENCY, async (hashDir) => {
+    const projectHashDir = joinPath(probe.os, tmpRoot, hashDir.name);
+    const chatsDir = joinPath(probe.os, projectHashDir, "chats");
+    for (const entry of await listOrEmpty(access, chatsDir)) {
+      if (entry.type !== "file" || isSensitiveGeminiEntry(entry.name)) continue;
+      const sessionId = geminiSessionIdFromFileName(entry.name);
+      if (sessionId === null) continue;
+      files.push({
+        tool: "gemini",
+        sessionId,
+        path: joinPath(probe.os, chatsDir, entry.name),
+        size: entry.size,
+        mtime: entry.mtime,
+        projectHashDir,
+      });
+    }
+  });
+  files.sort((a, b) => (b.mtime ?? "").localeCompare(a.mtime ?? ""));
+  return files.slice(0, MAX_EXTRA_FILES_PER_TOOL);
+}
+
+async function peekAntigravityViaAccess(
+  access: ComputerAccess,
+  file: ExtraSessionFile,
+): Promise<SessionPeek> {
+  const head = await access.read({
+    path: file.path,
+    offset: 0,
+    maxBytes: ANTIGRAVITY_PEEK_HEAD_BYTES,
+  });
+  if (head.eof || file.size <= ANTIGRAVITY_PEEK_HEAD_BYTES) {
+    return { head: head.data.toString("utf8"), tail: null, headCut: false };
+  }
+  const offset = Math.max(ANTIGRAVITY_PEEK_HEAD_BYTES, file.size - ANTIGRAVITY_PEEK_TAIL_BYTES);
+  const tail = await access.read({
+    path: file.path,
+    offset,
+    maxBytes: ANTIGRAVITY_PEEK_TAIL_BYTES,
+  });
+  return { head: head.data.toString("utf8"), tail: tail.data.toString("utf8"), headCut: true };
+}
+
+async function scanExtraCliTools(
+  access: ComputerAccess,
+  probe: ComputerProbe,
+): Promise<{
+  readonly antigravity: ReadonlyArray<ExtraScannedChat>;
+  readonly gemini: ReadonlyArray<ExtraScannedChat>;
+}> {
+  const [agFiles, geminiFiles] = await Promise.all([
+    listAntigravityFiles(access, probe),
+    listGeminiFiles(access, probe),
+  ]);
+
+  const antigravityById = new Map<string, ExtraScannedChat>();
+  await mapPool(agFiles, READ_CONCURRENCY, async (file) => {
+    try {
+      const peek = await peekAntigravityViaAccess(access, file);
+      const parsed = peekAntigravityTranscript(peek);
+      if (parsed.kind !== "chat") return;
+      const excerpts = extractAntigravityExcerpts(peek);
+      const lastActiveAt = parsed.lastActiveAt ?? isoDate(file.mtime) ?? parsed.startedAt;
+      if (lastActiveAt === null) return;
+      const title = parsed.title ?? `Antigravity chat, ${lastActiveAt.slice(0, 10)}`;
+      antigravityById.set(file.sessionId, {
+        tool: "antigravity",
+        sessionId: file.sessionId,
+        path: file.path,
+        title,
+        titled: parsed.title !== null,
+        cwd: parsed.cwd,
+        firstUserMessage: excerpts.firstUserMessage,
+        lastAssistantMessage: excerpts.lastAssistantMessage,
+        startedAt: parsed.startedAt ?? lastActiveAt,
+        lastActiveAt,
+        fingerprint: `${file.size}:${file.mtime ?? ""}`,
+      });
+    } catch (cause) {
+      if (!isFileFailure(cause) && !(cause instanceof Error && !("kind" in cause))) throw cause;
+    }
+  });
+
+  // Also check antigravity-cli/history.jsonl if present
+  const historyPath = joinPath(probe.os, probe.roots.antigravityRoot, "history.jsonl");
+  const historyStat = await access.stat(historyPath).catch((cause: unknown) => {
+    if (isFileFailure(cause)) return null;
+    throw cause;
+  });
+  if (
+    historyStat !== null &&
+    historyStat.exists &&
+    historyStat.kind === "file" &&
+    historyStat.size > 0
+  ) {
+    try {
+      const offset = Math.max(0, historyStat.size - ANTIGRAVITY_HISTORY_TAIL_BYTES);
+      const read = await access.read({
+        path: historyPath,
+        offset,
+        maxBytes: ANTIGRAVITY_HISTORY_TAIL_BYTES,
+      });
+      let text = read.data.toString("utf8");
+      if (offset > 0) {
+        const nl = text.indexOf("\n");
+        text = nl >= 0 ? text.slice(nl + 1) : "";
+      }
+      for (const entry of parseAntigravityHistoryTail(text)) {
+        if (antigravityById.has(entry.sessionId)) continue;
+        antigravityById.set(entry.sessionId, {
+          tool: "antigravity",
+          sessionId: entry.sessionId,
+          path: historyPath,
+          title: entry.title,
+          titled: !entry.title.startsWith("Antigravity chat, "),
+          cwd: entry.cwd,
+          firstUserMessage: entry.title,
+          lastAssistantMessage: null,
+          startedAt: entry.startedAt,
+          lastActiveAt: entry.lastActiveAt,
+          fingerprint: `${historyStat.size}:${historyStat.mtime ?? ""}`,
+        });
+      }
+    } catch (cause) {
+      if (!isFileFailure(cause) && !(cause instanceof Error && !("kind" in cause))) throw cause;
+    }
+  }
+
+  const projectRootCache = new Map<string, Promise<string | null>>();
+  const readProjectRoot = (projectHashDir: string): Promise<string | null> => {
+    const cached = projectRootCache.get(projectHashDir);
+    if (cached) return cached;
+    const rootFile = joinPath(probe.os, projectHashDir, ".project_root");
+    const promise = access
+      .read({ path: rootFile, offset: 0, maxBytes: GEMINI_PROJECT_ROOT_MAX_BYTES })
+      .then((ans) => parseGeminiProjectRootText(ans.data.toString("utf8")))
+      .catch((cause: unknown) => {
+        if (isFileFailure(cause) || (cause instanceof Error && !("kind" in cause))) return null;
+        throw cause;
+      });
+    projectRootCache.set(projectHashDir, promise);
+    return promise;
+  };
+
+  const geminiById = new Map<string, ExtraScannedChat>();
+  await mapPool(geminiFiles, READ_CONCURRENCY, async (file) => {
+    try {
+      if (file.size === 0 || file.size > GEMINI_SESSION_MAX_READ_BYTES) return;
+      const read = await access.read({
+        path: file.path,
+        offset: 0,
+        maxBytes: GEMINI_SESSION_MAX_READ_BYTES,
+      });
+      const rawText = read.data.toString("utf8");
+      const parsed = read.eof
+        ? parseGeminiSessionJson(rawText, { fallbackSessionId: file.sessionId })
+        : null;
+      let sessionId = file.sessionId;
+      let title: string | null = null;
+      let cwd: string | null = null;
+      let firstUserMessage: string | null = null;
+      let lastAssistantMessage: string | null = null;
+      let startedAt: string | null = null;
+      let lastActiveAt: string | null = null;
+
+      if (parsed !== null) {
+        if (parsed.kind !== "chat") return;
+        sessionId = parsed.sessionId;
+        title = parsed.title;
+        cwd = parsed.cwd;
+        firstUserMessage = parsed.firstUserMessage;
+        lastAssistantMessage = parsed.lastAssistantMessage;
+        startedAt = parsed.startedAt;
+        lastActiveAt = parsed.lastActiveAt;
+      } else {
+        const peeked = peekGeminiSession({ head: rawText, tail: null, headCut: true });
+        if (peeked.kind !== "chat") return;
+        title = peeked.title;
+        cwd = peeked.cwd;
+        startedAt = peeked.startedAt;
+        lastActiveAt = peeked.lastActiveAt;
+      }
+
+      const resolvedLastActive = lastActiveAt ?? isoDate(file.mtime) ?? startedAt;
+      if (resolvedLastActive === null) return;
+      if (cwd === null && file.projectHashDir) {
+        cwd = await readProjectRoot(file.projectHashDir);
+      }
+
+      const existing = geminiById.get(sessionId);
+      if (!existing || resolvedLastActive > existing.lastActiveAt) {
+        geminiById.set(sessionId, {
+          tool: "gemini",
+          sessionId,
+          path: file.path,
+          title: title ?? `Gemini CLI chat, ${resolvedLastActive.slice(0, 10)}`,
+          titled: title !== null,
+          cwd,
+          firstUserMessage,
+          lastAssistantMessage,
+          startedAt: startedAt ?? resolvedLastActive,
+          lastActiveAt: resolvedLastActive,
+          fingerprint: `${file.size}:${file.mtime ?? ""}`,
+        });
+      }
+    } catch (cause) {
+      if (!isFileFailure(cause) && !(cause instanceof Error && !("kind" in cause))) throw cause;
+    }
+  });
+
+  const newestFirst = (chats: ReadonlyArray<ExtraScannedChat>) =>
+    chats.toSorted((left, right) => right.lastActiveAt.localeCompare(left.lastActiveAt));
+
+  return {
+    antigravity: newestFirst([...antigravityById.values()]),
+    gemini: newestFirst([...geminiById.values()]),
+  };
+}
+
 export async function scanComputer(options: ScanOptions): Promise<ScanResult> {
   const { access, known, onProgress } = options;
   const probe = await probeComputer(access);
@@ -434,6 +790,7 @@ export async function scanComputer(options: ScanOptions): Promise<ScanResult> {
     readCodexIndex(access, probe),
   ]);
   const openCode = await scanOpenCode(access, probe);
+  const extra = options.includeExtraTools === true ? await scanExtraCliTools(access, probe) : null;
   const files = [...claudeFiles, ...codexFiles];
   const alsoFound = await foundApps(access, probe);
 
@@ -493,7 +850,170 @@ export async function scanComputer(options: ScanOptions): Promise<ScanResult> {
       },
       { ...openCode.scan, chats: newestFirst(openCode.scan.chats) },
     ],
+    ...(extra !== null
+      ? {
+          extraTools: [
+            {
+              tool: "antigravity" as const,
+              chats: extra.antigravity,
+              available: true,
+              unavailableReason: null,
+            },
+            {
+              tool: "gemini" as const,
+              chats: extra.gemini,
+              available: true,
+              unavailableReason: null,
+            },
+          ],
+        }
+      : {}),
     alsoFound,
     skipped: { unreadable, unknownFormat },
   };
+}
+
+/**
+ * Scans all 4 local CLI providers (`claude`, `codex`, `antigravity`, `gemini`)
+ * strictly read-only, returning bounded sessions with `firstUserMessage`,
+ * `lastAssistantMessage`, and `fileMtimeMs` for Handover Inventory.
+ */
+export async function scanAllCliSessions(
+  options: ScanAllCliSessionsOptions,
+): Promise<ReadonlyArray<ScannedCliSession>> {
+  const cutoffMs = options.maxDays > 0 ? options.nowMs - options.maxDays * 86_400_000 : 0;
+  const maxPerProvider = Math.max(1, options.maxPerProvider);
+
+  const scanClaudeAndCodex = async (): Promise<Array<ScannedCliSession>> => {
+    const probe = await probeComputer(options.access);
+    const [claudeFiles, codexFiles, codexNames] = await Promise.all([
+      listClaudeFiles(options.access, probe),
+      listCodexFiles(options.access, probe),
+      readCodexIndex(options.access, probe),
+    ]);
+
+    const selectRecent = (list: ReadonlyArray<SessionFile>): ReadonlyArray<SessionFile> =>
+      list
+        .filter((file) => {
+          if (cutoffMs <= 0 || !file.mtime) return true;
+          const ms = Date.parse(file.mtime);
+          return !Number.isFinite(ms) || ms >= cutoffMs;
+        })
+        .toSorted((a, b) => (b.mtime ?? "").localeCompare(a.mtime ?? ""))
+        .slice(0, maxPerProvider * 2);
+
+    const selected = [...selectRecent(claudeFiles), ...selectRecent(codexFiles)];
+    const byProvider: Record<"claude" | "codex", Array<ScannedCliSession>> = {
+      claude: [],
+      codex: [],
+    };
+
+    await mapPool(selected, READ_CONCURRENCY, async (file) => {
+      try {
+        const peek = await peekFile(options.access, file);
+        const result = file.tool === "claude" ? peekClaudeSession(peek) : peekCodexSession(peek);
+        if (result.kind !== "chat") return;
+        const excerpts =
+          file.tool === "claude" ? extractClaudeExcerpts(peek) : extractCodexExcerpts(peek);
+        const lastActiveAt = result.lastActiveAt ?? isoDate(file.mtime) ?? result.startedAt;
+        if (lastActiveAt === null) return;
+        const lastActiveMs = Date.parse(lastActiveAt);
+        if (cutoffMs > 0 && Number.isFinite(lastActiveMs) && lastActiveMs < cutoffMs) return;
+        const title =
+          (file.tool === "codex" ? codexNames.get(file.sessionId) : null) ??
+          result.title ??
+          fallbackTitle(file.tool, lastActiveAt);
+        const fileMtimeMs = file.mtime ? Date.parse(file.mtime) : Number.NaN;
+        byProvider[file.tool].push({
+          provider: file.tool,
+          sessionId: file.sessionId,
+          path: file.path,
+          title,
+          cwd: result.cwd,
+          firstUserMessage: excerpts.firstUserMessage,
+          lastAssistantMessage: excerpts.lastAssistantMessage,
+          startedAt: result.startedAt ?? lastActiveAt,
+          lastActiveAt,
+          fileMtimeMs: Number.isFinite(fileMtimeMs) ? fileMtimeMs : null,
+        });
+      } catch {
+        // Skip broken/unreadable session file
+      }
+    });
+
+    const newestFirst = (items: ReadonlyArray<ScannedCliSession>) =>
+      items
+        .toSorted((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
+        .slice(0, maxPerProvider);
+
+    return [...newestFirst(byProvider.claude), ...newestFirst(byProvider.codex)];
+  };
+
+  const scanAntigravity = async (): Promise<Array<ScannedCliSession>> => {
+    const res = await scanAntigravitySessionsLocal({
+      homeDir: options.homeDir,
+      env: options.env,
+      maxDays: options.maxDays,
+      nowMs: options.nowMs,
+      ...(options.redactor !== undefined ? { redactor: options.redactor } : {}),
+      ...(options.skipAntigravitySqlite !== undefined
+        ? { skipSqlite: options.skipAntigravitySqlite }
+        : {}),
+    });
+    const out: Array<ScannedCliSession> = [];
+    for (const s of res.sessions.slice(0, maxPerProvider)) {
+      const lastActiveMs = Date.parse(s.lastActiveAt);
+      if (cutoffMs > 0 && Number.isFinite(lastActiveMs) && lastActiveMs < cutoffMs) continue;
+      out.push({
+        provider: "antigravity",
+        sessionId: s.sessionId,
+        path: "",
+        title: s.title,
+        cwd: s.cwd,
+        firstUserMessage: s.firstUserMessage ?? null,
+        lastAssistantMessage: s.lastAssistantMessage ?? null,
+        startedAt: s.startedAt,
+        lastActiveAt: s.lastActiveAt,
+        fileMtimeMs: s.fileMtimeMs ?? null,
+      });
+    }
+    return out;
+  };
+
+  const scanGemini = async (): Promise<Array<ScannedCliSession>> => {
+    const res = await scanGeminiSessionsLocal({
+      homeDir: options.homeDir,
+      env: options.env,
+      maxDays: options.maxDays,
+      maxSessions: maxPerProvider,
+      nowMs: options.nowMs,
+      ...(options.redactor !== undefined ? { redactor: options.redactor } : {}),
+    });
+    const out: Array<ScannedCliSession> = [];
+    for (const s of res.sessions.slice(0, maxPerProvider)) {
+      const lastActiveMs = Date.parse(s.lastActiveAt);
+      if (cutoffMs > 0 && Number.isFinite(lastActiveMs) && lastActiveMs < cutoffMs) continue;
+      out.push({
+        provider: "gemini",
+        sessionId: s.sessionId,
+        path: s.path,
+        title: s.title,
+        cwd: s.cwd,
+        firstUserMessage: s.firstUserMessage,
+        lastAssistantMessage: s.lastAssistantMessage,
+        startedAt: s.startedAt,
+        lastActiveAt: s.lastActiveAt,
+        fileMtimeMs: s.fileMtimeMs,
+      });
+    }
+    return out;
+  };
+
+  const [claudeCodex, antigravity, gemini] = await Promise.all([
+    scanClaudeAndCodex().catch(() => [] as Array<ScannedCliSession>),
+    scanAntigravity().catch(() => [] as Array<ScannedCliSession>),
+    scanGemini().catch(() => [] as Array<ScannedCliSession>),
+  ]);
+
+  return [...claudeCodex, ...antigravity, ...gemini];
 }

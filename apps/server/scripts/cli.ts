@@ -8,7 +8,9 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
 import {
   DEVELOPMENT_ICON_OVERRIDES,
+  DEVELOPMENT_ICON_OVERRIDES_CLIENT2,
   PUBLISH_ICON_OVERRIDES,
+  PUBLISH_ICON_OVERRIDES_CLIENT2,
 } from "../../../scripts/lib/brand-assets.ts";
 import { resolveCatalogDependencies } from "../../../scripts/lib/resolve-catalog.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
@@ -56,6 +58,13 @@ interface PublishIconBackup {
   readonly backupPath: string;
 }
 
+/** `dist/client2` (Uno Work 2.0) is only bundled when `apps/web2` was built too; skip its overrides when it isn't there instead of failing the build. */
+const bundleDirExists = Effect.fn("bundleDirExists")(function* (serverDir: string, target: string) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.exists(path.join(serverDir, path.dirname(target)));
+});
+
 const applyPublishIconOverrides = Effect.fn("applyPublishIconOverrides")(function* (
   repoRoot: string,
   serverDir: string,
@@ -64,7 +73,13 @@ const applyPublishIconOverrides = Effect.fn("applyPublishIconOverrides")(functio
   const fs = yield* FileSystem.FileSystem;
   const backups: PublishIconBackup[] = [];
 
-  for (const override of PUBLISH_ICON_OVERRIDES) {
+  const overrides = [
+    ...PUBLISH_ICON_OVERRIDES,
+    ...((yield* bundleDirExists(serverDir, PUBLISH_ICON_OVERRIDES_CLIENT2[0]!.targetRelativePath))
+      ? PUBLISH_ICON_OVERRIDES_CLIENT2
+      : []),
+  ];
+  for (const override of overrides) {
     const sourcePath = path.join(repoRoot, override.sourceRelativePath);
     const targetPath = path.join(serverDir, override.targetRelativePath);
     const backupPath = `${targetPath}.publish-bak`;
@@ -108,7 +123,16 @@ const applyDevelopmentIconOverrides = Effect.fn("applyDevelopmentIconOverrides")
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
 
-  for (const override of DEVELOPMENT_ICON_OVERRIDES) {
+  const overrides = [
+    ...DEVELOPMENT_ICON_OVERRIDES,
+    ...((yield* bundleDirExists(
+      serverDir,
+      DEVELOPMENT_ICON_OVERRIDES_CLIENT2[0]!.targetRelativePath,
+    ))
+      ? DEVELOPMENT_ICON_OVERRIDES_CLIENT2
+      : []),
+  ];
+  for (const override of overrides) {
     const sourcePath = path.join(repoRoot, override.sourceRelativePath);
     const targetPath = path.join(serverDir, override.targetRelativePath);
 
@@ -156,16 +180,37 @@ const buildCmd = Command.make(
         }),
       );
 
-      const webDist = path.join(repoRoot, "apps/web/dist");
-      const clientTarget = path.join(serverDir, "dist/client");
+      // Classic ("1.x") interface -> dist/client, Uno Work 2.0 -> dist/client2.
+      // One server, two bundled frontends: the desktop switch only picks
+      // which one it points the window and the static route at.
+      const clientBundles = [
+        {
+          webDist: path.join(repoRoot, "apps/web/dist"),
+          clientTarget: "dist/client",
+          label: "web",
+        },
+        {
+          webDist: path.join(repoRoot, "apps/web2/dist"),
+          clientTarget: "dist/client2",
+          label: "web2",
+        },
+      ] as const;
 
-      if (yield* fs.exists(webDist)) {
-        yield* fs.copy(webDist, clientTarget);
-        yield* applyDevelopmentIconOverrides(repoRoot, serverDir);
-        yield* Effect.log("[cli] Bundled web app into dist/client");
-      } else {
-        yield* Effect.logWarning("[cli] Web dist not found — skipping client bundle.");
+      for (const bundle of clientBundles) {
+        const clientTarget = path.join(serverDir, bundle.clientTarget);
+        if (yield* fs.exists(bundle.webDist)) {
+          if (yield* fs.exists(clientTarget)) {
+            yield* fs.remove(clientTarget, { recursive: true });
+          }
+          yield* fs.copy(bundle.webDist, clientTarget);
+          yield* Effect.log(`[cli] Bundled ${bundle.label} app into ${bundle.clientTarget}`);
+        } else {
+          yield* Effect.logWarning(
+            `[cli] ${bundle.label} dist not found — skipping ${bundle.clientTarget} bundle.`,
+          );
+        }
       }
+      yield* applyDevelopmentIconOverrides(repoRoot, serverDir);
 
       // Network's tunnel engine and exit (native/uno-net, Go): dist/native/<platform>-<arch>/.
       // Built here when Go is on the machine; a build without it ships no tunnel

@@ -34,7 +34,13 @@ import {
 } from "../mcp/assistantMcpStore.ts";
 import { AgentMailService } from "./AgentMailService.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
-import { isConnectorProvider, type ConnectorsError } from "./connectors.ts";
+import {
+  isConnectorProvider,
+  type ConnectorsError,
+  type RemoveConnectorSelector,
+  type StartConnectorOptions,
+  type UpdateConnectorMetaInput,
+} from "./connectors.ts";
 import { ConnectorsService } from "./ConnectorsService.ts";
 import { GithubAccountService } from "./GithubAccountService.ts";
 import { MaterialsService } from "./MaterialsService.ts";
@@ -85,15 +91,136 @@ export const connectorsListRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
 );
 
+const hasDisallowedControl = (value: string) =>
+  value.includes("\0") || value.includes("\r") || value.includes("\n");
+
+const connectorIdParam = Effect.gen(function* () {
+  const params = yield* HttpRouter.params;
+  const raw = (params.id ?? "").trim();
+  if (!/^[1-9]\d{0,9}$/.test(raw)) {
+    return yield* new AuthError({ message: "Invalid connector id.", status: 400 });
+  }
+  return Number.parseInt(raw, 10);
+});
+
+const readOptionalJsonObject = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const parsed = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : {};
+});
+
 export const connectorsStartRouteLayer = HttpRouter.add(
   "POST",
   "/api/manager/connectors/:provider/start",
   Effect.gen(function* () {
     yield* authenticateOwnerSession;
     const provider = yield* providerParam;
+    const body = yield* readOptionalJsonObject;
+
+    let connectorId: number | undefined;
+    if (body["connector_id"] !== undefined && body["connector_id"] !== null) {
+      const rawId = body["connector_id"];
+      if (typeof rawId !== "number" || !Number.isInteger(rawId) || rawId <= 0) {
+        return yield* new AuthError({
+          message: "connector_id must be a positive integer.",
+          status: 400,
+        });
+      }
+      connectorId = rawId;
+    }
+
+    let accountLabel: string | undefined;
+    if (body["account_label"] !== undefined && body["account_label"] !== null) {
+      if (typeof body["account_label"] !== "string") {
+        return yield* new AuthError({ message: "account_label must be a string.", status: 400 });
+      }
+      const trimmed = body["account_label"].trim();
+      if (trimmed.length > 120 || hasDisallowedControl(trimmed)) {
+        return yield* new AuthError({
+          message: "account_label must be <= 120 printable characters.",
+          status: 400,
+        });
+      }
+      if (trimmed.length > 0) accountLabel = trimmed;
+    }
+
+    const startOptions: StartConnectorOptions | undefined =
+      connectorId !== undefined || accountLabel !== undefined
+        ? {
+            ...(connectorId !== undefined ? { connectorId } : {}),
+            ...(accountLabel !== undefined ? { accountLabel } : {}),
+          }
+        : undefined;
+
     const connectors = yield* ConnectorsService;
-    return yield* connectors.start(provider).pipe(
+    return yield* connectors.start(provider, startOptions).pipe(
       Effect.map((result) => json({ authorizeUrl: result.authorizeUrl })),
+      Effect.catch(respondConnectorsError),
+    );
+  }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
+);
+
+export const connectorsUpdateByIdRouteLayer = HttpRouter.add(
+  "PATCH",
+  "/api/manager/connectors/by-id/:id",
+  Effect.gen(function* () {
+    yield* authenticateOwnerSession;
+    const id = yield* connectorIdParam;
+    const body = yield* readOptionalJsonObject;
+
+    let accountLabel: string | undefined;
+    if (body["account_label"] !== undefined) {
+      if (typeof body["account_label"] !== "string") {
+        return yield* new AuthError({ message: "account_label must be a string.", status: 400 });
+      }
+      const trimmed = body["account_label"].trim();
+      if (trimmed.length === 0 || trimmed.length > 120 || hasDisallowedControl(trimmed)) {
+        return yield* new AuthError({
+          message: "account_label must be 1..120 printable characters.",
+          status: 400,
+        });
+      }
+      accountLabel = trimmed;
+    }
+
+    let isDefault: boolean | undefined;
+    if (body["is_default"] !== undefined) {
+      if (typeof body["is_default"] !== "boolean") {
+        return yield* new AuthError({ message: "is_default must be a boolean.", status: 400 });
+      }
+      isDefault = body["is_default"];
+    }
+
+    if (accountLabel === undefined && isDefault === undefined) {
+      return yield* new AuthError({
+        message: "Provide account_label and/or is_default.",
+        status: 400,
+      });
+    }
+
+    const patch: UpdateConnectorMetaInput = {
+      ...(accountLabel !== undefined ? { accountLabel } : {}),
+      ...(isDefault !== undefined ? { isDefault } : {}),
+    };
+    const connectors = yield* ConnectorsService;
+    return yield* connectors.updateById(id, patch).pipe(
+      Effect.map((updated) => json(updated)),
+      Effect.catch(respondConnectorsError),
+    );
+  }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
+);
+
+export const connectorsRemoveByIdRouteLayer = HttpRouter.add(
+  "DELETE",
+  "/api/manager/connectors/by-id/:id",
+  Effect.gen(function* () {
+    yield* authenticateOwnerSession;
+    const id = yield* connectorIdParam;
+    const connectors = yield* ConnectorsService;
+    return yield* connectors.removeById(id).pipe(
+      Effect.map(() => json({ ok: true })),
       Effect.catch(respondConnectorsError),
     );
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
@@ -105,8 +232,32 @@ export const connectorsRemoveRouteLayer = HttpRouter.add(
   Effect.gen(function* () {
     yield* authenticateOwnerSession;
     const provider = yield* providerParam;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const parsedUrl = HttpServerRequest.toURL(request);
+    let selector: RemoveConnectorSelector | undefined;
+    if (parsedUrl._tag === "Some") {
+      const sp = parsedUrl.value.searchParams;
+      const rawId = sp.get("connector_id")?.trim() ?? "";
+      let connectorId: number | undefined;
+      if (rawId.length > 0) {
+        if (!/^[1-9]\d{0,9}$/.test(rawId)) {
+          return yield* new AuthError({ message: "Invalid connector_id.", status: 400 });
+        }
+        connectorId = Number.parseInt(rawId, 10);
+      }
+      const accountKey = sp.get("account_key")?.trim() || undefined;
+      const account = sp.get("account")?.trim() || undefined;
+      if (connectorId !== undefined || accountKey !== undefined || account !== undefined) {
+        selector = {
+          ...(connectorId !== undefined ? { connectorId } : {}),
+          ...(accountKey !== undefined ? { accountKey } : {}),
+          ...(account !== undefined ? { account } : {}),
+        };
+      }
+    }
+
     const connectors = yield* ConnectorsService;
-    return yield* connectors.remove(provider).pipe(
+    return yield* connectors.remove(provider, selector).pipe(
       Effect.map(() => json({ ok: true })),
       Effect.catch(respondConnectorsError),
     );
@@ -365,6 +516,8 @@ export const assistantDraftRouteLayer = HttpRouter.add(
 export const setupToolsRouteLayers = [
   connectorsListRouteLayer,
   connectorsStartRouteLayer,
+  connectorsUpdateByIdRouteLayer,
+  connectorsRemoveByIdRouteLayer,
   connectorsRemoveRouteLayer,
   githubAccountStatusRouteLayer,
   githubAccountConnectRouteLayer,

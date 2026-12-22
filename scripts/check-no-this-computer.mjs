@@ -178,7 +178,7 @@ const NAME_PLACEHOLDER =
   /\b(?:label|name|title|displayName)\s*[:=]\s*["'`]this[\s-]+(?:machine|computer|mac|device)["'`]/gi;
 const NAME_ROOTS = process.argv.slice(2).length
   ? []
-  : ["apps/server2/src", "apps/desktop/src", "packages"].filter((root) => {
+  : ["apps/server/src", "apps/desktop/src", "packages"].filter((root) => {
       try {
         return statSync(root).isDirectory();
       } catch {

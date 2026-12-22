@@ -41,6 +41,7 @@ import {
   updateHandedIn,
   type HandedHostReply,
 } from "./handedRemote.ts";
+import { botHandedRouteLayers } from "./botHandedHttp.ts";
 
 export const STARTED_BY_PATH = "/api/manager/started-by";
 
@@ -208,4 +209,5 @@ export const remoteComputersRouteLayers = [
   startedByRouteLayer,
   handedLetterRouteLayer,
   handedPullRouteLayer,
+  ...botHandedRouteLayers,
 ] as const;
