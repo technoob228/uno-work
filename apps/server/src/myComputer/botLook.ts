@@ -69,6 +69,9 @@ class LookRefusal extends Error {
   }
 }
 
+/** `asked`: the path as the bot wrote it. Answers name files that way: the console knows no home folder. */
+type Work = LookJob & { readonly asked: string };
+
 type Look = (input: Omit<LookInput, "computerId">) => Promise<HelperAnswer>;
 
 const clip = (text: string | null, max: number) =>
@@ -192,7 +195,7 @@ function fitting<T>(items: ReadonlyArray<T>): { readonly items: Array<T>; readon
   return { items: kept, cut: false };
 }
 
-async function recentChats(look: Look, roots: ReadonlyArray<string>, job: LookJob) {
+async function recentChats(look: Look, roots: ReadonlyArray<string>, job: Work) {
   const answer = await look({ act: "list", roots, path: job.path, deep: true, since: job.since });
   const files = entriesOf(answer).filter(
     (entry) =>
@@ -235,7 +238,7 @@ async function recentChats(look: Look, roots: ReadonlyArray<string>, job: LookJo
         }
         const words = extractClaudeExcerpts(peek);
         chats[index] = {
-          path,
+          path: `${job.asked.replace(/\/+$/, "")}/${entry.name}`,
           title: say(chat.title, 200),
           project: chat.cwd,
           startedAt: chat.startedAt,
@@ -259,7 +262,7 @@ async function recentChats(look: Look, roots: ReadonlyArray<string>, job: LookJo
   };
 }
 
-async function oneChat(look: Look, roots: ReadonlyArray<string>, job: LookJob) {
+async function oneChat(look: Look, roots: ReadonlyArray<string>, job: Work) {
   if (claudeSessionId(job.path.slice(job.path.lastIndexOf("/") + 1)) === null) {
     throw new LookRefusal("not_a_chat", "This file is not a Claude chat.");
   }
@@ -285,13 +288,13 @@ async function oneChat(look: Look, roots: ReadonlyArray<string>, job: LookJob) {
       text,
     });
   }
-  return { path: job.path, messages, earlierCut: index >= 0 || from > 0 };
+  return { path: job.asked, messages, earlierCut: index >= 0 || from > 0 };
 }
 
 async function doJob(
   look: Look,
   roots: ReadonlyArray<string>,
-  job: LookJob,
+  job: Work,
 ): Promise<Record<string, unknown>> {
   switch (job.act) {
     case "list": {
@@ -396,7 +399,7 @@ export async function runLookJob(
       async (look) => {
         // "Stop all agents" may have come between the first check and here.
         if (await stoppedByOwner(trust)) throw STOPPED();
-        return doJob(look, allowed, { ...job, path: target });
+        return doJob(look, allowed, { ...job, path: target, asked: job.path });
       },
       signal,
     );

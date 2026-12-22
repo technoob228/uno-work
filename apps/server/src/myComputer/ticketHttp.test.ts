@@ -204,7 +204,8 @@ describe("a bot reads chats by ticket", () => {
       result: {
         chats: [
           {
-            path: CHAT,
+            // As the bot asked, so it can open the chat: the console has no idea of the home folder.
+            path: CHAT.replace(HOME, "~"),
             title: "Почини форму заявки",
             project: "/work/demo",
             lastAnswer: "Починил, проверь.",
