@@ -12,6 +12,7 @@
 
 - **Chats continue after an update.** When Uno Work on your computer updates or restarts itself while an agent is working, the chat picks the task up by itself. You no longer have to press Try again. Quitting the app still stops the agents.
 - **No leftover copy in the background.** After quitting or updating the desktop app, its local server could stay behind, slow the computer down and swallow answers. It now stops together with the app.
+- **Less heat on computers with many projects.** Uno Work asked git about every project many times a second; now it remembers the answer.
 - **Voice input no longer repeats a phrase** when you speak faster than the text appears.
 - **Claude Code and Codex update themselves** on Mac and Linux, so new models show up on their own. Open chats are not interrupted, and a version that fails to start is rolled back.
 - **Uno Work 2.0 early access.** The new first-run setup is built in, cloud computers can read your setup too, and an old crash message is no longer shown as a current error.
