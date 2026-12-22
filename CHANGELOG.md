@@ -8,6 +8,15 @@
 
 ---
 
+## v0.0.220 — 2026-12-22
+
+- **Chats continue after a restart.** When Uno Work on your computer restarts or updates while an agent is working, the chat picks the task up by itself. You no longer have to press Try again.
+- **No leftover copy in the background.** After quitting or updating the desktop app, its local server could stay behind, slow the computer down and swallow answers. It now stops together with the app.
+- **Voice input no longer repeats a phrase** when you speak faster than the text appears.
+- **Claude Code and Codex update themselves** on Mac and Linux, so new models show up on their own. Open chats are not interrupted, and a version that fails to start is rolled back.
+- **Uno Work 2.0 early access.** The new first-run setup is built in, cloud computers can read your setup too, and an old crash message is no longer shown as a current error.
+- **Telegram bots on Spark** accept calls only from Telegram, out of the box.
+
 ## v0.0.219 — 2026-12-21
 
 - **Uno Work 2.0 early access fixes.** Screenshots can be dragged or pasted into bot chats. Your Antigravity subscription is recognized again after sign-in (Antigravity 1.6) and its limits show up in Work 2.0. The "Поручения" strip above the chat input is gone. Work 2.0 no longer stops when the Mac wakes from sleep or the network drops; if it ever stops, Uno Work restarts it instead of quietly switching back to the classic version.
