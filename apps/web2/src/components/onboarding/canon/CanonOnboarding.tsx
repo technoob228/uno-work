@@ -29,6 +29,8 @@ import { useAddComputer } from "../../../localComputer/useAddComputer";
 import { useRefreshMyComputers } from "../../../localComputer/useMyComputers";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
+import { setupComputers } from "../../../uno2/onboarding/newBotComputers";
+import { useOwnComputersGrant } from "../../uno2/OwnComputersChoice";
 import { getSharedFluidBotsClient } from "../../../uno2/fluidBotsClient";
 import { useWorkConnectorSignInWatch } from "../../../uno2/useConnectorSignInWatch";
 import {
@@ -461,6 +463,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
 
+  const ownGrant = useOwnComputersGrant();
   const launch = useCallback(async () => {
     const proposal = snap.proposal;
     const selections = setup.selections;
@@ -486,6 +489,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         manifests: snap.manifests,
         rerun,
         existingBotIds: botsBefore.map((bot) => bot.id),
+        computers: setupComputers(computers, ownGrant.computers, ownGrant.off),
         onProgress: setApplyProgress,
         applyDeps: {
           accountAiSetup: aiAccount.setup,
@@ -566,6 +570,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
       setLaunching(false);
     }
   }, [
+    ownGrant.computers,
+    ownGrant.off,
     aiAccount.plans,
     aiAccount.setup,
     answers,
@@ -702,6 +708,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                 selections: setup.selections,
                 manifests: snap.manifests,
                 computerLabels,
+                ownComputers: ownGrant,
                 unavailableSyncProjects,
                 existingBotNames,
                 accountSetup: aiAccount.setup,

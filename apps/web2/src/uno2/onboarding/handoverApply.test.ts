@@ -397,6 +397,7 @@ describe("applyHandoverPlan (X4)", () => {
       plan,
       selections: maliciousSelections,
       inventories: [makeInventoryWithAssistant()],
+      computers: { own: [{ id: "12" }], cloudHands: ["computer:395"] },
       deps: {
         botsClient: mockClient,
         journalStore,
@@ -429,7 +430,8 @@ describe("applyHandoverPlan (X4)", () => {
       idempotency_key: handoverBotIdempotencyKey("proj:fishcode"),
       name: "Payments & Backend",
       projects: ["fishcode"],
-      allowed_computers: ["computer:395"],
+      allowed_computers: ["computer:395", "computer:12"],
+      personal_mac_ids: ["computer:12"],
       allowed_secrets: {},
     });
 

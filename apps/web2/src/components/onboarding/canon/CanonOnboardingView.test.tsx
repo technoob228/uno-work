@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CanonComputersStep } from "./CanonComputersStep";
 import { CANON_FIXTURE_SCREENS, canonFixture } from "./canonFixtures";
 import { CanonOnboardingView } from "./CanonOnboardingView";
+import { CanonTeamStep } from "./CanonTeamStep";
 
 vi.mock("../../uno2/AddAISourceDialog", () => ({ AddAISourceDialog: () => null }));
 
@@ -120,6 +121,31 @@ describe("canonical setup screens", () => {
     expect(html).toContain('data-testid="team-computers-bot-storefront"');
     // No stock roles, no plumbing words.
     expect(html).not.toMatch(/Engineer|Analyst|specialist|sync skipped|\.env|VMs?\b|Unigit/i);
+  });
+
+  it("names the person's computer and its folders before the bots are made", () => {
+    const review = canonFixture("review", { desktop: false, advanced: null }).review!;
+    const html = render(
+      <CanonTeamStep
+        {...review}
+        ownComputers={{
+          computers: [
+            {
+              id: "12",
+              name: "MacBook",
+              botExecEnabled: true,
+              botAllowedFolders: ["~/projects"],
+              localPolicy: null,
+            },
+          ],
+          off: new Set<string>(),
+          setOff: () => undefined,
+        }}
+      />,
+    );
+    expect(html).toContain('data-testid="own-computer-12"');
+    expect(html).toContain("MacBook");
+    expect(html).toContain("~/projects");
   });
 
   it("says once how bots live and that projects move to the cloud, with a way out", () => {

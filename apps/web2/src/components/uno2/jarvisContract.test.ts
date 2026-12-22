@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildJarvisWorkspaceContext,
@@ -10,9 +10,12 @@ import {
   frontmostUrlFromAxTree,
   isReadOnlyShellCommand,
   mergeBotAndSessionTurns,
+  readPersistedJarvisTurns,
   requiresActionConfirmation,
   resolveDelegatedBot,
+  writePersistedJarvisTurns,
 } from "./jarvisContract";
+import { rememberPersonal } from "../../uno2/personalMessage";
 import { plannerReplyFromDirectives } from "./SummonActions";
 import { summonVisualToPreviewFile } from "./summonVisualStore";
 import type { AccountSharedBoard, BotProfile, ConnectedComputer } from "../../uno2/types";
@@ -433,6 +436,48 @@ describe("same bot: what the pill tells the real bot", () => {
     ).toEqual([
       { id: "cmd-1-u", sender: "user", text: "открой почту" },
       { id: "cmd-1-b", sender: "bot", text: "Открою Gmail сейчас" },
+    ]);
+  });
+});
+
+describe("personal replies and the quick bar's brain", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("gets only the note, and nothing personal is kept or carried between turns", () => {
+    const kept = new Map<string, string>();
+    const localStorage = {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    };
+    vi.stubGlobal("localStorage", localStorage);
+    vi.stubGlobal("window", { localStorage });
+    const words = "В чате про ремонт решили купить синий кафель до пятницы";
+    rememberPersonal(words);
+    const said = [
+      { role: "assistant" as const, text: `Бот ответил: ${words}` },
+      { role: "user" as const, text: "какая погода" },
+    ];
+
+    writePersistedJarvisTurns("uno", said);
+    expect([...kept.values()].join()).not.toContain("кафель");
+    expect(readPersistedJarvisTurns("uno").map((turn) => turn.text)).toEqual(["какая погода"]);
+
+    const merged = mergeBotAndSessionTurns(
+      [
+        {
+          id: "m1",
+          seq: 1,
+          sender: "bot",
+          text: "Личный ответ, текст виден в приложении",
+          private: { for: "acc", text: words },
+          created_at: "",
+        },
+      ],
+      said,
+    );
+    expect(merged.map((turn) => turn.text)).toEqual([
+      "Личный ответ, текст виден в приложении",
+      "какая погода",
     ]);
   });
 });

@@ -41,6 +41,7 @@ import {
 import { Skeleton } from "../../ui/skeleton";
 import { Switch } from "../../ui/switch";
 import { AiRolePicker } from "../../uno2/AiModelPicker";
+import { NewBotsComputers, type OwnComputersGrant } from "../../uno2/OwnComputersChoice";
 import { BotMonogram, QuietButton, TextAction } from "../../uno2/uno2Layout";
 import { ScanAuditDialog } from "../v2/StepAutoSetup";
 import { ShortcutCapturePill } from "../v2/StepReviewLaunch";
@@ -259,6 +260,8 @@ export interface CanonTeamStepProps {
   /** Names of the bots the person already has: kept, never shown as new. */
   readonly existingBotNames: readonly string[];
   readonly computerLabels: Readonly<Record<string, string>>;
+  /** The person's own computers the new bots get, each with one press to take it off. */
+  readonly ownComputers?: Pick<OwnComputersGrant, "computers" | "off" | "setOff"> | undefined;
   /** Projects on a computer that isn't connected now: they can't move to the cloud yet. */
   readonly unavailableSyncProjects: readonly string[];
   readonly accountSetup: AiSetup;
@@ -311,6 +314,10 @@ export function CanonTeamStep(props: CanonTeamStepProps) {
             ? `You keep ${joinNames(props.existingBotNames)}.`
             : `${joinNames(props.existingBotNames)} already cover this work. Nothing to add.`}
         </p>
+      ) : null}
+
+      {props.ownComputers && bots.length > 0 ? (
+        <NewBotsComputers grant={props.ownComputers} disabled={props.launching} />
       ) : null}
 
       <div className="flex flex-col gap-3" data-testid="team-bots">

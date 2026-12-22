@@ -4,9 +4,12 @@
  *
  * @module components/uno2/OwnComputersChoice
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import type { WorkComputerPolicyRecord } from "../../uno2/workComputersPolicy";
+import {
+  useWorkComputersPolicy,
+  type WorkComputerPolicyRecord,
+} from "../../uno2/workComputersPolicy";
 import { Checkbox } from "../ui/checkbox";
 import { computerText, type CardLang } from "./preparedBot.logic";
 
@@ -21,6 +24,52 @@ export function useWaitedEnough(waiting: boolean): boolean {
     return () => clearTimeout(timer);
   }, [waiting]);
   return enough;
+}
+
+export interface OwnComputersGrant {
+  readonly computers: readonly WorkComputerPolicyRecord[];
+  readonly off: ReadonlySet<string>;
+  readonly setOff: (off: ReadonlySet<string>) => void;
+  /** Listed and left ticked. A list that didn't load gives none. */
+  readonly kept: readonly WorkComputerPolicyRecord[];
+  /** Still reading the list, and not for too long yet. */
+  readonly checking: boolean;
+}
+
+/** The person's own computers for bots about to be made; the screen draws them with `NewBotsComputers`. */
+export function useOwnComputersGrant(enabled = true): OwnComputersGrant {
+  const own = useWorkComputersPolicy(enabled);
+  const waitedEnough = useWaitedEnough(own.isLoading);
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  const { computers } = own;
+  const kept = useMemo(() => computers.filter((one) => !off.has(one.id)), [computers, off]);
+  return { computers, off, setOff, kept, checking: own.isLoading && !waitedEnough };
+}
+
+/** One list for every bot a screen is about to make. */
+export function NewBotsComputers(props: {
+  readonly grant: Pick<OwnComputersGrant, "computers" | "off" | "setOff">;
+  readonly disabled?: boolean | undefined;
+}) {
+  const { computers, off, setOff } = props.grant;
+  if (computers.length === 0) return null;
+  return (
+    <section
+      className="flex flex-col gap-2.5 rounded-xl border border-border bg-card px-4 py-3.5"
+      data-testid="new-bots-computers"
+    >
+      <h2 className="text-sm font-medium text-foreground">
+        {computers.length === 1 ? "New bots and your computer" : "New bots and your computers"}
+      </h2>
+      <OwnComputersChoice
+        lang="en"
+        computers={computers}
+        off={off}
+        onChange={setOff}
+        disabled={props.disabled}
+      />
+    </section>
+  );
 }
 
 export function OwnComputersChoice(props: {

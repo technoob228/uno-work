@@ -141,6 +141,45 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     );
   });
 
+  it("gives a new bot only the own computers that were shown and left on", async () => {
+    const run = async (
+      computers?: Parameters<typeof applyOnboardingProposal>[0]["computers"],
+    ): Promise<readonly { allowed: readonly string[]; own: readonly string[] | undefined }[]> => {
+      const demo = createDemoFluidBotsStore();
+      const createBot = vi.spyOn(demo, "createBot");
+      const quiz = createDefaultQuizAnswers();
+      const proposal = buildFallbackOnboardingProposal({
+        manifests: [MANIFEST],
+        quiz,
+        connected_ai_sources: [],
+        connected_environments: [
+          { id: "mac-1", label: "MacBook", kind: "mac", bot_hand_id: "computer:12" },
+        ],
+        connected_connectors: [],
+        existing_bot_ids: [],
+      });
+      expect(proposal.bots.some((b) => b.allowed_computers.includes("computer:12"))).toBe(true);
+      await applyOnboardingProposal({
+        proposal,
+        selections: buildInitialReviewSelections(proposal),
+        quiz,
+        ...(computers ? { computers } : {}),
+        deps: { botsClient: demo, refreshUi: async () => undefined },
+      });
+      return createBot.mock.calls.map(([sent]) => ({
+        allowed: sent.allowed_computers ?? [],
+        own: sent.personal_mac_ids,
+      }));
+    };
+    for (const bot of [...(await run()), ...(await run({ own: [], cloudHands: [] }))]) {
+      expect(bot).toEqual({ allowed: ["ephemeral"], own: [] });
+    }
+    for (const bot of await run({ own: [{ id: "12" }], cloudHands: [] })) {
+      expect(bot.allowed).toContain("computer:12");
+      expect(bot.own).toEqual(["computer:12"]);
+    }
+  });
+
   it("preserves existing real bots and pins in additive rerun=true mode", async () => {
     const demo = createDemoFluidBotsStore();
     const existingBefore = await demo.listBots();

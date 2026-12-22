@@ -48,7 +48,7 @@ export const NEW_BOT_ACCESS = { projects: [], allowed_computers: ["*"] } as cons
 
 /**
  * "*" is every cloud computer; the person's own go by name. Their list is always sent, empty too: it is the
- * person's answer, and without one the bot service gives all of them.
+ * person's answer.
  */
 export function newBotAccess(own: readonly Pick<WorkComputerPolicyRecord, "id">[]) {
   const access = ownComputersAccess(own);
@@ -57,6 +57,12 @@ export function newBotAccess(own: readonly Pick<WorkComputerPolicyRecord, "id">[
     allowed_computers: [...NEW_BOT_ACCESS.allowed_computers, ...access.allowed_computers],
     personal_mac_ids: access.personal_mac_ids,
   };
+}
+
+/** The bot the quick bar makes when there is none yet. */
+export function firstBotInput(own: readonly Pick<WorkComputerPolicyRecord, "id">[]) {
+  const { allowed_computers, personal_mac_ids } = newBotAccess(own);
+  return { name: "Nova", role: "Personal assistant", allowed_computers, personal_mac_ids };
 }
 
 export function NewBotForm(props: {

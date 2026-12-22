@@ -8,6 +8,7 @@
  *
  * @module uno2/onboarding/canon/canonLaunch
  */
+import type { SetupComputers } from "../newBotComputers";
 import { withFirstDesk } from "./canonFirstDesk";
 import {
   applyMagicImport,
@@ -46,6 +47,8 @@ export interface CanonLaunchInput {
   readonly rerun: boolean;
   /** The bots the person had when setup started: they stay exactly as they are. */
   readonly existingBotIds: readonly string[];
+  /** What new bots may use, as the last step showed it. */
+  readonly computers?: SetupComputers | undefined;
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
   readonly applyDeps: OnboardingApplyDeps;
   readonly setupImport: {
@@ -77,6 +80,7 @@ export async function launchCanonWorkspace(input: CanonLaunchInput): Promise<Can
     manifests: input.manifests,
     rerun: input.rerun,
     keepBotIds: new Set(input.existingBotIds),
+    computers: input.computers,
     ...(input.onProgress ? { onProgress: input.onProgress } : {}),
     deps: input.applyDeps,
   });

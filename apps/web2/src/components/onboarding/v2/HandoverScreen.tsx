@@ -32,6 +32,12 @@ import { useUpdateSettings } from "../../../hooks/useSettings";
 import { updateAutomation } from "../../../lib/automationsApi";
 import { cn } from "../../../lib/utils";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
+import { setupComputers } from "../../../uno2/onboarding/newBotComputers";
+import {
+  NewBotsComputers,
+  type OwnComputersGrant,
+  useOwnComputersGrant,
+} from "../../uno2/OwnComputersChoice";
 import {
   findHandoverBotNameConflicts,
   type HandoverApplyProgress,
@@ -412,6 +418,8 @@ export interface HandoverScreenViewProps {
   readonly onContinueFromAi: () => void;
   readonly onStartScan: () => void;
   readonly onToggleDealsExpanded: () => void;
+  /** The person's own computers the new bots get, each with one press to take it off. */
+  readonly ownComputers?: Pick<OwnComputersGrant, "computers" | "off" | "setOff"> | undefined;
   readonly onChangeDealsFilter: (filter: HandoverDealsFilter) => void;
   readonly onToggleDealIncluded: (dealId: string, included: boolean) => void;
   readonly onChangeDealMode: (dealId: string, mode: HandoverDealMode) => void;
@@ -728,6 +736,10 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                 </div>
               ) : null}
 
+              {props.ownComputers && plan.bots.some((bot) => !bot.is_existing) ? (
+                <NewBotsComputers grant={props.ownComputers} disabled={phase === "applying"} />
+              ) : null}
+
               <Uno2Section label={`Bots (${plan.bots.length})`} testId="handover-bot-cards">
                   {plan.bots.map((bot) => (
                     <BotCard
@@ -893,7 +905,9 @@ export function HandoverScreen(props: {
 
   const disableLegacyAutomation = useMemo(() => createLegacyAutomationDisabler(), []);
 
+  const ownGrant = useOwnComputersGrant();
   const flow = useHandoverFlow({
+    newBotComputers: setupComputers(computers, ownGrant.computers, ownGrant.off),
     aiCanContinue,
     computers,
     existingBots: existingBots ?? [],
@@ -938,6 +952,7 @@ export function HandoverScreen(props: {
       plan={flow.plan}
       selections={flow.selections}
       existingBots={existingBots ?? []}
+      ownComputers={ownGrant}
       dealsExpanded={flow.dealsExpanded}
       dealsFilter={flow.dealsFilter}
       applyProgress={flow.applyProgress}

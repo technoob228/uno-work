@@ -533,6 +533,34 @@ describe("HandoverScreen (X4)", () => {
     expect(pausedHtml).not.toMatch(SIDE_STRIPE_RE);
   });
 
+  it("names the person's computer and its folders before new bots are made", () => {
+    const plan = makeFiveDealsPlan();
+    const html = renderWithQuery(
+      <HandoverScreenView
+        {...makeBaseViewProps({
+          phase: "review",
+          plan,
+          selections: buildInitialHandoverSelections(plan),
+          ownComputers: {
+            computers: [
+              {
+                id: "12",
+                name: "MacBook",
+                botExecEnabled: true,
+                botAllowedFolders: ["~/projects"],
+                localPolicy: null,
+              },
+            ],
+            off: new Set<string>(),
+            setOff: () => undefined,
+          },
+        })}
+      />,
+    );
+    expect(html).toContain('data-testid="own-computer-12"');
+    expect(html).toContain("~/projects");
+  });
+
   it("highlights bot name conflicts on cards and disables submit before POST /v1/bots", () => {
     const plan = makeFiveDealsPlan();
     const selections = buildInitialHandoverSelections(plan);

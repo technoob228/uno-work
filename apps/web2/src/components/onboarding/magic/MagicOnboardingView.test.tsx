@@ -133,6 +133,30 @@ describe("MagicOnboardingView", () => {
     expect(html).toContain('data-testid="magic-keep-nothing"');
   });
 
+  it("summary: names the person's computer and its folders, with a way to take it off", () => {
+    const html = render(
+      props({
+        step: "summary",
+        ownComputers: {
+          computers: [
+            {
+              id: "12",
+              name: "MacBook",
+              botExecEnabled: true,
+              botAllowedFolders: ["~/projects"],
+              localPolicy: null,
+            },
+          ],
+          off: new Set<string>(),
+          setOff: () => undefined,
+        },
+      }),
+    );
+    expect(html).toContain('data-testid="own-computer-12"');
+    expect(html).toContain("MacBook");
+    expect(html).toContain("~/projects");
+  });
+
   it("summary: Continue when everything is off; disabled until ready", () => {
     const off = render(props({ step: "summary", enabledRows: new Set() }));
     expect(visibleText(off)).toContain("Continue");

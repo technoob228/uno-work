@@ -94,6 +94,8 @@ export function SummonBotPill(props: {
   readonly onToggleMore: () => void;
   readonly onCycleBot: (delta: -1 | 1) => void;
   readonly creatingBot?: boolean;
+  /** The person's computers are still being read: the new bot's list isn't on screen yet. */
+  readonly checkingComputers?: boolean;
   readonly onCreateFirstBot?: () => void;
 }) {
   const { activeBot, bots, showSwitchCue } = props;
@@ -105,7 +107,7 @@ export function SummonBotPill(props: {
       return (
         <div className="flex shrink-0 items-center ps-1.5" data-testid="summon-empty-bots">
           <TextAction
-            disabled={props.creatingBot}
+            disabled={props.creatingBot || props.checkingComputers}
             onClick={props.onCreateFirstBot}
             data-testid="summon-create-first-bot"
           >

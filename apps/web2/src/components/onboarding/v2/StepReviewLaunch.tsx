@@ -66,6 +66,7 @@ import {
   TextAction,
   Uno2Section,
 } from "../../uno2/uno2Layout";
+import { NewBotsComputers, type OwnComputersGrant } from "../../uno2/OwnComputersChoice";
 import { ScanAuditDialog } from "./StepAutoSetup";
 
 // ── Desktop Shortcut Capture Pill ────────────────────────────────────────────
@@ -393,6 +394,8 @@ export function StepReviewLaunch(props: {
   readonly modelsLoading?: boolean | undefined;
   readonly shortcutConflicts: Readonly<Record<string, readonly string[]>>;
   readonly showDesktopShortcuts?: boolean;
+  /** The person's own computers the new bots get, each with one press to take it off. */
+  readonly ownComputers?: Pick<OwnComputersGrant, "computers" | "off" | "setOff"> | undefined;
   readonly launching: boolean;
   readonly applyProgress: OnboardingApplyProgress | null;
   readonly applyError?: string | null;
@@ -506,6 +509,10 @@ export function StepReviewLaunch(props: {
           </div>
         ) : null}
       </div>
+
+      {props.ownComputers ? (
+        <NewBotsComputers grant={props.ownComputers} disabled={props.launching} />
+      ) : null}
 
       {/* Bot Cards */}
       <section className="flex flex-col gap-3" data-testid="review-bots-list">

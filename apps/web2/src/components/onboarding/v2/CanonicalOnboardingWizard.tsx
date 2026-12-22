@@ -24,6 +24,8 @@ import { cn, newCommandId, newProjectId } from "../../../lib/utils";
 import { readEnvironmentApi } from "../../../environmentApi";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
+import { setupComputers } from "../../../uno2/onboarding/newBotComputers";
+import { useOwnComputersGrant } from "../../uno2/OwnComputersChoice";
 import {
   applyOnboardingProposal,
   collectOccupiedSummonShortcuts,
@@ -270,6 +272,7 @@ function ClassicOnboardingWizard(props: { readonly rerun?: boolean }) {
     return missing;
   }, [availableComputerEnvMap, wizard.proposal]);
 
+  const ownGrant = useOwnComputersGrant();
   const handleLaunch = useCallback(async () => {
     if (!wizard.proposal || !wizard.selections || launching) return;
     setLaunching(true);
@@ -289,6 +292,7 @@ function ClassicOnboardingWizard(props: { readonly rerun?: boolean }) {
         quiz: wizard.quiz,
         manifests: wizard.manifests,
         rerun,
+        computers: setupComputers(computers, ownGrant.computers, ownGrant.off),
         onProgress: setApplyProgress,
         deps: {
           accountAiSetup: aiAccount.setup,
@@ -344,6 +348,8 @@ function ClassicOnboardingWizard(props: { readonly rerun?: boolean }) {
       setLaunching(false);
     }
   }, [
+    ownGrant.computers,
+    ownGrant.off,
     aiAccount.plans,
     aiAccount.setup,
     computers,
@@ -494,6 +500,7 @@ function ClassicOnboardingWizard(props: { readonly rerun?: boolean }) {
               accountSetup={aiAccount.setup}
               aiPlans={aiAccount.plans}
               shortcutConflicts={wizard.shortcutConflicts}
+              ownComputers={ownGrant}
               launching={launching}
               applyProgress={applyProgress}
               applyError={applyError}

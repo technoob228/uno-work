@@ -25,7 +25,7 @@ export function PersonalText(props: { readonly text: string; readonly className?
   return (
     <div
       className={cn(
-        "whitespace-pre-wrap text-[15px] leading-7 text-foreground [overflow-wrap:anywhere]",
+        "whitespace-pre-wrap text-[0.9375rem] leading-7 text-foreground [overflow-wrap:anywhere]",
         props.className,
       )}
       data-testid="personal-text"

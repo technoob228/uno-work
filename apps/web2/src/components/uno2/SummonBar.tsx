@@ -95,6 +95,8 @@ import {
   SummonMorePanel,
   SummonSignInCard,
 } from "./SummonChrome";
+import { firstBotInput } from "./BotDialogs";
+import { OwnComputersChoice, useOwnComputersGrant } from "./OwnComputersChoice";
 import { createSummonPcmAudioPlayer, type SummonPcmAudioPlayer } from "./summonAudioPlayer";
 import {
   type DirectReplyState,
@@ -1004,15 +1006,14 @@ export function SummonBar() {
     [triggerBotCue],
   );
 
+  const noBotsYet = !botsLoading && !botsUnavailable && !activeBot;
+  const firstBotOwn = useOwnComputersGrant(noBotsYet);
   const handleCreateFirstBot = useCallback(async () => {
     if (creatingBot) return;
     setCreatingBot(true);
     setStatusError(null);
     try {
-      const created = await getSharedFluidBotsClient().createBot({
-        name: "Nova",
-        role: "Personal assistant",
-      });
+      const created = await getSharedFluidBotsClient().createBot(firstBotInput(firstBotOwn.kept));
       setSelectedBotId(created.id);
       writeLastBotId(created.id);
       void summonBridge?.notifyBotUpdated(created.id);
@@ -1022,7 +1023,7 @@ export function SummonBar() {
     } finally {
       setCreatingBot(false);
     }
-  }, [creatingBot, queryClient, summonBridge]);
+  }, [creatingBot, firstBotOwn.kept, queryClient, summonBridge]);
 
   const handleOpenInMain = useCallback(() => {
     if (!activeBotId) return;
@@ -1404,7 +1405,8 @@ export function SummonBar() {
   }
 
   const screenSource = capturedScreen?.sourceTitle ?? frontmostApp?.appName ?? null;
-  const isExpanded = pickerOpen || hasExchange || Boolean(statusError);
+  const showFirstBotOwn = noBotsYet && firstBotOwn.computers.length > 0;
+  const isExpanded = pickerOpen || hasExchange || Boolean(statusError) || showFirstBotOwn;
 
   return (
     <div ref={containerRef} className="w-full p-2 select-none">
@@ -1430,6 +1432,7 @@ export function SummonBar() {
               if (next) selectBot(next.id, { preserveListening: isListening });
             }}
             creatingBot={creatingBot}
+            checkingComputers={firstBotOwn.checking}
             onCreateFirstBot={() => void handleCreateFirstBot()}
           />
 
@@ -1498,6 +1501,18 @@ export function SummonBar() {
             onToggleMore={() => setPickerOpen((prev) => !prev)}
           />
         </form>
+
+        {showFirstBotOwn ? (
+          <div className="summon-state px-3.5 pb-2.5" data-testid="summon-first-bot-computers">
+            <OwnComputersChoice
+              lang="en"
+              computers={firstBotOwn.computers}
+              off={firstBotOwn.off}
+              onChange={firstBotOwn.setOff}
+              disabled={creatingBot}
+            />
+          </div>
+        ) : null}
 
         {statusError ? (
           <div
