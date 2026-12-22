@@ -20,6 +20,8 @@ vi.mock("./recorder", async () => {
   class FakeScreenRecorder {
     state = "recording";
     cameraStream = null;
+    mimeType = "video/mp4";
+    cameraMimeType = null;
     get hasVoice() {
       return engine.hasVoice;
     }

@@ -28,6 +28,7 @@ import {
   recordingEventsName,
   selectKeyFrames,
 } from "./agentView";
+import type { StreamedRecording } from "./liveRecording";
 import type { LiveKeyFrame } from "./recorder";
 import { uploadFilesIntoDirectory } from "../projectUpload";
 import { copyToMeetings, newMeetingId } from "./meetingCopy";
@@ -91,7 +92,12 @@ export interface RecordingItem {
   readonly cameraMimeType?: string | null;
   readonly cameraName?: string | null;
   /** The agent copy in self-contained parts (recorder.ts AGENT_PART_MS). */
-  readonly agentParts: ReadonlyArray<{ readonly blob: Blob; readonly durationMs: number }>;
+  readonly agentParts: ReadonlyArray<{
+    readonly blob: Blob;
+    readonly durationMs: number;
+    /** Where the part starts in the recording (absent from older recorders). */
+    readonly startMs?: number;
+  }>;
   readonly agentCopyMimeType: string | null;
   readonly hasVoice: boolean;
   /** The video frame's size (the event track's x/y are fractions of it). */
@@ -113,6 +119,15 @@ export interface RecordingItem {
    * undefined until tried, "" while writing, null when not there (no Notetaker).
    */
   readonly meetingFolder?: string | null;
+  /** Sent while recording (liveRecording.ts): only the tail is left to save and watch. */
+  readonly streamed?: StreamedRecording | null;
+}
+
+/** What the gateway says about a video (or a part of it). */
+export interface DescribeAnswer {
+  readonly speech: string;
+  readonly visual: string;
+  readonly timeline?: unknown;
 }
 
 export interface DriveInfo {
@@ -152,7 +167,7 @@ export interface PipelineDeps {
     mode?: "timeline";
     /** Clicks Work saw (seconds from the start, x/y fractions of the frame). */
     events?: Array<{ t: number; kind: "click"; x?: number; y?: number }>;
-  }) => Promise<{ speech: string; visual: string; timeline?: unknown }>;
+  }) => Promise<DescribeAnswer>;
   /**
    * Pictures of the video at the given moments (ms), ≤ maxWidth wide —
    * the browser seeks its own copy. Absent: only the live key frames.
@@ -165,6 +180,11 @@ export interface PipelineDeps {
   readonly removePaths: (paths: string[]) => Promise<unknown>;
   /** Deletes a key or a folder prefix ("…/") from a bucket. */
   readonly deleteCloud: (input: { bucketId: number; key: string }) => Promise<unknown>;
+  /**
+   * A file's size on the computer (absolute path), null when it can't be told.
+   * Absent: the video isn't written while recording, only after Done.
+   */
+  readonly fileSize?: (path: string) => Promise<number | null>;
   /** Whether a folder exists on the computer (absolute path). Absent: no Notetaker copy. */
   readonly folderExists?: (path: string) => Promise<boolean>;
 }
@@ -249,7 +269,11 @@ export async function runSave(
     const recordingDate = Number.isNaN(rawDate.getTime()) ? new Date() : rawDate;
 
     // 1. Write full-quality recording locally first so localPath is guaranteed even if Drive is offline.
-    const mainLocal = await writeRawMediaLocal(deps, {
+    //    Sent while recording: it is already there unless a byte is missing.
+    const streamedMain = item.streamed
+      ? await item.streamed.savedMain(item.blob.size).catch(() => null)
+      : null;
+    const mainLocal = streamedMain ?? await writeRawMediaLocal(deps, {
       blob: item.blob,
       fileName: item.name,
       projectCwd: item.projectCwd,
@@ -295,7 +319,11 @@ export async function runSave(
       null;
     if (item.cameraBlob && item.cameraBlob.size > 0 && item.cameraName) {
       try {
-        const writtenCam = await writeRawMediaLocal(deps, {
+        const cameraBlob = item.cameraBlob;
+        const streamedCam = item.streamed
+          ? await item.streamed.savedCamera(cameraBlob.size).catch(() => null)
+          : null;
+        const writtenCam = streamedCam ?? await writeRawMediaLocal(deps, {
           blob: item.cameraBlob,
           fileName: item.cameraName,
           projectCwd: item.projectCwd,
@@ -488,7 +516,7 @@ export async function pickKeyFrames(
 async function watched(
   item: RecordingItem,
   deps: PipelineDeps,
-  result: { speech: string; visual: string; timeline?: unknown },
+  result: DescribeAnswer,
 ): Promise<Partial<WatchStep>> {
   const timeline = normalizeTimeline(result.timeline);
   const frames = await pickKeyFrames(item, deps, timeline);
@@ -536,12 +564,130 @@ export async function runWatch(
 
 const WATCH_RETRY_MS = 2_000;
 
+/** Clicks of one part, with times from the part's start. */
+function partEvents(
+  events: ReadonlyArray<RecordingEvent>,
+  startMs: number,
+  endMs: number,
+): RecordingEvent[] {
+  return events
+    .filter((event) => event.t >= startMs && event.t < endMs)
+    .map((event) => ({ ...event, t: event.t - startMs }));
+}
+
+/**
+ * One part of the agent copy watched on its own (sending while recording):
+ * staged on the computer, described, the staged file removed. One more try
+ * after a hiccup.
+ */
+export async function describePart(
+  deps: PipelineDeps,
+  part: {
+    readonly itemId: string;
+    readonly blob: Blob;
+    readonly mimeType: string;
+    readonly startMs: number;
+    readonly durationMs: number;
+    /** Clicks and moves, times from the recording's start. */
+    readonly events: ReadonlyArray<RecordingEvent>;
+  },
+  signal?: AbortSignal,
+): Promise<DescribeAnswer> {
+  const clicks = clicksForDescribe(
+    partEvents(part.events, part.startMs, part.startMs + part.durationMs),
+  );
+  for (let attempt = 0; ; attempt += 1) {
+    let staged: string | null = null;
+    try {
+      const home = await deps.homePath();
+      staged = await stageBlob(
+        deps,
+        home,
+        `${stagingRelativeDir(part.itemId)}/live/part-${part.startMs}.${extensionForMime(part.mimeType)}`,
+        part.blob,
+        () => undefined,
+        signal,
+      );
+      return await deps.describe({
+        path: staged,
+        mimeType: part.mimeType,
+        durationSec: Math.max(1, Math.round(part.durationMs / 1000)),
+        mode: "timeline",
+        ...(clicks.length > 0 ? { events: clicks } : {}),
+      });
+    } catch (error) {
+      if (attempt >= 1 || signal?.aborted) throw error;
+      await new Promise((resolve) => setTimeout(resolve, WATCH_RETRY_MS));
+    } finally {
+      if (staged) await deps.removePaths([staged]).catch(() => undefined);
+    }
+  }
+}
+
+/** The parts' answers as one: words and pictures in order, the timeline on the recording's clock. */
+export function glueAnswers(
+  parts: ReadonlyArray<{ readonly startMs: number; readonly answer: DescribeAnswer }>,
+): DescribeAnswer {
+  const ordered = parts.toSorted((a, b) => a.startMs - b.startMs);
+  return {
+    speech: ordered
+      .map((part) => part.answer.speech.trim())
+      .filter(Boolean)
+      .join(" "),
+    visual: ordered
+      .map((part) => part.answer.visual.trim())
+      .filter(Boolean)
+      .join("\n\n"),
+    timeline: ordered.flatMap((part) =>
+      normalizeTimeline(part.answer.timeline).map((entry) => ({
+        ...entry,
+        t: Math.round((entry.t + part.startMs / 1000) * 10) / 10,
+      })),
+    ),
+  };
+}
+
+/**
+ * A recording sent while it went on: the parts watched already are taken as
+ * they are, the rest (the tail, any that failed) are watched now, each alone.
+ */
+async function watchStreamed(
+  item: RecordingItem,
+  streamed: StreamedRecording,
+  deps: PipelineDeps,
+  signal?: AbortSignal,
+): Promise<Partial<WatchStep>> {
+  const mime = item.agentCopyMimeType ?? item.mimeType;
+  let clock = 0;
+  const parts = item.agentParts.map((part) => {
+    const startMs = part.startMs ?? clock;
+    clock = startMs + part.durationMs;
+    return { ...part, startMs };
+  });
+  const answers = await Promise.all(
+    parts.map(async (part) => ({
+      startMs: part.startMs,
+      answer:
+        (await streamed.watchedPart(part.startMs)) ??
+        (await describePart(
+          deps,
+          { itemId: item.id, mimeType: mime, events: item.events, ...part },
+          signal,
+        )),
+    })),
+  );
+  return await watched(item, deps, glueAnswers(answers));
+}
+
 async function watchOnce(
   item: RecordingItem,
   deps: PipelineDeps,
   signal?: AbortSignal,
 ): Promise<Partial<WatchStep>> {
   const parts = watchParts(item);
+  if (item.streamed && item.agentParts.length > 1) {
+    return await watchStreamed(item, item.streamed, deps, signal);
+  }
   const mime =
     item.agentParts.length > 0 ? (item.agentCopyMimeType ?? item.mimeType) : item.mimeType;
   const ext = extensionForMime(mime);

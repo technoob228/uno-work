@@ -131,14 +131,29 @@ export type RecorderState = "recording" | "paused" | "stopped";
 export interface AgentPart {
   readonly blob: Blob;
   readonly durationMs: number;
+  /** Where the part starts in the recording. */
+  readonly startMs?: number;
+}
+
+/** A finished part, handed over while the recording goes on. */
+export interface LiveAgentPart extends AgentPart {
+  readonly startMs: number;
+  readonly mimeType: string;
+  /** Clicks and moves inside this part (times from the recording's start). */
+  readonly events: ReadonlyArray<RecordingEvent>;
 }
 
 /**
- * The agent copy is cut into parts of 5 minutes while recording: each part is
+ * The agent copy is cut into parts while recording (5 minutes): each part is
  * a whole file (a new MediaRecorder on the same stream), so long recordings
  * are watched part by part (≤ 25 MB, ≤ 10 min each) with no re-encoding.
  */
 export const AGENT_PART_MS = 5 * 60 * 1000;
+/**
+ * Sending while recording: the last part is what the person waits for after
+ * Done, so parts are shorter. Not shorter than this: each cut may split a word.
+ */
+export const LIVE_AGENT_PART_MS = 90 * 1000;
 
 export interface RecorderEvents {
   /** The screen share ended from outside (the browser's "Stop sharing", window closed). */
@@ -147,6 +162,12 @@ export interface RecorderEvents {
   readonly onWarning?: (message: string) => void;
   /** The browser's encoder failed mid-way: what was recorded so far is kept. */
   readonly onRecorderError?: (message: string) => void;
+  /** The next second of the video (in order), as it is recorded. */
+  readonly onMainChunk?: (chunk: Blob) => void;
+  /** The same for the separate camera track. */
+  readonly onCameraChunk?: (chunk: Blob) => void;
+  /** A part of the agent copy is complete (never the last one: that is in the result). */
+  readonly onAgentPart?: (part: LiveAgentPart) => void;
 }
 
 const MAIN_VIDEO_BPS = 2_500_000;
@@ -178,6 +199,7 @@ function startCapture(
   mimeType: string | null,
   bits: { video: number; audio: number },
   onError?: (message: string) => void,
+  onChunk?: (chunk: Blob) => void,
 ): Capture {
   const recorder = new env.MediaRecorder(stream, {
     ...(mimeType ? { mimeType } : {}),
@@ -186,7 +208,9 @@ function startCapture(
   });
   const blobs: Blob[] = [];
   recorder.ondataavailable = (event: BlobEvent) => {
-    if (event.data && event.data.size > 0) blobs.push(event.data);
+    if (!event.data || event.data.size === 0) return;
+    blobs.push(event.data);
+    onChunk?.(event.data);
   };
   const stopped = new Promise<void>((resolve) => {
     recorder.onstop = () => resolve();
@@ -468,6 +492,8 @@ export class ScreenRecorder {
       readonly hasVoice: boolean;
       /** Set right after construction (it needs the recorder's clock). */
       tracker: AgentViewTracker | null;
+      readonly agentPartMs: number;
+      readonly events: RecorderEvents;
     },
   ) {
     this.startedAt = env.now();
@@ -498,15 +524,16 @@ export class ScreenRecorder {
 
   /**
    * Called about twice a second by the session: closes the agent copy's part
-   * at AGENT_PART_MS of recording time and opens the next.
+   * once it is long enough (in recording time) and opens the next.
    */
   tick(): void {
     if (this.stateValue !== "recording" || !this.parts.startAgentPart) return;
     const current = this.agentParts.at(-1);
     if (!current) return;
     const now = this.elapsedMs();
-    if (now - current.startMs < AGENT_PART_MS) return;
+    if (now - current.startMs < this.parts.agentPartMs) return;
     current.endMs = now;
+    this.handOverWhenClosed(current.capture, current.startMs, now);
     try {
       current.capture.recorder.stop();
     } catch {
@@ -517,6 +544,40 @@ export class ScreenRecorder {
     } catch {
       // The rest of the recording has no agent copy; what was cut stays.
     }
+  }
+
+  private handOverWhenClosed(capture: Capture, startMs: number, endMs: number): void {
+    const { onAgentPart } = this.parts.events;
+    if (!onAgentPart) return;
+    void capture.stopped.then(() => {
+      if (this.cancelled) return;
+      const type = baseMimeType(
+        capture.recorder.mimeType || this.parts.agentMime || this.parts.mainMime,
+      );
+      const blob = new Blob(capture.blobs, { type });
+      if (blob.size === 0) return;
+      onAgentPart({
+        blob,
+        startMs,
+        durationMs: endMs - startMs,
+        mimeType: type,
+        events: (this.parts.tracker?.events ?? []).filter(
+          (event) => event.t >= startMs && event.t < endMs,
+        ),
+      });
+    });
+  }
+
+  /** The container of the video file ("video/webm"): its name is known from the start. */
+  get mimeType(): string {
+    return baseMimeType(this.parts.main.recorder.mimeType || this.parts.mainMime);
+  }
+
+  /** The container of the separate camera track; null when there is none. */
+  get cameraMimeType(): string | null {
+    return this.rawCamera
+      ? baseMimeType(this.rawCamera.recorder.mimeType || this.rawCameraMime || this.mimeType)
+      : null;
   }
 
   /** The camera stream, for the preview circle in the control bar. */
@@ -600,6 +661,7 @@ export class ScreenRecorder {
         .map((part) => ({
           blob: new Blob(part.capture.blobs, { type: agentType ?? mainType }),
           durationMs: Math.max(0, (part.endMs ?? durationMs) - part.startMs),
+          startMs: part.startMs,
         }))
         .filter((part) => part.blob.size > 0);
       let cameraBlob: Blob | null = null;
@@ -855,6 +917,7 @@ export class ScreenRecorder {
         mainMime,
         { video: MAIN_VIDEO_BPS, audio: MAIN_AUDIO_BPS },
         events.onRecorderError,
+        events.onMainChunk,
       );
 
       // The agent copy: a clone of the screen, small and slow, in parts.
@@ -892,10 +955,14 @@ export class ScreenRecorder {
           );
           extra.push(rawCameraStream);
           startRawCamera = () =>
-            startCapture(env, rawCameraStream, mainMime, {
-              video: CAMERA_VIDEO_BPS,
-              audio: MAIN_AUDIO_BPS,
-            });
+            startCapture(
+              env,
+              rawCameraStream,
+              mainMime,
+              { video: CAMERA_VIDEO_BPS, audio: MAIN_AUDIO_BPS },
+              undefined,
+              events.onCameraChunk,
+            );
         } catch {
           startRawCamera = null;
         }
@@ -919,6 +986,8 @@ export class ScreenRecorder {
         height: size.height,
         hasVoice: audioTrack !== null,
         tracker: null,
+        agentPartMs: options.sendWhileRecording ? LIVE_AGENT_PART_MS : AGENT_PART_MS,
+        events,
       });
       if (makeTracker) {
         try {
@@ -998,6 +1067,7 @@ export class ScreenRecorder {
         mainMime,
         { video: MAIN_VIDEO_BPS, audio: MAIN_AUDIO_BPS },
         events.onRecorderError,
+        events.onMainChunk,
       );
 
       let startAgentPart: (() => Capture) | null = null;
@@ -1035,6 +1105,8 @@ export class ScreenRecorder {
         height: size.height,
         hasVoice: audioTrack !== null,
         tracker: null,
+        agentPartMs: options.sendWhileRecording ? LIVE_AGENT_PART_MS : AGENT_PART_MS,
+        events,
       });
       cameraTrack.addEventListener("ended", () => {
         if (recorder.state !== "stopped") events.onSourceEnded?.();

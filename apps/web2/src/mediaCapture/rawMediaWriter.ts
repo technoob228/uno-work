@@ -368,6 +368,34 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 /**
+ * Where a raw media file will be written locally (the git exclude is set up
+ * now), without writing it: a recording that is written while it goes on
+ * (`GrowingFile`) needs its path before the first byte.
+ */
+export async function prepareRawMediaLocal(
+  deps: Pick<RawMediaWriterDeps, "homePath" | "readFile" | "writeFile" | "folderExists">,
+  input: {
+    readonly fileName: string;
+    readonly projectCwd?: string | null | undefined;
+    readonly date?: Date;
+    readonly drivePrefixOverride?: string | null | undefined;
+  },
+): Promise<RawMediaLocalResult> {
+  const home = normalizePosixPath(await deps.homePath());
+  const dest = resolveRawMediaDestination({
+    projectCwd: input.projectCwd,
+    homePath: home,
+    date: input.date ?? new Date(),
+    fileName: input.fileName,
+    drivePrefixOverride: input.drivePrefixOverride,
+  });
+  const gitExclude: GitExcludeOutcome = dest.inProject
+    ? await ensureGitMediaExcluded(dest.targetRoot, deps)
+    : "skipped";
+  return { ...dest, homePath: home, gitExclude };
+}
+
+/**
  * Step 1: Write raw media file locally via chunked `projects.writeFile`.
  * Guarantees the local copy exists on disk before any cloud sync runs.
  */
@@ -383,19 +411,7 @@ export async function writeRawMediaLocal(
     readonly signal?: AbortSignal;
   },
 ): Promise<RawMediaLocalResult> {
-  const home = normalizePosixPath(await deps.homePath());
-  const date = input.date ?? new Date();
-  const dest = resolveRawMediaDestination({
-    projectCwd: input.projectCwd,
-    homePath: home,
-    date,
-    fileName: input.fileName,
-    drivePrefixOverride: input.drivePrefixOverride,
-  });
-
-  const gitExclude: GitExcludeOutcome = dest.inProject
-    ? await ensureGitMediaExcluded(dest.targetRoot, deps)
-    : "skipped";
+  const { homePath: home, gitExclude, ...dest } = await prepareRawMediaLocal(deps, input);
 
   const result = await uploadFilesIntoDirectory(
     { writeFile: deps.writeFile },

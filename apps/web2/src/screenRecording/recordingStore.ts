@@ -20,6 +20,7 @@ import {
   runSave,
   runWatch,
 } from "./pipeline";
+import { LiveRecording } from "./liveRecording";
 import { CaptureError, type RecorderEnv, ScreenRecorder } from "./recorder";
 import {
   DEFAULT_RECORDING_OPTIONS,
@@ -121,6 +122,8 @@ function readOptions(): RecordingOptions {
 
 let runtime: RecordingRuntime | null = null;
 let recorder: ScreenRecorder | null = null;
+/** The recording going on, sent while recording (null when that's off). */
+let live: LiveRecording | null = null;
 let limitTimer: ReturnType<typeof setInterval> | null = null;
 const controllers = new Map<string, AbortController>();
 /** Recordings sent in this session: name → blob URL, so the message plays at once. */
@@ -212,8 +215,13 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
 
     start: async ({ threadKey, environmentId, projectCwd = null }) => {
       if (get().session.phase !== "idle") return false;
-      const { env, notify } = rt();
+      const { env, notify, deps, newId, now } = rt();
       const mode = get().options.source === "camera" ? "camera" : "screen";
+      const sending =
+        get().options.sendWhileRecording !== false
+          ? new LiveRecording(newId(), deps(environmentId))
+          : null;
+      live = sending;
       set({
         session: { ...IDLE, phase: "starting", mode, threadKey, environmentId, projectCwd },
       });
@@ -229,9 +237,18 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
             });
             void get().stop("source-ended");
           },
+          ...(sending
+            ? {
+                onMainChunk: sending.pushMain,
+                onCameraChunk: sending.pushCamera,
+                onAgentPart: sending.addPart,
+              }
+            : {}),
         });
       } catch (error) {
         recorder = null;
+        void sending?.cancel();
+        live = null;
         set({ session: IDLE });
         if (error instanceof CaptureError) {
           if (error.problem.message) {
@@ -249,6 +266,16 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
           });
         }
         return false;
+      }
+      if (sending) {
+        const date = now();
+        const cameraMime = recorder.cameraMimeType;
+        sending.begin({
+          mainName: recordingFileName(date, recorder.mimeType, recorder.mode ?? mode),
+          cameraName: cameraMime ? cameraTrackFileName(date, cameraMime) : null,
+          projectCwd,
+          date,
+        });
       }
       set({
         session: {
@@ -291,6 +318,8 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       clearLimitTimer();
       set({ session: { ...session, phase: "finishing", stoppedBy: by } });
       const { notify, createObjectUrl, newId, now, deps, revokeObjectUrl } = rt();
+      const streamed = live;
+      live = null;
       let result;
       try {
         result = await current.stop();
@@ -311,6 +340,7 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
           title: "Nothing was recorded",
           description: "Try again — the screen share ended right away.",
         });
+        void streamed?.cancel();
         return;
       }
       const threadKey = session.threadKey!;
@@ -323,7 +353,7 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       const cameraMimeType = result.cameraMimeType ?? null;
       const cameraName =
         cameraBlob && cameraBlob.size > 0
-          ? cameraTrackFileName(nowDate, cameraMimeType ?? result.mimeType)
+          ? (streamed?.cameraName ?? cameraTrackFileName(nowDate, cameraMimeType ?? result.mimeType))
           : null;
       const previous = get().items[threadKey];
       if (previous) {
@@ -331,12 +361,12 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
         revokeObjectUrl(previous.previewUrl);
       }
       const item: RecordingItem = {
-        id: newId(),
+        id: streamed?.id ?? newId(),
         threadKey,
         environmentId,
         projectCwd,
         mode: recordingMode,
-        name: recordingFileName(nowDate, result.mimeType, recordingMode),
+        name: streamed?.mainName ?? recordingFileName(nowDate, result.mimeType, recordingMode),
         mimeType: result.mimeType,
         sizeBytes: result.blob.size,
         durationMs: result.durationMs,
@@ -357,6 +387,7 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
         save: { ...INITIAL_SAVE },
         watch: { ...INITIAL_WATCH },
         prefilled: false,
+        streamed,
       };
       set((state) => ({ items: { ...state.items, [threadKey]: item } }));
       const controller = controllerFor(item.id);
@@ -372,6 +403,8 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       clearLimitTimer();
       recorder?.cancel();
       recorder = null;
+      void live?.cancel();
+      live = null;
       set({ session: IDLE });
     },
 
@@ -486,6 +519,7 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
 /** Test helper: back to a clean store. */
 export function resetScreenRecordingStoreForTests() {
   recorder = null;
+  live = null;
   if (limitTimer) clearInterval(limitTimer);
   limitTimer = null;
   controllers.clear();
