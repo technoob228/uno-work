@@ -11,7 +11,7 @@
 import { REDACTED, redactSecretsInText } from "../secretRedaction.ts";
 
 const PEM_PRIVATE_KEY_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g;
 
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
 
@@ -42,8 +42,13 @@ const PROVIDER_TOKEN_RE = new RegExp(
   "g",
 );
 
+/** `db_password`, `"password":`, `clientSecret`: the name may have a start and stand in quotes. */
 const KEY_VALUE_SECRET_RE =
-  /\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|session[_-]?token|webhook[_-]?secret)\s*([:=])\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s'",;]{6,}))/gi;
+  /\b((?:[A-Za-z0-9]+[_.-])*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|session[_-]?token|webhook[_-]?secret)["']?)\s*([:=])\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s'",;]{6,}))/gi;
+
+/** A setting in capitals whose name says it is secret: any value, short ones too. */
+const SECRET_SETTING_RE =
+  /\b((?:[A-Z0-9]+_)*(?:PASSWORD|PASSWD|PWD|PASS|PASSPHRASE|SECRET|TOKEN|DSN|(?:API|ACCESS|SECRET|PRIVATE|ENCRYPTION|SIGNING|MASTER|SERVICE|AUTH|APP|SESSION|JWT)_KEY)["']?)[ \t]*([:=])[ \t]*(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s'",;]+)/g;
 
 const LONG_CANDIDATE_TOKEN_RE = /(?<![/\w.-])[A-Za-z0-9+/_-]{32,}(?![/\w.-])/g;
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -118,11 +123,13 @@ export function redactOnboardingText(input: string): RedactionResult {
     return REDACTED;
   });
 
-  out = out.replace(KEY_VALUE_SECRET_RE, (match, key: string, sep: string) => {
-    if (match.includes(REDACTED)) return match;
-    count += 1;
-    return `${key}${sep}${REDACTED}`;
-  });
+  for (const pattern of [SECRET_SETTING_RE, KEY_VALUE_SECRET_RE]) {
+    out = out.replace(pattern, (match, key: string, sep: string) => {
+      if (match.includes(REDACTED)) return match;
+      count += 1;
+      return `${key}${sep}${REDACTED}`;
+    });
+  }
 
   out = out.replace(LONG_CANDIDATE_TOKEN_RE, (token) => {
     if (token.includes(REDACTED) || !looksLikeHighEntropySecret(token)) return token;
