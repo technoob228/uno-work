@@ -18,7 +18,6 @@ const workspaceFiles = [
   "package.json",
   "bun.lock",
   "apps/server/package.json",
-  "apps/server2/package.json",
   "apps/desktop/package.json",
   "apps/web/package.json",
   "apps/web2/package.json",

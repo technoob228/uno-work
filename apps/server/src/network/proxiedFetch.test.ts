@@ -5,7 +5,7 @@ import * as Https from "node:https";
 import * as Net from "node:net";
 import * as Os from "node:os";
 import * as Path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   createProxiedFetch,
@@ -280,6 +280,39 @@ describe("createProxiedFetch", () => {
       expect(directCalls).toBe(0);
     } finally {
       await blockedBridge.close();
+    }
+  });
+});
+
+describe("createProxiedFetch abort", () => {
+  // A download aborted while the proxy was still answering CONNECT: the
+  // tunnel that arrives afterwards has no owner and no 'error' listener, so a
+  // later reset on it would have crashed the daemon. It must be closed.
+  it("closes a tunnel that opens after the request was aborted", async () => {
+    let proxySide: Net.Socket | undefined;
+    const proxy = Net.createServer((socket) => {
+      proxySide = socket;
+      socket.on("error", () => undefined);
+      socket.once("data", () => {
+        setTimeout(() => socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"), 150);
+      });
+    });
+    const proxyPort = await listen(proxy);
+    try {
+      const proxiedFetch = createProxiedFetch(() => ({
+        HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
+      }));
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new Error("the computer woke up")), 30);
+      await expect(
+        proxiedFetch("https://downloads.example/file", { signal: controller.signal }),
+      ).rejects.toThrow("the computer woke up");
+      await vi.waitFor(() => expect(proxySide?.destroyed || proxySide?.readableEnded).toBe(true), {
+        timeout: 2_000,
+      });
+    } finally {
+      proxySide?.destroy();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
     }
   });
 });

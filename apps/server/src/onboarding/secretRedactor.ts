@@ -6,9 +6,6 @@
  * patterns and returns an exact `redactedCount` for the transparent
  * `"what_was_read"` audit summary.
  *
- * Cloud copy of `apps/server2/src/onboarding/secretRedactor.ts`; keep both in
- * sync.
- *
  * @module onboarding/secretRedactor
  */
 import { REDACTED, redactSecretsInText } from "../secretRedaction.ts";

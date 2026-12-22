@@ -80,12 +80,12 @@ describe("resolveUno2DisplayNameOverride (release branding guard)", () => {
 });
 
 describe("desktop static directory, backend entry, and URL selection", () => {
-  it("resolves release server vs Uno 2.0 server2 entry points", () => {
+  it("resolves the single server entry point regardless of uno2Enabled", () => {
     expect(resolveDesktopBackendEntry("/app", false)).toBe("/app/apps/server/dist/bin.mjs");
-    expect(resolveDesktopBackendEntry("/app", true)).toBe("/app/apps/server2/dist/bin.mjs");
+    expect(resolveDesktopBackendEntry("/app", true)).toBe("/app/apps/server/dist/bin.mjs");
   });
 
-  it("resolves bundled server and server2 client directories with web/web2 fallbacks", () => {
+  it("resolves bundled server client/client2 directories with web/web2 fallbacks", () => {
     const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno2-static-dirs-"));
     tempDirs.push(root);
 
@@ -98,20 +98,20 @@ describe("desktop static directory, backend entry, and URL selection", () => {
       uno2: Path.join(root, "apps/web2/dist"),
     });
 
-    // Bundled server/dist/client and server2/dist/client take precedence.
+    // Bundled server/dist/client and server/dist/client2 take precedence.
     FS.mkdirSync(Path.join(root, "apps/server/dist/client"), { recursive: true });
     FS.writeFileSync(Path.join(root, "apps/server/dist/client/index.html"), "client");
-    FS.mkdirSync(Path.join(root, "apps/server2/dist/client"), { recursive: true });
-    FS.writeFileSync(Path.join(root, "apps/server2/dist/client/index.html"), "client2");
+    FS.mkdirSync(Path.join(root, "apps/server/dist/client2"), { recursive: true });
+    FS.writeFileSync(Path.join(root, "apps/server/dist/client2/index.html"), "client2");
     expect(resolveDesktopStaticDirs(root)).toEqual({
       classic: Path.join(root, "apps/server/dist/client"),
-      uno2: Path.join(root, "apps/server2/dist/client"),
+      uno2: Path.join(root, "apps/server/dist/client2"),
     });
   });
 
   it("selects static roots from the running server and separates /assets/ from /assets2/", () => {
     const classicRoot = "/app/apps/server/dist/client";
-    const uno2Root = "/app/apps/server2/dist/client";
+    const uno2Root = "/app/apps/server/dist/client2";
 
     expect(
       selectDesktopStaticRoot({

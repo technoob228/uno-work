@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const THIS_FILE = path.resolve(import.meta.filename);
 
-const SOURCE_ROOTS = ["apps/server/src", "apps/web/src", "apps/desktop/src", "packages"];
+const SOURCE_ROOTS = ["apps/server/src", "apps/web2/src", "apps/desktop/src", "packages"];
 const SKIP_DIRS = new Set(["node_modules", "dist", ".turbo", "build"]);
 const SOURCE_FILE = /\.(?:ts|tsx|mts|js|mjs)$/u;
 

@@ -8,9 +8,6 @@
  * `installation_id`, `oauth*`, `credentials*`, `config/`, `.user_uploaded/`, or
  * symlinks.
  *
- * Cloud copy of `apps/server2/src/myComputer/import/antigravitySessions.ts`
- * (used by the onboarding setup scan); keep both in sync.
- *
  * @module myComputer/import/antigravitySessions
  */
 import { execFile } from "node:child_process";

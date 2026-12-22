@@ -22,7 +22,7 @@
  * The loop wakes once a minute and compares with the clock, so a laptop that
  * slept through its look has it right after waking. On the same tick it
  * notices a version the other daemon on this computer switched to
- * (`apps/server` and `apps/server2` share the copies) and re-reads the
+ * (every server on this computer shares the copies) and re-reads the
  * provider, so its models are there without a restart.
  *
  * @module agentAutoUpdate

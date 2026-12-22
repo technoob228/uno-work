@@ -76,3 +76,11 @@ export function resolveWebIconOverrides(
 export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("development", "dist/client");
 
 export const PUBLISH_ICON_OVERRIDES = resolveWebIconOverrides("production", "dist/client");
+
+/** Same overrides for the Uno Work 2.0 interface bundle (`dist/client2`). */
+export const DEVELOPMENT_ICON_OVERRIDES_CLIENT2 = resolveWebIconOverrides(
+  "development",
+  "dist/client2",
+);
+
+export const PUBLISH_ICON_OVERRIDES_CLIENT2 = resolveWebIconOverrides("production", "dist/client2");

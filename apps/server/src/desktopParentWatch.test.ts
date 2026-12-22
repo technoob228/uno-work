@@ -43,7 +43,7 @@ describe("ignoreClosedOutput", () => {
 });
 
 // Real processes, the night of 22.12: the desktop quits, its server's graceful
-// stop hangs.
+// stop hangs, and the network guard keeps it alive through every EPIPE.
 describe.skipIf(process.platform === "win32")("a server whose desktop quit", () => {
   const isAlive = (pid: number) => {
     try {
@@ -54,14 +54,15 @@ describe.skipIf(process.platform === "win32")("a server whose desktop quit", () 
     }
   };
 
-  const runDesktop = () =>
+  const runDesktop = (watch: boolean) =>
     new Promise<number>((resolve, reject) => {
       const module = (name: string) =>
         JSON.stringify(new URL(`./${name}.ts`, import.meta.url).href);
       const server = `
         import { ignoreClosedOutput, watchDesktopParent } from ${module("desktopParentWatch")};
-        ignoreClosedOutput();
-        watchDesktopParent({ pollMs: 50, forceExitMs: 300 });
+        import { installNetworkErrorGuard } from ${module("networkErrorGuard")};
+        installNetworkErrorGuard();
+        if (${watch}) { ignoreClosedOutput(); watchDesktopParent({ pollMs: 50, forceExitMs: 300 }); }
         process.on("SIGTERM", () => {}); // a graceful stop that never ends
         setInterval(() => process.stdout.write("tick\\n"), 20);
       `;
@@ -84,8 +85,18 @@ describe.skipIf(process.platform === "win32")("a server whose desktop quit", () 
     });
 
   it("stops by itself", async () => {
-    const pid = await runDesktop();
+    const pid = await runDesktop(true);
     expect(pid).toBeGreaterThan(0);
     await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 8_000, interval: 50 });
+  }, 15_000);
+
+  it("would stay behind without the watch (the bug this guards against)", async () => {
+    const pid = await runDesktop(false);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(isAlive(pid)).toBe(true);
+    } finally {
+      process.kill(pid, "SIGKILL");
+    }
   }, 15_000);
 });

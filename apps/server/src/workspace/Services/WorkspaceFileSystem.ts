@@ -9,13 +9,14 @@
 import { Schema, Context } from "effect";
 import type { Effect, Stream } from "effect";
 
-import type {
-  FilesystemReadFileInput,
-  FilesystemReadFileResult,
-  FilesystemWatchFileEvent,
-  FilesystemWatchFileInput,
-  ProjectWriteFileInput,
-  ProjectWriteFileResult,
+import {
+  FilesystemConflict,
+  type FilesystemReadFileInput,
+  type FilesystemReadFileResult,
+  type FilesystemWatchFileEvent,
+  type FilesystemWatchFileInput,
+  type ProjectWriteFileInput,
+  type ProjectWriteFileResult,
 } from "@t3tools/contracts";
 import { WorkspacePathOutsideRootError } from "./WorkspacePaths.ts";
 
@@ -27,6 +28,17 @@ export class WorkspaceFileSystemError extends Schema.TaggedErrorClass<WorkspaceF
     operation: Schema.String,
     detail: Schema.String,
     cause: Schema.optional(Schema.Defect),
+  },
+) {}
+
+export class WorkspaceFileConflictError extends Schema.TaggedErrorClass<WorkspaceFileConflictError>()(
+  "WorkspaceFileConflictError",
+  {
+    cwd: Schema.String,
+    relativePath: Schema.String,
+    message: Schema.String,
+    code: Schema.Literal("CONFLICT"),
+    conflict: FilesystemConflict,
   },
 ) {}
 
@@ -64,7 +76,7 @@ export interface WorkspaceFileSystemShape {
     input: ProjectWriteFileInput,
   ) => Effect.Effect<
     ProjectWriteFileResult,
-    WorkspaceFileSystemError | WorkspacePathOutsideRootError
+    WorkspaceFileSystemError | WorkspaceFileConflictError | WorkspacePathOutsideRootError
   >;
 
   /**

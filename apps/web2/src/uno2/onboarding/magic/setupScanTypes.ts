@@ -1,7 +1,7 @@
 /**
  * Contracts for the Work 2.0 "magic" onboarding:
  *
- * 1. `POST /api/manager/onboarding/setup-scan` (local server2, owner session only):
+ * 1. `POST /api/manager/onboarding/setup-scan` (local server, owner session only):
  *    reads how the person's coding agents are set up on this computer — global and
  *    project rules, skills, MCP servers, agent memory, sign-in state, permission
  *    habits — without ever returning a secret value.
@@ -11,7 +11,7 @@
  *
  * Invariants (enforced server-side, re-checked client-side before apply):
  * - No secret values anywhere: env/header VALUES are never read into the payload,
- *   only their names (`env_keys`, `header_keys`). Text excerpts pass the server2
+ *   only their names (`env_keys`, `header_keys`). Text excerpts pass the server's
  *   secret redactor before they leave the machine.
  * - Paths are home-relative (`~/…`), never absolute `/home/<user>/…`.
  * - Everything is optional: a computer without any agent returns empty arrays.

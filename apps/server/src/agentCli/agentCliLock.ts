@@ -1,6 +1,6 @@
 /**
- * One updater at a time per CLI, across processes (`apps/server` and
- * `apps/server2` share the folder).
+ * One updater at a time per CLI, across processes (every server on this
+ * computer shares the folder).
  *
  * The lock is a file that appears with its owner already inside (written
  * aside, then `link`ed: it fails when the name is taken), and the owner keeps

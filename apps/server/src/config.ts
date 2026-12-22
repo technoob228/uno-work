@@ -73,6 +73,12 @@ export interface ServerConfigShape extends ServerDerivedPaths {
   readonly cwd: string;
   readonly baseDir: string;
   readonly staticDir: string | undefined;
+  /**
+   * Desktop only: `<ui-ota>/current`, the shell's pointer to a signed UI it
+   * downloaded and verified. Served instead of `staticDir` while it holds an
+   * index.html; checked per request, so the shell swaps it without a restart.
+   */
+  readonly uiOverlayDir?: string | undefined;
   readonly devUrl: URL | undefined;
   readonly noBrowser: boolean;
   readonly startupPresentation: StartupPresentation;
@@ -198,10 +204,27 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
     );
 }
 
-export const resolveStaticDir = Effect.fn(function* () {
+/** The desktop shell's UI pointer if it currently holds a UI, else undefined. */
+export const activeUiOverlayDir = Effect.fn(function* (dir: string | undefined) {
+  if (!dir) return undefined;
+  const { join } = yield* Path.Path;
+  const { exists } = yield* FileSystem.FileSystem;
+  const ok = yield* exists(join(dir, "index.html")).pipe(Effect.orElseSucceed(() => false));
+  return ok ? dir : undefined;
+});
+
+/**
+ * Picks the bundled UI directory for the requested interface variant: the
+ * one server ships both (`dist/client` classic, `dist/client2` Uno Work
+ * 2.0), built from `apps/web`/`apps/web2`. `uiVariant` is the only thing
+ * that distinguishes them — there is no separate 2.0 process anymore.
+ */
+export const resolveStaticDir = Effect.fn(function* (uiVariant: "classic" | "uno2" = "classic") {
   const { join, resolve } = yield* Path.Path;
   const { exists } = yield* FileSystem.FileSystem;
-  const bundledClient = resolve(join(import.meta.dirname, "client"));
+  const bundledClient = resolve(
+    join(import.meta.dirname, uiVariant === "uno2" ? "client2" : "client"),
+  );
   const bundledStat = yield* exists(join(bundledClient, "index.html")).pipe(
     Effect.orElseSucceed(() => false),
   );
@@ -209,7 +232,9 @@ export const resolveStaticDir = Effect.fn(function* () {
     return bundledClient;
   }
 
-  const monorepoClient = resolve(join(import.meta.dirname, "../../web/dist"));
+  const monorepoClient = resolve(
+    join(import.meta.dirname, uiVariant === "uno2" ? "../../web2/dist" : "../../web/dist"),
+  );
   const monorepoStat = yield* exists(join(monorepoClient, "index.html")).pipe(
     Effect.orElseSucceed(() => false),
   );

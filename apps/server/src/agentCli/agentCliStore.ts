@@ -9,8 +9,8 @@
  *     versions/<version>/ the unpacked npm package
  *     tmp-<random>/       a download in progress
  *
- * The folder is the user's, not one daemon's: `apps/server` and
- * `apps/server2` run side by side on one computer and share it.
+ * The folder is the user's, not one daemon's: every server on this
+ * computer shares it.
  *
  * {@link resolveAgentCli} is what every launch goes through (turns, status
  * checks, sign-in, text generation). It answers our copy only when Settings

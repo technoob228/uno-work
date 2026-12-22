@@ -5,6 +5,7 @@ import * as path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { handleOnboardingScanPayload } from "./http.ts";
 import { isSafeOnboardingProjectDir, runOnboardingScan } from "./onboardingScanner.ts";
 
 const tempDirs: Array<string> = [];
@@ -235,5 +236,32 @@ describe("runOnboardingScan", () => {
     expect(manifest.scan_audit.secrets_redacted_count).toBeGreaterThanOrEqual(3);
     expect(manifest.scan_audit.project_dirs_inspected).toBe(1);
     expect(manifest.scan_audit.session_files_peeked).toBeGreaterThanOrEqual(4);
+  });
+
+  it("enforces explicit consent: true on POST /api/manager/onboarding/scan", async () => {
+    const denied = await handleOnboardingScanPayload(
+      { consent: false },
+      { environmentId: "env-1", environmentLabel: "Mac" },
+    );
+    expect(denied.status).toBe(400);
+    expect(denied.body).toEqual({
+      code: "CONSENT_REQUIRED",
+      error: "Explicit consent (consent: true) is required before scanning workspace metadata.",
+    });
+
+    const emptyHome = await fsp.mkdtemp(path.join(os.tmpdir(), "onb-scan-empty-"));
+    tempDirs.push(emptyHome);
+    const allowed = await handleOnboardingScanPayload(
+      { consent: true, include_cli_history: false, include_projects: false },
+      { environmentId: "env-1", environmentLabel: "Mac", homeDir: emptyHome, env: {} },
+    );
+    expect(allowed.status).toBe(200);
+    if ("schema_version" in allowed.body) {
+      expect(allowed.body.schema_version).toBe(1);
+      expect(allowed.body.projects).toEqual([]);
+      expect(allowed.body.recent_sessions).toEqual([]);
+    } else {
+      throw new Error("Expected OnboardingScanManifestV1");
+    }
   });
 });

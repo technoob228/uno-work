@@ -255,7 +255,7 @@ export function compareDottedVersions(a: string, b: string): number {
 export interface UiRuntimeEnvironment {
   /** Version of this desktop shell (app.getVersion()). */
   readonly shellVersion: string;
-  /** Version of the bundled apps/server2 daemon. */
+  /** Version of the bundled apps/server daemon. */
   readonly serverVersion: string;
   /** Protocols the daemon reports; a missing value means "unknown → do not require". */
   readonly handProtocol?: number;

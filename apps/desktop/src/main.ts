@@ -2395,6 +2395,7 @@ function startUno2Backend(): void {
     t3Home: BASE_DIR,
     host: backendBindHost,
     desktopBootstrapToken: backendBootstrapToken,
+    uiVariant: "uno2",
     ...(uiStaticDir ? { uiStaticDir } : {}),
     tailscaleServeEnabled: desktopSettings.tailscaleServeEnabled,
     tailscaleServePort: desktopSettings.tailscaleServePort,
