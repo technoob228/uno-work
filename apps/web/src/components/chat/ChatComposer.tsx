@@ -209,6 +209,7 @@ import {
   resolveDictationInsert,
   resolveLiveDictationRevert,
   resolveLiveDictationUpdate,
+  startLiveDictation,
 } from "../../hooks/dictationDraft";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
@@ -2101,21 +2102,20 @@ export const ChatComposer = memo(
         ? composerDraftTarget
         : `${composerDraftTarget.environmentId}:${composerDraftTarget.threadId}`;
     const dictationLiveAnchorRef = useRef<DictationLiveAnchor | null>(null);
+    // `promptRef` is what the box was last told to show; the editor catches up a
+    // render later. Live words come faster than that, and reading the editor made
+    // each new version of the phrase land next to the old one (21.12).
     const captureDictationDraft = useCallback((): DictationDraft => {
       const snapshot = readComposerSnapshot();
-      return { owner: dictationOwner, text: snapshot.value, cursor: snapshot.cursor };
-    }, [dictationOwner, readComposerSnapshot]);
-    const handleDictationLiveStart = useCallback((captured: DictationDraft | null) => {
-      if (!captured) {
-        dictationLiveAnchorRef.current = null;
-        return;
-      }
-      dictationLiveAnchorRef.current = {
-        owner: captured.owner,
-        start: captured.cursor,
-        end: captured.cursor,
-        lastInsertion: "",
+      const text = promptRef.current;
+      return {
+        owner: dictationOwner,
+        text,
+        cursor: snapshot.value === text ? snapshot.expandedCursor : text.length,
       };
+    }, [dictationOwner, promptRef, readComposerSnapshot]);
+    const handleDictationLiveStart = useCallback((captured: DictationDraft | null) => {
+      dictationLiveAnchorRef.current = startLiveDictation(captured);
     }, []);
     const handleDictationLiveUpdate = useCallback(
       (liveText: string) => {
@@ -2125,9 +2125,12 @@ export const ChatComposer = memo(
           liveText,
         );
         if (update.kind === "replace") {
-          if (applyPromptReplacement(update.start, update.end, update.insertion)) {
-            dictationLiveAnchorRef.current = update.nextAnchor;
-          }
+          // Focusing makes the editor report its text back, and mid-phrase that
+          // text can still be the previous version. The final insert focuses.
+          const applied = applyPromptReplacement(update.start, update.end, update.insertion, {
+            focusEditorAfterReplace: false,
+          });
+          if (applied) dictationLiveAnchorRef.current = update.nextAnchor;
         }
       },
       [applyPromptReplacement, captureDictationDraft],
@@ -2147,13 +2150,14 @@ export const ChatComposer = memo(
         const anchor = dictationLiveAnchorRef.current;
         dictationLiveAnchorRef.current = null;
         const current = captureDictationDraft();
-        if (anchor && anchor.lastInsertion.length > 0) {
+        if (anchor) {
           const update = resolveLiveDictationUpdate(anchor, current, text);
           if (update.kind === "replace") {
             applyPromptReplacement(update.start, update.end, update.insertion);
             return;
           }
           if (update.kind === "noop") {
+            scheduleComposerFocus();
             return;
           }
         }
@@ -2168,7 +2172,7 @@ export const ChatComposer = memo(
           });
         }
       },
-      [applyPromptReplacement, captureDictationDraft],
+      [applyPromptReplacement, captureDictationDraft, scheduleComposerFocus],
     );
 
     const dictationSupported = isDictationSupported();

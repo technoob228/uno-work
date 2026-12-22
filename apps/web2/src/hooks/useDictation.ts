@@ -29,6 +29,7 @@ import {
   dictationErrorMessage,
   isNothingHeard,
   joinDictationSegments,
+  tidyDictationText,
 } from "./dictationDraft";
 import {
   bytesToBase64,
@@ -263,7 +264,7 @@ export function useDictation(callbacks: {
           fileName: clip.fileName,
           ...(language ? { language } : {}),
         });
-        let text = stripPhantomLines(result.text).trim();
+        let text = stripPhantomLines(tidyDictationText(result.text)).trim();
         // Heard nothing with the language hint, though there was a voice: an English phrase
         // after Russian takes. Only then, once more without the hint, silently.
         if (text.length === 0 && language) {
@@ -563,7 +564,8 @@ export function useDictation(callbacks: {
           }
           case "partial": {
             // A stock line the model invents on silence never shows while nothing else was heard.
-            take.partial = take.committed.length === 0 ? stripPhantomLines(event.text) : event.text;
+            const partial = tidyDictationText(event.text);
+            take.partial = take.committed.length === 0 ? stripPhantomLines(partial) : partial;
             callbacksRef.current.onLiveUpdate?.(
               joinDictationSegments(take.committed, take.partial),
             );
@@ -572,7 +574,7 @@ export function useDictation(callbacks: {
           }
           case "committed": {
             // Segments stay as heard; only a take that is wholly a stock line is dropped at the end.
-            const segment = event.text.trim();
+            const segment = tidyDictationText(event.text).trim();
             if (segment.length > 0) {
               take.committed.push(segment);
             }
@@ -585,7 +587,7 @@ export function useDictation(callbacks: {
             take.doneReceived = true;
             const finalCapture = take.capture.stop();
             notifyRecordedClipFromPcm(finalCapture, take.startedAtIso);
-            finishLiveTake(take, event.text);
+            finishLiveTake(take, tidyDictationText(event.text));
             break;
           }
           case "error": {

@@ -6,6 +6,8 @@ import {
   resolveDictationInsert,
   resolveLiveDictationRevert,
   resolveLiveDictationUpdate,
+  startLiveDictation,
+  tidyDictationText,
 } from "./dictationDraft";
 
 const draft = (text: string, cursor = text.length, owner = "chat-a") => ({ owner, text, cursor });
@@ -84,7 +86,7 @@ describe("dictationErrorMessage", () => {
 
 describe("live dictation range helpers", () => {
   it("streams incremental partial updates cleanly and reverts on cancel", () => {
-    const startAnchor = { owner: "chat-a", start: 6, end: 6, lastInsertion: "" };
+    const startAnchor = startLiveDictation(draft("Привет", 6));
     const u1 = resolveLiveDictationUpdate(startAnchor, draft("Привет", 6), "почини");
     expect(u1.kind).toBe("replace");
     if (u1.kind !== "replace") return;
@@ -108,7 +110,7 @@ describe("live dictation range helpers", () => {
   });
 
   it("refuses to write live updates into a different chat", () => {
-    const anchor = { owner: "chat-a", start: 0, end: 0, lastInsertion: "" };
+    const anchor = startLiveDictation(draft("", 0));
     expect(resolveLiveDictationUpdate(anchor, draft("", 0, "chat-b"), "hello")).toEqual({
       kind: "elsewhere",
     });
@@ -117,5 +119,90 @@ describe("live dictation range helpers", () => {
   it("joins committed segments and partial without duplicating overlap", () => {
     expect(joinDictationSegments(["Первая фраза."], "вторая")).toBe("Первая фраза. вторая");
     expect(joinDictationSegments(["Первая фраза."], "Первая фраза.")).toBe("Первая фраза.");
+  });
+});
+
+describe("live dictation in a box the person also uses", () => {
+  /** A chat box: `say` is a new version of the phrase, `edit` is the person's own change. */
+  const box = (text = "", cursor = text.length) => {
+    let current = text;
+    let anchor = startLiveDictation(draft(text, cursor));
+    return {
+      say(transcript: string) {
+        const update = resolveLiveDictationUpdate(anchor, draft(current, 0), transcript);
+        if (update.kind !== "replace") return;
+        current = current.slice(0, update.start) + update.insertion + current.slice(update.end);
+        anchor = update.nextAnchor;
+        expect(current).toBe(anchor.text);
+      },
+      edit(change: (text: string) => string) {
+        current = change(current);
+      },
+      cancel() {
+        const revert = resolveLiveDictationRevert(anchor, draft(current));
+        if (revert.kind === "revert") {
+          current = current.slice(0, revert.start) + current.slice(revert.end);
+        }
+      },
+      text: () => current,
+    };
+  };
+
+  it("writes each new version over the last one, wherever the caret is", () => {
+    const chat = box();
+    chat.say("We can try to o");
+    chat.say("We can try to other——");
+    chat.say("We can try to understand the New York Times effect.");
+    expect(chat.text()).toBe("We can try to understand the New York Times effect.");
+  });
+
+  it("follows the words when the person types before or after them", () => {
+    const chat = box("Note: ");
+    chat.say("buy milk");
+    chat.edit((text) => `Important! ${text}`);
+    chat.say("buy milk and bread");
+    chat.edit((text) => `${text}, thanks`);
+    chat.say("buy milk and bread tomorrow");
+    expect(chat.text()).toBe("Important! Note: buy milk and bread tomorrow, thanks");
+  });
+
+  it("adds only the new words once the person has edited what was heard", () => {
+    const chat = box();
+    chat.say("Fix the login bug in");
+    chat.edit((text) => text.replace("login", "sign-in"));
+    chat.say("Fix the login bug in the app");
+    chat.say("Fix the login bug in the app today.");
+    expect(chat.text()).toBe("Fix the sign-in bug in the app today.");
+  });
+
+  it("does not bring back a message that was sent mid-phrase", () => {
+    const chat = box();
+    chat.say("Deploy it now");
+    chat.edit(() => "");
+    chat.say("Deploy it now");
+    expect(chat.text()).toBe("");
+    chat.say("Deploy it now and tell Andrey");
+    expect(chat.text()).toBe("and tell Andrey");
+  });
+
+  it("takes the words back on cancel and leaves the person's text", () => {
+    const chat = box("Hello");
+    chat.say("wor");
+    chat.edit((text) => `Oh. ${text}`);
+    chat.cancel();
+    expect(chat.text()).toBe("Oh. Hello");
+  });
+});
+
+describe("tidyDictationText", () => {
+  it("replaces Chinese punctuation in Russian and English speech", () => {
+    expect(tidyDictationText("Well，  you can tell。Music loud，  and slow。")).toBe(
+      "Well, you can tell. Music loud, and slow.",
+    );
+    expect(tidyDictationText("Привет， как дела？")).toBe("Привет, как дела?");
+  });
+
+  it("leaves Chinese text as it is", () => {
+    expect(tidyDictationText("你好，世界。")).toBe("你好，世界。");
   });
 });

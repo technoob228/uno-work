@@ -104,6 +104,7 @@ import {
   resolveDictationInsert,
   resolveLiveDictationRevert,
   resolveLiveDictationUpdate,
+  startLiveDictation,
 } from "../../../hooks/dictationDraft";
 import { isDictationSupported, useDictation } from "../../../hooks/useDictation";
 import { DictationRetryChip, showDictationError } from "../../chat/DictationRetry";
@@ -437,9 +438,7 @@ export function HomeComposer({
   const dictation = useDictation({
     captureDraft: captureDictationDraft,
     onLiveStart: (captured) => {
-      dictationLiveAnchorRef.current = captured
-        ? { owner: captured.owner, start: captured.cursor, end: captured.cursor, lastInsertion: "" }
-        : null;
+      dictationLiveAnchorRef.current = startLiveDictation(captured);
     },
     onLiveUpdate: (liveText) => {
       const update = resolveLiveDictationUpdate(
@@ -466,7 +465,7 @@ export function HomeComposer({
       const anchor = dictationLiveAnchorRef.current;
       dictationLiveAnchorRef.current = null;
       const current = captureDictationDraft();
-      if (anchor && anchor.lastInsertion.length > 0) {
+      if (anchor) {
         const update = resolveLiveDictationUpdate(anchor, current, words);
         if (update.kind === "replace") {
           applyHomeDictationReplace(update.start, update.end, update.insertion);
