@@ -89,7 +89,7 @@ import {
 
 /** A picture on its way to the computer; the message waits for it on Send. */
 interface ComposerImage {
-  readonly kind?: "chat";
+  readonly kind?: "chat" | "file";
   readonly id: string;
   readonly name: string;
   readonly saved: Promise<SavedBotImage | null>;
@@ -532,9 +532,9 @@ export function BotComposer(props: {
     if (Date.now() - at < 2_000) void sendRef.current();
   }, [props.draft]);
 
-  // Pictures are saved on the chat's computer right away (Send waits for it):
-  // a bot message is text, so it carries where the picture is.
-  const startImageSave = (file: File): ComposerImage | null => {
+  // Pictures, and files that can't go inline, are saved on the chat's computer
+  // right away (Send waits for it): a bot message is text, so it carries where they are.
+  const startImageSave = (file: File, kind?: "file"): ComposerImage | null => {
     if (file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
       toastManager.add({ type: "error", title: `${file.name} is larger than 50 MB` });
       return null;
@@ -542,14 +542,15 @@ export function BotComposer(props: {
     if (!effectiveEnvId) {
       toastManager.add({
         type: "error",
-        title: "Couldn't attach the picture",
-        description: "Connect a computer first: the picture is saved there for the bot.",
+        title: `Couldn't attach ${file.name || "the picture"}`,
+        description: "Connect a computer first: the file is saved there for the bot.",
       });
       return null;
     }
     const saved = saveBotImage(realRawMediaWriterDeps(effectiveEnvId), {
       file,
       projectCwd: props.projectCwd ?? null,
+      ...(kind ? { kind } : {}),
     }).catch((error: unknown) => {
       toastManager.add({
         type: "error",
@@ -559,6 +560,7 @@ export function BotComposer(props: {
       return null;
     });
     return {
+      ...(kind ? { kind } : {}),
       id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
       name: file.name || "image",
       saved,
@@ -575,12 +577,10 @@ export function BotComposer(props: {
         if (picture) pictures.push(picture);
         continue;
       }
-      if (!isAttachableTextFile(file)) {
-        toastManager.add({ type: "error", title: `${file.name} isn't a text file or a picture` });
-        continue;
-      }
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        toastManager.add({ type: "error", title: `${file.name} is larger than 200 KB` });
+      // A PDF, a spreadsheet, an archive or a long text: the bot opens it from the computer.
+      if (!isAttachableTextFile(file) || file.size > MAX_ATTACHMENT_BYTES) {
+        const saved = startImageSave(file, "file");
+        if (saved) pictures.push(saved);
         continue;
       }
       try {
@@ -820,7 +820,7 @@ export function BotComposer(props: {
               data-testid="bot-composer-image"
               className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-lg border border-border bg-background ps-2 pe-1 text-xs text-foreground"
             >
-              {image.kind === "chat" ? (
+              {image.kind ? (
                 <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
                 <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -888,7 +888,6 @@ export function BotComposer(props: {
           type="file"
           multiple
           hidden
-          accept="image/*,text/*,.md,.json,.yaml,.yml,.toml,.csv,.log,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sh,.sql"
           onChange={onFileInputChange}
         />
         {dictationSupported ? (

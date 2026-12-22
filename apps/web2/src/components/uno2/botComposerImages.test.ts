@@ -70,3 +70,28 @@ describe("a chat attached to a bot message", () => {
     expect(text).not.toContain("- Link:");
   });
 });
+
+describe("a file attached to a bot message", () => {
+  it("keeps its name and gets no public link", async () => {
+    const createShareLink = vi.fn(async () => "https://example.com/x");
+    const saved = await saveBotImage(
+      {
+        homePath: async () => "/home/me",
+        writeFile: vi.fn(async () => undefined),
+        uploadToDrive: vi.fn(async () => "a/Report.pdf"),
+        createShareLink,
+      } as never,
+      { file: new File(["%PDF"], "Report.pdf", { type: "application/pdf" }), kind: "file" },
+    );
+    expect(saved.localPath).toMatch(/Report\.pdf$/);
+    expect(saved.shareUrl).toBeNull();
+    expect(createShareLink).not.toHaveBeenCalled();
+    expect(appendImagesToMessage("look", [saved])).toContain("**Report.pdf** (file)");
+  });
+
+  it("doesn't make up an extension for a file without one", () => {
+    expect(botImageFileName({ name: "Makefile", type: "" }, new Date(2026, 11, 22))).toMatch(
+      / Makefile$/,
+    );
+  });
+});

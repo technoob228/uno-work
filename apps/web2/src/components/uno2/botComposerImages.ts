@@ -63,6 +63,8 @@ export function botImageFileName(
     .trim()
     .slice(-120);
   const hasExtension = /\.[a-z0-9]{2,5}$/i.test(cleaned);
+  // Only a picture gets an extension made up for it: `Makefile` stays `Makefile`.
+  if (cleaned && !isAttachableImageFile(file)) return `${stamp} ${cleaned}`;
   const subtype = file.type.toLowerCase().split(";")[0]?.split("/")[1]?.trim() ?? "";
   const extension = subtype === "jpeg" ? "jpg" : subtype || "png";
   const name = cleaned ? (hasExtension ? cleaned : `${cleaned}.${extension}`) : `image.${extension}`;
@@ -70,8 +72,8 @@ export function botImageFileName(
 }
 
 export interface SavedBotImage {
-  /** A chat's transcript travels the same way; the bot opens it when it needs it. */
-  readonly kind?: "chat";
+  /** Not a picture: another chat's transcript, or a file the bot opens itself. */
+  readonly kind?: "chat" | "file";
   readonly name: string;
   readonly localPath: string;
   readonly driveKey: string | null;
@@ -85,7 +87,7 @@ export async function saveBotImage(
     readonly file: File;
     readonly projectCwd?: string | null | undefined;
     readonly date?: Date;
-    readonly kind?: "chat";
+    readonly kind?: "chat" | "file";
   },
 ): Promise<SavedBotImage> {
   const date = input.date ?? new Date();
@@ -94,8 +96,8 @@ export async function saveBotImage(
     fileName: botImageFileName(input.file, date),
     projectCwd: input.projectCwd,
     date,
-    // A whole conversation never gets a link anyone could open.
-    createShareLink: input.kind !== "chat",
+    // A conversation or a document never gets a link anyone could open.
+    createShareLink: input.kind === undefined,
   });
   return {
     ...(input.kind ? { kind: input.kind } : {}),
@@ -106,12 +108,18 @@ export async function saveBotImage(
   };
 }
 
+const KIND_LABELS = {
+  image: "image",
+  chat: "another chat's transcript, read it for context",
+  file: "file",
+} as const;
+
 /** The message as sent: the text, then one short block per picture saying where it is. */
 export function appendImagesToMessage(text: string, images: readonly SavedBotImage[]): string {
   if (images.length === 0) return text;
   const blocks = images.map((image) =>
     [
-      `**${image.name}** (${image.kind === "chat" ? "another chat's transcript, read it for context" : "image"})`,
+      `**${image.name}** (${KIND_LABELS[image.kind ?? "image"]})`,
       `- On the computer: \`${image.localPath}\``,
       image.driveKey ? `- Uno Drive: \`${image.driveKey}\`` : null,
       image.shareUrl ? `- Link: ${image.shareUrl}` : null,

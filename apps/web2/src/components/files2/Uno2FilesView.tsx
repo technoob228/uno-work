@@ -79,6 +79,7 @@ import { FileViewer } from "../files/FileViewer";
 import { UploadPanel, useFilesUploads } from "../files/FilesUploads";
 import {
   createFile,
+  dispatchFilePathChanged,
   dispatchFlushDocumentBuffers,
   downloadFile,
   filesApi,
@@ -108,6 +109,7 @@ import {
   FolderState,
   IconsView,
   ListView,
+  type DraggedFile,
   type GridLayout,
   type ItemHandlers,
   type ListSort,
@@ -899,7 +901,40 @@ export function Uno2FilesView() {
     return actions;
   };
 
+  const moveInto = async (moved: DraggedFile, folder: FinderItem) => {
+    if (folder.target.type !== "fs") return;
+    const { environmentId: env, path: destination } = folder.target;
+    const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
+    flushOpenFile();
+    try {
+      const result = await filesApi(env).move({
+        paths: [moved.path],
+        destinationPath: destination,
+      });
+      const movedPath = result.entries[0]?.path ?? `${destination}/${name}`;
+      dispatchFilePathChanged({ environmentId: env, oldPath: moved.path, newPath: movedPath });
+      await invalidateFileMutation(queryClient, {
+        environmentId: env,
+        paths: [moved.path, movedPath],
+        directories: [moved.path.slice(0, moved.path.lastIndexOf("/")) || "/", destination],
+        includeRecent: true,
+        includeShares: true,
+      });
+      if (search.file === moved.path) {
+        setPlace(searchFromLocation(locationOfFsPath(env, destination), movedPath));
+      }
+      toastManager.add({ type: "success", title: `Moved “${name}” to “${folder.name}”` });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: `Couldn't move “${name}”`,
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
   const handlersFor = (column: number | null): ItemHandlers => ({
+    onMoveInto: (moved, folder) => void moveInto(moved, folder),
     onPrefetch: prefetchItem,
     onPick: (item) => {
       if (column === null) {
