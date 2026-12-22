@@ -492,6 +492,61 @@ describe("FluidBotView", () => {
     expect(messageFallbackLine({ route: { ...route, fallback: { mode: "ask" } } })).toBeNull();
   });
 
+  it("shows what a prepared bot will be able to reach before Create is pressed", async () => {
+    const { queryClient } = await cooperClient();
+    queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), {
+      active_tasks: [],
+      next_seq: 2,
+      has_more: false,
+      messages: [
+        {
+          id: "m-new",
+          seq: 1,
+          sender: "bot",
+          text: "Ready.",
+          cards: [
+            {
+              kind: "choice",
+              id: "c-new",
+              question: "Create the bot Garden?",
+              options: [
+                { label: "Create", value: "create_bot", recommended: true },
+                { label: "Not now", value: "cancel" },
+              ],
+              meta: {
+                kind: "create_bot",
+                bot: {
+                  name: "Garden",
+                  role: "Browser lead",
+                  instruction: "Runs the browser project.",
+                  projects: ["garden"],
+                  project_titles: ["Garden"],
+                },
+              },
+            },
+          ],
+          created_at: "2026-12-22T16:42:30Z",
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <PreviewPaneProvider>
+          <FluidBotView botId="cooper" />
+        </PreviewPaneProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("prepared-bot-card");
+    for (const shown of [
+      "Create the bot “Garden”?",
+      "Browser lead",
+      "Runs the browser project.",
+      "None, it works in Uno cloud",
+      "Not now",
+    ])
+      expect(html).toContain(shown);
+  });
+
   it("renders schedule confirmation, onboarding Save/Edit, and secret grant cards", async () => {
     const { queryClient } = await cooperClient();
     queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), {

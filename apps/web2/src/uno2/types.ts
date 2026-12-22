@@ -237,6 +237,7 @@ export interface BotChoiceCardMeta {
     | "mac_offline"
     | "mac_approval"
     | "connector_approval"
+    | "create_bot"
     | (string & {});
   readonly schedule?: {
     readonly name?: string;
@@ -250,6 +251,14 @@ export interface BotChoiceCardMeta {
   readonly instruction?: string;
   readonly project?: string;
   readonly names?: readonly string[];
+  /** `create_bot`: the bot another bot has prepared. The app creates it when the person presses Create. */
+  readonly bot?: {
+    readonly name?: string;
+    readonly role?: string;
+    readonly instruction?: string;
+    readonly projects?: readonly string[];
+    readonly project_titles?: readonly string[];
+  };
 }
 
 // ── Interactive cards on bot messages ────────────────────────────────────────
@@ -733,6 +742,8 @@ export interface SendBotMessageInput {
   readonly project_hint?: string;
   readonly active_panel?: BotActivePanelContext;
   readonly card_id?: string;
+  /** Cards this place draws and answers itself; without it the bot replies with text. */
+  readonly ui_can?: readonly string[];
   readonly surface?: "quick" | "chat";
   readonly stream?: boolean;
 }

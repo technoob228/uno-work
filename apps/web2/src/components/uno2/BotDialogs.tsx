@@ -2,7 +2,7 @@
  * New bot: one field — its name — and Create (Enter creates). Misha 15.12 on
  * roles: "зачем". The rest comes by default and is changed in the bot's
  * settings, which open right after: a persona face, the account's AI setup,
- * every connected computer, all projects, and neutral first instructions
+ * every connected computer, no project until the person picks one, and neutral first instructions
  * (what the old "Helper" gave — the bot service reads them only as text in
  * the bot's prompt, nothing else depends on them).
  *
@@ -36,6 +36,9 @@ function errorText(error: unknown): string {
 }
 
 /** The name field and Create; `onCreated` gets the new bot's id. */
+/** No project until the person picks one in the bot's settings ("All projects" is a choice there). */
+export const NEW_BOT_ACCESS = { projects: [], allowed_computers: ["*"] } as const;
+
 export function NewBotForm(props: {
   readonly enabled: boolean;
   readonly onCreated: (botId: string) => void;
@@ -78,8 +81,7 @@ export function NewBotForm(props: {
         name: finalName,
         emoji: newBotAvatar(Math.random, bots),
         ...botRolePatch(DEFAULT_BOT_ROLE),
-        projects: ["*"],
-        allowed_computers: ["*"],
+        ...NEW_BOT_ACCESS,
         worker_tier: "coder",
         start_onboarding: true,
         // A new bot follows the account's work rows (Settings → AI); talking
