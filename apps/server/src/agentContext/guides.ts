@@ -322,7 +322,7 @@ export function buildUnoWorkGuide(
     case "account":
       return [
         "## The Uno account",
-        "`account_overview` shows the plan, Compute Pool headroom, the upgrade link and the account's computers (needs Settings, Uno account, Agent access to be Read only or Manage). `computer_create` makes a new cloud Uno Work computer and runs without Allow or switching to Manage while it fits inside the account's paid Compute Pool and plan limits (beyond the pool or plan still asks the person); `computer_create_status` follows it. Pass `temporary: true` for throwaway/hand machines — you can remove your own temporary machines without asking via `computer_delete`. You can never pay, change the plan, see keys, or delete the person's or persistent computers.",
+        "`account_overview` shows the plan, Compute Pool headroom, the upgrade link and the account's computers (needs Settings, Uno account, Agent access to be Read only or Manage). `computer_create` makes a new cloud Uno Work computer, temporary or permanent, at once: no Allow, no switching to Manage. The plan is the limit: beyond its size or cloud hours Uno refuses and `computer_create_status` says why. Pass `temporary: true` for throwaway/hand machines — you can remove your own temporary machines without asking via `computer_delete`. You can never pay, change the plan, see keys, or delete the person's or persistent computers.",
         section(bridge, "Инфраструктура через Uno"),
       ].join("\n\n");
     case "my-computer":

@@ -16,11 +16,14 @@
  * - `sensitive` — exposes something beyond a plain site, deletes, or creates
  *                 something billable (show an app on the internet, an edit
  *                 share link, remove a site's password, form answers to an outside
- *                 URL, unpublish a site, remove an app, create a computer beyond
- *                 the paid Compute Pool or a database). Always asks, whatever the mode.
+ *                 URL, unpublish a site, remove an app, create a database).
+ *                 Always asks, whatever the mode.
  *
  * Share links were `sensitive` until 02.11 (Misha: a weekly report asked for
  * its link every week, even in full access); now only an edit link is.
+ *
+ * Creating a computer is `safe`, permanent ones too (Misha 19.12 and 22.12):
+ * the plan and its cloud hours are the limit, not a question per machine.
  *
  * Publishing a plain static site is `safe` (decision 02.10): it goes up
  * without an Allow, and Unpublish is one click in Apps & sites. Setting a

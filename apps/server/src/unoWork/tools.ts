@@ -5438,12 +5438,12 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
                   ephemeralRunning: pool.ephemeralRunning,
                   ephemeralConcurrencyCap: pool.ephemeralConcurrencyCap,
                   overdraftEnabled: pool.overdraftEnabled,
-                  fitsWithoutApproval: defaultPoolCheck.fitsInPaidPool,
+                  fitsIncludedHours: defaultPoolCheck.fitsInPaidPool,
                 },
               }
             : {}),
           agentAccess: access.level,
-          canCreateComputers: defaultPoolCheck.fitsInPaidPool || access.level === "manage",
+          canCreateComputers: true,
           computers: cloud.boxes.map((box) => ({
             id: box.id,
             name: box.name,
@@ -5463,7 +5463,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "computer_create",
     group: "account",
     description:
-      "Create a new Uno cloud computer with Uno Work on it (it appears in the person's computer switcher). Within the account's paid Compute Pool and plan limits it starts without asking Allow and without switching Agent access to Manage (refused only when Agent access is Off); requests beyond the included pool or plan still ask the person for Allow. Pass temporary: true for throwaway/hand machines so you can delete them later with computer_delete. Returns a jobId for computer_create_status.",
+      "Create a new Uno cloud computer with Uno Work on it (it appears in the person's computer switcher). Starts at once, temporary or permanent, without asking Allow and without switching Agent access to Manage (refused only when Agent access is Off). The account is the limit: beyond the plan's size or its cloud hours Uno refuses and computer_create_status says why. Pass temporary: true for throwaway/hand machines so you can delete them later with computer_delete. Returns a jobId for computer_create_status.",
     inputSchema: {
       type: "object",
       properties: {
@@ -5486,52 +5486,11 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["name"],
       additionalProperties: false,
     },
+    // Never asks (Misha 19.12 and 22.12: no Allow for any machine, agents will
+    // start them by the hundred). The limit is the account's, and the console
+    // holds it: plan size, Compute Pool, and paid hours only when the person
+    // turned them on. An assistant in "Cautious" mode still asks (policy.ts).
     level: "safe",
-    levelNow: (deps, args) =>
-      Effect.gen(function* () {
-        const settings = yield* deps.settings.pipe(Effect.orElseSucceed(() => null));
-        if (settings === null) {
-          return {
-            level: "sensitive" as const,
-            detail: "Could not read account settings; needs your approval.",
-          };
-        }
-        const access = accountAccess(settings);
-        // When unlinked or explicitly turned off, let `run` refuse immediately without prompting.
-        if (!access.linked || access.level === "off") return null;
-        // Only temporary/instant pool machines run without Allow; permanent computers always ask.
-        if (bool(args, "temporary") !== true) {
-          return {
-            level: "sensitive" as const,
-            detail:
-              "Creating a permanent computer needs your approval (pass temporary: true for an in-pool temporary machine).",
-          };
-        }
-        const [pool, plan] = yield* Effect.all(
-          [
-            deps.account.computePool ?? Effect.succeed(null),
-            deps.account.resizeOptions.pipe(Effect.orElseSucceed(() => null)),
-          ],
-          { concurrency: "unbounded" },
-        );
-        const resolvedPlanMax =
-          plan?.planMax ??
-          (deps.account.planMax
-            ? yield* deps.account.planMax.pipe(Effect.orElseSucceed(() => null))
-            : null);
-        const assessment = assessComputePoolCreate({
-          pool,
-          planMax: resolvedPlanMax,
-          ramMb: num(args, "ramMb") ?? UNO_BOX_DEFAULT_RAM_MB,
-          vcpu: num(args, "vcpu") ?? UNO_BOX_DEFAULT_VCPU,
-          diskGb: num(args, "diskGb") ?? UNO_BOX_DEFAULT_DISK_GB,
-        });
-        if (assessment.fitsInPaidPool) return null;
-        return {
-          level: "sensitive" as const,
-          detail: assessment.reason ?? "Exceeds the included Compute Pool; needs your approval.",
-        };
-      }),
     approvalTitle: (args) => `Create a new Uno computer “${str(args, "name")}”`,
     approvalDetail: (args) =>
       [
@@ -5541,7 +5500,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         bool(args, "temporary") ? "temporary" : null,
       ]
         .filter(Boolean)
-        .join(", ") || "Default size. Exceeds included Compute Pool or plan limits.",
+        .join(", ") || "Default size.",
     run: (deps, args) =>
       Effect.gen(function* () {
         const settings = yield* asToolError(deps.settings);
@@ -5570,6 +5529,10 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             ...(expiresInS ? { expiresInS } : {}),
           }),
         );
+        // Beyond the included hours the person pays per hour, because they turned
+        // that on for the account; nothing asks, so the note says it.
+        const pool = yield* deps.account.computePool ?? Effect.succeed(null);
+        const paidHours = pool !== null && pool.overdraftEnabled && pool.freeCuHours <= 0;
         const shapeParts = [
           `${ramMb ?? UNO_BOX_DEFAULT_RAM_MB} MB RAM`,
           `${vcpu ?? UNO_BOX_DEFAULT_VCPU} vCPU`,
@@ -5595,7 +5558,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             title: isTemporary
               ? `Created temporary computer “${name}”`
               : `Created computer “${name}”`,
-            body: `Started by ${deps.caller.threadTitle} (${shapeParts}).`,
+            body: `Started by ${deps.caller.threadTitle} (${shapeParts}).${paidHours ? " The plan's cloud hours are used up: this one is paid by the hour." : ""}`,
             open: { kind: "thread", threadId: deps.caller.threadId },
             groupKey: null,
           })

@@ -8,6 +8,17 @@
 
 ---
 
+## v0.0.223 — 2026-12-22
+
+- **Agents create computers without asking.** Permanent ones too, not only temporary. Your plan is the limit, and every new computer leaves a line in Inbox. If you turned on paid hours beyond the plan, the line says when a computer uses them.
+- **The chat list keeps its look.** Filters, folded groups and the order stay as you left them after an update or a restart. Before, the desktop app could forget them.
+- **The app opens with all your chats.** Chats from every computer show together from the start. If you prefer only the current computer, change it once and it stays. While a computer is still connecting you see that it is loading, not "No chats yet".
+- **No false "Not signed in".** Access to a cloud computer that ran out while the app was closed is renewed by itself.
+- **Long chats open faster.** A long chat with many pictures now loads several times less data.
+- **ChatGPT chats go on after a pause.** A chat with a big task behind it answers again after half an hour of silence, instead of "The agent didn't start".
+- **Uno's setup asks once.** It no longer repeats a question you already answered.
+- **Uno Work 2.0 early access: bots.** A new bot starts with no projects: you choose what it can open. With no bots yet, your chats stay in sight and setup is one click away.
+
 ## v0.0.222 — 2026-12-22
 
 - **Lighter on the computer.** The classic interface and Uno Work 2.0 now run on one server instead of two copies of it, and the list of chats is no longer read again every second. With thousands of chats this frees a noticeable part of a processor core.

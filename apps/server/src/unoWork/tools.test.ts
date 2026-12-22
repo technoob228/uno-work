@@ -468,7 +468,7 @@ describe("uno-work tool catalogue", () => {
     for (const name of ["app_show_on_internet", "app_remove", "db_create"]) {
       expect(toolLevel(tool(name), {}), name).toBe("sensitive");
     }
-    // computer_create is safe inside the paid Compute Pool and raised to sensitive by levelNow when exceeding pool/plan.
+    // computer_create never asks: the plan is the limit (Misha 19.12 and 22.12).
     expect(toolLevel(tool("computer_create"), {})).toBe("safe");
     expect(toolLevel(tool("computer_delete"), {})).toBe("safe");
     // Share links ask in Ask mode only (02.11); an edit link always asks.
@@ -1830,7 +1830,7 @@ describe("account safety", () => {
     if (result._tag === "Success") {
       expect(result.success).toMatchObject({
         plan: { name: "Plus", upgradeUrl: "https://console.uno4.dev/billing" },
-        computePool: { freeCuHours: 190, fitsWithoutApproval: true },
+        computePool: { freeCuHours: 190, fitsIncludedHours: true },
         canCreateComputers: true,
       });
       expect(JSON.stringify(result.success)).not.toContain("unollm_test");
@@ -1862,9 +1862,8 @@ describe("account safety", () => {
     expect(turnedOff.recorded.createdBoxes).toBe(0);
   });
 
-  it("still asks for Allow when creation exceeds the paid Compute Pool, plan limits, or omits temporary: true", async () => {
-    // Pool exhausted (0 CU-h free), overdraft enabled -> paid spend -> must ask Allow.
-    const exhaustedPool = {
+  it("never asks to create a computer: permanent, beyond the pool or bigger than the plan (the console refuses those itself)", async () => {
+    const usedUp = {
       plan: "plus",
       monthlyPoolCuHours: 200,
       alwaysOnReservedCuHours: 0,
@@ -1878,140 +1877,54 @@ describe("account safety", () => {
       overdraftEnabled: true,
       balanceUsd: 25,
     };
-    const overPool = makeDeps({ agentAccess: "read", computePool: exhaustedPool });
-    const ok = await run("computer_create", overPool.deps, {
-      name: "overdraft-box",
-      temporary: true,
-    });
-    expect(ok._tag).toBe("Success");
-    expect(overPool.recorded.approvals[0]).toMatchObject({
-      tool: "computer_create",
-      sensitive: true,
-    });
-
-    const declined = makeDeps({
-      agentAccess: "manage",
-      computePool: exhaustedPool,
-      approval: "denied",
-    });
-    await run("computer_create", declined.deps, { name: "overdraft-box", temporary: true });
-    expect(declined.recorded.createdBoxes).toBe(0);
-
-    // Exceeds planMax size -> must ask Allow.
-    const overSize = makeDeps({
-      agentAccess: "read",
-      planMax: { ramMb: 4096, vcpu: 2, diskGb: 40 },
-    });
-    await run("computer_create", overSize.deps, {
-      name: "huge",
-      ramMb: 16384,
-      temporary: true,
-    });
-    expect(overSize.recorded.approvals[0]).toMatchObject({
-      tool: "computer_create",
-      sensitive: true,
-    });
-
-    // Pool unavailable (null) -> fail safe and ask Allow.
-    const unknownPool = makeDeps({ agentAccess: "read", computePool: null });
-    await run("computer_create", unknownPool.deps, { name: "unknown-pool", temporary: true });
-    expect(unknownPool.recorded.approvals[0]).toMatchObject({
-      tool: "computer_create",
-      sensitive: true,
-    });
-
-    // Omitting temporary: true (permanent computer) -> must ask Allow even with plenty of pool headroom.
-    const permanent = makeDeps({ agentAccess: "read", runtimeMode: "approval-required" });
-    await run("computer_create", permanent.deps, { name: "persistent-box" });
-    expect(permanent.recorded.approvals[0]).toMatchObject({
-      tool: "computer_create",
-      sensitive: true,
-    });
-
-    // planMax === null (Mac/desktop or resizeOptions failure without fallback) -> fail safe and ask Allow.
-    const missingPlanMax = makeDeps({
-      agentAccess: "read",
-      runtimeMode: "approval-required",
-      planMax: null,
-    });
-    await run("computer_create", missingPlanMax.deps, {
-      name: "desktop-unknown-plan",
-      temporary: true,
-    });
-    expect(missingPlanMax.recorded.approvals[0]).toMatchObject({
-      tool: "computer_create",
-      sensitive: true,
-    });
-
-    // Mac/desktop with subscription planMax fallback: within planMax runs without Allow; over planMax asks Allow.
-    const desktopWithSubPlan = makeDeps({
-      agentAccess: "read",
-      runtimeMode: "approval-required",
-      planMax: null,
-      planMaxFallback: { ramMb: 4096, vcpu: 2, diskGb: 40 },
-    });
-    const desktopOk = await run("computer_create", desktopWithSubPlan.deps, {
-      name: "desktop-hand",
-      ramMb: 2048,
-      vcpu: 2,
-      diskGb: 20,
-      temporary: true,
-    });
-    expect(desktopOk._tag).toBe("Success");
-    expect(desktopWithSubPlan.recorded.approvals).toHaveLength(0);
-    await run("computer_create", desktopWithSubPlan.deps, {
-      name: "desktop-too-big",
-      ramMb: 8192,
-      vcpu: 4,
-      diskGb: 80,
-      temporary: true,
-    });
-    expect(desktopWithSubPlan.recorded.approvals[0]).toMatchObject({
-      tool: "computer_create",
-      sensitive: true,
-    });
-
-    // Transient failure reading settings in levelNow -> fail-closed (ask Allow).
-    const settingsErr = makeDeps({
-      agentAccess: "read",
-      runtimeMode: "approval-required",
-      settingsFailOnce: true,
-    });
-    await run("computer_create", settingsErr.deps, { name: "settings-hiccup", temporary: true });
-    expect(settingsErr.recorded.approvals[0]).toMatchObject({
-      tool: "computer_create",
-      sensitive: true,
-    });
-
-    // 15-minute burst budget includes runningInstantCu -> asks Allow when freeCuHours < (running + requested) * 0.25.
-    const burstTight = makeDeps({
-      agentAccess: "read",
-      runtimeMode: "approval-required",
-      computePool: {
-        plan: "plus",
-        monthlyPoolCuHours: 200,
-        alwaysOnReservedCuHours: 0,
-        ephemeralUsedCuHours: 199,
-        freeCuHours: 1.0,
-        ephemeralRunning: 3,
-        runningInstantCu: 6,
-        ephemeralConcurrencyCap: 20,
-        planConcurrencyUnlimited: true,
-        maxConcurrentInstantVms: 20,
-        overdraftEnabled: true,
-        balanceUsd: 25,
+    const cases: ReadonlyArray<{
+      readonly name: string;
+      readonly env: Parameters<typeof makeDeps>[0];
+      readonly args: Record<string, unknown>;
+      readonly paidByHour?: boolean;
+    }> = [
+      { name: "permanent", env: {}, args: {} },
+      { name: "permanent-big", env: {}, args: { ramMb: 32768, vcpu: 16, diskGb: 100 } },
+      {
+        name: "hours-used-up",
+        env: { computePool: usedUp },
+        args: { temporary: true },
+        paidByHour: true,
       },
-    });
-    await run("computer_create", burstTight.deps, {
-      name: "burst-over",
-      ramMb: 2048,
-      vcpu: 2,
-      temporary: true,
-    });
-    expect(burstTight.recorded.approvals[0]).toMatchObject({
-      tool: "computer_create",
-      sensitive: true,
-    });
+      {
+        name: "hours-used-up-not-paid",
+        env: { computePool: { ...usedUp, overdraftEnabled: false } },
+        args: { temporary: true },
+      },
+      {
+        name: "bigger-than-plan",
+        env: { planMax: { ramMb: 4096, vcpu: 2, diskGb: 40 } },
+        args: { ramMb: 16384, temporary: true },
+      },
+      { name: "pool-unknown", env: { computePool: null }, args: { temporary: true } },
+      { name: "plan-unknown", env: { planMax: null }, args: {} },
+    ];
+    for (const runtimeMode of ["approval-required", "full-access"] as const) {
+      for (const { name, env, args, paidByHour } of cases) {
+        const { deps, recorded } = makeDeps({ agentAccess: "read", runtimeMode, ...env });
+        const created = await run("computer_create", deps, { name, ...args });
+        expect(created._tag, name).toBe("Success");
+        expect(recorded.approvals, name).toHaveLength(0);
+        expect(recorded.createdBoxes, name).toBe(1);
+        // Every machine leaves a line in Inbox; paid hours are named there.
+        const note = recorded.inbox.find((item) => item.title.includes(name));
+        expect(note, name).toBeDefined();
+        expect(note?.body?.includes("paid by the hour") ?? false, name).toBe(paidByHour === true);
+      }
+    }
+  });
+
+  it("creates nothing when the account settings can't be read", async () => {
+    const { deps, recorded } = makeDeps({ agentAccess: "read", settingsFailOnce: true });
+    const result = await run("computer_create", deps, { name: "settings-hiccup" });
+    expect(result._tag).toBe("Failure");
+    expect(recorded.approvals).toHaveLength(0);
+    expect(recorded.createdBoxes).toBe(0);
   });
 
   it("deletes own temporary computer without asking (with agentTempOnly: true), refuses human/persistent/self computers", async () => {
