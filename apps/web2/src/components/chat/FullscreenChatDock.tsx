@@ -24,6 +24,9 @@ import {
   type ChatDockStatus,
 } from "./chatDock.logic";
 
+/** `plain`: words to show as they are, with nothing drawn or loaded from them. */
+type DockMessage = Pick<ChatMessage, "id" | "role" | "text"> & { readonly plain?: boolean };
+
 export function ChatDockStatusDot({
   status,
   className,
@@ -56,7 +59,7 @@ export function ChatDockMessages({
   className,
   markdownCwd,
 }: {
-  messages: ReadonlyArray<Pick<ChatMessage, "id" | "role" | "text">>;
+  messages: ReadonlyArray<DockMessage>;
   className?: string;
   /** The chat's folder: file links in the agent's words open from it. */
   markdownCwd?: string | undefined;
@@ -84,7 +87,11 @@ export function ChatDockMessages({
             data-chat-dock-reply="true"
             className="line-clamp-6 break-words text-[13px] leading-5 text-foreground/90 [&_.chat-markdown]:text-[13px] [&_.chat-markdown]:leading-5 [&_.chat-markdown]:text-foreground/90 [&_.chat-markdown_ol]:my-1 [&_.chat-markdown_p]:my-1 [&_.chat-markdown_ul]:my-1"
           >
-            <ChatMarkdown text={message.text.trim() || "…"} cwd={markdownCwd} />
+            {message.plain ? (
+              <span className="whitespace-pre-wrap">{message.text.trim()}</span>
+            ) : (
+              <ChatMarkdown text={message.text.trim() || "…"} cwd={markdownCwd} />
+            )}
           </div>
         ),
       )}
@@ -110,7 +117,7 @@ export function FullscreenChatDockHeader({
   status: ChatDockStatus;
   latestStep: string;
   expanded: boolean;
-  messages: ReadonlyArray<Pick<ChatMessage, "id" | "role" | "text">>;
+  messages: ReadonlyArray<DockMessage>;
   markdownCwd?: string | undefined;
   onToggleExpanded: () => void;
   onMinimize: () => void;

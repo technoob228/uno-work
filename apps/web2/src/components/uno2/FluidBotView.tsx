@@ -60,6 +60,7 @@ import {
   writeBotDraft,
 } from "../../uno2/botStreamState";
 import { takeHomeMessages } from "../../uno2/homeMessageHandoff";
+import { PERSONAL_REPLY, repeatsPersonal, seenText } from "../../uno2/personalMessage";
 import {
   dropUnsentMessage,
   keepUnsentMessage,
@@ -131,6 +132,7 @@ import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
 import { ACCESS_CARD } from "./accessCard.logic";
+import { PersonalText } from "./PersonalText";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
 import {
   BotInterimStatusLine,
@@ -299,7 +301,7 @@ function TaskLinks(props: {
   );
 }
 
-function MessageItem(props: {
+export function MessageItem(props: {
   readonly message: BotMessage;
   readonly taskById: ReadonlyMap<string, BotTask>;
   readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
@@ -319,7 +321,8 @@ function MessageItem(props: {
   const { message } = props;
   const navigate = useNavigate();
   const hasCards = Boolean(message.cards && message.cards.length > 0);
-  const hasBlocks = Boolean(message.blocks && message.blocks.length > 0);
+  // Nothing loads by itself in an answer from the person's computer.
+  const hasBlocks = Boolean(!message.private && message.blocks && message.blocks.length > 0);
   const hasTaskLinks = Boolean(message.task_ids && message.task_ids.length > 0);
 
   if (message.sender === "user") {
@@ -414,8 +417,15 @@ function MessageItem(props: {
     <div className="group" data-testid={`bot-message-${message.id}`}>
       {displayText ? (
         <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }}>
-          <BotMessageContent text={displayText} />
+          {message.private ? (
+            <PersonalText text={message.private.text} />
+          ) : (
+            <BotMessageContent text={displayText} />
+          )}
         </div>
+      ) : null}
+      {message.private ? (
+        <p className="mt-1 text-xs text-muted-foreground">From your computer. Only you see this.</p>
       ) : null}
       {fallbackLine ? (
         <p data-testid="bot-message-fallback" className="mt-1 text-xs text-muted-foreground">
@@ -440,7 +450,7 @@ function MessageItem(props: {
             </p>
           ) : null}
           {message.text.trim() ? (
-            <MessageCopyButton text={message.text} size="icon-xs" variant="ghost" />
+            <MessageCopyButton text={seenText(message)} size="icon-xs" variant="ghost" />
           ) : null}
         </div>
       ) : null}
@@ -988,10 +998,11 @@ export function FluidBotView(props: {
     };
 
     const activePanel = options?.activePanel ?? panel.activePanel;
+    let personal: true | undefined;
     try {
       if (typeof message !== "string") {
         const typed = message.typed?.trim();
-        if (typed) keepWhileSaving(targetBotId, { ...optimistic, text: typed });
+        if (typed && !repeatsPersonal(typed)) keepWhileSaving(targetBotId, { ...optimistic, text: typed });
         try {
           text = (await message.text)?.trim() || null;
         } finally {
@@ -1004,12 +1015,14 @@ export function FluidBotView(props: {
         }
         patchOptimistic(optimistic.id, { text });
       }
+      personal = repeatsPersonal(text ?? preview, displayMessages) || undefined;
       const res = await sendMessage.mutateAsync({
         botId: targetBotId,
         input: {
           text: text ?? preview,
           ...(options?.cardId ? { card_id: options.cardId } : {}),
-          ui_can: [CREATE_BOT_CARD, ACCESS_CARD],
+          ui_can: [CREATE_BOT_CARD, ACCESS_CARD, PERSONAL_REPLY],
+          ...(personal ? { personal } : {}),
           ...(activePanel ? { active_panel: activePanel } : {}),
         },
         onDelta,
@@ -1043,7 +1056,8 @@ export function FluidBotView(props: {
           return true;
         }
       }
-      if (options?.keepUnsent && text !== null) {
+      // Personal words are not written down on this device: they go back to the composer.
+      if (options?.keepUnsent && text !== null && !personal) {
         const unsent = { ...optimistic, text, notSent: true as const, reason: unsentReason(error) };
         // Its chat isn't on screen by now, so the line isn't either: say it.
         if (!keepUnsentMessage(targetBotId, unsent)) {
@@ -1299,7 +1313,7 @@ export function FluidBotView(props: {
 
   const promptHistoryMessages = useMemo<readonly ComposerPromptHistoryMessage[]>(
     () =>
-      displayMessages.map((msg) => ({
+      displayMessages.filter((msg) => !msg.private).map((msg) => ({
         id: msg.id,
         role: msg.sender === "user" ? "user" : "assistant",
         text: msg.text,
@@ -1420,7 +1434,8 @@ export function FluidBotView(props: {
       displayMessages.slice(-8).map((msg) => ({
         id: MessageId.make(msg.id),
         role: msg.sender === "user" ? ("user" as const) : ("assistant" as const),
-        text: msg.text,
+        text: seenText(msg),
+        plain: Boolean(msg.private),
         streaming: false,
       })),
     [displayMessages],

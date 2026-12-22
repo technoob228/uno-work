@@ -540,7 +540,10 @@ export interface BotMessage {
   readonly seq: number;
   readonly id: string;
   readonly sender: "user" | "bot" | "system";
+  /** With `private`: only a note that the words are elsewhere. */
   readonly text: string;
+  /** Words read on the person's own computer, for the account they belong to (`personalMessage.ts`). */
+  readonly private?: { readonly for: string; readonly text: string };
   readonly task_ids?: readonly string[];
   readonly route?: BotMessageRoute;
   readonly cards?: readonly BotCard[];
@@ -754,6 +757,8 @@ export interface SendBotMessageInput {
   readonly card_id?: string;
   /** Cards this place draws and answers itself; without it the bot replies with text. */
   readonly ui_can?: readonly string[];
+  /** It says again what was read on the person's computer (`personalMessage.ts`). */
+  readonly personal?: true;
   readonly surface?: "quick" | "chat";
   readonly stream?: boolean;
 }
@@ -762,6 +767,7 @@ export interface RecordBotMessageItem {
   readonly id?: string;
   readonly sender: "user" | "bot";
   readonly text: string;
+  readonly personal?: true;
   readonly task_ids?: readonly string[];
   /** Where it was said ("quick" = the quick bar on the Mac). */
   readonly surface?: "quick";

@@ -19,6 +19,7 @@ import type { BotMessage } from "../../uno2/types";
 import { SentQuotes } from "../chat/ComposerQuoteChips";
 import { MessageCopyButton } from "../chat/MessageCopyButton";
 import { withContentKeys } from "./BotMessageContent";
+import { PersonalText } from "./PersonalText";
 import { TextAction } from "./uno2Layout";
 
 export function formatTime(iso: string): string {
@@ -76,14 +77,15 @@ export function UserMessageBubble(props: {
   readonly notSent?: UnsentActions | undefined;
 }) {
   const { message } = props;
+  const said = message.private?.text;
   const recordingPart = useMemo(() => extractRecordingBlock(message.text), [message.text]);
   const voicePart = useMemo(
     () => extractVoiceRecordingBlocks(recordingPart.text),
     [recordingPart.text],
   );
   const { text: withoutQuotes, quotes } = useMemo(
-    () => extractQuotes(voicePart.text),
-    [voicePart.text],
+    () => extractQuotes(said ?? voicePart.text),
+    [said, voicePart.text],
   );
   const parsed = useMemo(() => parseUserMessageAttachments(withoutQuotes), [withoutQuotes]);
   const keyedAttachments = useMemo(
@@ -109,8 +111,12 @@ export function UserMessageBubble(props: {
         {voicePart.recordings.length > 0 ? (
           <VoiceRecordingMessagePills recordings={voicePart.recordings} />
         ) : null}
-        {parsed.text ? <div className="whitespace-pre-wrap">{parsed.text}</div> : null}
-        {keyedAttachments.length > 0 ? (
+        {said !== undefined ? (
+          <PersonalText text={withoutQuotes} className="text-[0.9375rem] leading-relaxed" />
+        ) : parsed.text ? (
+          <div className="whitespace-pre-wrap">{parsed.text}</div>
+        ) : null}
+        {said === undefined && keyedAttachments.length > 0 ? (
           <div className={cn("flex flex-col gap-1.5", parsed.text && "mt-2.5")}>
             {keyedAttachments.map(({ key, item: file }) => (
               <UserAttachmentChip key={key} file={file} />

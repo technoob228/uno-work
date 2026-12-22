@@ -29,6 +29,7 @@ import { takeLastFirstFrameMs } from "../../hooks/pcmCapture";
 import { readLocalApi } from "../../localApi";
 import { maxMessageSeq, type OptimisticUserMessage } from "../../uno2/botStreamState";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
+import { PERSONAL_REPLY, repeatsPersonal } from "../../uno2/personalMessage";
 import type {
   BotInboxItem,
   BotMemoryResponse,
@@ -283,7 +284,8 @@ export function useSummonTurn(deps: {
           text: finalText,
           surface: "quick",
           // The reply pane draws the same card as the chat; without this the bot answers "make it yourself".
-          ui_can: [CREATE_BOT_CARD, ACCESS_CARD],
+          ui_can: [CREATE_BOT_CARD, ACCESS_CARD, PERSONAL_REPLY],
+          ...(repeatsPersonal(finalText, streamMessages) ? { personal: true as const } : {}),
           ...(options?.cardId ? { card_id: options.cardId } : {}),
           ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
         },
@@ -353,7 +355,10 @@ export function useSummonTurn(deps: {
     (botId: string, items: readonly RecordBotMessageItem[]) => {
       if (items.length === 0 || botsUnavailable) return;
       void getSharedFluidBotsClient()
-        .recordMessages(botId, items)
+        .recordMessages(
+          botId,
+          items.map((item) => (repeatsPersonal(item.text) ? { ...item, personal: true } : item)),
+        )
         .then(() => {
           void summonBridge?.notifyBotUpdated(botId);
           void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) });
@@ -432,11 +437,13 @@ export function useSummonTurn(deps: {
         if (firstAudioMs === null) firstAudioMs = Date.now() - originAt;
       };
 
+      // Words read on the person's computer go only to the bot that keeps them apart, not to the fast brain.
+      const personal = repeatsPersonal(typed, streamMessages);
       const looksAtScreen = (text: string) =>
         turnLooksAtScreen({ eyesOpen: input.pointed === true, text });
       const journalBefore = readActionJournal(activeBotId);
       const describe = readLocalApi()?.server.describeScreen;
-      const screenSummaryPromise = Promise.all([
+      const screenSummaryPromise = Promise.all(personal ? [] : [
         readScreenSummary({
           text: typed,
           frontmost: frontmostApp,
@@ -455,7 +462,7 @@ export function useSummonTurn(deps: {
         });
 
       // Card taps and "Ask the bot" go straight to the bot.
-      if (input.cardId || input.forceBotDirect) {
+      if (input.cardId || input.forceBotDirect || personal) {
         if (!activeBotId || botsUnavailable) {
           setStatusError(BOTS_UNAVAILABLE_LINE);
           setSending(false);
