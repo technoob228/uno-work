@@ -84,8 +84,8 @@ function extractRegisteredRoutes(): ReadonlyArray<RegisteredRoute> {
       const head = methodAndPath.exec(callText);
       if (!head) continue;
       routes.push({
-        method: head[1],
-        path: head[2].trim(),
+        method: head[1]!,
+        path: head[2]!.trim(),
         file: file.slice(SRC_ROOT.length + 1),
         callText,
       });
