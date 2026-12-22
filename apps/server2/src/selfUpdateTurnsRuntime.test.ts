@@ -9,6 +9,7 @@ import { RESTART_NOTE_BODY, UPDATE_RESTART_NOTE_BODY } from "@t3tools/shared/tur
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
+import { ServerConfig } from "./config.ts";
 import * as OrchestrationEngine from "./orchestration/Services/OrchestrationEngine.ts";
 import * as ProjectionSnapshotQuery from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import {
@@ -32,6 +33,7 @@ import {
   continueTurnsAfterRestartWith,
   continueTurnsAfterSelfUpdateWith,
   makeSelfUpdateWatcherTick,
+  rememberWorkingTurnsAtStop,
 } from "./selfUpdateTurnsRuntime.ts";
 
 const SHA = "7a3d3d22cacdcc83ac4c04e2eb58de101c6617248a502dc5bf01d3c4f743bd72";
@@ -246,6 +248,29 @@ it.effect("after a clean restart, continues the chat once, however often it rest
     yield* Effect.promise(() => writeRestartTurns(stateDir, turns, Date.now()));
     yield* continueTurnsAfterRestartWith({ stateDir }).pipe(provide({ threads, dispatched }));
     assert.strictEqual(dispatched.length, 1);
+  });
+});
+
+it.effect("the desktop app remembers its working chats at quit; a dev server does not", () => {
+  const working = makeThread(
+    "busy",
+    { status: "running", activeTurnId: TurnId.make("turn-busy") },
+    { turnId: TurnId.make("turn-busy"), state: "running" },
+  );
+  const quit = (mode: "web" | "desktop", stateDir: string) =>
+    rememberWorkingTurnsAtStop.pipe(
+      Effect.provideService(ServerConfig, { mode, stateDir } as ServerConfig["Service"]),
+      provide({ threads: [working] }),
+    );
+  return Effect.gen(function* () {
+    const dev = setup();
+    yield* quit("web", dev.stateDir);
+    assert.isNull(yield* Effect.promise(() => readRestartTurns(dev.stateDir)));
+
+    const desktop = setup();
+    yield* quit("desktop", desktop.stateDir);
+    const kept = yield* Effect.promise(() => readRestartTurns(desktop.stateDir));
+    assert.deepStrictEqual(kept?.turns, [{ threadId: "busy", turnId: "turn-busy" }]);
   });
 });
 
