@@ -124,6 +124,37 @@ export function peekClaudeSession(peek: SessionPeek): PeekResult {
   };
 }
 
+/** Extracts bounded first user message and last assistant message from a peeked Claude session. */
+export function extractClaudeExcerpts(peek: SessionPeek): {
+  readonly firstUserMessage: string | null;
+  readonly lastAssistantMessage: string | null;
+} {
+  const head = headRows(peek);
+  const tail = tailRows(peek);
+  const rows = [...head, ...tail];
+  const firstPrompt = head.map(userText).find((text) => text !== null) ?? null;
+  const rawPrompt =
+    firstPrompt === null && peek.headCut ? extractJsonString(peek.head, "content") : null;
+  const lastPrompt =
+    rows.map((row) => asString(row["lastPrompt"])).findLast((text) => text !== null) ?? null;
+
+  let lastAssistantMessage: string | null = null;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i]!;
+    if (row["type"] !== "assistant" || row["isSidechain"] === true) continue;
+    const text = assistantText(row);
+    if (text !== null) {
+      lastAssistantMessage = text;
+      break;
+    }
+  }
+
+  return {
+    firstUserMessage: firstPrompt ?? rawPrompt ?? lastPrompt,
+    lastAssistantMessage,
+  };
+}
+
 /**
  * The branch the person ended on. A file keeps every branch of a rewound chat,
  * so reading it top to bottom would show dead ends: walk back from the last

@@ -54,6 +54,7 @@ import { automationsRouteLayers } from "./automations/http.ts";
 import { networkRouteLayers } from "./network/http.ts";
 import { NetworkServiceLive } from "./network/NetworkService.ts";
 import { assistantMoveRouteLayers } from "./assistants/assistantMoveHttp.ts";
+import { onboardingRouteLayers } from "./onboarding/http.ts";
 import { AutomationEventLoopLive } from "./automations/eventLoop.ts";
 import { AssistantDraftServiceLive } from "./setupTools/AssistantDraftService.ts";
 import { AssistantTeamLive } from "./assistants/assistantTeamLive.ts";
@@ -860,6 +861,8 @@ export const makeRoutesLayer = Layer.mergeAll(
   ...networkRouteLayers,
   // An assistant moves to another computer of the account (10.11).
   ...assistantMoveRouteLayers,
+  // Work 2.0 onboarding, Step 4: how the agents are set up on this computer.
+  ...onboardingRouteLayers,
 ).pipe(
   Layer.provide(browserApiCorsLayer),
   // Provided last, so built first: the outermost global middleware. A request

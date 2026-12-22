@@ -1635,6 +1635,29 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("serves the onboarding setup scan to the owner only, after consent", () =>
+    Effect.gen(function* () {
+      yield* buildAppUnderTest();
+      const post = (headers: Record<string, string>, body: unknown) =>
+        HttpClient.post("/api/manager/onboarding/setup-scan", {
+          headers,
+          body: HttpBody.text(JSON.stringify(body), "application/json"),
+        });
+
+      assert.equal((yield* post({}, { consent: true })).status, 401);
+      assert.equal(
+        (yield* post({ authorization: "Bearer uwm_not-a-session" }, { consent: true })).status,
+        401,
+      );
+
+      // Without consent nothing is read: the owner gets 400, never a 404.
+      const cookie = yield* getAuthenticatedSessionCookieHeader();
+      const denied = yield* post({ cookie }, {});
+      assert.equal(denied.status, 400);
+      assert.equal(((yield* denied.json) as { code: string }).code, "CONSENT_REQUIRED");
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("serves an assistant's manager token only to agents on this machine", () =>
     Effect.gen(function* () {
       yield* buildAppUnderTest({
