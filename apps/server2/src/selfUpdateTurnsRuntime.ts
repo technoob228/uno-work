@@ -365,6 +365,9 @@ export const continueTurnsAfterSelfUpdateWith = (input: {
     const candidates = threadsToContinue({ snapshot, threads, alreadyContinued });
     const byId = new Map(threads.map((thread) => [String(thread.id), thread]));
     const continued = new Set(alreadyContinued);
+    // The stopped daemon left its own list too ({@link continueTurnsAfterRestart}
+    // runs next): what goes on here must not be asked to go on again there.
+    const continuedAt = { ...(yield* Effect.promise(() => readRestartContinued(stateDir))) };
     let sent = 0;
     for (const turn of candidates) {
       const thread = byId.get(turn.threadId);
@@ -373,6 +376,8 @@ export const continueTurnsAfterSelfUpdateWith = (input: {
       // Recorded before the dispatch: at most once, even if this daemon dies right after.
       continued.add(turn.threadId);
       yield* Effect.promise(() => writeContinuedThreads(stateDir, runKey, continued));
+      continuedAt[turn.threadId] = Date.now();
+      yield* Effect.promise(() => writeRestartContinued(stateDir, continuedAt));
       if (yield* sendContinuation(thread, UPDATE_RESTART_NOTE_BODY)) sent += 1;
     }
     yield* Effect.promise(() => clearTurnsSnapshot(stateDir));
