@@ -25,6 +25,7 @@ import {
   dictationErrorMessage,
   isNothingHeard,
   joinDictationSegments,
+  tidyDictationText,
 } from "./dictationDraft";
 import {
   bytesToBase64,
@@ -150,7 +151,7 @@ export function useDictation(callbacks: {
           mimeType: clip.mimeType,
           fileName: clip.fileName,
         });
-        const text = result.text.trim();
+        const text = tidyDictationText(result.text).trim();
         if (text.length === 0) {
           throw new Error("No speech was recognized.");
         }
@@ -359,15 +360,16 @@ export function useDictation(callbacks: {
             break;
           }
           case "partial": {
-            take.partial = event.text;
+            take.partial = tidyDictationText(event.text);
             callbacksRef.current.onLiveUpdate?.(
               joinDictationSegments(take.committed, take.partial),
             );
             break;
           }
           case "committed": {
-            if (event.text.trim().length > 0) {
-              take.committed.push(event.text.trim());
+            const segment = tidyDictationText(event.text).trim();
+            if (segment.length > 0) {
+              take.committed.push(segment);
             }
             take.partial = "";
             callbacksRef.current.onLiveUpdate?.(joinDictationSegments(take.committed, ""));
@@ -376,7 +378,7 @@ export function useDictation(callbacks: {
           case "done": {
             take.doneReceived = true;
             take.capture.stop();
-            finishLiveTake(take, event.text);
+            finishLiveTake(take, tidyDictationText(event.text));
             break;
           }
           case "error": {

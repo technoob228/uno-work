@@ -1,3 +1,4 @@
+import { ignoreClosedOutput, watchDesktopParent } from "./desktopParentWatch.ts";
 import { installNetworkErrorGuard } from "./networkErrorGuard.ts";
 import { guardNodeStatsPrototype } from "./nodeStatsGuard.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -15,6 +16,10 @@ guardNodeStatsPrototype();
 // A connection that drops with nobody listening (after sleep, a Wi-Fi switch)
 // is logged, not fatal; real bugs still crash (see the module).
 installNetworkErrorGuard();
+// The desktop is gone: its closed output is not an error, and this server stops
+// too instead of living on next to the next one (see the module).
+ignoreClosedOutput();
+watchDesktopParent();
 
 const CliRuntimeLayer = Layer.mergeAll(NodeServices.layer, NetService.layer);
 

@@ -17,6 +17,7 @@ import { ServerSettingsError } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 
 import { buildServerProvider, type ServerProviderDraft } from "../providerSnapshot.ts";
+import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
 import { scopedSafeTeardown } from "./scopedSafeTeardown.ts";
 import packageJson from "../../../package.json" with { type: "json" };
@@ -267,9 +268,12 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   // "CODEX_HOME points to '~/.codex_work', but that path does not exist".
   // Expand here for parity with `CodexTextGeneration`/`CodexSessionRuntime`.
   const resolvedHomePath = input.homePath ? expandHomePath(input.homePath) : undefined;
+  const executable = yield* Effect.promise(() =>
+    resolveAgentCli("codex", input.binaryPath, input.environment),
+  );
   const clientContext = yield* Layer.build(
     CodexClient.layerCommand({
-      command: input.binaryPath,
+      command: executable,
       args: ["app-server"],
       cwd: input.cwd,
       env: {

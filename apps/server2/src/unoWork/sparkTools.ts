@@ -8,16 +8,23 @@
  * reads the value and hands it to Spark for the listed hosts only. The value
  * never goes into a tool result, the chat or a log line.
  *
+ * A Telegram bot's address is public, so anyone can post to it. With a secret
+ * for api.telegram.org the deploy also makes TG_WEBHOOK_SECRET (once, in the
+ * same `.env`) and gives it to the app; Telegram sends it with every call.
+ *
  * Misha's walk 18.10: asked to "deploy my project to uno.place", the agent
  * didn't know Spark and said "there is no server, order Small".
  */
+import { randomBytes } from "node:crypto";
 import { promises as fsp } from "node:fs";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 
 import { Effect } from "effect";
 
 import { describeSiteSkips } from "../files/sitePublish.ts";
 import { registerKnownSecret } from "../secretRedaction.ts";
+import { upsertEnvContent } from "../secretsEnv.ts";
 import {
   SPARK_MAX_BYTES,
   SPARK_NAME_PATTERN,
@@ -142,13 +149,14 @@ interface EnvArg {
 const records = <T>(args: Record<string, unknown>, key: string): T[] =>
   Array.isArray(args[key]) ? (args[key] as T[]) : [];
 
-/** What the project folder's `.env` (then the chat folder's) says for `name`. */
+/** What the project folder's `.env` (then the chat folder's) says for `name`, and which file. */
 async function projectEnvValue(folders: ReadonlyArray<string>, name: string) {
   for (const folder of folders) {
-    const text = await fsp.readFile(path.join(folder, ".env"), "utf8").catch(() => null);
+    const file = path.join(folder, ".env");
+    const text = await fsp.readFile(file, "utf8").catch(() => null);
     if (text === null) continue;
     const value = readEnvValue(text, name);
-    if (value !== null) return value;
+    if (value !== null) return { value, file };
   }
   return null;
 }
@@ -160,6 +168,33 @@ function insideHome(target: string, home: string): boolean {
 }
 
 const TELEGRAM_HOST = "api.telegram.org";
+const TELEGRAM_WEBHOOK_SECRET = "TG_WEBHOOK_SECRET";
+const TELEGRAM_SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
+
+/** The webhook secret kept next to the bot's token: made once, the same on every deploy. */
+async function telegramWebhookSecret(envFile: string) {
+  const text = await fsp.readFile(envFile, "utf8");
+  const known = readEnvValue(text, TELEGRAM_WEBHOOK_SECRET);
+  if (known !== null) return { value: known, created: false };
+  const value = randomBytes(32).toString("base64url");
+  // Written in place: the file keeps its mode, a linked .env stays a link.
+  await fsp.writeFile(envFile, upsertEnvContent(text, TELEGRAM_WEBHOOK_SECRET, value), "utf8");
+  return { value, created: true };
+}
+
+/** One sentence when the code visibly lets anyone pose as Telegram; a note, never a refusal. */
+function telegramCheckNote(body: Uint8Array, packed: boolean): string | null {
+  const code = Buffer.from(packed ? gunzipSync(body) : body)
+    .toString("latin1")
+    .toLowerCase();
+  if (!code.includes(TELEGRAM_SECRET_HEADER.toLowerCase())) {
+    return `If Telegram calls this app, fix this first: its code never checks the ${TELEGRAM_SECRET_HEADER} header against env.${TELEGRAM_WEBHOOK_SECRET}, so anyone on the internet can send it fake messages; add the check (uno_guide spark) and deploy again.`;
+  }
+  if (!code.includes(TELEGRAM_WEBHOOK_SECRET.toLowerCase())) {
+    return `Its code checks the ${TELEGRAM_SECRET_HEADER} header, but not against env.${TELEGRAM_WEBHOOK_SECRET}, the value the setWebhook command here sends: compare with that one and deploy again, or the app will turn Telegram away.`;
+  }
+  return null;
+}
 
 export function sparkTools(kit: SparkToolKit): ReadonlyArray<UnoWorkTool> {
   return [
@@ -211,7 +246,7 @@ export function sparkTools(kit: SparkToolKit): ReadonlyArray<UnoWorkTool> {
             type: "array",
             maxItems: 20,
             description:
-              "Secrets the app may use only in a fetch to the listed hosts (in the URL or a header as env.NAME). The value is read by Uno Work from the project's .env — put it there with request_secret first.",
+              "Secrets the app may use only in a fetch to the listed hosts (in the URL or a header as env.NAME). The value is read by Uno Work from the project's .env — put it there with request_secret first. For a Telegram bot's token Uno Work also makes env.TG_WEBHOOK_SECRET itself: the code must check Telegram's header against it (uno_guide spark).",
             items: {
               type: "object",
               properties: {
@@ -319,10 +354,26 @@ export function sparkTools(kit: SparkToolKit): ReadonlyArray<UnoWorkTool> {
           }
 
           // Secrets are read before anything goes up: a missing one stops here.
-          const envVars = records<EnvArg>(args, "env");
-          const secretArgs = records<SecretArg>(args, "secrets");
+          const envArgs = records<EnvArg>(args, "env");
+          const allSecretArgs = records<SecretArg>(args, "secrets");
+          const telegramArg = allSecretArgs.find(
+            (secret) =>
+              secret.name !== TELEGRAM_WEBHOOK_SECRET && secret.hosts.includes(TELEGRAM_HOST),
+          );
+          // With a bot's token the webhook secret is this tool's own, whatever the call says of it.
+          const notWebhookSecret = (entry: { readonly name: string }) =>
+            !telegramArg || entry.name !== TELEGRAM_WEBHOOK_SECRET;
+          const envVars = envArgs.filter(notWebhookSecret);
+          const secretArgs = allSecretArgs.filter(notWebhookSecret);
           const searchIn = [folder, ...(deps.caller.cwd ? [deps.caller.cwd] : [])];
-          const secrets: Array<{ name: string; from: string; hosts: string[]; value: string }> = [];
+          const secrets: Array<{
+            name: string;
+            hosts: string[];
+            value: string;
+            /** The app sees the value itself, not a placeholder: it has to compare it. */
+            readable?: true;
+          }> = [];
+          let telegram: { tokenEnv: string; envFile: string } | null = null;
           for (const secret of secretArgs) {
             if (secret.hosts.length === 0) {
               return yield* kit.fail(
@@ -333,14 +384,44 @@ export function sparkTools(kit: SparkToolKit): ReadonlyArray<UnoWorkTool> {
               return yield* kit.fail(`${secret.name} is both a variable and a secret: keep one.`);
             }
             const from = secret.fromEnv ?? secret.name;
-            const value = yield* Effect.promise(() => projectEnvValue(searchIn, from));
-            if (value === null) {
+            const found = yield* Effect.promise(() => projectEnvValue(searchIn, from));
+            if (found === null) {
+              if (secret.name === TELEGRAM_WEBHOOK_SECRET) {
+                return yield* kit.fail(
+                  `Don't ask the person for ${TELEGRAM_WEBHOOK_SECRET}: Uno Work makes it itself when secrets has the bot's token for ${TELEGRAM_HOST}. Add the token and deploy again.`,
+                );
+              }
               return yield* kit.fail(
                 `${from} isn't in the project's .env (${kit.displayPath(path.join(folder, ".env"), deps.home)}). Ask the person for it with request_secret (name ${from}, in this folder), then deploy again.`,
               );
             }
-            registerKnownSecret(value);
-            secrets.push({ name: secret.name, from, hosts: [...secret.hosts], value });
+            registerKnownSecret(found.value);
+            secrets.push({
+              name: secret.name,
+              hosts: [...secret.hosts],
+              value: found.value,
+              ...(secret.name === TELEGRAM_WEBHOOK_SECRET ? { readable: true } : {}),
+            });
+            if (secret === telegramArg) telegram = { tokenEnv: from, envFile: found.file };
+          }
+          let newWebhookSecret = false;
+          if (telegram) {
+            const { envFile } = telegram;
+            const webhook = yield* Effect.tryPromise({
+              try: () => telegramWebhookSecret(envFile),
+              catch: (cause) =>
+                kit.fail(
+                  `Couldn't add ${TELEGRAM_WEBHOOK_SECRET} to ${kit.displayPath(envFile, deps.home)}: ${cause instanceof Error ? cause.message : String(cause)}`,
+                ),
+            });
+            registerKnownSecret(webhook.value);
+            newWebhookSecret = webhook.created;
+            secrets.push({
+              name: TELEGRAM_WEBHOOK_SECRET,
+              hosts: [TELEGRAM_HOST],
+              value: webhook.value,
+              readable: true,
+            });
           }
 
           const deployed = yield* callSpark(kit, deps, {
@@ -358,7 +439,7 @@ export function sparkTools(kit: SparkToolKit): ReadonlyArray<UnoWorkTool> {
             typeof answer.app === "object" && answer.app !== null ? answer.app : answer
           ) as Record<string, unknown>;
 
-          if (envVars.length > 0) {
+          if (envArgs.length > 0) {
             yield* callSpark(kit, deps, {
               method: "PUT",
               path: appPath(name, "/env"),
@@ -371,7 +452,11 @@ export function sparkTools(kit: SparkToolKit): ReadonlyArray<UnoWorkTool> {
             yield* callSpark(kit, deps, {
               method: "PUT",
               path: appPath(name, `/secrets/${encodeURIComponent(secret.name)}`),
-              json: { value: secret.value, hosts: secret.hosts },
+              json: {
+                value: secret.value,
+                hosts: secret.hosts,
+                ...(secret.readable ? { readable: true } : {}),
+              },
             }).pipe(
               Effect.flatMap((reply) =>
                 ensureOk(kit, reply, { name, what: `set the secret ${secret.name}` }),
@@ -380,12 +465,17 @@ export function sparkTools(kit: SparkToolKit): ReadonlyArray<UnoWorkTool> {
           }
 
           const url = sparkAppUrl(name, app.url);
-          const telegram = secrets.find((secret) => secret.hosts.includes(TELEGRAM_HOST));
+          const checkNote = telegram ? telegramCheckNote(body, stat.isDirectory()) : null;
           const notes = [
             `Live at ${url} — free; it runs when called or when a timer of its own fires. spark_logs shows what it printed; deploying the same name again makes a new version.`,
+            ...(checkNote ? [checkNote] : []),
             ...(telegram
               ? [
-                  `Telegram: point the bot's webhook here once, from the project folder, without printing the token: set -a; . ./.env; set +a; curl -s "https://api.telegram.org/bot$${telegram.from}/setWebhook?url=${url}"`,
+                  `Telegram: ${
+                    newWebhookSecret
+                      ? `the app got a new ${TELEGRAM_WEBHOOK_SECRET} (kept in .env), so point the bot's webhook here now`
+                      : "point the bot's webhook here once, and again if it was set without this secret_token"
+                  }, from ${kit.displayPath(path.dirname(telegram.envFile), deps.home)}, without printing the token or the secret: set -a; . ./.env; set +a; curl -s "https://api.telegram.org/bot$${telegram.tokenEnv}/setWebhook" --data-urlencode "url=${url}" --data-urlencode "secret_token=$${TELEGRAM_WEBHOOK_SECRET}"`,
                 ]
               : []),
             ...(skipped

@@ -56,6 +56,7 @@ import { shortcutFromKeyboardEvent } from "../../../uno2/onboarding/useOnboardin
 import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
 import { Kbd } from "../../ui/kbd";
+import { Skeleton } from "../../ui/skeleton";
 import { Switch } from "../../ui/switch";
 import { AiRolePicker } from "../../uno2/AiModelPicker";
 import {
@@ -153,8 +154,12 @@ function ProposedBotCard(props: {
   readonly override: OnboardingBotReviewOverride;
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
+  /** The person's plans are still loading: no model to show yet. */
+  readonly modelsLoading?: boolean | undefined;
   readonly showDesktopShortcuts: boolean;
   readonly hasShortcutConflict: boolean;
+  /** Names of the computers this bot may use (its environments). */
+  readonly computerNames?: readonly string[];
   readonly onUpdate: (patch: Partial<OnboardingBotReviewOverride>) => void;
   readonly onPickModel: (pick: AiPick | null) => void;
 }) {
@@ -216,14 +221,23 @@ function ProposedBotCard(props: {
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
               <span className="text-2xs font-medium text-muted-foreground">Model:</span>
-              <AiRolePicker
-                role="work"
-                slot={activeSlot}
-                groups={groups}
-                onPick={(pick) => props.onPickModel(pick)}
-                disabled={!override.included && !bot.is_main}
-                testId={`review-bot-model-${bot.temp_id}`}
-              />
+              {props.modelsLoading ? (
+                <Skeleton
+                  className="h-7 w-36 rounded-lg"
+                  role="status"
+                  aria-label="Loading your AI plans"
+                  data-testid={`review-bot-model-loading-${bot.temp_id}`}
+                />
+              ) : (
+                <AiRolePicker
+                  role="work"
+                  slot={activeSlot}
+                  groups={groups}
+                  onPick={(pick) => props.onPickModel(pick)}
+                  disabled={!override.included && !bot.is_main}
+                  testId={`review-bot-model-${bot.temp_id}`}
+                />
+              )}
             </div>
 
             {props.showDesktopShortcuts ? (
@@ -261,8 +275,16 @@ function ProposedBotCard(props: {
               {slug}
             </span>
           ))}
+          {(props.computerNames ?? []).map((name) => (
+            <span
+              key={`computer:${name}`}
+              className="rounded-full border border-border bg-background px-2 py-0.5"
+            >
+              {name}
+            </span>
+          ))}
           <span className="rounded-full border border-border bg-muted/35 px-2 py-0.5">
-            Uno cloud (temporary VMs)
+            Temporary cloud computers
           </span>
           {override.connectors.map((conn) => (
             <span
@@ -367,6 +389,8 @@ export function StepReviewLaunch(props: {
   readonly skippedBotNames?: readonly string[];
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
+  /** The person's plans are still loading: models show a placeholder and Launch waits. */
+  readonly modelsLoading?: boolean | undefined;
   readonly shortcutConflicts: Readonly<Record<string, readonly string[]>>;
   readonly showDesktopShortcuts?: boolean;
   readonly launching: boolean;
@@ -398,7 +422,9 @@ export function StepReviewLaunch(props: {
 
   const projectPathCounts = new Map<string, number>();
   for (const project of props.proposal.projects) {
-    const pathKey = (normalizeOnboardingProjectPath(project.path) || project.path.trim()).toLowerCase();
+    const pathKey = (
+      normalizeOnboardingProjectPath(project.path) || project.path.trim()
+    ).toLowerCase();
     projectPathCounts.set(pathKey, (projectPathCounts.get(pathKey) ?? 0) + 1);
   }
 
@@ -426,7 +452,10 @@ export function StepReviewLaunch(props: {
       <div className="sticky top-0 z-10 flex flex-col gap-2.5 rounded-xl border border-border bg-card/95 px-4 py-3 backdrop-blur-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-foreground" data-testid="review-summary-title">
+            <div
+              className="text-sm font-semibold text-foreground"
+              data-testid="review-summary-title"
+            >
               1 main + {specialistCount}{" "}
               {specialistCount === 1 ? "specialist bot" : "specialist bots"}
               {props.proposal.projects.length > 0
@@ -438,7 +467,10 @@ export function StepReviewLaunch(props: {
                 ? `${props.applyProgress.label} (${props.applyProgress.completedSteps}/${props.applyProgress.totalSteps})`
                 : "These are normal settings. You can change any bot or widget later."}
             </p>
-            <p className="mt-0.5 text-2xs text-muted-foreground" data-testid="review-scanned-computers">
+            <p
+              className="mt-0.5 text-2xs text-muted-foreground"
+              data-testid="review-scanned-computers"
+            >
               {formatScannedComputersLine(
                 props.manifests,
                 props.unavailableSyncProjects,
@@ -452,7 +484,7 @@ export function StepReviewLaunch(props: {
               What was read
             </TextAction>
             <PrimaryButton
-              disabled={props.launching}
+              disabled={props.launching || props.modelsLoading === true}
               onClick={props.onLaunch}
               data-testid="onboarding-launch-workspace"
             >
@@ -497,8 +529,17 @@ export function StepReviewLaunch(props: {
               override={override}
               accountSetup={props.accountSetup}
               aiPlans={props.aiPlans}
+              modelsLoading={props.modelsLoading}
               showDesktopShortcuts={showDesktopShortcuts}
               hasShortcutConflict={Boolean(props.shortcutConflicts[bot.temp_id]?.length)}
+              computerNames={[
+                ...new Set(
+                  override.allowed_computers.flatMap((id) => {
+                    const label = computerLabelById.get(id.trim());
+                    return label ? [label] : [];
+                  }),
+                ),
+              ]}
               onUpdate={(patch) => props.onUpdateBot(bot.temp_id, patch)}
               onPickModel={(pick) => props.onPickBotModel(bot.temp_id, pick)}
             />

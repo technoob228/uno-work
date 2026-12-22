@@ -327,6 +327,58 @@ async function writePrivate(file: string, contents: string) {
   await rename(tmp, file);
 }
 
+/**
+ * Direct children of `~` that are OS bulk/system folders rather than projects
+ * (used by Uno Work 2.0 onboarding scanner to flag auto-sync-eligible folders).
+ */
+export const UNSAFE_HOME_CHILDREN: ReadonlySet<string> = new Set([
+  "downloads",
+  "library",
+  "applications",
+  "movies",
+  "music",
+  "pictures",
+  "public",
+  "projects",
+  NO_PROJECT_FOLDER.toLowerCase(),
+]);
+
+export const SYSTEM_DIR_PREFIXES: ReadonlyArray<string> = [
+  "/etc",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/system",
+  "/library",
+  "/applications",
+  "/proc",
+  "/sys",
+  "/dev",
+];
+
+/**
+ * Whether a folder is eligible for Uno Work 2.0 auto-sync — excluding root,
+ * `$HOME` itself, hidden config dirs under `$HOME`, OS bulk folders
+ * (`~/Downloads`, `~/Library`, …), and system paths outside `$HOME`.
+ * Exported additively for onboarding scanner; release `undecided()` behavior
+ * stays governed by `cloudLink` + `syncByDefault.ts` / `inProjectsFolder`.
+ */
+export function isAutoSyncableFolderPath(dirPath: string, homePath: string): boolean {
+  const dir = dirPath ? path.resolve(dirPath) : "";
+  const home = path.resolve(homePath);
+  if (!dir || dir === home || path.dirname(dir) === dir) return false;
+  const rel = path.relative(home, dir);
+  const insideHome = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  if (insideHome) {
+    const topSegment = rel.split(path.sep)[0] ?? "";
+    if (!topSegment || topSegment.startsWith(".")) return false;
+    if (rel === topSegment && UNSAFE_HOME_CHILDREN.has(topSegment.toLowerCase())) return false;
+    return true;
+  }
+  const lower = dir.toLowerCase();
+  return !SYSTEM_DIR_PREFIXES.some((prefix) => lower === prefix || lower.startsWith(`${prefix}/`));
+}
+
 export function createProjectSyncCore(deps: ProjectSyncDeps) {
   const storeFile = path.join(deps.stateDir, STORE_FILE);
   let store: Record<string, Stored> = {};

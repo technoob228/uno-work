@@ -89,7 +89,7 @@ import {
   KindIcon,
   UNO_CONSOLE_URL,
 } from "./ComputersView";
-import { ConnectComputerDialog } from "./ConnectComputerDialog";
+import { AddComputerDialog } from "../localComputer/AddComputerPanel";
 import {
   MoreMenuTrigger,
   PrimaryButton,
@@ -283,7 +283,7 @@ export function UnifiedComputersSettings(props: {
         </SettingsSection>
       )}
 
-      <ConnectComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />
+      <AddComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />
       <AddEnvModal open={createOpen} initialStep="uno" onOpenChange={setCreateOpen} />
     </SettingsPageContainer>
   );

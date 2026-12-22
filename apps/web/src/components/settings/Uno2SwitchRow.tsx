@@ -21,7 +21,7 @@ function RestartNotice({ restart }: { restart: () => void }) {
     ).length;
   });
   return (
-    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         Restart Uno Work to apply
         {count > 0 ? (
@@ -71,6 +71,19 @@ export function Uno2SwitchRow() {
       setSaving(false);
     }
   };
+  // lastError is saved from an earlier session: classic runs now and nothing is
+  // failing, so it reads as history, not as an alert.
+  const note = error ? (
+    <p role="alert" className="text-destructive">
+      {error}
+    </p>
+  ) : state.lastError ? (
+    <p className="text-muted-foreground" data-testid="uno2-last-failure">
+      {state.enabled
+        ? state.lastError
+        : `Turned off earlier: ${state.lastError} Turn it on to try again.`}
+    </p>
+  ) : null;
   return (
     <SettingsRow
       title="Uno Work 2.0"
@@ -85,15 +98,17 @@ export function Uno2SwitchRow() {
         />
       }
     >
-      {state.restartRequired && !saving ? (
-        <RestartNotice
-          restart={() => void bridge.restart().catch(() => setError("Could not restart Uno Work."))}
-        />
-      ) : null}
-      {error || state.lastError ? (
-        <p role="alert" className="mt-2 text-xs text-destructive">
-          {error ?? state.lastError}
-        </p>
+      {note || (state.restartRequired && !saving) ? (
+        <div className="space-y-2 pt-2 pb-4 text-xs">
+          {state.restartRequired && !saving ? (
+            <RestartNotice
+              restart={() =>
+                void bridge.restart().catch(() => setError("Could not restart Uno Work."))
+              }
+            />
+          ) : null}
+          {note}
+        </div>
       ) : null}
     </SettingsRow>
   );

@@ -98,6 +98,7 @@ import { ThreadPullRequestsLive } from "./threadPullRequests/ThreadPullRequestSe
 import { InboxServiceLive } from "./inbox/InboxService.ts";
 import { ComputerResourcesServiceLive } from "./computerResources/ComputerResourcesService.ts";
 import { HarnessSetupLive } from "./provider/setup/HarnessSetupService.ts";
+import { AgentAutoUpdateLive } from "./agentAutoUpdate.ts";
 import { CustomHarnessServiceLive } from "./provider/customHarness/CustomHarnessService.ts";
 import { CustomHarnessFilesLive } from "./provider/customHarness/CustomHarnessFiles.ts";
 import { ProviderAdapterRegistryLive } from "./provider/Layers/ProviderAdapterRegistry.ts";
@@ -618,7 +619,14 @@ const RuntimeCoreDependenciesLive = ReactorLayerLive.pipe(
   Layer.provideMerge(SourceControlProviderRegistryLayerLive),
   Layer.provideMerge(GitLayerLive),
   Layer.provideMerge(VcsLayerLive),
-  Layer.provideMerge(ProviderRuntimeLayerLive),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      ProviderRuntimeLayerLive,
+      // Keeps Claude Code and Codex current (agentAutoUpdate.ts). Above the
+      // provider registry, settings and network layers it reads.
+      AgentAutoUpdateLive,
+    ),
+  ),
   // Health probe shares the persistence SqlClient provided below; merged with
   // the terminal layer and the plugin registry (consumed by ws.ts and the
   // plugin runtime above) to stay inside `.pipe`'s 20-arg limit.

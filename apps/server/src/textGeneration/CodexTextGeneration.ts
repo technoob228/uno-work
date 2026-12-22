@@ -4,6 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import { type CodexSettings, type ModelSelection } from "@t3tools/contracts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 
+import { resolveAgentCli } from "../agentCli/agentCliStore.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import { expandHomePath } from "../pathExpansion.ts";
@@ -160,8 +161,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const reasoningEffort =
         getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
         CODEX_GIT_TEXT_GENERATION_REASONING_EFFORT;
+      const executable = yield* Effect.promise(() =>
+        resolveAgentCli("codex", codexConfig.binaryPath, environment),
+      );
       const command = ChildProcess.make(
-        codexConfig.binaryPath || "codex",
+        executable,
         [
           "exec",
           "--ephemeral",

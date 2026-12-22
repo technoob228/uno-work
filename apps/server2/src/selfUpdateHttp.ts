@@ -24,6 +24,7 @@ import { UPDATABLE_AGENTS } from "@t3tools/shared/agentVersions";
 import { Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
+import { driverUpdatesItself } from "./agentAutoUpdate.ts";
 import { agentUpdateStatuses, findInstalledBin, latestNpmVersion } from "./agentUpdates.ts";
 import { respondToAuthError } from "./auth/http.ts";
 import { AuthError, ServerAuth } from "./auth/Services/ServerAuth.ts";
@@ -164,7 +165,11 @@ export const selfUpdateAgentsRouteLayer = HttpRouter.add(
       );
     };
     const agents = yield* Effect.promise(() =>
-      agentUpdateStatuses(providers, { latest, binPath: findInstalledBin }),
+      agentUpdateStatuses(providers, {
+        latest,
+        binPath: findInstalledBin,
+        updatesItself: (driver) => settings !== null && driverUpdatesItself(driver, settings),
+      }),
     );
     return HttpServerResponse.jsonUnsafe({ agents }, { headers: NO_STORE });
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),

@@ -85,6 +85,26 @@ const TIMESTAMP_FORMAT_LABELS = {
   "24-hour": "24-hour",
 } as const;
 
+function AgentAutoUpdateRow() {
+  const agentAutoUpdate = useSettings((s) => s.agentAutoUpdate);
+  const { updateSettings } = useUpdateSettings();
+  return (
+    <SettingsRow
+      title="Keep Claude and Codex up to date"
+      description="New versions, and the new models in them, arrive on their own. Off, chats run the versions you installed. On Mac and Linux; on Windows, use Update."
+      control={
+        <Switch
+          checked={agentAutoUpdate.enabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ agentAutoUpdate: { enabled: Boolean(checked) } })
+          }
+          aria-label="Keep Claude and Codex up to date"
+        />
+      }
+    />
+  );
+}
+
 function UpdateEverythingRow() {
   const [open, setOpen] = useState(false);
   return (
@@ -1062,6 +1082,7 @@ export function GeneralSettingsPanel({
           />
         )}
         <UpdateEverythingRow />
+        <AgentAutoUpdateRow />
         <SettingsRow
           title="Office editor"
           description="Word, Excel and PowerPoint files open in ONLYOFFICE, which is AGPL-3.0. Our changes to it are published."

@@ -45,6 +45,7 @@ import {
 } from "effect";
 import * as Semaphore from "effect/Semaphore";
 import { tightenFileMode, writeFileStringAtomically } from "./atomicWrite.ts";
+import { setOwnAgentClisEnabled } from "./agentCli/agentCliStore.ts";
 import { ServerConfig } from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -316,9 +317,13 @@ const makeServerSettings = Effect.gen(function* () {
     return decoded.value;
   });
 
+  // Here and not in a subscriber: whoever starts a CLI has read the settings first.
+  const applyAgentCliSwitch = (settings: ServerSettings) =>
+    Effect.sync(() => setOwnAgentClisEnabled(settings.agentAutoUpdate.enabled));
+
   const settingsCache = yield* Cache.make<typeof cacheKey, ServerSettings, ServerSettingsError>({
     capacity: 1,
-    lookup: () => loadSettingsFromDisk,
+    lookup: () => loadSettingsFromDisk.pipe(Effect.tap(applyAgentCliSwitch)),
   });
 
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey);
@@ -594,6 +599,7 @@ const makeServerSettings = Effect.gen(function* () {
           );
           yield* writeSettingsAtomically(next);
           yield* Cache.set(settingsCache, cacheKey, next);
+          yield* applyAgentCliSwitch(next);
           yield* emitChange(next);
           const materialized = yield* materializeProviderEnvironmentSecrets(next);
           return resolveTextGenerationProvider(materialized);

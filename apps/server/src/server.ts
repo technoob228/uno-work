@@ -54,6 +54,7 @@ import { automationsRouteLayers } from "./automations/http.ts";
 import { networkRouteLayers } from "./network/http.ts";
 import { NetworkServiceLive } from "./network/NetworkService.ts";
 import { assistantMoveRouteLayers } from "./assistants/assistantMoveHttp.ts";
+import { onboardingRouteLayers } from "./onboarding/http.ts";
 import { AutomationEventLoopLive } from "./automations/eventLoop.ts";
 import { AssistantDraftServiceLive } from "./setupTools/AssistantDraftService.ts";
 import { AssistantTeamLive } from "./assistants/assistantTeamLive.ts";
@@ -93,6 +94,7 @@ import { ThreadPullRequestsLive } from "./threadPullRequests/ThreadPullRequestSe
 import { InboxServiceLive } from "./inbox/InboxService.ts";
 import { ComputerResourcesServiceLive } from "./computerResources/ComputerResourcesService.ts";
 import { HarnessSetupLive } from "./provider/setup/HarnessSetupService.ts";
+import { AgentAutoUpdateLive } from "./agentAutoUpdate.ts";
 import { CustomHarnessServiceLive } from "./provider/customHarness/CustomHarnessService.ts";
 import { CustomHarnessFilesLive } from "./provider/customHarness/CustomHarnessFiles.ts";
 import { ProviderAdapterRegistryLive } from "./provider/Layers/ProviderAdapterRegistry.ts";
@@ -610,7 +612,14 @@ const RuntimeCoreDependenciesLive = ReactorLayerLive.pipe(
   Layer.provideMerge(SourceControlProviderRegistryLayerLive),
   Layer.provideMerge(GitLayerLive),
   Layer.provideMerge(VcsLayerLive),
-  Layer.provideMerge(ProviderRuntimeLayerLive),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      ProviderRuntimeLayerLive,
+      // Keeps Claude Code and Codex current (agentAutoUpdate.ts). Above the
+      // provider registry, settings and network layers it reads.
+      AgentAutoUpdateLive,
+    ),
+  ),
   // Health probe shares the persistence SqlClient provided below; merged with
   // the terminal layer and the plugin registry (consumed by ws.ts and the
   // plugin runtime above) to stay inside `.pipe`'s 20-arg limit.
@@ -860,6 +869,8 @@ export const makeRoutesLayer = Layer.mergeAll(
   ...networkRouteLayers,
   // An assistant moves to another computer of the account (10.11).
   ...assistantMoveRouteLayers,
+  // Work 2.0 onboarding, Step 4: how the agents are set up on this computer.
+  ...onboardingRouteLayers,
 ).pipe(
   Layer.provide(browserApiCorsLayer),
   // Provided last, so built first: the outermost global middleware. A request
