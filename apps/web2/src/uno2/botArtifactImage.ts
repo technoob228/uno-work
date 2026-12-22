@@ -185,6 +185,37 @@ export async function fetchBotArtifactImageUrl(
   return promise;
 }
 
+/** Saves a stored file of a bot (a table, a PDF) to the person's computer. */
+export async function saveBotArtifactFile(rawSrc: string, fileName: string): Promise<void> {
+  const client = getSharedFluidBotsClient();
+  const baseUrl = client.getBaseUrl();
+  const fetchUrl = resolveBotArtifactFetchUrl(rawSrc, baseUrl);
+  if (!fetchUrl) throw new Error("Unknown file");
+  let href: string;
+  if (isDesktopAccountBotsBaseUrl(baseUrl)) {
+    const payload = (await accountRequest("GET", fetchUrl)) as { readonly dataUrl?: unknown } | null;
+    if (typeof payload?.dataUrl !== "string" || !payload.dataUrl.startsWith("data:")) {
+      throw new Error("Unexpected bot file response");
+    }
+    href = payload.dataUrl;
+  } else {
+    const viaProxy =
+      isProxyBotsBaseUrl(baseUrl) || fetchUrl.startsWith(`${FLUID_BOTS_PROXY_PATH}/`);
+    const apiKey = viaProxy ? null : client.getApiKey();
+    const response = await fetch(fetchUrl, {
+      headers: buildFluidBotsAuthHeaders({ viaProxy, apiKey, authToken: apiKey }),
+      credentials: viaProxy ? "include" : "omit",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    href = URL.createObjectURL(await response.blob());
+  }
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = fileName;
+  link.click();
+  if (href.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(href), 30_000);
+}
+
 /** Clears cached blob object URLs (for tests). */
 export function clearBotArtifactImageCache(): void {
   for (const url of objectUrlCache.values()) {

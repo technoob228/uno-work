@@ -28,7 +28,6 @@ const {
   FluidBotView,
   liveReplyVisible,
   messageFallbackLine,
-  workingStatusText,
 } = await import("./FluidBotView");
 const { clearAllAwaitingRepliesForTests, markBotAwaitingReply } =
   await import("../../uno2/botStreamState");
@@ -76,10 +75,8 @@ describe("FluidBotView", () => {
     expect(html).not.toContain('data-testid="toggle-bot-memory"');
     expect(html).not.toContain('data-testid="bot-docs-menu"');
     expect(html).toContain('aria-label="Bot options"');
-    // No role text in the header: a quiet status only while there is work.
+    // No role text in the header, and one status there: the Tasks pill.
     expect(html).not.toContain("Main Uno orchestrator");
-    expect(html).toContain('data-testid="bot-working-status"');
-    expect(html).toMatch(/Working on \d+ tasks?/);
     expect(html).toContain('placeholder="Message Cooper"');
     // ProjectScopeMenu ("All projects" dropdown) is removed from BotComposer.
     expect(html).not.toContain('data-testid="bot-project-picker"');
@@ -249,11 +246,6 @@ describe("FluidBotView", () => {
     expect(html).not.toContain('data-testid="toggle-bot-panel"');
     expect(html).not.toContain('data-testid="bot-panel-docs"');
     expect(html).not.toContain('data-testid="bot-docs-menu"');
-  });
-
-  it("says how many tasks it works on, in plain words", () => {
-    expect(workingStatusText(1)).toBe("Working on 1 task");
-    expect(workingStatusText(2)).toBe("Working on 2 tasks");
   });
 
   it("shows the bot's face, not a letter, in the header", async () => {

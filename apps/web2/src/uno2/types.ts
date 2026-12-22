@@ -366,6 +366,8 @@ export interface BotDocSummary {
 }
 
 export interface CreateBotDocInput {
+  /** A fixed id for a doc the app itself keeps (the Later list); taken ids are refused. */
+  readonly id?: string;
   readonly title: string;
   readonly kind: BotDocKind;
   readonly content: string;
@@ -638,6 +640,10 @@ export interface BotTask {
   readonly result?: string;
   readonly artifact_urls?: readonly string[];
   readonly steering_queue?: readonly string[];
+  /** Why it failed, in the bot service's words. */
+  readonly error?: string;
+  /** The earlier attempt this task runs again. */
+  readonly retry_of?: string;
   /** Set while `waiting_user`: what the task asks. */
   readonly waiting_question?: string;
   readonly waiting_options?: readonly BotChoiceOption[];

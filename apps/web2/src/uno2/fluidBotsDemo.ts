@@ -985,7 +985,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const rec = requireBot(botId);
       const now = new Date().toISOString();
       return saveDoc(rec, {
-        id: nextId("doc"),
+        id: input.id ?? nextId("doc"),
         bot_id: botId,
         title: input.title.trim() || "Untitled",
         kind: input.kind,

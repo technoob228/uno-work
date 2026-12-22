@@ -78,7 +78,8 @@ import {
   isProxyBotsBaseUrl,
 } from "../../uno2/fluidBotsClient";
 import { humanTasksQueryKeys, useBotOnboardingActions } from "../../uno2/humanTasksApi";
-import { useAccountSharedBoard, useBotBursts, useBurstActions } from "../../uno2/sharedBoardApi";
+import { useCaptureLater } from "../../uno2/laterApi";
+import { useBotBursts, useBurstActions } from "../../uno2/sharedBoardApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
   BotActivePanelContext,
@@ -150,6 +151,8 @@ import {
   TextAction,
   Uno2TopBar,
 } from "./uno2Layout";
+import { BotShortcutHint } from "./BotShortcutHint";
+import { useTaskApp } from "./useTaskApp";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -205,11 +208,6 @@ function formatElapsedSeconds(elapsedSeconds: number): string {
   const minutes = Math.floor(elapsedSeconds / 60);
   const seconds = elapsedSeconds % 60;
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
-}
-
-/** The quiet line next to the bot's name while it has background work. */
-export function workingStatusText(count: number): string {
-  return count === 1 ? "Working on 1 task" : `Working on ${count} tasks`;
 }
 
 /** `Claude · 10:42` — the provider in plain words, never raw model ids or gateway slugs. */
@@ -710,6 +708,7 @@ export function FluidBotView(props: {
   const reviewOpen = useBotReviewPanelStore((state) => state.open);
   const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const openReview = useBotReviewPanelStore((state) => state.openReview);
+  const openTaskPage = useBotReviewPanelStore((state) => state.openTask);
   const closeReview = useBotReviewPanelStore((state) => state.closeReview);
 
   const liveStreamMessages = useMemo(
@@ -735,11 +734,6 @@ export function FluidBotView(props: {
   const [quotes, setQuotes] = useState<readonly ChatQuote[]>([]);
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [tasksExpanded, setTasksExpanded] = useState(false);
-  const [focusTask, setFocusTask] = useState<{
-    readonly taskId: string;
-    readonly nonce: number;
-  } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(props.initialSettings !== undefined);
   const [accessKeyOpen, setAccessKeyOpen] = useState(false);
@@ -769,8 +763,6 @@ export function FluidBotView(props: {
     setDraftState(readBotDraft(botId));
     setQuotes([]);
     setMemoryOpen(false);
-    setFocusTask(null);
-    setTasksExpanded(false);
     setOptimisticMessages([]);
     setOlderMessages([]);
     setHasMoreEarlier(true);
@@ -833,10 +825,10 @@ export function FluidBotView(props: {
     openInitialDoc(initialDocId);
     consumeInitialSearch();
   }, [botId, initialDocId, panel.available]);
+  const openInitialTask = useEffectEvent((taskId: string) => openTask(taskId));
   useEffect(() => {
     if (!botId || !initialTaskId) return;
-    setTasksExpanded(true);
-    setFocusTask((prev) => ({ taskId: initialTaskId, nonce: (prev?.nonce ?? 0) + 1 }));
+    openInitialTask(initialTaskId);
     consumeInitialSearch();
   }, [botId, initialTaskId]);
 
@@ -851,9 +843,6 @@ export function FluidBotView(props: {
     return [...byId.values()];
   }, [burstsQuery.data, streamQuery.data?.bursts]);
   const activeTasks = useMemo(() => allTasks.filter(isActiveBotTask), [allTasks]);
-  const workingCount = activeTasks.filter(
-    (task) => task.status === "running" || task.status === "queued",
-  ).length;
   const finishedTasks = useMemo(
     () => allTasks.filter((task) => !isActiveBotTask(task)),
     [allTasks],
@@ -1223,9 +1212,14 @@ export function FluidBotView(props: {
 
   const openDoc = (docId: string) => void panel.openDoc(docId, "person");
 
+  /** Tasks open in the right panel: the list, or one task with its result. */
+  const showInPanel = (show: (options: { readonly openedPane: boolean }) => void) => {
+    const wasClosed = panel.available && !panel.open;
+    if (wasClosed) panel.setOpen(true);
+    show({ openedPane: wasClosed });
+  };
   const openTask = (taskId: string) => {
-    setTasksExpanded(true);
-    setFocusTask((prev) => ({ taskId, nonce: (prev?.nonce ?? 0) + 1 }));
+    if (botId) showInPanel((options) => openTaskPage({ botId, taskId }, options));
   };
 
   // A sheet over the conversation, not another screen: × / Esc and you're back.
@@ -1342,22 +1336,14 @@ export function FluidBotView(props: {
   }, [liveReply?.replyId, liveReply?.token]);
 
   const ready = Boolean(activeBot) && !authRequired;
-  const { board: sharedBoard } = useAccountSharedBoard({ enabled: ready });
-  const toggleReviewBoard = useCallback(() => {
-    if (reviewOpen) {
-      const shouldClosePane = openedPaneWithReview;
-      closeReview();
-      if (panel.available && shouldClosePane) panel.setOpen(false);
-      return;
-    }
-    if (panel.available) {
-      const wasClosed = !panel.open;
-      if (wasClosed) panel.setOpen(true);
-      openReview({ openedPane: wasClosed });
-      return;
-    }
-    openReview({ openedPane: false });
-  }, [closeReview, openReview, openedPaneWithReview, panel, reviewOpen]);
+  const { sections: taskSections } = useTaskApp(ready);
+  // What was said here and became no task is kept in Later.
+  useCaptureLater(ready ? botId : null, streamQuery.data?.messages);
+  const toggleReviewBoard = () => {
+    if (!reviewOpen) return showInPanel(openReview);
+    closeReview();
+    if (panel.available && openedPaneWithReview) panel.setOpen(false);
+  };
 
   // If review/deliverables overlay was requested before entering this bot view
   // (e.g. from Home's "While you were away" strip), ensure the right panel opens.
@@ -1448,7 +1434,7 @@ export function FluidBotView(props: {
               </MenuItem>
               <MenuItem onClick={toggleReviewBoard} data-testid="toggle-bot-review-board">
                 <ListChecksIcon />
-                {reviewOpen ? "Hide review" : "Review"}
+                {reviewOpen ? "Hide tasks" : "Tasks"}
               </MenuItem>
               <MenuSeparator />
             </>
@@ -1547,19 +1533,10 @@ export function FluidBotView(props: {
                   <h1 className="whitespace-nowrap text-sm font-semibold">{activeBot.name}</h1>
                 </div>
               )}
-              {workingCount > 0 ? (
-                <p
-                  className="hidden min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground/85 sm:block"
-                  data-testid="bot-working-status"
-                >
-                  {workingStatusText(workingCount)}
-                </p>
-              ) : (
-                <span className="min-w-0 flex-1" />
-              )}
+              <BotShortcutHint botId={activeBot.id} />
+              <span className="min-w-0 flex-1" />
               <BotReviewPill
-                activeCount={sharedBoard.active_count}
-                waitingReviewCount={sharedBoard.waiting_review_count}
+                now={taskSections.now}
                 reviewOpen={reviewOpen}
                 onToggle={toggleReviewBoard}
               />
@@ -1800,10 +1777,9 @@ export function FluidBotView(props: {
                   finishedTasks={finishedTasks}
                   bursts={allBursts}
                   computers={computers}
-                  expanded={tasksExpanded}
-                  onExpandedChange={setTasksExpanded}
-                  focusTaskId={focusTask?.taskId ?? null}
-                  focusNonce={focusTask?.nonce}
+                  expanded={false}
+                  onExpandedChange={() => showInPanel(openReview)}
+                  focusTaskId={null}
                   inlineChoiceTaskIds={inlineChoiceTaskIds}
                   busy={steerTask.isPending || closeOrCancelBurst.isPending}
                   onCloseOrCancelBurst={(burstId, mode, fallbackTaskIds) => {
@@ -1938,7 +1914,7 @@ export function FluidBotView(props: {
 
       {reviewOpen && ready && !panel.available ? (
         <aside
-          aria-label="Review, all bots"
+          aria-label="Tasks"
           className="fixed inset-y-0 right-0 z-40 w-[380px] max-w-[92vw] border-l border-border bg-background shadow-lg"
         >
           <BotSharedBoardPanel onClose={closeReview} />

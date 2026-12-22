@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
-import type { AccountSharedBoard, BotBurst, BotProfile, BotTask } from "../../uno2/types";
+import type { BotBurst, BotTask } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { BotBurstRowCard, QueuePositionTag } from "./BotBurstCard";
 import {
@@ -13,7 +13,6 @@ import {
   resolveLiveReplyPresentation,
   stripInterimDuplicateEta,
 } from "./BotInterimStatus";
-import { BotReviewPill, SharedBoardViewBody } from "./BotSharedBoardPanel";
 import { ActiveTasksBar, summarizeTaskBar } from "./BotTaskTrace";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -245,126 +244,7 @@ describe("Wave 1 UI Glue", () => {
     expect(barHtml).not.toContain('data-testid="bot-task-card-s6"');
   });
 
-  it("renders Focus/Review pill quietly (hidden at 0/0) and renders the Cross-Bot Shared Board view", () => {
-    const quietPill = renderToStaticMarkup(
-      <BotReviewPill
-        activeCount={0}
-        waitingReviewCount={0}
-        reviewOpen={false}
-        onToggle={() => undefined}
-      />,
-    );
-    expect(quietPill).toBe("");
-
-    const activePill = renderToStaticMarkup(
-      <BotReviewPill
-        activeCount={3}
-        waitingReviewCount={2}
-        reviewOpen={false}
-        onToggle={() => undefined}
-      />,
-    );
-    expect(activePill).toContain('data-testid="bot-review-pill"');
-    expect(activePill).toContain("3 running · 2 to review");
-    expect(activePill).not.toMatch(SIDE_STRIPE_RE);
-
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const bots = [
-      { id: "cooper", name: "Cooper", emoji: "🧭" },
-      { id: "seersite", name: "Seersite", emoji: "🔭" },
-    ] as BotProfile[];
-    const board: AccountSharedBoard = {
-      updated_at: "2026-12-16T12:00:00Z",
-      bots_count: 2,
-      active_count: 3,
-      waiting_review_count: 2,
-      tasks: [
-        {
-          bot_id: "cooper",
-          bot_name: "Cooper",
-          bot_emoji: "🧭",
-          task_id: "t_review_1",
-          title: "Релиз лендинга",
-          status: "waiting_user",
-          needs_review: true,
-          summary: "Выкатывать на прод сейчас?",
-          updated_at: "2026-12-16T11:55:00Z",
-        },
-        {
-          bot_id: "seersite",
-          bot_name: "Seersite",
-          bot_emoji: "🔭",
-          task_id: "t_review_2",
-          title: "Аудит SEO",
-          status: "done",
-          needs_review: true,
-          summary: "Отчёт готов",
-          artifact_urls: ["https://report.uno4.me/seo"],
-          updated_at: "2026-12-16T11:50:00Z",
-        },
-        {
-          bot_id: "seersite",
-          bot_name: "Seersite",
-          bot_emoji: "🔭",
-          task_id: "t_queued",
-          title: "Проверка метатегов",
-          status: "queued",
-          summary: "",
-          queue_position: 2,
-          updated_at: "2026-12-16T11:58:00Z",
-        },
-      ],
-      bursts: [
-        {
-          bot_id: "cooper",
-          bot_name: "Cooper",
-          bot_emoji: "🧭",
-          burst_id: "b_live",
-          title: "Сравнение 6 конкурентов",
-          total: 6,
-          done: 4,
-          failed: 0,
-          cancelled: 0,
-          running: 2,
-          queued: 0,
-          waiting_user: 0,
-          status: "running",
-          updated_at: "2026-12-16T11:59:00Z",
-        },
-      ],
-    };
-
-    const panelHtml = renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
-        <SharedBoardViewBody
-          board={board}
-          bots={bots}
-          returnLabel="Launch Plan.md"
-          onClose={() => undefined}
-          onOpenChat={() => undefined}
-          onOpenArtifact={() => undefined}
-        />
-      </QueryClientProvider>,
-    );
-
-    expect(panelHtml).toContain('data-testid="bot-shared-board-panel"');
-    expect(panelHtml).toContain("Review");
-    expect(panelHtml).toContain("All bots");
-    expect(panelHtml).toContain("Back");
-    expect(panelHtml).toContain("To review");
-    expect(panelHtml).toContain("Running now");
-    expect(panelHtml).toContain("Релиз лендинга");
-    expect(panelHtml).toContain("Accept");
-    expect(panelHtml).toContain("Reply");
-    expect(panelHtml).toContain('data-testid="board-artifact-');
-    expect(panelHtml).toContain("Сравнение 6 конкурентов");
-    expect(panelHtml).toContain("Batch: 4/6 done");
-    expect(panelHtml).toContain("Queued #2");
-    expect(panelHtml).not.toMatch(/Ждут|Разгон|Приёмка/);
-    expect(panelHtml).not.toMatch(SIDE_STRIPE_RE);
-  });
-
-  it("wires live_interim, persisted interim ETA tag, and Shared Board pill inside FluidBotView", async () => {
+  it("wires live_interim, and persisted interim ETA tag inside FluidBotView", async () => {
     const demo = createDemoFluidBotsStore();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
@@ -390,15 +270,6 @@ describe("Wave 1 UI Glue", () => {
         },
       ],
     });
-    queryClient.setQueryData(uno2QueryKeys.sharedBoard, {
-      updated_at: "2026-12-16T12:00:00Z",
-      bots_count: 2,
-      active_count: 3,
-      waiting_review_count: 2,
-      tasks: [],
-      bursts: [],
-    });
-
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
         <FluidBotView botId="cooper" />
@@ -409,8 +280,6 @@ describe("Wave 1 UI Glue", () => {
     expect(html).toContain("~15–25 сек");
     expect(html).toContain('data-testid="bot-message-interim-tag"');
     expect(html).toContain("~1–3 мин");
-    expect(html).toContain('data-testid="bot-review-pill"');
-    expect(html).toContain("3 running · 2 to review");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
 });

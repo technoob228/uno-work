@@ -737,8 +737,10 @@ export class UnoAccountService {
     }
     const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
     let body: unknown;
-    if (options.uno2Enabled && contentType.startsWith("image/")) {
-      const mime = contentType.split(";")[0]?.trim() || "image/png";
+    // A bot's stored file (a table, a PDF) must arrive byte for byte, like a picture.
+    const isBotFile = isBotsRoute && input.path.includes("/v1/artifacts/") && response.ok;
+    if (options.uno2Enabled && (contentType.startsWith("image/") || isBotFile)) {
+      const mime = contentType.split(";")[0]?.trim() || "application/octet-stream";
       const bytes = Buffer.from(await response.arrayBuffer());
       body = { dataUrl: `data:${mime};base64,${bytes.toString("base64")}` };
     } else {

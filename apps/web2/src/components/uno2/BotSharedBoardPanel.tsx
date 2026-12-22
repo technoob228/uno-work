@@ -1,99 +1,68 @@
 /**
- * Cross-bot Review pill and Shared Board right-panel view (`GET /v1/board`
- * with graceful fallback to each bot's real tasks).
+ * Tasks in the right panel: one place for everything the bots were asked.
  *
- * - `BotReviewPill`: quiet status strip in the bot header (`3 running · 2 to review`).
- *   Completely absent when both counts are 0.
- * - `BotSharedBoardPanel`: right-panel overlay showing:
- *     1) **To review** cards across all bots (Accept, Reply/Change, Open link/log)
- *     2) **Running now** compact 1-line-per-task/burst list with bot face + progress
- *     3) One-click **← Back** returning cleanly to whatever artifact/draft/files
- *        tab the user had open.
- *   The Ready shelf tab next to Review shows only with the `proactivity` flag on.
+ * - `BotReviewPill`: the quiet way in from the bot's header (`2 working · 1 for you`).
+ * - `BotSharedBoardPanel`: the list — Now (what matters first), Later (put aside,
+ *   or said in a chat and never started) and Done — or one task's page
+ *   (`TaskPage`): the result, its proof, Accept / Not right.
  *
- * Zero colored side stripes, zero visual noise, Light & Dark theme ready.
+ * It lies over the panel's tabs, so Back returns to what was open there. The
+ * Ready shelf next to Tasks shows only with the `proactivity` flag on.
  *
  * @module components/uno2/BotSharedBoardPanel
  */
 import { useNavigate } from "@tanstack/react-router";
-import {
-  ArrowLeftIcon,
-  ArrowUpIcon,
-  CheckIcon,
-  ExternalLinkIcon,
-  FileTextIcon,
-  MessageSquareIcon,
-} from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
-import { cn } from "../../lib/utils";
-import { type BotReviewPanelTab, useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
-import { burstProgressMetrics, formatQueuePositionLabel } from "../../uno2/botBursts.logic";
-import { sanitizeHumanTaskText, useHumanTaskActions } from "../../uno2/humanTasksApi";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
+import { cn } from "../../lib/utils";
+import {
+  type BotReviewPanelTab,
+  type TaskLocation,
+  useBotReviewPanelStore,
+} from "../../uno2/botReviewPanelStore";
+import { formatRelativeTime } from "../../uno2/botSchedules.logic";
+import { plainHumanTaskLine } from "../../uno2/humanTasksApi";
 import { useDeliverablesShelf } from "../../uno2/proactive/useProactive";
 import {
-  formatReviewStripLabel,
-  partitionSharedBoard,
-  useAccountSharedBoard,
-  useBurstActions,
-} from "../../uno2/sharedBoardApi";
-import type {
-  AccountSharedBoard,
-  BotProfile,
-  SharedBoardBurstEntry,
-  SharedBoardTaskEntry,
-} from "../../uno2/types";
-import { useBotMutations } from "../../uno2/useUno2Data";
-import { makeAppFile, useOptionalPreviewPane } from "../preview/PreviewPaneContext";
-import { toastManager } from "../ui/toast";
-import { BotBurstRowCard, BurstProgressBar, QueuePositionTag } from "./BotBurstCard";
+  findTaskGroup,
+  outcomeLabel,
+  outcomeTone,
+  partGroup,
+  type TaskAppGroup,
+  taskPillLabel,
+} from "../../uno2/taskApp.logic";
 import { DeliverablesShelfPanel } from "./DeliverablesShelfPanel";
+import { FeedbackBox, TaskPage } from "./TaskPage";
 import { BotMonogram, QuietButton, StatusDot, TextAction } from "./uno2Layout";
-import { absoluteUrl } from "./usePanelOpener";
+import {
+  type LaterEntry,
+  type TaskAppData,
+  useLaterEntryActions,
+  useParkTask,
+  useTaskApp,
+} from "./useTaskApp";
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function taskStatusShort(task: SharedBoardTaskEntry): string {
-  if (task.status === "waiting_user") return "Needs reply";
-  if (task.status === "failed") return "Failed";
-  if (task.status === "done") return "Done";
-  if (task.status === "queued") {
-    return formatQueuePositionLabel(task.queue_position) ?? "Queued";
-  }
-  if (task.status === "running") return "Running";
-  return "Stopped";
-}
-
-function taskDotTone(status: SharedBoardTaskEntry["status"]): "ok" | "attention" | "off" {
-  if (status === "waiting_user" || status === "failed") return "attention";
-  if (status === "running" || status === "done") return "ok";
-  return "off";
-}
-
-/**
- * Calm Review status strip for the bot chat header (`3 running · 2 to review`).
- * Returns `null` when both counts are zero so the header stays completely quiet.
- */
+/** The way into Tasks from the bot's header; nothing while nothing is going on. */
 export function BotReviewPill(props: {
-  readonly activeCount: number;
-  readonly waitingReviewCount: number;
+  readonly now: readonly TaskAppGroup[];
   readonly reviewOpen: boolean;
   readonly onToggle: () => void;
 }) {
-  const label = formatReviewStripLabel(props.activeCount, props.waitingReviewCount);
+  const label = taskPillLabel(props.now);
   if (!label) return null;
-
-  const hasReview = props.waitingReviewCount > 0;
+  const forYou = props.now.some(({ outcome }) =>
+    ["waiting", "ready", "failed"].includes(outcome.state),
+  );
   return (
     <button
       type="button"
       onClick={props.onToggle}
       aria-pressed={props.reviewOpen}
       data-testid="bot-review-pill"
-      title={props.reviewOpen ? "Back" : "Review tasks of all bots"}
+      title={props.reviewOpen ? "Back" : "Tasks of all bots"}
+      // ui-primitives-ok: a status pill in the header
       className={cn(
         "no-drag inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
         props.reviewOpen
@@ -101,566 +70,331 @@ export function BotReviewPill(props: {
           : "border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
-      <StatusDot tone={hasReview ? "attention" : "ok"} />
+      <StatusDot tone={forYou ? "attention" : "ok"} />
       <span className="truncate">{label}</span>
     </button>
   );
 }
 
-function BoardReviewTaskCard(props: {
-  readonly task: SharedBoardTaskEntry;
-  readonly botProfile?: BotProfile | undefined;
-  readonly onOpenChat: (botId: string, taskId?: string) => void;
-  readonly onOpenArtifact: (url: string, title: string) => void;
+const ROW_CLASS =
+  "flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60";
+
+function TaskRow(props: {
+  readonly group: TaskAppGroup;
+  readonly closed?: boolean;
+  readonly onOpen: () => void;
 }) {
-  const { task } = props;
-  const actions = useHumanTaskActions();
-  const { steerTask } = useBotMutations();
-  const [dismissed, setDismissed] = useState(false);
-  const [replyOpen, setReplyOpen] = useState(false);
-  const [replyText, setReplyText] = useState("");
-
-  if (dismissed) return null;
-
-  const busy = actions.closeTask.isPending || steerTask.isPending || actions.rejectTask.isPending;
-  const isWaiting = task.status === "waiting_user";
-  const cleanSummary = sanitizeHumanTaskText(task.summary);
-  const firstArtifactUrl = task.artifact_urls?.[0] ?? null;
-  const monogramBot = props.botProfile ?? { id: task.bot_id, emoji: task.bot_emoji };
-
-  const handleAccept = async () => {
-    if (busy) return;
-    setDismissed(true);
-    try {
-      await actions.closeTask.mutateAsync({ botId: task.bot_id, taskId: task.task_id });
-    } catch (error) {
-      setDismissed(false);
-      toastManager.add({
-        type: "error",
-        title: "Couldn't close the task",
-        description: errorMessage(error),
-      });
-    }
-  };
-
-  const handleReplySubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const text = replyText.trim();
-    if (!text || busy) return;
-    try {
-      if (isWaiting || task.status === "running" || task.status === "queued") {
-        await steerTask.mutateAsync({
-          botId: task.bot_id,
-          taskId: task.task_id,
-          input: { text },
-        });
-      } else {
-        await actions.rejectTask.mutateAsync({
-          botId: task.bot_id,
-          taskId: task.task_id,
-          comment: text,
-          wish: task.title,
-          active: false,
-        });
-      }
-      setReplyText("");
-      setReplyOpen(false);
-      toastManager.add({ type: "success", title: `Sent to ${task.bot_name}` });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn't send",
-        description: errorMessage(error),
-      });
-    }
-  };
-
+  const { bot, task, title, outcome, updatedMs } = props.group;
+  const line = plainHumanTaskLine(outcome.text ?? undefined);
   return (
-    <article
-      data-testid={`board-review-task-${task.task_id}`}
-      className="rounded-xl border border-border/80 bg-card p-3 transition-colors"
-    >
-      <div className="flex items-start gap-2">
-        <span className="mt-0.5 shrink-0">
-          <BotMonogram name={task.bot_name} bot={monogramBot} size="sm" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-2xs font-medium text-muted-foreground">
-              {task.bot_name}
-              {task.project ? ` · ${task.project}` : ""}
+    <li>
+      <button
+        type="button"
+        onClick={props.onOpen}
+        data-testid={`task-row-${task.id}`}
+        data-state={outcome.state}
+        // ui-primitives-ok: a list row
+        className={ROW_CLASS}
+      >
+        <BotMonogram name={bot.name} bot={bot} className="mt-px" />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-[0.8125rem] leading-snug font-medium break-words text-foreground">
+            {title}
+          </span>
+          {line && !props.closed ? (
+            <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
+              {line}
             </span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-              <StatusDot tone={taskDotTone(task.status)} />
-              <span>{taskStatusShort(task)}</span>
-            </span>
-          </div>
-          <p className="mt-0.5 text-[0.8125rem] font-medium leading-snug text-foreground">
-            {task.title}
-          </p>
-          {cleanSummary ? (
-            <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-              {cleanSummary}
-            </p>
           ) : null}
+          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <StatusDot tone={outcomeTone(outcome)} />
+            {outcomeLabel(outcome, props.closed ?? false)} ·{" "}
+            {formatRelativeTime(new Date(updatedMs).toISOString())}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
 
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+/** Words from a chat that no task picked up: start them, answer, or let them go. */
+function LaterWordsRow(props: { readonly entry: LaterEntry }) {
+  const { bot, item } = props.entry;
+  const [open, setOpen] = useState(false);
+  const { busy, start, drop } = useLaterEntryActions(props.entry);
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        data-testid={`later-row-${item.id}`}
+        // ui-primitives-ok: a list row
+        className={ROW_CLASS}
+      >
+        <BotMonogram name={bot.name} bot={bot} className="mt-px" />
+        <span className="min-w-0 flex-1">
+          <span
+            className={cn(
+              "block text-[0.8125rem] leading-snug break-words text-foreground",
+              !open && "line-clamp-2",
+            )}
+          >
+            {item.text}
+          </span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            You said this, nobody started it
+            {item.at ? ` · ${formatRelativeTime(item.at)}` : ""}
+          </span>
+        </span>
+      </button>
+      {open ? (
+        <div className="flex flex-col gap-2 pb-2 ps-9 pe-2">
+          <div className="flex items-center gap-2">
             <QuietButton
               disabled={busy}
-              onClick={() => void handleAccept()}
-              data-testid={`board-accept-${task.task_id}`}
-              className="h-7 px-2.5 text-xs"
+              onClick={() => void start()}
+              data-testid={`later-start-${item.id}`}
             >
-              <CheckIcon className="size-3" />
-              Accept
+              {busy ? "Sending…" : "Start now"}
             </QuietButton>
             <TextAction
               disabled={busy}
-              onClick={() => setReplyOpen((prev) => !prev)}
-              data-testid={`board-reply-toggle-${task.task_id}`}
-              className="px-1.5 py-1 text-xs"
+              onClick={() => void drop()}
+              data-testid={`later-drop-${item.id}`}
+              className="px-1.5 text-[0.8125rem]"
             >
-              <MessageSquareIcon className="size-3" />
-              {isWaiting ? "Reply" : "Change"}
+              Not needed
             </TextAction>
-            {firstArtifactUrl ? (
-              <TextAction
-                onClick={() => props.onOpenArtifact(firstArtifactUrl, task.title)}
-                data-testid={`board-artifact-${task.task_id}`}
-                className="px-1.5 py-1 text-xs"
-              >
-                <ExternalLinkIcon className="size-3" />
-                Open
-              </TextAction>
-            ) : (
-              <TextAction
-                onClick={() => props.onOpenChat(task.bot_id, task.task_id)}
-                data-testid={`board-trace-${task.task_id}`}
-                className="px-1.5 py-1 text-xs"
-              >
-                <FileTextIcon className="size-3" />
-                Log
-              </TextAction>
-            )}
           </div>
-
-          {replyOpen ? (
-            <form
-              onSubmit={(event) => void handleReplySubmit(event)}
-              className="mt-2 flex items-center gap-1.5"
-              data-testid={`board-reply-form-${task.task_id}`}
-            >
-              <div className="flex h-8 min-w-0 flex-1 items-center rounded-lg border border-border bg-background focus-within:border-foreground/25">
-                <input
-                  value={replyText}
-                  onChange={(event) => setReplyText(event.target.value)}
-                  placeholder={isWaiting ? "Reply…" : "What to change…"}
-                  aria-label={isWaiting ? "Reply" : "What to change"}
-                  disabled={busy}
-                  className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
-                />
-                <button
-                  type="submit"
-                  aria-label="Send"
-                  disabled={busy || !replyText.trim()}
-                  className="mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-                >
-                  <ArrowUpIcon className="size-3.5" />
-                </button>
-              </div>
-              <TextAction
-                onClick={() => props.onOpenChat(task.bot_id, task.task_id)}
-                className="shrink-0 text-xs"
-              >
-                Chat
-              </TextAction>
-            </form>
-          ) : null}
+          <FeedbackBox placeholder="Say what to do with it…" busy={busy} onSend={start} />
         </div>
-      </div>
-    </article>
+      ) : null}
+    </li>
   );
 }
 
-function BoardReviewBurstCard(props: {
-  readonly burst: SharedBoardBurstEntry;
-  readonly botProfile?: BotProfile | undefined;
-  readonly onOpenChat: (botId: string, taskId?: string) => void;
+function Section(props: {
+  readonly title: string;
+  readonly count: number;
+  readonly testId: string;
+  readonly defaultOpen?: boolean;
+  readonly children: ReactNode;
 }) {
-  const { burst } = props;
-  const { closeOrCancelBurst } = useBurstActions();
-  const [dismissed, setDismissed] = useState(false);
-
-  if (dismissed) return null;
-
-  const handleClose = async (mode: "close" | "cancel") => {
-    if (closeOrCancelBurst.isPending) return;
-    setDismissed(true);
-    try {
-      await closeOrCancelBurst.mutateAsync({
-        botId: burst.bot_id,
-        burstId: burst.burst_id,
-        mode,
-      });
-    } catch (error) {
-      setDismissed(false);
-      toastManager.add({
-        type: "error",
-        title: "Couldn't close the batch",
-        description: errorMessage(error),
-      });
-    }
-  };
-
+  const [open, setOpen] = useState(props.defaultOpen ?? false);
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <div
-      data-testid={`board-review-burst-${burst.burst_id}`}
-      className="rounded-xl border border-border/80 bg-card px-3 py-1"
-    >
-      <BotBurstRowCard
-        botId={burst.bot_id}
-        botName={burst.bot_name}
-        botEmoji={burst.bot_emoji}
-        botProfile={props.botProfile}
-        showBot
-        burst={{
-          id: burst.burst_id,
-          title: burst.title,
-          total: burst.total,
-          done: burst.done,
-          failed: burst.failed,
-          cancelled: burst.cancelled,
-          running: burst.running,
-          status: burst.status,
-        }}
-        busy={closeOrCancelBurst.isPending}
-        onOpenConversation={props.onOpenChat}
-        onCloseOrCancel={(mode) => void handleClose(mode)}
+    <section data-testid={props.testId}>
+      <TextAction
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        data-testid={`${props.testId}-toggle`}
+        className="w-full px-2 py-1.5"
+      >
+        <Chevron />
+        {props.title}
+        <span className="font-normal tabular-nums">{props.count}</span>
+      </TextAction>
+      {open ? props.children : null}
+    </section>
+  );
+}
+
+const DONE_SHOWN = 30;
+
+/** The list. Exported for tests: the data comes from outside. */
+export function TaskListBody(props: {
+  readonly data: TaskAppData;
+  readonly onOpenTask: (task: TaskLocation) => void;
+}) {
+  const { sections, later, loading, failed, laterFailed } = props.data;
+  const rows = (groups: readonly TaskAppGroup[], closed = false) =>
+    groups.map((group) => (
+      <TaskRow
+        key={`${group.bot.id}:${group.task.id}`}
+        group={group}
+        closed={closed}
+        onOpen={() => props.onOpenTask({ botId: group.bot.id, taskId: group.task.id })}
       />
-      <div className="flex items-center gap-2 pb-2 pl-7">
-        <QuietButton
-          disabled={closeOrCancelBurst.isPending}
-          onClick={() => void handleClose("close")}
-          data-testid={`board-accept-burst-${burst.burst_id}`}
-          className="h-7 px-2.5 text-xs"
-        >
-          <CheckIcon className="size-3" />
-          Accept
-        </QuietButton>
-        <TextAction onClick={() => props.onOpenChat(burst.bot_id)} className="px-1.5 py-1 text-xs">
-          <MessageSquareIcon className="size-3" />
-          Chat
-        </TextAction>
+    ));
+  const laterCount = sections.later.length + later.length;
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3" data-testid="task-list">
+      <section data-testid="tasks-now">
+        <h4 className="px-2 pb-1 text-xs font-medium text-muted-foreground">Now</h4>
+        {sections.now.length > 0 ? (
+          <ul className="flex flex-col">{rows(sections.now)}</ul>
+        ) : (
+          <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground" data-testid="tasks-empty">
+            {failed
+              ? "Couldn't load the tasks. They're safe; this list will try again by itself."
+              : loading
+                ? "Loading…"
+                : "Nothing needs you right now."}
+          </p>
+        )}
+      </section>
+      <div className="mt-3 flex flex-col gap-1 border-t border-border/60 pt-2">
+        {laterCount > 0 ? (
+          <Section title="Later" count={laterCount} testId="tasks-later" defaultOpen>
+            <ul className="flex flex-col">
+              {rows(sections.later)}
+              {later.map((entry) => (
+                <LaterWordsRow key={`${entry.bot.id}:${entry.item.id}`} entry={entry} />
+              ))}
+            </ul>
+          </Section>
+        ) : null}
+        {laterFailed ? (
+          <p className="px-2 py-1 text-xs text-muted-foreground">
+            Part of Later didn't load. Nothing is lost.
+          </p>
+        ) : null}
+        {sections.done.length > 0 ? (
+          <Section title="Done" count={sections.done.length} testId="tasks-done">
+            <ul className="flex flex-col">{rows(sections.done.slice(0, DONE_SHOWN), true)}</ul>
+          </Section>
+        ) : null}
       </div>
     </div>
   );
 }
 
-function ActiveBoardCompactList(props: {
-  readonly activeTasks: readonly SharedBoardTaskEntry[];
-  readonly activeBursts: readonly SharedBoardBurstEntry[];
-  readonly botById: ReadonlyMap<string, BotProfile>;
-  readonly onOpenChat: (botId: string, taskId?: string) => void;
-}) {
-  const { activeTasks, activeBursts, botById, onOpenChat } = props;
-  if (activeTasks.length === 0 && activeBursts.length === 0) {
-    return (
-      <p className="px-1 py-1 text-xs text-muted-foreground" data-testid="board-active-empty">
-        Nothing running
-      </p>
-    );
-  }
-
-  return (
-    <ul className="flex flex-col gap-1" data-testid="board-active-list">
-      {activeBursts.map((burst) => {
-        const metrics = burstProgressMetrics({
-          total: burst.total,
-          done: burst.done,
-          failed: burst.failed,
-          cancelled: burst.cancelled,
-          running: burst.running,
-          status: burst.status,
-        });
-        const monogramBot = botById.get(burst.bot_id) ?? {
-          id: burst.bot_id,
-          emoji: burst.bot_emoji,
-        };
-        return (
-          <li key={`burst:${burst.bot_id}:${burst.burst_id}`} className="list-none">
-            <button
-              type="button"
-              onClick={() => onOpenChat(burst.bot_id)}
-              data-testid={`board-active-burst-${burst.burst_id}`}
-              className="flex w-full cursor-pointer flex-col gap-1.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/60"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <BotMonogram name={burst.bot_name} bot={monogramBot} size="sm" />
-                <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                  {burst.title}
-                </span>
-                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                  {metrics.label}
-                </span>
-              </div>
-              <div className="pl-7">
-                <BurstProgressBar
-                  burst={{
-                    total: burst.total,
-                    done: burst.done,
-                    failed: burst.failed,
-                    cancelled: burst.cancelled,
-                    running: burst.running,
-                    status: burst.status,
-                  }}
-                />
-              </div>
-            </button>
-          </li>
-        );
-      })}
-      {activeTasks.map((task) => {
-        const monogramBot = botById.get(task.bot_id) ?? {
-          id: task.bot_id,
-          emoji: task.bot_emoji,
-        };
-        const queueLabel = formatQueuePositionLabel(task.queue_position);
-        return (
-          <li key={`task:${task.bot_id}:${task.task_id}`} className="list-none">
-            <button
-              type="button"
-              onClick={() => onOpenChat(task.bot_id, task.task_id)}
-              data-testid={`board-active-task-${task.task_id}`}
-              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/60"
-            >
-              <BotMonogram name={task.bot_name} bot={monogramBot} size="sm" />
-              <span className="min-w-0 flex-1 truncate text-xs text-foreground">{task.title}</span>
-              {queueLabel ? (
-                <QueuePositionTag position={task.queue_position} />
-              ) : (
-                <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-                  <StatusDot tone={taskDotTone(task.status)} />
-                  <span>{taskStatusShort(task)}</span>
-                </span>
-              )}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/**
- * Pure presentation body of the Review & Shared Board view — used both inside
- * `PreviewPane` and in standalone unit tests.
- */
-export function SharedBoardViewBody(props: {
-  readonly board: AccountSharedBoard;
-  readonly bots: readonly BotProfile[];
-  readonly activeTab?: BotReviewPanelTab;
+/** The panel's top line: Tasks (and Ready, when it's on) and the way back. */
+export function TaskPanelHeader(props: {
+  readonly activeTab: BotReviewPanelTab;
   readonly deliverablesCount?: number;
   readonly onChangeTab?: (tab: BotReviewPanelTab) => void;
-  readonly deliverablesNode?: import("react").ReactNode;
   readonly returnLabel?: string | undefined;
   readonly onClose: () => void;
-  readonly onOpenChat: (botId: string, taskId?: string) => void;
-  readonly onOpenArtifact: (url: string, title: string) => void;
 }) {
-  const partitioned = useMemo(() => partitionSharedBoard(props.board), [props.board]);
-  const botById = useMemo(
-    () => new Map(props.bots.map((bot) => [bot.id, bot] as const)),
-    [props.bots],
-  );
-  const reviewCount = partitioned.reviewTasks.length + partitioned.reviewBursts.length;
-  const activeCount = partitioned.activeTasks.length + partitioned.activeBursts.length;
-  const activeTab: BotReviewPanelTab = props.activeTab ?? "review";
-
-  return (
-    <div
-      className="flex h-full min-h-0 flex-col bg-background"
-      data-testid="bot-shared-board-panel"
-    >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-1" role="tablist" aria-label="Review">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "review"}
-            data-testid="right-panel-tab-review"
-            onClick={() => props.onChangeTab?.("review")}
-            className={cn(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] transition-colors",
-              activeTab === "review"
-                ? "bg-muted font-semibold text-foreground"
-                : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-            )}
-          >
-            <span>Review</span>
-            <span className="shrink-0 rounded-md bg-background/80 px-1.5 py-px text-2xs font-normal text-muted-foreground">
-              All bots
-            </span>
-          </button>
-
-          {props.onChangeTab ? (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "deliverables"}
-              data-testid="right-panel-tab-deliverables"
-              onClick={() => props.onChangeTab?.("deliverables")}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] transition-colors",
-                activeTab === "deliverables"
-                  ? "bg-muted font-semibold text-foreground"
-                  : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-              )}
-            >
-              <span>Ready</span>
-              {props.deliverablesCount && props.deliverablesCount > 0 ? (
-                <span className="shrink-0 rounded-md bg-background/80 px-1.5 py-px text-2xs tabular-nums text-muted-foreground">
-                  {props.deliverablesCount}
-                </span>
-              ) : null}
-            </button>
-          ) : null}
-        </div>
-
-        <TextAction
-          onClick={props.onClose}
-          data-testid="board-back"
-          title={props.returnLabel ? `Back to ${props.returnLabel}` : "Back"}
-          className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeftIcon className="size-3.5" />
-          <span>Back</span>
-        </TextAction>
-      </div>
-
-      {activeTab === "deliverables" && props.deliverablesNode ? (
-        props.deliverablesNode
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
-          <section data-testid="shared-board-review-section">
-            <div className="mb-2 flex items-center gap-1.5 px-0.5">
-              <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-                To review
-              </h4>
-              {reviewCount > 0 ? (
-                <span className="text-2xs tabular-nums text-muted-foreground/80">
-                  {reviewCount}
-                </span>
-              ) : null}
-            </div>
-            {reviewCount === 0 ? (
-              <p
-                className="rounded-xl border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground"
-                data-testid="board-review-empty"
-              >
-                Nothing to review
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {partitioned.reviewBursts.map((burst) => (
-                  <BoardReviewBurstCard
-                    key={`rev-burst:${burst.bot_id}:${burst.burst_id}`}
-                    burst={burst}
-                    botProfile={botById.get(burst.bot_id)}
-                    onOpenChat={props.onOpenChat}
-                  />
-                ))}
-                {partitioned.reviewTasks.map((task) => (
-                  <BoardReviewTaskCard
-                    key={`rev-task:${task.bot_id}:${task.task_id}`}
-                    task={task}
-                    botProfile={botById.get(task.bot_id)}
-                    onOpenChat={props.onOpenChat}
-                    onOpenArtifact={props.onOpenArtifact}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section
-            className="mt-5 border-t border-border/60 pt-4"
-            data-testid="shared-board-active-section"
-          >
-            <div className="mb-2 flex items-center gap-1.5 px-0.5">
-              <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-                Running now
-              </h4>
-              {activeCount > 0 ? (
-                <span className="text-2xs tabular-nums text-muted-foreground/80">
-                  {activeCount}
-                </span>
-              ) : null}
-            </div>
-            <ActiveBoardCompactList
-              activeTasks={partitioned.activeTasks}
-              activeBursts={partitioned.activeBursts}
-              botById={botById}
-              onOpenChat={props.onOpenChat}
-            />
-          </section>
-        </div>
+  const tab = (id: BotReviewPanelTab, label: string, count?: number) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={props.activeTab === id}
+      data-testid={`right-panel-tab-${id}`}
+      onClick={() => props.onChangeTab?.(id)}
+      // ui-primitives-ok: the panel's own tab strip
+      className={cn(
+        "inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] transition-colors",
+        props.onChangeTab && "cursor-pointer",
+        props.activeTab === id
+          ? "font-semibold text-foreground"
+          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
       )}
+    >
+      {label}
+      {count ? (
+        <span className="text-2xs font-normal tabular-nums text-muted-foreground">{count}</span>
+      ) : null}
+    </button>
+  );
+  return (
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-2 py-2.5 pe-4">
+      <div className="flex min-w-0 items-center gap-1" role="tablist" aria-label="Tasks">
+        {tab("review", "Tasks")}
+        {props.onChangeTab ? tab("deliverables", "Ready", props.deliverablesCount) : null}
+      </div>
+      <TextAction
+        onClick={props.onClose}
+        data-testid="board-back"
+        title={props.returnLabel ? `Back to ${props.returnLabel}` : "Back"}
+      >
+        <ArrowLeftIcon />
+        Back
+      </TextAction>
     </div>
   );
 }
 
-/**
- * Connected Review & Shared Board view mounted inside the right panel (`PreviewPane`).
- * The Ready shelf tab (deliverables) next to Review shows only with the
- * `proactivity` feature flag on — its own service is not live yet.
- */
+/** Tasks inside the right panel (`PreviewPane`), or beside the chat without one. */
 export function BotSharedBoardPanel(props: {
   readonly returnLabel?: string | undefined;
   readonly onClose: () => void;
 }) {
   const navigate = useNavigate();
-  const pane = useOptionalPreviewPane();
-  const { board, bots } = useAccountSharedBoard();
+  const data = useTaskApp();
+  const location = useBotReviewPanelStore((s) => s.task);
+  const showTask = useBotReviewPanelStore((s) => s.showTask);
   const activeTab = useBotReviewPanelStore((s) => s.tab);
   const setTab = useBotReviewPanelStore((s) => s.setTab);
+  const park = useParkTask();
   const proactivity = useFeatureFlag("proactivity");
-  const deliverablesCountQuery = useDeliverablesShelf(
-    { reviewed: false, limit: 50 },
-    { enabled: proactivity },
-  );
+  const shelf = useDeliverablesShelf({ reviewed: false, limit: 50 }, { enabled: proactivity });
 
-  const handleOpenChat = (targetBotId: string, taskId?: string) => {
-    props.onClose();
-    void navigate({
-      to: "/bots/$botId",
-      params: { botId: targetBotId },
-      ...(taskId ? { search: { task: taskId } } : {}),
-    });
-  };
+  const found = location ? findTaskGroup(data.groups, location.botId, location.taskId) : null;
+  // A part of a parallel job opens as its own page; Back leads to the job.
+  const part =
+    location && found && found.parts.length > 0
+      ? found.parts.find((task) => task.id === location.taskId)
+      : undefined;
+  const [insidePart, setInsidePart] = useState(false);
+  const group = found && part && insidePart ? partGroup(found, part) : found;
 
-  const handleOpenArtifact = (url: string, title: string) => {
-    if (pane) {
-      pane.openAppTab(makeAppFile({ url: absoluteUrl(url), name: title }));
-    }
-    props.onClose();
-  };
+  if (location && group) {
+    const later = data.parked.has(group.task.id)
+      ? "parked"
+      : data.sections.later.includes(found!)
+        ? "old"
+        : null;
+    return (
+      <div
+        className="flex h-full min-h-0 flex-col bg-background"
+        data-testid="bot-shared-board-panel"
+      >
+        <TaskPage
+          key={`${group.bot.id}:${group.task.id}`}
+          group={group}
+          backLabel={insidePart && part ? "All parts" : "Tasks"}
+          later={later}
+          onBack={() => (insidePart && part ? setInsidePart(false) : showTask(null))}
+          onOpenPart={(taskId) => {
+            setInsidePart(true);
+            showTask({ botId: group.bot.id, taskId });
+          }}
+          onOpenChat={(botId) => {
+            props.onClose();
+            void navigate({ to: "/bots/$botId", params: { botId } });
+          }}
+          onPark={(next) => park(group, next)}
+        />
+      </div>
+    );
+  }
 
+  const deliverables = proactivity && activeTab === "deliverables";
   return (
-    <SharedBoardViewBody
-      board={board}
-      bots={bots}
-      activeTab={proactivity ? activeTab : "review"}
-      {...(proactivity
-        ? {
-            deliverablesCount: deliverablesCountQuery.data?.unreviewed_count ?? 0,
-            onChangeTab: setTab,
-            deliverablesNode: <DeliverablesShelfPanel onCloseOverlay={props.onClose} />,
-          }
-        : {})}
-      returnLabel={props.returnLabel}
-      onClose={props.onClose}
-      onOpenChat={handleOpenChat}
-      onOpenArtifact={handleOpenArtifact}
-    />
+    <div
+      className="flex h-full min-h-0 flex-col bg-background"
+      data-testid="bot-shared-board-panel"
+    >
+      <TaskPanelHeader
+        activeTab={deliverables ? "deliverables" : "review"}
+        {...(proactivity
+          ? { deliverablesCount: shelf.data?.unreviewed_count ?? 0, onChangeTab: setTab }
+          : {})}
+        returnLabel={props.returnLabel}
+        onClose={props.onClose}
+      />
+      {deliverables ? (
+        <DeliverablesShelfPanel onCloseOverlay={props.onClose} />
+      ) : (
+        <>
+          {location && !data.loading ? (
+            <p className="px-4 pt-3 text-[0.8125rem] text-muted-foreground">
+              This task isn't in the list any more.
+            </p>
+          ) : null}
+          <TaskListBody
+            data={data}
+            onOpenTask={(task) => {
+              setInsidePart(false);
+              showTask(task);
+            }}
+          />
+        </>
+      )}
+    </div>
   );
 }

@@ -270,7 +270,7 @@ export function TraceSteps(props: {
   );
 }
 
-function TaskTraceTimeline(props: {
+export function TaskTraceTimeline(props: {
   readonly botId: string;
   readonly taskId: string;
   readonly active: boolean;

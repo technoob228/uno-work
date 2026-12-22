@@ -284,7 +284,7 @@
     "components/uno2/BotSettingsSections.tsx": 3,
     "components/uno2/BotTaskTrace.tsx": 10,
     "components/uno2/FluidAppsView.tsx": 1,
-    "components/uno2/FluidBotView.tsx": 13,
+    "components/uno2/FluidBotView.tsx": 12,
     "components/uno2/HomeBotSections.tsx": 2,
     "components/uno2/NetworkExitPanel.tsx": 4,
     "components/uno2/networkExitParts.tsx": 1,
