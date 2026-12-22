@@ -83,7 +83,4 @@ export const DEVELOPMENT_ICON_OVERRIDES_CLIENT2 = resolveWebIconOverrides(
   "dist/client2",
 );
 
-export const PUBLISH_ICON_OVERRIDES_CLIENT2 = resolveWebIconOverrides(
-  "production",
-  "dist/client2",
-);
+export const PUBLISH_ICON_OVERRIDES_CLIENT2 = resolveWebIconOverrides("production", "dist/client2");
