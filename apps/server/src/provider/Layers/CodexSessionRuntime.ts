@@ -1555,7 +1555,14 @@ export const makeCodexSessionRuntime = (
               toProtocolParseError("Invalid turn/start response payload", error),
             ),
           );
-          const turnId = TurnId.make(response.turn.id);
+          // A message sent while Codex works joins that turn. Up to 0.140 at
+          // least, the answer names a turn of its own that never starts: whoever
+          // waits for it waits for ever, and a stop for it is refused.
+          const running = yield* Ref.get(sessionRef);
+          const turnId =
+            running.status === "running" && running.activeTurnId !== undefined
+              ? running.activeTurnId
+              : TurnId.make(response.turn.id);
           yield* Ref.set(lastTurnPromptRef, {
             turnId,
             text: input.input ?? "",

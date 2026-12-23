@@ -302,8 +302,11 @@ async function codexAgent(args) {
   let current = stopper();
   const threadId = `codex-${randomUUID()}`;
   const turnOf = (id, status, error = null) => ({ id, items: [], status, error });
+  // What came while the turn runs: the real one takes it into that turn.
+  let joined = null;
   const turn = async (thread, turnId, text) => {
     const mine = (current = stopper());
+    joined = [];
     const itemId = `item-${randomUUID()}`;
     const item = (phase, value) =>
       write({
@@ -324,41 +327,44 @@ async function codexAgent(args) {
       });
       item("completed", value);
     };
-    const end = (status, error) =>
+    const end = (status, error) => {
+      joined = null;
       write({
         method: "turn/completed",
         params: { threadId: thread, turn: turnOf(turnId, status, error) },
       });
+    };
     write({
       method: "turn/started",
       params: { threadId: thread, turn: turnOf(turnId, "inProgress") },
     });
-    await live(
-      {
-        ...mine,
-        partial: say,
-        answer: (value) => (say(value), end("completed")),
-        cancelled: () => end("interrupted"),
-        limit: () => end("failed", { message: LIMIT, codexErrorInfo: "usageLimitExceeded" }),
-        ask: () => {
-          const id = 7_000_000 + asked.size;
-          write({
-            id,
-            method: "item/commandExecution/requestApproval",
-            params: {
-              threadId: thread,
-              turnId,
-              itemId: `cmd-${id}`,
-              startedAtMs: Date.now(),
-              command: "rm -rf build",
-              cwd: process.cwd(),
-            },
-          });
-          return new Promise((resolve) => asked.set(id, resolve));
-        },
+    const io = {
+      ...mine,
+      partial: say,
+      answer: (value) => {
+        say(value);
+        return joined.length > 0 ? live(io, joined.shift()) : end("completed");
       },
-      text,
-    );
+      cancelled: () => end("interrupted"),
+      limit: () => end("failed", { message: LIMIT, codexErrorInfo: "usageLimitExceeded" }),
+      ask: () => {
+        const id = 7_000_000 + asked.size;
+        write({
+          id,
+          method: "item/commandExecution/requestApproval",
+          params: {
+            threadId: thread,
+            turnId,
+            itemId: `cmd-${id}`,
+            startedAtMs: Date.now(),
+            command: "rm -rf build",
+            cwd: process.cwd(),
+          },
+        });
+        return new Promise((resolve) => asked.set(id, resolve));
+      },
+    };
+    await live(io, text);
   };
   for await (const line of lines()) {
     const { id, method, params = {}, result } = JSON.parse(line);
@@ -386,7 +392,10 @@ async function codexAgent(args) {
     } else if (method === "turn/start") {
       const turnId = `turn-${randomUUID()}`;
       write({ id, result: { turn: turnOf(turnId, "inProgress") } });
-      void turn(params.threadId, turnId, params.input.map((part) => part.text ?? "").join("\n"));
+      const text = params.input.map((part) => part.text ?? "").join("\n");
+      // As 0.140 does: the answer names a turn that never starts.
+      if (joined !== null) joined.push(text);
+      else void turn(params.threadId, turnId, text);
     } else if (method === "turn/interrupt") {
       current.stop();
       write({ id, result: {} });
