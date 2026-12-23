@@ -750,12 +750,18 @@ export function useBotMemoryMutations(botId: string | null) {
     onSuccess: refresh,
   });
 
+  const confirm = useMutation({
+    mutationFn: (vars: { readonly factId: string; readonly scope: string }) =>
+      getSharedFluidBotsClient().confirmMemoryFact(requireBotId(), vars.factId, vars.scope),
+    onSuccess: refresh,
+  });
+
   const distill = useMutation({
     mutationFn: () => getSharedFluidBotsClient().distillMemory(requireBotId()),
     onSuccess: refresh,
   });
 
-  return { add, remove, distill };
+  return { add, remove, confirm, distill };
 }
 
 // ── Account connectors ────────────────────────────────────────────────────────

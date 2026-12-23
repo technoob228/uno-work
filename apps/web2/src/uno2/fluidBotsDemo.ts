@@ -915,6 +915,17 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         facts: data.facts.filter((item) => item.id !== factId),
       };
     },
+    async confirmMemoryFact(botId, factId, scope) {
+      const rec = requireBot(botId);
+      const data = rec.memory[scope];
+      if (!data) return;
+      rec.memory[scope] = {
+        ...data,
+        facts: data.facts.map(({ awaits_confirmation, ...item }) =>
+          item.id === factId || !awaits_confirmation ? item : { ...item, awaits_confirmation },
+        ),
+      };
+    },
     async distillMemory(botId) {
       const rec = requireBot(botId);
       let removed = 0;

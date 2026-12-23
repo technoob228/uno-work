@@ -1076,6 +1076,13 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         () => demo.deleteMemoryFact(botId, factId, scope),
       );
     },
+    async confirmMemoryFact(botId, factId, scope) {
+      await requestJson<unknown>(
+        `${bot(botId)}/memory/facts/${enc(factId)}/confirm?scope=${enc(scope)}`,
+        { method: "POST", body: "{}" },
+        () => demo.confirmMemoryFact(botId, factId, scope),
+      );
+    },
     async distillMemory(botId) {
       const data = await requestJson<DistillMemoryResponse | undefined>(
         `${bot(botId)}/distill`,

@@ -7,11 +7,12 @@
  * @module components/uno2/BotMemoryDrawer
  */
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, SparklesIcon, XIcon } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { botErrorText } from "../../uno2/botErrorText";
 import type { BotDiaryDay, BotWorkspacePulse, MemoryFact, MemoryFactKind } from "../../uno2/types";
 import { useBotMemory, useBotMemoryMutations } from "../../uno2/useUno2Data";
+import { cn } from "../../lib/utils";
 import { toastManager } from "../ui/toast";
 import { BotMessageContent } from "./BotMessageContent";
 import { QuietButton, TextAction } from "./uno2Layout";
@@ -225,8 +226,12 @@ function RecentDiarySection(props: { readonly days: readonly BotDiaryDay[] }) {
 function FactRow(props: {
   readonly fact: MemoryFact;
   readonly busy: boolean;
+  /** Where the note applies, said on the row when it stands outside its own section. */
+  readonly scope?: string;
+  readonly onConfirm?: () => void;
   readonly onDelete: () => void;
 }) {
+  const kind = KIND_LABEL[props.fact.kind] ?? props.fact.kind;
   return (
     <div
       className="group flex items-start gap-3 px-4 py-3"
@@ -235,18 +240,36 @@ function FactRow(props: {
       <div className="min-w-0 flex-1">
         <p className="text-[13px] leading-relaxed text-foreground">{props.fact.text}</p>
         <span className="mt-0.5 block text-[11px] text-muted-foreground">
-          {KIND_LABEL[props.fact.kind] ?? props.fact.kind}
+          {props.scope ? `${memoryScopeLabel(props.scope)} · ${kind}` : kind}
         </span>
       </div>
+      {props.onConfirm ? (
+        <QuietButton disabled={props.busy} onClick={props.onConfirm}>
+          Confirm
+        </QuietButton>
+      ) : null}
       <button
         type="button"
         aria-label="Forget this note"
         disabled={props.busy}
         onClick={props.onDelete}
-        className="-me-1 mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 disabled:cursor-default"
+        className={cn(
+          "-me-1 mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default",
+          props.onConfirm
+            ? null
+            : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100",
+        )}
       >
         <XIcon className="size-3.5" />
       </button>
+    </div>
+  );
+}
+
+function NoteBox(props: { readonly children: ReactNode }) {
+  return (
+    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+      {props.children}
     </div>
   );
 }
@@ -260,7 +283,7 @@ export function BotMemoryList(props: {
   readonly showDistill?: boolean;
 }) {
   const memoryQuery = useBotMemory(props.botId);
-  const { add, remove, distill } = useBotMemoryMutations(props.botId);
+  const { add, remove, confirm, distill } = useBotMemoryMutations(props.botId);
   const [adding, setAdding] = useState(false);
 
   const scopes = useMemo(
@@ -279,6 +302,37 @@ export function BotMemoryList(props: {
     () => scopes.reduce((sum, [, data]) => sum + data.facts.length, 0),
     [scopes],
   );
+
+  const waiting = useMemo(
+    () =>
+      scopes.flatMap(([scope, data]) =>
+        data.facts.filter((fact) => fact.awaits_confirmation).map((fact) => ({ scope, fact })),
+      ),
+    [scopes],
+  );
+
+  // A section whose notes all wait stands only above.
+  const inForce = useMemo(
+    () =>
+      scopes
+        .map(([scope, data]) => ({
+          scope,
+          facts: data.facts.filter((fact) => !fact.awaits_confirmation),
+          empty: data.facts.length === 0,
+        }))
+        .filter((section) => section.empty || section.facts.length > 0),
+    [scopes],
+  );
+
+  const failed = (title: string) => (error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title,
+      description: botErrorText(error),
+    });
+  };
+  const forget = (factId: string, scope: string) =>
+    void remove.mutateAsync({ factId, scope }).catch(failed("Couldn't forget note"));
 
   const runDistill = async () => {
     try {
@@ -345,36 +399,56 @@ export function BotMemoryList(props: {
         <RecentDiarySection days={memoryQuery.data.diary} />
       ) : null}
 
+      {waiting.length > 0 ? (
+        <section className="flex flex-col gap-2" data-testid="bot-memory-waiting">
+          <h3 className="px-1 text-2xs font-medium uppercase tracking-[0.06em] text-muted-foreground">
+            Waiting for your OK
+          </h3>
+          <p className="px-1 text-xs leading-relaxed text-muted-foreground">
+            With these old notes {props.botName} would ask you less before paying, deleting, sending
+            or publishing. They aren't used until you confirm.
+          </p>
+          <NoteBox>
+            {waiting.map(({ scope, fact }) => (
+              <FactRow
+                key={`${scope}:${fact.id}`}
+                fact={fact}
+                scope={scope}
+                busy={remove.isPending || confirm.isPending}
+                onConfirm={() =>
+                  void confirm
+                    .mutateAsync({ factId: fact.id, scope })
+                    .catch(failed("Couldn't confirm note"))
+                }
+                onDelete={() => forget(fact.id, scope)}
+              />
+            ))}
+          </NoteBox>
+        </section>
+      ) : null}
+
       {memoryQuery.isLoading ? null : scopes.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">Nothing saved yet.</p>
       ) : (
-        scopes.map(([scope, data]) => (
+        inForce.map(({ scope, facts }) => (
           <section key={scope} className="flex flex-col gap-2">
             <h3 className="px-1 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
               {memoryScopeLabel(scope)}
             </h3>
-            <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-              {data.facts.length === 0 ? (
+            <NoteBox>
+              {facts.length === 0 ? (
                 <p className="px-4 py-3 text-[13px] text-muted-foreground">Nothing saved yet.</p>
               ) : (
-                data.facts.map((fact) => (
+                facts.map((fact) => (
                   <FactRow
                     key={fact.id}
                     fact={fact}
                     busy={remove.isPending}
-                    onDelete={() => {
-                      void remove.mutateAsync({ factId: fact.id, scope }).catch((error) => {
-                        toastManager.add({
-                          type: "error",
-                          title: "Couldn't forget note",
-                          description: botErrorText(error),
-                        });
-                      });
-                    }}
+                    onDelete={() => forget(fact.id, scope)}
                   />
                 ))
               )}
-            </div>
+            </NoteBox>
           </section>
         ))
       )}
