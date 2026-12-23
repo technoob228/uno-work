@@ -1644,7 +1644,10 @@ export interface EnvironmentApi {
     subscribeBridge: (
       callback: (event: BrowserBridgeStreamEvent) => void,
       /** Last event sequence seen, read on every (re)subscribe: reconnects get what they missed. */
-      options?: { readonly resumeFrom?: () => number | null },
+      options?: {
+        readonly resumeFrom?: () => number | null;
+        readonly onResubscribe?: () => void;
+      },
     ) => () => void;
   };
   /**
