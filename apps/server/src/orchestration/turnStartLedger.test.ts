@@ -24,7 +24,7 @@ const withLedger = <A>(
     Effect.provideService(TurnStartInbox, {
       accept: () => Effect.void,
       delivered: ({ sequence, turnId }) => note(`${sequence} is ${turnId}`),
-      recorded: () => Effect.void,
+      settleRecorded: () => Effect.void,
       handedAgain: () => Effect.void,
       settle: ({ sequence }) => note(`${sequence} settled`),
       settleThread: () => Effect.void,

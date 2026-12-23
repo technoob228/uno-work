@@ -43,10 +43,16 @@ const makeTurnStartInbox = Effect.gen(function* () {
     `,
   });
 
-  const deleteTurnRows = SqlSchema.void({
-    Request: Schema.Struct({ threadId: ThreadId, turnId: TurnId }),
-    execute: ({ threadId, turnId }) => sql`
-      DELETE FROM turn_start_inbox WHERE thread_id = ${threadId} AND turn_id = ${turnId}
+  const deleteRecordedRows = SqlSchema.void({
+    Request: Schema.Struct({ threadId: ThreadId }),
+    execute: ({ threadId }) => sql`
+      DELETE FROM turn_start_inbox
+      WHERE thread_id = ${threadId}
+        AND turn_id IN (
+          SELECT projection_turns.turn_id FROM projection_turns
+          WHERE projection_turns.thread_id = ${threadId}
+            AND projection_turns.turn_id = turn_start_inbox.turn_id
+        )
     `,
   });
 
@@ -91,9 +97,9 @@ const makeTurnStartInbox = Effect.gen(function* () {
         Effect.andThen(deleteIfRecorded(input)),
         Effect.mapError(toPersistenceSqlError("TurnStartInbox.delivered:query")),
       ),
-    recorded: (input) =>
-      deleteTurnRows(input).pipe(
-        Effect.mapError(toPersistenceSqlError("TurnStartInbox.recorded:query")),
+    settleRecorded: (input) =>
+      deleteRecordedRows(input).pipe(
+        Effect.mapError(toPersistenceSqlError("TurnStartInbox.settleRecorded:query")),
       ),
     handedAgain: (input) =>
       countAgain(input).pipe(

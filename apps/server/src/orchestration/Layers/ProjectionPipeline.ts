@@ -1889,12 +1889,8 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
             messageId: event.payload.messageId,
             acceptedAt: event.occurredAt,
           });
-        case "thread.session-set": {
-          const { status, activeTurnId } = event.payload.session;
-          return status === "running" && activeTurnId !== null
-            ? turnStartInbox.recorded({ threadId: event.payload.threadId, turnId: activeTurnId })
-            : Effect.void;
-        }
+        case "thread.session-set":
+          return turnStartInbox.settleRecorded({ threadId: event.payload.threadId });
         case "thread.turn-interrupt-requested":
         case "thread.session-stop-requested":
         case "thread.deleted":

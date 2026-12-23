@@ -146,6 +146,20 @@ const makeChat = Effect.gen(function* () {
         },
       }),
     stop: () => send({ type: "thread.turn.interrupt", threadId }),
+    /** The agent has this message, as this turn. */
+    has: (text: string, turn: string) =>
+      Effect.gen(function* () {
+        const row = (yield* inbox.list()).find((entry) => entry.messageId === `${name}:${text}`);
+        yield* inbox.delivered({ sequence: row!.sequence, turnId: TurnId.make(turn) });
+      }),
+    answer: (turn: string, text: string) =>
+      send({
+        type: "thread.message.assistant.delta",
+        threadId,
+        messageId: MessageId.make(`${name}:answer-${turn}`),
+        delta: text,
+        turnId: TurnId.make(turn),
+      }),
     owed: inbox
       .list()
       .pipe(
@@ -233,6 +247,23 @@ it.layer(layer)("undelivered messages", (it) => {
       assert.deepStrictEqual(yield* chat.owed, []);
       assert.deepStrictEqual(yield* other.owed, ["three"]);
       yield* other.stop();
+    }),
+  );
+
+  // Codex, three quick messages (stand `steer`): the second turn was answered
+  // while the first one was the chat's active turn, so it was never that itself.
+  it.effect("a turn that was answered and never shown as running settles its message", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      yield* chat.say("one");
+      yield* chat.say("two");
+      yield* chat.has("one", "turn-1");
+      yield* chat.has("two", "turn-2");
+      yield* chat.session("running", "turn-1");
+      assert.deepEqual(yield* chat.owed, ["two"]);
+      yield* chat.answer("turn-2", "The second answer.");
+      yield* chat.session("ready");
+      assert.deepEqual(yield* chat.owed, []);
     }),
   );
 

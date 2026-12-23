@@ -60,6 +60,9 @@ import {
   type HarnessSandboxDecision,
 } from "../../provider/Services/HarnessSandboxPolicy.ts";
 
+const daemon = vi.hoisted(() => ({ stopping: false }));
+vi.mock("../../daemonStopping.ts", () => ({ isDaemonStopping: () => daemon.stopping }));
+
 const asProjectId = (value: string): ProjectId => ProjectId.make(value);
 const asApprovalRequestId = (value: string): ApprovalRequestId => ApprovalRequestId.make(value);
 const asMessageId = (value: string): MessageId => MessageId.make(value);
@@ -97,6 +100,7 @@ describe("ProviderCommandReactor", () => {
   const createdBaseDirs = new Set<string>();
 
   afterEach(async () => {
+    daemon.stopping = false;
     if (scope) {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
@@ -715,6 +719,37 @@ describe("ProviderCommandReactor", () => {
     const thread = readModel.threads.find((entry) => entry.id === ThreadId.make("thread-1"));
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.runtimeMode).toBe("approval-required");
+  });
+
+  it("hands nothing to an agent once the server is stopping: the next server does", async () => {
+    const harness = await createHarness();
+    const start = harness.startSession.getMockImplementation()!;
+    // The stop comes while the agent starts, the message is next.
+    harness.startSession.mockImplementation((...args) => {
+      daemon.stopping = true;
+      return start(...args);
+    });
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-while-stopping"),
+        threadId: ThreadId.make("thread-1"),
+        message: {
+          messageId: asMessageId("user-message-while-stopping"),
+          role: "user",
+          text: "just before the update",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: new Date().toISOString(),
+      }),
+    );
+    await waitFor(() => harness.startSession.mock.calls.length === 1);
+    await harness.drain();
+    expect(harness.sendTurn.mock.calls).toHaveLength(0);
+    const { threads } = await harness.readModel();
+    expect(threads.find((entry) => entry.id === "thread-1")?.session?.status).not.toBe("error");
   });
 
   it("tells the harness where attached files are saved, keeping the stored text clean", async () => {

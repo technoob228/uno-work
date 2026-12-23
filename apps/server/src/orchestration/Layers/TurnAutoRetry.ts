@@ -14,6 +14,7 @@ import {
 } from "../../provider/unoBilling.ts";
 import { systemCommandOrigin } from "../commandOrigin.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
+import { patientEngine } from "../patientDispatch.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import {
   TURN_AUTO_RETRY_COMMAND_PREFIX,
@@ -69,7 +70,7 @@ export const makeTurnAutoRetryLayer = (options: TurnAutoRetryLayerOptions = {}) 
   Layer.effect(
     TurnAutoRetry,
     Effect.gen(function* () {
-      const engine = yield* OrchestrationEngineService;
+      const engine = patientEngine(yield* OrchestrationEngineService);
       const projections = yield* ProjectionSnapshotQuery;
       const layerScope = yield* Scope.Scope;
       const chains = new Map<string, ChainState>();

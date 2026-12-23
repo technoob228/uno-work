@@ -92,6 +92,7 @@ import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
 import { ProviderRegistry } from "../../provider/Services/ProviderRegistry.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
+import { patientEngine } from "../patientDispatch.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import {
   ProviderCommandReactor,
@@ -274,7 +275,7 @@ function stalePendingRequestDetail(
 }
 
 const make = Effect.gen(function* () {
-  const orchestrationEngine = yield* OrchestrationEngineService;
+  const orchestrationEngine = patientEngine(yield* OrchestrationEngineService);
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
   const providerService = yield* ProviderService;
   const gitWorkflow = yield* GitWorkflowService;
@@ -1385,6 +1386,8 @@ const make = Effect.gen(function* () {
     // Uninterruptible: a Stop that lands here finds the turn counted and sent.
     const inFlightKey = String(event.payload.threadId);
     yield* Effect.suspend(() => {
+      // Still owed: the next server hands it over, and the agent has it once.
+      if (isDaemonStopping()) return Effect.void;
       const doneSending = ledger.beginSending(event);
       const stopsBefore = stopsAsked.get(inFlightKey);
       return providerService.sendTurn(sendTurnRequest.value).pipe(

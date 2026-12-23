@@ -23,6 +23,7 @@ import {
   TurnId,
 } from "@t3tools/contracts";
 import { Effect, Exit, Layer, ManagedRuntime, PubSub, Scope, Stream } from "effect";
+import { SqlClient } from "effect/unstable/sql/SqlClient";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
@@ -186,7 +187,10 @@ async function waitForThread(
 
 describe("ProviderRuntimeIngestion", () => {
   let runtime: ManagedRuntime.ManagedRuntime<
-    OrchestrationEngineService | ProviderRuntimeIngestionService | ProjectionSnapshotQuery,
+    | OrchestrationEngineService
+    | ProviderRuntimeIngestionService
+    | ProjectionSnapshotQuery
+    | SqlClient,
     unknown
   > | null = null;
   let scope: Scope.Closeable | null = null;
@@ -247,6 +251,16 @@ describe("ProviderRuntimeIngestion", () => {
     const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
     const snapshotQuery = await runtime.runPromise(Effect.service(ProjectionSnapshotQuery));
     const ingestion = await runtime.runPromise(Effect.service(ProviderRuntimeIngestionService));
+    const sql = await runtime.runPromise(Effect.service(SqlClient));
+    /** The disk of the database is full: SQLite itself says so, it may not grow. */
+    const diskFull = async (full: boolean) => {
+      const [now] = await Effect.runPromise(
+        sql<{ readonly page_count: number }>`PRAGMA page_count`.withoutTransform,
+      );
+      await Effect.runPromise(
+        sql.unsafe(`PRAGMA max_page_count = ${full ? now!.page_count : 1_000_000}`),
+      );
+    };
     scope = await Effect.runPromise(Scope.make("sequential"));
     await Effect.runPromise(ingestion.start().pipe(Scope.provide(scope)));
     const drain = () => Effect.runPromise(ingestion.drain);
@@ -316,8 +330,50 @@ describe("ProviderRuntimeIngestion", () => {
       emit: provider.emit,
       setProviderSession: provider.setSession,
       drain,
+      diskFull,
     };
   }
+
+  it("writes an answer and the end of its turn when a full disk has room again", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const event = {
+      provider: ProviderDriverKind.make("codex"),
+      threadId: asThreadId("thread-1"),
+      createdAt: now,
+      turnId: asTurnId("turn-disk"),
+    };
+    harness.emit({ ...event, type: "turn.started", eventId: asEventId("evt-disk-started") });
+    await waitForThread(harness.readModel, (thread) => thread.session?.status === "running");
+
+    await harness.diskFull(true);
+    // More than the free space inside the pages the database already has.
+    const answer = "The answer. ".repeat(4000).trim();
+    harness.emit({
+      ...event,
+      type: "item.completed",
+      eventId: asEventId("evt-disk-answer"),
+      itemId: asItemId("item-disk"),
+      payload: { itemType: "assistant_message", status: "completed", detail: answer },
+    });
+    harness.emit({
+      ...event,
+      type: "turn.completed",
+      eventId: asEventId("evt-disk-completed"),
+      payload: { state: "completed" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await harness.diskFull(false);
+
+    const thread = await waitForThread(
+      harness.readModel,
+      (entry) => entry.session?.status === "ready" && entry.session.activeTurnId === null,
+      5000,
+    );
+    expect(
+      thread.messages.filter((message) => message.role === "assistant").map((entry) => entry.text),
+    ).toEqual([answer]);
+  });
 
   it("maps turn started/completed events into thread session updates", async () => {
     const harness = await createHarness();

@@ -46,10 +46,13 @@ export interface TurnStartInboxShape {
     readonly turnId: TurnId;
   }) => Effect.Effect<void, ProjectionRepositoryError>;
 
-  /** The chat shows this turn: its messages are safe. */
-  readonly recorded: (input: {
+  /**
+   * The messages of this chat whose turn is on record by now are safe. Every
+   * such turn, not the active one only: an answer to a quick second message
+   * may come while the first turn is the one the chat shows (Codex).
+   */
+  readonly settleRecorded: (input: {
     readonly threadId: ThreadId;
-    readonly turnId: TurnId;
   }) => Effect.Effect<void, ProjectionRepositoryError>;
 
   /** After a crash it is handed over once more. */
