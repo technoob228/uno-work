@@ -54,6 +54,13 @@ describe("a Claude that stays for its background command", () => {
         const pids = fileSystem
           .readFileString(path.join(directory, "pids"))
           .pipe(Effect.map((text) => text.trim().split("\n").map(Number)));
+        // It does not listen to SIGTERM, and would outlive the test.
+        yield* Effect.addFinalizer(() =>
+          pids.pipe(
+            Effect.map((all) => all.filter(isAlive).forEach((pid) => process.kill(pid, "SIGKILL"))),
+            Effect.ignore,
+          ),
+        );
         const adapter = yield* makeClaudeAdapter(
           Schema.decodeSync(ClaudeSettings)({ binaryPath }),
           { environment: { PATH: process.env.PATH ?? "", HOME: directory } },
