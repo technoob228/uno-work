@@ -24,6 +24,7 @@ import {
   toPersistenceDecodeError,
   toPersistenceSqlError,
 } from "../../persistence/Errors.ts";
+import { findAllRemembered } from "../../persistence/rememberedRows.ts";
 import { ProjectionProjectRepository } from "../../persistence/Services/ProjectionProjects.ts";
 import { ProjectionProjectRepositoryLive } from "../../persistence/Layers/ProjectionProjects.ts";
 import { RepositoryIdentityResolver } from "../../project/Services/RepositoryIdentityResolver.ts";
@@ -67,7 +68,6 @@ function pendingForYouOfRow(raw: string | null | undefined) {
 }
 
 const decodeReadModel = Schema.decodeUnknownEffect(OrchestrationReadModel);
-const decodeShellSnapshot = Schema.decodeUnknownEffect(OrchestrationShellSnapshot);
 const decodeThread = Schema.decodeUnknownEffect(OrchestrationThread);
 const makeProjectionSnapshotQuery = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -226,8 +226,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const listThreadRows = SqlSchema.findAll({
-    Request: Schema.Void,
+  const listThreadRows = findAllRemembered({
+    key: "threadId",
     Result: ProjectionThreadDbRowSchema,
     execute: () =>
       sql`
@@ -344,8 +344,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const listThreadSessionRows = SqlSchema.findAll({
-    Request: Schema.Void,
+  const listThreadSessionRows = findAllRemembered({
+    key: "threadId",
     Result: ProjectionThreadSessionDbRowSchema,
     execute: () =>
       sql`
@@ -386,8 +386,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const listLatestTurnRows = SqlSchema.findAll({
-    Request: Schema.Void,
+  const listLatestTurnRows = findAllRemembered({
+    key: "threadId",
     Result: ProjectionLatestTurnDbRowSchema,
     execute: () =>
       sql`
@@ -410,8 +410,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const listActiveLatestTurnRows = SqlSchema.findAll({
-    Request: Schema.Void,
+  const listActiveLatestTurnRows = findAllRemembered({
+    key: "threadId",
     Result: ProjectionLatestTurnDbRowSchema,
     execute: () =>
       sql`
@@ -739,7 +739,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listThreadRows(undefined).pipe(
+          listThreadRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getSnapshot:listThreads:query",
@@ -771,7 +771,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listThreadSessionRows(undefined).pipe(
+          listThreadSessionRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getSnapshot:listThreadSessions:query",
@@ -787,7 +787,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listLatestTurnRows(undefined).pipe(
+          listLatestTurnRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getSnapshot:listLatestTurns:query",
@@ -1053,7 +1053,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listThreadRows(undefined).pipe(
+          listThreadRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getCommandReadModel:listThreads:query",
@@ -1069,7 +1069,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listThreadSessionRows(undefined).pipe(
+          listThreadSessionRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getCommandReadModel:listThreadSessions:query",
@@ -1077,7 +1077,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listLatestTurnRows(undefined).pipe(
+          listLatestTurnRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getCommandReadModel:listLatestTurns:query",
@@ -1273,7 +1273,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listThreadRows(undefined).pipe(
+          listThreadRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getShellSnapshot:listThreads:query",
@@ -1281,7 +1281,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listThreadSessionRows(undefined).pipe(
+          listThreadSessionRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getShellSnapshot:listThreadSessions:query",
@@ -1289,7 +1289,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
-          listActiveLatestTurnRows(undefined).pipe(
+          listActiveLatestTurnRows().pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
                 "ProjectionSnapshotQuery.getShellSnapshot:listLatestTurns:query",
@@ -1341,7 +1341,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               sessionRows.map((row) => [row.threadId, mapSessionRow(row)] as const),
             );
 
-            const snapshot = {
+            // Not checked against its schema: every row was on its way in, and the
+            // RPC layer checks the whole on its way out. With 2500 chats one more
+            // time is a tenth of a second in which the server answers nobody.
+            return {
               snapshotSequence: computeSnapshotSequence(stateRows),
               projects: projectRows
                 .filter((row) => row.deletedAt === null)
@@ -1398,15 +1401,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   }),
                 ),
               updatedAt: updatedAt ?? new Date(0).toISOString(),
-            };
-
-            return yield* decodeShellSnapshot(snapshot).pipe(
-              Effect.mapError(
-                toPersistenceDecodeError(
-                  "ProjectionSnapshotQuery.getShellSnapshot:decodeShellSnapshot",
-                ),
-              ),
-            );
+            } satisfies OrchestrationShellSnapshot;
           }),
         ),
         Effect.mapError((error) => {

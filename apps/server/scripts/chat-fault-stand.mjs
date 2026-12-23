@@ -401,7 +401,7 @@ const APP = path.resolve(process.env.APP ?? path.join(path.dirname(SELF), ".."))
 const BIN = path.join(APP, "src/bin.ts");
 const PORT = Number(process.env.PORT ?? 14_300);
 /** Everything a chat may be on: its instance and model. */
-const AGENTS = {
+export const AGENTS = {
   claude: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
   codex: { instanceId: "codex", model: "gpt-5.5" },
   acp: { instanceId: "harness-fake", model: "fake-1" },
@@ -415,7 +415,7 @@ const run = (args, env) =>
     ),
   );
 
-class Computer {
+export class Computer {
   constructor(root, name, port) {
     Object.assign(this, { name, port, dir: path.join(root, name) });
     this.state = path.join(this.dir, "base/userdata");
@@ -1076,4 +1076,5 @@ async function main() {
 if (mode === "--acp") await acpAgent();
 else if (mode === "--claude") await claudeAgent(process.argv.slice(4));
 else if (mode === "--codex") await codexAgent(process.argv.slice(4));
-else await main();
+// Imported (big-db-stand.mjs): only the computer.
+else if (process.argv[1] === SELF) await main();

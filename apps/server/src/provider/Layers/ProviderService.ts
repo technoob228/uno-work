@@ -217,6 +217,12 @@ function readPersistedModelSelection(
   return Schema.is(ModelSelection)(raw) ? raw : undefined;
 }
 
+/** The last stop (or this one) has written it down, nothing is left to say. */
+const isWrittenAsStopped = (binding: ProviderRuntimeBinding): boolean => {
+  const payload = binding.runtimePayload as { readonly activeTurnId?: unknown } | null | undefined;
+  return binding.status === "stopped" && (payload?.activeTurnId ?? null) === null;
+};
+
 function readPersistedCwd(
   runtimePayload: ProviderRuntimeBinding["runtimePayload"],
 ): string | undefined {
@@ -1569,7 +1575,12 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       }),
     ).pipe(Effect.asVoid);
     yield* Effect.forEach(currentAdapters, ([, adapter]) => adapter.stopAll()).pipe(Effect.asVoid);
-    const bindings = yield* directory.listBindings().pipe(Effect.orElseSucceed(() => []));
+    // Only the chats that had an agent: the rest say "stopped" already. Writing
+    // all 2500 again took two seconds, as long as the desktop lets a stop take.
+    const bindings = yield* directory.listBindings().pipe(
+      Effect.map((all) => all.filter((binding) => !isWrittenAsStopped(binding))),
+      Effect.orElseSucceed(() => []),
+    );
     yield* Effect.forEach(bindings, (binding) => {
       const providerInstanceId = dieOnMissingBindingInstanceId("ProviderService.stopAll", binding);
       return directory.upsert({
