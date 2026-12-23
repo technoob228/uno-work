@@ -85,6 +85,10 @@ describe("wishesWithoutTask: what was said and nobody started", () => {
     const answer = message("bot", "The bank declined the card.");
     expect(ids(message("user", `What is this red banner?${file}`), answer)).toEqual([]);
     expect(ids(message("user", `Put these prices on the site${file}`), answer)).toHaveLength(1);
+    const picture =
+      "\n\n**checkout-error.png** (image)\n- On the computer: `/home/a/p/.uno/media/2026-12/checkout-error.png`\n- Uno Drive: `Recordings/2026-12/checkout-error.png`\n- Link: https://console.uno4.dev/api/v1/drive/d/6483a470c9bd3fa27bdd7e6b";
+    expect(ids(message("user", `What is this red banner?${picture}`), answer)).toEqual([]);
+    expect(ids(message("user", `What is this red banner?${file}${picture}`), answer)).toEqual([]);
   });
 
   it("skips what the Quick Bar already did", () => {

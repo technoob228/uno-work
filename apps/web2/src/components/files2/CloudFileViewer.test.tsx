@@ -4,9 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { cloudQueryKeys } from "./useCloudProjects";
 
-vi.mock("../preview/PreviewBodyRenderers", () => ({
-  wrapHtmlForPreview: (content: string) => content,
-}));
 vi.mock("./CloudTextEditor", () => ({
   CloudTextEditor: (props: { content: string }) => <p>editor {props.content}</p>,
 }));

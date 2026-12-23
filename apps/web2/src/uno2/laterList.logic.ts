@@ -6,6 +6,7 @@
  *
  * @module uno2/laterList.logic
  */
+import { extractSentFiles } from "./botMessageFiles";
 import { parseUserMessageAttachments } from "./botStreamState";
 import type { BotMessage } from "./types";
 
@@ -201,8 +202,8 @@ export function wishesWithoutTask(
     const at = Date.parse(message.created_at);
     if (!Number.isFinite(at) || at < options.since) continue;
     if (options.now - at > CAPTURE_WINDOW_MS || message.surface === "quick") continue;
-    // The words say what it is; a file that went with them doesn't turn a question into work.
-    const words = parseUserMessageAttachments(message.text).text;
+    // The words say what it is; files and pictures that went with them don't turn a question into work.
+    const words = extractSentFiles(parseUserMessageAttachments(message.text).text).text;
     if ((message.task_ids?.length ?? 0) > 0 || !isWish(words)) continue;
     // A reply to the bot's own question belongs to that question.
     if (ordered[index - 1]?.cards?.some((card) => card.kind === "choice")) continue;

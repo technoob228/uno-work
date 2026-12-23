@@ -12,7 +12,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { fileKindOf, formatFileSize } from "../files/fileTypes";
 import { MarkdownDocument } from "../files/openers/textOpeners";
 import { HtmlFileFrame } from "../preview/HtmlFileFrame";
-import { wrapHtmlForPreview } from "../preview/PreviewBodyRenderers";
 import { Button } from "../ui/button";
 import { DocumentStatusPill } from "../../documentBuffer/DocumentStatusPill";
 import { useDocumentBufferStore } from "../../documentBuffer/documentBufferStore";
@@ -104,7 +103,7 @@ export function CloudFileViewer(props: {
         environmentId={undefined}
         path={undefined}
         content={data.content}
-        fallbackSrcDoc={wrapHtmlForPreview(data.content)}
+        fallbackSrcDoc={data.content}
       />
     ) : kind === "markdown" ? (
       <div className="mx-auto max-w-3xl px-6 py-5">
