@@ -631,8 +631,7 @@ export function SummonBar() {
   }, []);
   const dictation = useDictation({
     micPermissionStatus: summonState?.permissions.microphone,
-    onRecordedClip: (clip) =>
-      keepQuickBarVoice(clip, primaryEnvironmentId, activeBotProjectRoot),
+    onRecordedClip: (clip) => keepQuickBarVoice(clip, primaryEnvironmentId, activeBotProjectRoot),
     onLiveStart: () => {
       dropQuickBarVoice();
       retryPicturesRef.current = null;
@@ -668,7 +667,7 @@ export function SummonBar() {
         textareaRef.current?.focus();
       }
     },
-    onError: (message, retry) => {
+    onError: (message, retry, heard) => {
       setPartialTranscript("");
       // Never guess words: a failed take waits for Retry (and is then sent).
       retrySendRef.current = autoSendNextTranscriptRef.current && retry !== null;
@@ -691,7 +690,10 @@ export function SummonBar() {
             "Microphone access is off for Uno Work. Allow it in System Settings → Privacy & Security → Microphone.",
         });
       } else {
-        setStatusError(retry ? "Couldn't hear that — tap Retry." : message);
+        const missed = heard
+          ? "Only part of it was heard. Tap Retry."
+          : "Couldn't hear that — tap Retry.";
+        setStatusError(retry ? missed : message);
       }
     },
   });
