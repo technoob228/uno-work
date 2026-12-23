@@ -224,8 +224,137 @@ describe("askCourier", () => {
     console_.asks[0]!.decidedBy = "telegram";
     console_.asks[0]!.takenBy = "somebody else";
     expect(await courier.close("bridge-1", "expired", { waitMs: WAIT_MS })).toBe("expired");
-    expect(courier.alreadyRan("bridge-1")).toBe(true);
+    expect(courier.inVain("bridge-1")).toBe("used");
   });
+
+  /** A tool call that already answered "waiting": nobody holds for it. */
+  const queued = (): OpenAskInput =>
+    ask({
+      call: {
+        tool: "site_publish",
+        title: "Publish the site",
+        detail: "landing.example",
+        sensitive: false,
+        askerName: "Landing page",
+        inboxItemId: null,
+        replay: { tool: "site_publish", args: { path: "/site" }, cwd: "/work" },
+        queued: true,
+      },
+    });
+  const withNotices = (started: ReturnType<typeof start>) => {
+    const notices: string[] = [];
+    started.courier.onNotice((one, notice) => notices.push(`${one.key} ${notice}`));
+    return { ...started, notices };
+  };
+
+  it("time is up with no network: an Allow found later runs nothing, and the chat hears of it", async () => {
+    const { courier, decisions, notices } = withNotices(start());
+    await open(courier, queued());
+    await courier.reach("bridge-1", WAIT_MS);
+    console_.online = false;
+    console_.asks[0]!.status = "allowed";
+    console_.asks[0]!.decidedBy = "telegram";
+    expect(await courier.close("bridge-1", "expired", { waitMs: 30 })).toBe("expired");
+    expect(courier.inVain("bridge-1")).toBeNull();
+    expect(notices).toEqual([]);
+
+    console_.online = true;
+    await until(() => courier.list().length === 0);
+    expect(notices).toEqual(["bridge-1 missed"]);
+    expect(decisions).toEqual([]);
+    expect(takes()).toEqual([]);
+    // Used up unrun: the chat may ask anew, and this one must not run besides.
+    expect(console_.asks[0]!.takenBy).toBe("settled");
+  });
+
+  it("time is up with no network and nobody had answered: no second message", async () => {
+    const { courier, notices } = withNotices(start());
+    await open(courier, queued());
+    await courier.reach("bridge-1", WAIT_MS);
+    console_.online = false;
+    expect(await courier.close("bridge-1", "expired", { waitMs: 30 })).toBe("expired");
+    console_.online = true;
+    await until(() => courier.list().length === 0);
+    expect(console_.asks[0]!.status).toBe("expired");
+    expect(notices).toEqual([]);
+  });
+
+  it("the chat heard that the time was up, then a restart: only the late Allow is news", async () => {
+    const before = start();
+    await open(before.courier, queued());
+    await before.courier.reach("bridge-1", WAIT_MS);
+    console_.online = false;
+    await before.courier.close("bridge-1", "expired", { waitMs: 30 });
+    before.courier.stop();
+    console_.asks[0]!.status = "allowed";
+    console_.asks[0]!.decidedBy = "console";
+    console_.online = true;
+
+    const after = start();
+    expect(await after.courier.leftovers()).toEqual([]);
+    // Found out before anybody could tell the chat: kept until then.
+    await until(() => after.courier.list().length === 0);
+    expect(withNotices(after).notices).toEqual(["bridge-1 missed"]);
+  });
+
+  it("allowed in time, but the network goes before it is taken: said so, used up unrun", async () => {
+    const real = console_.fetch;
+    let asked = false;
+    console_ = {
+      ...console_,
+      fetch: async (input, init) => {
+        if (!input.endsWith("/take")) return real(input, init);
+        asked = true;
+        throw new TypeError("fetch failed");
+      },
+    };
+    const { courier, decisions, notices } = withNotices(start());
+    await open(courier, queued());
+    await courier.reach("bridge-1", WAIT_MS);
+    console_.decide("ask-1", "allowed");
+    await until(() => asked);
+    expect(await courier.close("bridge-1", "expired", { waitMs: 30 })).toBe("expired");
+    expect(courier.inVain("bridge-1")).toBe("missed");
+    await until(() => courier.list().length === 0);
+    expect(console_.asks[0]!.takenBy).toBe("settled");
+    expect(decisions).toEqual([]);
+    // Whoever closed it says so; once is enough.
+    expect(notices).toEqual([]);
+  });
+
+  it("closed twice while the Allow is being taken: nobody is left waiting", async () => {
+    const door = heldTakes();
+    const { courier } = start();
+    await open(courier, queued());
+    await courier.reach("bridge-1", WAIT_MS);
+    console_.decide("ask-1", "allowed");
+    await until(door.asked);
+    const first = courier.close("bridge-1", "expired", { waitMs: 30 });
+    const second = courier.close("bridge-1", "withdrawn", { waitMs: WAIT_MS });
+    expect(await first).toBe("expired");
+    door.open();
+    expect(await second).toBe("withdrawn");
+    await until(() => courier.list().length === 0);
+  });
+
+  for (const status of [404, 405]) {
+    it(`the console doesn't know "take" (${status}): asked once, then it waits here only`, async () => {
+      console_.noTake = status;
+      const { courier, decisions, notices } = withNotices(start());
+      await open(courier, queued());
+      await courier.reach("bridge-1", WAIT_MS);
+      console_.decide("ask-1", "allowed");
+      await until(() => notices.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(notices).toEqual(["bridge-1 only_here"]);
+      expect(takes()).toHaveLength(1);
+      expect(console_.asks).toHaveLength(1);
+      expect(decisions).toEqual([]);
+      expect(await courier.reach("bridge-1", WAIT_MS)).toBeNull();
+      // Their Allow on this computer is an answer like before.
+      expect(await courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("allowed");
+    });
+  }
 
   /** Every `take` waits at the door until `open`; the console hears it only then. */
   const heldTakes = () => {
@@ -296,7 +425,7 @@ describe("askCourier", () => {
     await second.courier.adopt("bridge-1");
     await until(() => second.decisions.length > 0);
     expect(second.decisions).toEqual([{ key: "bridge-1", status: "expired" }]);
-    expect(second.courier.alreadyRan("bridge-1")).toBe(true);
+    expect(second.courier.inVain("bridge-1")).toBe("used");
   });
 
   it("409 on closing: the console's answer counts", async () => {

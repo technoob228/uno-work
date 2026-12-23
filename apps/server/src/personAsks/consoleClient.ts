@@ -114,6 +114,8 @@ export type TakeAskResult =
   | { readonly kind: "taken" }
   /** Nothing to take under this id for this computer. */
   | { readonly kind: "not_found" }
+  /** This console can't give an Allow out: an older one, or switched off for the account. */
+  | { readonly kind: "unsupported" }
   | AskCallProblem;
 
 export type DecisionsResult =
@@ -337,6 +339,7 @@ export function makePersonAsksClient(options?: {
         return { kind: error === "ASK_ALREADY_TAKEN" ? "taken" : "not_found" };
       }
       if (answer.status === 404 && error === "ASK_NOT_FOUND") return { kind: "not_found" };
+      if ([404, 405, 501].includes(answer.status)) return { kind: "unsupported" };
       return problemOf(answer);
     },
     decisions: async (caller, after) => {

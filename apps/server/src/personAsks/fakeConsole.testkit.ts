@@ -33,6 +33,8 @@ export interface FakeConsole {
   tooMany: boolean;
   /** Files the request but the answer never arrives. */
   loseAnswers: boolean;
+  /** An older console doesn't know `take` and answers with this status. */
+  noTake: number | null;
   /** So many answers to `take` get lost on the way back. */
   loseTakes: number;
   /** Answers say who decided (an older console doesn't). */
@@ -65,6 +67,7 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
     online: true,
     tooMany: false,
     loseAnswers: false,
+    noTake: null,
     loseTakes: 0,
     saysWho: true,
     telegram: "sent",
@@ -136,6 +139,7 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
 
       const take = /^\/api\/v1\/work\/asks\/([^/]+)\/take$/.exec(url.pathname);
       if (method === "POST" && take !== null) {
+        if (fake.noTake !== null) return new Response("<html>", { status: fake.noTake });
         const ask = fake.asks.find((one) => one.id === take[1] && one.token === token);
         if (ask === undefined) return json(404, { error: "ASK_NOT_FOUND" });
         const { taker } = JSON.parse(String(init?.body)) as { readonly taker: string };

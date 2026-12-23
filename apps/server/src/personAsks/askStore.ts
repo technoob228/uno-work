@@ -69,6 +69,8 @@ export interface AskRecord {
   readonly decision: AskFinalStatus | null;
   /** Answered here; the console still has to hear it. */
   readonly settle: AskFinalStatus | null;
+  /** Its time was up and the chat heard so; only the console still has to. */
+  readonly told?: boolean;
   readonly call: AskToolCall | null;
 }
 

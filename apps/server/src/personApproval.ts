@@ -52,6 +52,7 @@ import { toolApprovalButtons } from "./manager/connectorButtons.ts";
 import { detectReplyLanguage } from "./manager/connectorReplyText.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
+import type { AllowInVain } from "./personAsks/askCourier.ts";
 import type { AskReplay } from "./personAsks/askStore.ts";
 import { telegramHasIt, whereToAnswer, type ApprovalPlace } from "./personAsks/askWords.ts";
 import { PersonAsks, type PersonAsksShape } from "./personAsks/PersonAsks.ts";
@@ -76,13 +77,8 @@ export const ANSWER_HERE_FIRST_MS = 8_000;
 /** The agent's "it waits, answer there" needs the console's word; no longer than this. */
 const PLACE_WAIT_MS = 15_000;
 
-/**
- * What came of a request. `not_saved`: allowed, but the run could not be
- * written down (a full disk), and a restart might have run it once more.
- * `used`: allowed, but that answer already ran the call — this computer was
- * restored from a snapshot, or it is a copy.
- */
-export type LateApprovalResult = LateToolApprovalOutcome | "not_saved" | "used";
+/** What came of a request; {@link AllowInVain}: allowed, and yet not done. */
+export type LateApprovalResult = LateToolApprovalOutcome | AllowInVain;
 
 /** Inbox rows of open approvals → the request they answer (Allow / Decline on the row). */
 const requestByInboxItem = new Map<string, string>();
@@ -157,9 +153,11 @@ export function lateApprovalNote(
     case "denied":
       return `${UNO_WORK_NOTE_PREFIX}The person declined "${title}". Don't retry or work around it; ask what they'd like instead, in one short line.`;
     case "timeout":
-      return `${UNO_WORK_NOTE_PREFIX}Nobody allowed "${title}" within ${Math.round(APPROVAL_HOLD_MS / 3_600_000)} hours, so it was not done. Tell the person in one short line; ask again only if they want it.`;
+      return `${UNO_WORK_NOTE_PREFIX}No answer to "${title}" reached Uno Work within ${Math.round(APPROVAL_HOLD_MS / 3_600_000)} hours, so it was not done. Tell the person in one short line; ask again only if they want it.`;
     case "used":
       return `${UNO_WORK_NOTE_PREFIX}The person allowed "${title}", but their answer was already used once: Uno Work restarted, or this computer was restored from a copy. So it may be done or not. Check before trying again, and tell them in one short line.`;
+    case "missed":
+      return `${UNO_WORK_NOTE_PREFIX}The person allowed "${title}", but their answer could not be used here before the time was up, so it was not done. Tell them in one short line and ask again if it is still needed.`;
     case "not_saved":
       return `${UNO_WORK_NOTE_PREFIX}The person allowed "${title}", but this computer could not write that down (is its disk full?), so it was not done. Tell them in one short line; ask again once there is free space.`;
   }
@@ -404,10 +402,14 @@ export const askPersonApproval = (
         if (asks === null || requestIdSeen === null || outcome === "denied") {
           return yield* settle(outcome);
         }
+        if (outcome === "timeout") {
+          // No run to write down: maybe nobody answered at all. When this meets
+          // an Allow at the console after all, closing writes the run down.
+          const final = yield* settle(outcome);
+          return final === "timeout" ? (asks.inVain(requestIdSeen) ?? final) : final;
+        }
         yield* Deferred.await(remembered);
-        // The time being up here may still meet an Allow at the console.
-        const written = yield* asks.started(requestIdSeen);
-        if (!written && outcome === "approved") {
+        if (!(yield* asks.started(requestIdSeen))) {
           over = true;
           yield* Effect.andThen(settleRow, retireButtons);
           yield* asks.close(requestIdSeen, "withdrawn");
@@ -415,8 +417,7 @@ export const askPersonApproval = (
         }
         const final = yield* settle(outcome);
         if (final !== "approved") yield* asks.finished(requestIdSeen);
-        if (final === "timeout" && asks.alreadyRan(requestIdSeen)) return "used";
-        return final === "approved" && !written ? "not_saved" : final;
+        return final === "timeout" ? (asks.inVain(requestIdSeen) ?? final) : final;
       });
 
     /** The chat was stopped, or its harness went away: the request goes with the call. */

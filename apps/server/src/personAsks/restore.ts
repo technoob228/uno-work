@@ -24,6 +24,7 @@ import {
   type PersonApprovalServices,
 } from "../personApproval.ts";
 import type { UnoWorkToolDeps } from "../unoWork/tools.ts";
+import type { AskNotice } from "./askCourier.ts";
 import type { AskRecord, AskReplay, AskToolCall } from "./askStore.ts";
 import type { PersonAsksShape } from "./PersonAsks.ts";
 
@@ -60,6 +61,12 @@ export const takenBackNote = (title: string): string =>
 export const changedNote = (title: string): string =>
   `${UNO_WORK_NOTE_PREFIX}The person allowed "${title}", but after a restart of Uno Work the same call would do something else, so it was not done. Tell them in one short line; ask again if it is still needed.`;
 
+/** What a chat hears about its request apart from an answer. */
+export const noticeText = (title: string, notice: AskNotice): string =>
+  notice === "only_here"
+    ? `${UNO_WORK_NOTE_PREFIX}The person allowed "${title}" away from this computer, but that can't be used here, so it was not done yet. It still waits for their Allow on this computer: in this chat or the Inbox. Tell them in one short line; don't retry or work around it.`
+    : lateApprovalNote(title, notice, null);
+
 /**
  * The tools' "ask the person" for a call the person already allowed: yes to
  * the very same request, no to any other (`changed` says it happened).
@@ -93,6 +100,12 @@ const markRead = (services: PersonApprovalServices, call: AskToolCall) =>
 export const restoreToolAsks = (deps: RestoreDeps): Effect.Effect<void, never, BrowserBridge> =>
   Effect.gen(function* () {
     const { asks, tell } = deps;
+    yield* asks.onNotice(({ call, threadId, title }, notice) =>
+      Effect.gen(function* () {
+        if (!(yield* deps.chatIsOpen(threadId))) return;
+        yield* tell(threadId, noticeText(call?.title ?? title, notice));
+      }),
+    );
     for (const call of yield* asks.interrupted) {
       yield* tell(call.threadId, interruptedNote(call.title));
     }

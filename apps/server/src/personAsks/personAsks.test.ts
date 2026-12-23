@@ -495,6 +495,94 @@ describe("the daemon restarts while a request waits", () => {
     expect(after.told[0]!.text).toContain("and it ran");
   });
 
+  /** The time is up with no network, and the daemon dies while it still waits for one. */
+  const diesAtTheDeadline = async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    const before = await daemon();
+    const { late } = await before.ask();
+    fake.online = false;
+    await Effect.runPromise(
+      before.bridge.expireToolApproval({ requestId: before.openRequestId() }),
+    );
+    await until(() => before.asks.list()[0]?.settle === "expired");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(late).toEqual([]);
+    await before.stop();
+    fake.online = true;
+  };
+
+  it("dies at the deadline, and nobody had answered: the chat hears just that", async () => {
+    await diesAtTheDeadline();
+    fake.asks[0]!.status = "expired";
+    fake.asks[0]!.decidedBy = "system";
+
+    const after = await daemon();
+    await after.restore();
+    await until(() => after.told.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(after.told).toHaveLength(1);
+    expect(after.told[0]!.text).toContain('No answer to "Publish the site"');
+    expect(after.told[0]!.text).not.toContain("allowed");
+    expect(after.replayed).toEqual([]);
+    await after.stop();
+
+    const third = await daemon();
+    await third.restore();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(third.told).toEqual([]);
+  });
+
+  it("dies at the deadline, but the person had allowed it in time: runs once", async () => {
+    await diesAtTheDeadline();
+    fake.asks[0]!.status = "allowed";
+    fake.asks[0]!.decidedBy = "telegram";
+
+    const after = await daemon();
+    await after.restore();
+    await until(() => after.told.length > 0);
+    expect(after.replayed).toHaveLength(1);
+    expect(after.told.map((one) => one.text)).toEqual([expect.stringContaining("and it ran")]);
+  });
+
+  it("the time is up and the Allow comes at the last look: the run is written down", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    const work = await daemon();
+    let onDisk = "";
+    const late: string[] = [];
+    await work.ask({
+      onLate: (outcome) =>
+        Effect.promise(async () => {
+          onDisk = await fs.readFile(path.join(stateDir, PERSON_ASK_RUNS_FILE), "utf8");
+          late.push(outcome);
+        }),
+    });
+    fake.asks[0]!.status = "allowed"; // the long-poll hasn't brought it yet
+    fake.asks[0]!.decidedBy = "telegram";
+    await Effect.runPromise(work.bridge.expireToolApproval({ requestId: work.openRequestId() }));
+    await until(() => late.length > 0);
+    expect(late).toEqual(["approved"]);
+    expect(onDisk).toContain('"started"');
+    expect(onDisk).not.toContain('"finished"');
+    await until(() => work.asks.list().length === 0);
+  });
+
+  it("the console can't give the Allow out: the chat says where to press, and that works", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    fake.noTake = 404;
+    const work = await daemon();
+    await work.restore();
+    const { late } = await work.ask();
+    fake.decide("ask-1", "allowed");
+    await until(() => work.told.length > 0);
+    expect(work.told[0]!.text).toContain("still waits for their Allow on this computer");
+    expect(late).toEqual([]);
+    expect(await work.unread()).toHaveLength(1);
+    await work.allow(work.openRequestId());
+    await until(() => late.length > 0);
+    expect(late).toEqual(["approved"]);
+    expect(work.told).toHaveLength(1);
+  });
+
   it("this computer's own earlier Allow is no consent: not run, the chat is told to check", async () => {
     const before = await daemon();
     const { late } = await before.ask();

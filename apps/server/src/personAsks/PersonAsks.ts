@@ -26,7 +26,13 @@ import {
 } from "../remoteComputers/remoteChatStore.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { UNO_GATEWAY_KEY_PREFIX } from "../unoGatewayKey.ts";
-import { makeAskCourier, type AskReach, type AsksAvailability } from "./askCourier.ts";
+import {
+  makeAskCourier,
+  type AllowInVain,
+  type AskNotice,
+  type AskReach,
+  type AsksAvailability,
+} from "./askCourier.ts";
 import { makeFileAskRuns, type AskRun } from "./askRuns.ts";
 import { makeFileAskStore, type AskRecord, type AskToolCall } from "./askStore.ts";
 import {
@@ -65,8 +71,12 @@ export interface PersonAsksShape {
   readonly started: (key: string) => Effect.Effect<boolean>;
   readonly finished: (key: string) => Effect.Effect<void>;
   readonly interrupted: Effect.Effect<ReadonlyArray<AskRun>>;
-  /** The console knows this Allow as already used, here or by a copy of this computer. */
-  readonly alreadyRan: (key: string) => boolean;
+  /** The person allowed it, but that Allow must not run anything any more: why. */
+  readonly inVain: (key: string) => AllowInVain | null;
+  /** Who tells the chats what they have to hear apart from a decision. */
+  readonly onNotice: (
+    handler: (ask: AskRecord, notice: AskNotice) => Effect.Effect<void>,
+  ) => Effect.Effect<void>;
   readonly get: (key: string) => AskRecord | null;
   readonly list: () => ReadonlyArray<AskRecord>;
   readonly leftovers: Effect.Effect<ReadonlyArray<AskRecord>>;
@@ -243,7 +253,13 @@ export const makePersonAsks = (options?: {
       started: (key) => Effect.promise(() => courier.started(key)),
       finished: (key) => Effect.promise(() => courier.finished(key)),
       interrupted: Effect.promise(() => courier.interrupted()),
-      alreadyRan: courier.alreadyRan,
+      inVain: courier.inVain,
+      onNotice: (handler) =>
+        Effect.sync(() =>
+          courier.onNotice((ask, notice) => {
+            fork(handler(ask, notice));
+          }),
+        ),
       get: courier.get,
       list: courier.list,
       leftovers: Effect.promise(() => courier.leftovers()),

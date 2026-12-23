@@ -18,6 +18,10 @@
  *   the person as its author, and the call must never have started here
  *   ({@link AskRuns}). This computer's own earlier Allow was used already; an
  *   Allow by nobody in particular is asked again.
+ * - **The time is up.** The console gets a last look: an Allow given in time
+ *   still counts. With no network for longer than that it does not: the chat
+ *   hears that no answer came, and later, should there have been an Allow,
+ *   that it came to nothing ({@link AskNotice}). It is used up unrun.
  * - **No feature, no network, too many requests.** The request simply stays
  *   on this computer, as before; nothing fails and nothing is logged. The
  *   network coming back files it.
@@ -108,8 +112,10 @@ export interface AskCourier {
   readonly finished: (key: string) => Promise<void>;
   /** Calls the previous run of the daemon started and never finished (once). */
   readonly interrupted: () => Promise<ReadonlyArray<AskRun>>;
-  /** The request ended because its Allow had been used before (here, or by a copy). */
-  readonly alreadyRan: (key: string) => boolean;
+  /** The person allowed it, but that Allow must not run anything any more: why. */
+  readonly inVain: (key: string) => AllowInVain | null;
+  /** Who tells the chat what it has to hear apart from a decision. */
+  readonly onNotice: (handler: (ask: AskRecord, notice: AskNotice) => void) => void;
   /** Who gets the decisions of a kind of requests. */
   readonly onDecision: (source: AskRecord["source"], handler: AskDecisionHandler) => void;
   /** Requests of the daemon's previous run nobody took over yet. */
@@ -133,6 +139,20 @@ export interface AskCourierDeps {
   /** Ids and states only — never a request's words. */
   readonly log?: (message: string, fields: Record<string, string>) => void;
 }
+
+/**
+ * Why the person's Allow runs nothing. `used`: it ran the call before, here or
+ * by a copy of this computer. `missed`: it couldn't be used before the time was
+ * up. `not_saved`: the run could not be written down.
+ */
+export type AllowInVain = "used" | "missed" | "not_saved";
+
+/**
+ * For the chat of a call nobody holds for. `only_here`: the console can't give
+ * the person's Allow out, so they have to press it on this computer. The rest:
+ * it came after the chat had heard that nobody answered.
+ */
+export type AskNotice = "only_here" | "missed" | "used";
 
 /** What the console says became of a request. */
 interface Decided {
@@ -266,6 +286,8 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
   const triedOnce = new Set<string>();
   const reachWaiters = new Map<string, Array<() => void>>();
   const closeWaiters = new Map<string, (status: AskFinalStatus) => void>();
+  /** Of these, the ones whose answer is known or being written down right now. */
+  const answering = new WeakSet<(status: AskFinalStatus) => void>();
   const stopController = new AbortController();
   let rev = 0;
   let polling = false;
@@ -278,7 +300,16 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
   /** Requests whose call ever started here. */
   const usedAllows = new Set<string>();
   let interrupted: ReadonlyArray<AskRun> = [];
-  const ranBefore = new Set<string>();
+  const inVain = new Map<string, AllowInVain>();
+  /** The console can't give their Allow out: they are answered on this computer. */
+  const onlyHere = new Set<string>();
+  /** Nobody tells the chats yet (the daemon is starting): kept until somebody does. */
+  const notices: Array<readonly [AskRecord, AskNotice]> = [];
+  let onNotice: ((ask: AskRecord, notice: AskNotice) => void) | null = null;
+  const notice = (ask: AskRecord, kind: AskNotice) => {
+    if (onNotice === null) notices.push([ask, kind]);
+    else onNotice(ask, kind);
+  };
   /** Requests whose decision went to their owner (an Allow — once it was taken). */
   const handed = new Set<string>();
   /** From before a restart: the console has to say again how they stand. */
@@ -301,8 +332,12 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
     interrupted = ran.unfinished;
     for (const requestId of ran.started) usedAllows.add(requestId);
     const cutShort = new Set(ran.unfinished.map((run) => run.requestId));
-    for (const ask of state.asks) {
-      if (asks.has(ask.key)) continue;
+    for (const kept of state.asks) {
+      if (asks.has(kept.key)) continue;
+      // The daemon died before the chat heard that the time was up: the request
+      // comes back once more, for the console's last word or for that news.
+      const unheard = kept.settle === "expired" && kept.call?.queued === true && !kept.told;
+      const ask = unheard ? { ...kept, settle: null } : kept;
       // The file is older than the run: that Allow is used up.
       const used = usedAllows.has(ask.requestId) && ask.settle === null;
       if (used && !ask.tried) continue;
@@ -326,6 +361,7 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
     live.delete(key);
     unconfirmed.delete(key);
     handed.delete(key);
+    onlyHere.delete(key);
     triedOnce.delete(key);
     for (const wake of reachWaiters.get(key) ?? []) wake();
     reachWaiters.delete(key);
@@ -361,7 +397,7 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
 
   /** The Allow was used already, by this computer or its copy: it runs nothing here. */
   const usedUp = (key: string) => {
-    ranBefore.add(key);
+    inVain.set(key, "used");
     handOver(key, "expired");
   };
 
@@ -415,8 +451,17 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
             : await client.take(caller, ask.remote.id, taker);
       // Answered here meanwhile: that answer counts, and it used the Allow up.
       if (asks.get(key)?.decision !== "allowed") return;
-      if (result.kind === "ok") return handOver(key, "allowed");
+      if (result.kind === "ok") {
+        const answer = closeWaiters.get(key);
+        if (answer === undefined) return handOver(key, "allowed");
+        // From now on `close` waits for this, however long it takes.
+        answering.add(answer);
+        closeWaiters.delete(key);
+        answer(await allowedAfterAll(ask));
+        return drop(key);
+      }
       if (result.kind === "taken") return usedUp(key);
+      if (result.kind === "unsupported") return answerHereOnly(key);
       if (result.kind === "not_found") {
         // Not this sign-in's request any more: ask the person again.
         if (closeWaiters.has(key)) return finishClose(key, "expired");
@@ -433,6 +478,37 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
     }
   };
 
+  /** No use asking again: the request goes on waiting, but only on this computer. */
+  const answerHereOnly = async (key: string): Promise<void> => {
+    if (closeWaiters.has(key)) {
+      inVain.set(key, "missed");
+      return finishClose(key, "expired");
+    }
+    onlyHere.add(key);
+    const ask = patch(key, { remote: null, tried: false, decision: null })!;
+    await persist();
+    if (ask.call?.queued === true) notice(ask, "only_here");
+  };
+
+  const startRun = async (ask: AskRecord): Promise<boolean> => {
+    const { requestId, key, threadId } = ask;
+    const run: AskRun = { requestId, key, threadId, title: ask.call?.title ?? ask.title };
+    const written = await runs.start(run);
+    if (!written && accountHasIt(ask)) return false;
+    running.set(key, run);
+    return true;
+  };
+
+  /**
+   * The time was up here, but the person had allowed it in time. When that runs
+   * a call by itself, the run is written down first, like any other.
+   */
+  const allowedAfterAll = async (ask: AskRecord): Promise<AskFinalStatus> => {
+    if (ask.call?.queued !== true || (await startRun(ask))) return "allowed";
+    inVain.set(ask.key, "not_saved");
+    return "expired";
+  };
+
   const handOver = (key: string, status: "allowed" | "declined" | "expired") => {
     const next = patch(key, { decision: status })!;
     handed.add(key);
@@ -444,8 +520,12 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
   };
 
   const finishClose = (key: string, status: AskFinalStatus): Promise<void> => {
-    closeWaiters.get(key)?.(status);
+    const answer = closeWaiters.get(key);
     closeWaiters.delete(key);
+    if (answer !== undefined) {
+      answering.add(answer);
+      answer(status);
+    }
     return drop(key);
   };
 
@@ -453,7 +533,7 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
   const settledAs = (ask: AskRecord, result: SettleAskResult): AskFinalStatus => {
     const here = ask.settle!;
     if (result.kind !== "decided") return here;
-    if (result.received && here === "expired") ranBefore.add(ask.key);
+    if (result.received && here === "expired") inVain.set(ask.key, "used");
     // An Allow from elsewhere has to be taken before it counts; not by closing.
     return result.status === "allowed" ? here : whatCounts(here, result.status);
   };
@@ -462,10 +542,9 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
   const allowedInTime = (ask: AskRecord, result: SettleAskResult): boolean =>
     ask.settle === "expired" &&
     result.kind === "decided" &&
-    result.status === "allowed" &&
+    (result.status === "allowed" || result.received) &&
     isPerson(result.decidedBy) &&
-    !usedAllows.has(ask.requestId) &&
-    closeWaiters.has(ask.key);
+    !usedAllows.has(ask.requestId);
 
   const problemPause = (problem: AskCallProblem, failures: number): number =>
     problem.kind === "busy"
@@ -481,7 +560,7 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
       const caller = await whoAmI();
       // Read after every wait: the person may have answered meanwhile.
       const ask = asks.get(key);
-      if (ask === undefined || stopController.signal.aborted) return;
+      if (ask === undefined || onlyHere.has(key) || stopController.signal.aborted) return;
       const callerKey = caller === null ? null : callerKeyOf(caller);
       const filedHere = ask.remote !== null && ask.remote.callerKey === callerKey;
 
@@ -498,8 +577,18 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
             continue;
           }
           if (allowedInTime(ask, result)) {
-            patch(key, { settle: null, decision: "allowed" });
-            return take(key);
+            const received = result.kind === "decided" && result.received;
+            if (closeWaiters.has(key) && !received) {
+              patch(key, { settle: null, decision: "allowed" });
+              return take(key);
+            }
+            if (ask.told === true) {
+              notice(ask, received ? "used" : "missed");
+              // The chat may ask anew: this Allow must not run anything later.
+              patch(key, { settle: "withdrawn" });
+              await persist();
+              continue;
+            }
           }
           return finishClose(key, settledAs(ask, result));
         }
@@ -762,8 +851,11 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
       const ask = asks.get(key);
       if (ask === undefined) return status;
       if (ask.decision !== null && handed.has(key)) {
+        const both = whatCounts(status, ask.decision);
+        const counts =
+          status === "expired" && both === "allowed" ? await allowedAfterAll(ask) : both;
         await drop(key);
-        return whatCounts(status, ask.decision);
+        return counts;
       }
       if (ask.settle !== null) return ask.settle;
       // Allowed elsewhere and being taken right now: the time being up waits for it.
@@ -776,7 +868,11 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
       // A question is answered in the chat: for the console it is just over.
       const said: AskFinalStatus =
         ask.kind === "question" && status !== "expired" ? "withdrawn" : status;
-      const heard = new Promise<AskFinalStatus>((resolve) => closeWaiters.set(key, resolve));
+      let hear: (status: AskFinalStatus) => void = () => {};
+      const heard = new Promise<AskFinalStatus>((resolve) => {
+        hear = resolve;
+        closeWaiters.set(key, resolve);
+      });
       if (!beingTaken) {
         patch(key, { settle: said, decision: null });
         await persist();
@@ -785,17 +881,29 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
       }
       if (ask.kind === "question") return status;
       const stopWaiting = new AbortController();
-      const waitMs =
-        status === "expired" && ask.call?.queued === true ? LATE_EXPIRY_WAIT_MS : CLOSE_WAIT_MS;
+      const nobodyHolds = status === "expired" && ask.call?.queued === true;
+      const waitMs = nobodyHolds ? LATE_EXPIRY_WAIT_MS : CLOSE_WAIT_MS;
       const verdict = await Promise.race([
         heard,
         sleep(options?.waitMs ?? waitMs, stopWaiting.signal).then(() => null),
       ]);
       stopWaiting.abort();
       if (verdict !== null) return verdict;
+      if (answering.has(hear)) return heard;
+      // Closed once more meanwhile: that one has the last word.
+      if (closeWaiters.get(key) !== hear) return status;
       closeWaiters.delete(key);
-      // Nobody is left to run what was being taken.
-      if (asks.get(key)?.settle === null) await drop(key);
+      if (asks.get(key)?.settle === null) {
+        // Allowed, but it couldn't be taken. Closed now, so nothing runs it later.
+        inVain.set(key, "missed");
+        patch(key, { settle: "withdrawn", decision: null });
+        await persist();
+        alarms.get(key)?.abort();
+        file(key);
+      } else if (nobodyHolds) {
+        patch(key, { told: true });
+        await persist();
+      }
       return status;
     },
     get: (key) => asks.get(key) ?? null,
@@ -808,17 +916,7 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
     },
     started: async (key) => {
       const ask = asks.get(key);
-      if (ask === undefined) return true;
-      const run: AskRun = {
-        requestId: ask.requestId,
-        key,
-        threadId: ask.threadId,
-        title: ask.call?.title ?? ask.title,
-      };
-      const written = await runs.start(run);
-      if (!written && accountHasIt(ask)) return false;
-      running.set(key, run);
-      return true;
+      return ask === undefined || startRun(ask);
     },
     finished: async (key) => {
       const run = running.get(key);
@@ -834,7 +932,11 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
       for (const { requestId } of found) await runs.finish(requestId);
       return found;
     },
-    alreadyRan: (key) => ranBefore.has(key),
+    inVain: (key) => inVain.get(key) ?? null,
+    onNotice: (handler) => {
+      onNotice = handler;
+      for (const [ask, kind] of notices.splice(0)) handler(ask, kind);
+    },
     onDecision: (source, handler) => {
       handlers.set(source, handler);
     },
