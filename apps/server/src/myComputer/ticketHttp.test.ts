@@ -677,7 +677,7 @@ describe("a bot runs a command by ticket", () => {
   it("goes signed, with the folders and the time, and comes back without keys", async () => {
     await open();
     const key = `sk-ant-api03-${"a1B2".repeat(12)}`;
-    ran = { code: 1, stdout: `clean ${key}`, stderr: "x".repeat(20_000), timedOut: false };
+    ran = { code: 1, stdout: `clean ${key}`, stderr: "x".repeat(20_000), timedOut: false, stopped: "disk" };
     const command = `git status # ${key}`;
     expect((await knock({ ticket: jobFor({ ...JOB, command }) })).status).toBe(204);
     expect(looks).toEqual([
@@ -691,7 +691,7 @@ describe("a bot runs a command by ticket", () => {
       }),
     ]);
     const { result } = fake.done[0]! as { result: Record<string, unknown> };
-    expect(result).toMatchObject({ exitCode: 1, timedOut: false, truncated: true });
+    expect(result).toMatchObject({ exitCode: 1, timedOut: false, truncated: true, stopped: "disk" });
     expect(String(result["stdout"])).toMatch(/^clean /);
     expect(JSON.stringify(fake.done)).not.toContain(key);
     const activity = JSON.stringify(await shape.core.activity("7"));

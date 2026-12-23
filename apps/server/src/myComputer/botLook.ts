@@ -456,6 +456,10 @@ async function doJob(
         stdout: clip(stdout, STDOUT_MAX_CHARS),
         stderr: clip(stderr, STDERR_MAX_CHARS),
         timedOut: answer["timedOut"] === true,
+        // The helper stopped it: too much of the disk or of the memory.
+        ...(answer["stopped"] === "disk" || answer["stopped"] === "memory"
+          ? { stopped: answer["stopped"] }
+          : {}),
         truncated:
           answer["stdoutTruncated"] === true ||
           answer["stderrTruncated"] === true ||
