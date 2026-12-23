@@ -16,6 +16,12 @@
  * agent's token — the text the gate is for must not be able to open it. A
  * file that can't be read stays as it is: every chat keeps asking.
  *
+ * A second, narrower mark sits beside it (Misha 23.12): the chat's agent has
+ * read a letter someone sent. Only what goes out asks there (`letterAsks`,
+ * `unoWork/policy.ts`); the rest works as the chat's mode allows. The mark goes
+ * along when such a chat starts or messages another one, and the same "Trust
+ * this chat" lifts it until the next letter.
+ *
  * @module automations/outsideThreads
  */
 import { promises as fs } from "node:fs";
@@ -34,6 +40,9 @@ export interface OutsideThreadsShape {
   readonly mark: (threadId: string) => Effect.Effect<void>;
   /** The same, for a chat where a group's members write ({@link OutsideMark}). */
   readonly markMembers: (threadId: string) => Effect.Effect<void>;
+  /** The chat has read someone's letter: what goes out of it asks first. */
+  readonly hasLetters: (threadId: string) => Effect.Effect<boolean>;
+  readonly markLetters: (threadId: string) => Effect.Effect<void>;
   /**
    * The person trusts the chat again. Same write as `mark`; a write that
    * fails keeps the mark. Nothing changes while the file can't be read.
@@ -100,11 +109,14 @@ export const makeOutsideThreads = (file: string, keep = OUTSIDE_THREADS_KEEP) =>
       has: (threadId) => Effect.sync(() => unreadable || set.has(threadId)),
       mark: (threadId) => add([threadId]),
       markMembers: (threadId) => add([membersMark(threadId), threadId]),
+      hasLetters: (threadId) => Effect.sync(() => unreadable || set.has(lettersMark(threadId))),
+      markLetters: (threadId) => add([lettersMark(threadId)]),
       unmark: (threadId) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
-            if (!set.has(threadId) || unreadable) return;
-            yield* save(ids.filter((id) => id !== threadId && id !== membersMark(threadId)));
+            const lifted = new Set([threadId, membersMark(threadId), lettersMark(threadId)]);
+            if (unreadable || !ids.some((id) => lifted.has(id))) return;
+            yield* save(ids.filter((id) => !lifted.has(id)));
           }),
         ),
     };
@@ -113,6 +125,18 @@ export const makeOutsideThreads = (file: string, keep = OUTSIDE_THREADS_KEEP) =>
 
 /** Beside a chat's id in the list: people of a messenger group write in that chat. */
 const membersMark = (threadId: string) => `members:${threadId}`;
+
+/** Alone in the list (no plain id): an older daemon reads it as an unmarked chat. */
+const lettersMark = (threadId: string) => `letters:${threadId}`;
+
+/**
+ * Work handed from one chat to another: a chat that read a letter passes its
+ * mark on, or the letter could send its errand out through a fresh chat.
+ */
+export const carryLetters = (marks: OutsideThreadsShape, from: string, to: string) =>
+  marks
+    .hasLetters(from)
+    .pipe(Effect.flatMap((held) => (held ? marks.markLetters(to) : Effect.void)));
 
 /** Who else's words a chat holds: a group's members, some other outside text, nobody's. */
 export type OutsideMark = "members" | "text" | null;

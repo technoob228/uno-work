@@ -677,6 +677,15 @@ const makeDeps = (input: {
       ),
       // A stranger's text is in this chat: everything but a few reads asks.
       ...(outsideThreads ? { outsideText: outsideThreads.has(input.threadId) } : {}),
+      // Its agent read someone's letter: what goes out asks.
+      ...(outsideThreads
+        ? {
+            letters: {
+              held: outsideThreads.hasLetters(input.threadId),
+              mark: outsideThreads.markLetters(input.threadId),
+            },
+          }
+        : {}),
       // Started here at a cloud chat's request: a few tools only (chatRequests/).
       ...(guardPolicy ? { guardedChat: guardPolicy.isGuarded(input.threadId) } : {}),
       ...(chatRequests?.outgoing ? { chatRequestsOut: chatRequests.outgoing } : {}),

@@ -92,6 +92,11 @@ export interface ManagerMcpExtras {
   ) => Effect.Effect<ProjectContextResult>;
   /** The caller's conversation holds a stranger's text (`outsideTextGate.ts`). */
   readonly outsideText?: Effect.Effect<boolean>;
+  /**
+   * The caller's conversation starts or messages another chat: that chat takes
+   * the "read someone's letter" mark along (`carryLetters`).
+   */
+  readonly carryLetters?: (to: string) => Effect.Effect<void>;
 }
 
 type ManagerMcpToolError =
@@ -972,7 +977,17 @@ const MANAGER_MCP_SERVER: McpServerDefinition<ManagerMcpContext, ManagerMcpToolE
         if (refusal !== null && ctx.extras.outsideText) {
           if (yield* ctx.extras.outsideText) return { error: refusal };
         }
-        return yield* tool.run(ctx.tools, ctx.caller, args, ctx.extras);
+        const carry = ctx.extras.carryLetters;
+        if (carry !== undefined && tool.name === "send_turn") {
+          const to = (args as { readonly threadId?: unknown } | null | undefined)?.threadId;
+          if (typeof to === "string") yield* carry(to);
+        }
+        const result = yield* tool.run(ctx.tools, ctx.caller, args, ctx.extras);
+        if (carry !== undefined && tool.name === "create_thread") {
+          const to = (result as { readonly threadId?: unknown } | null | undefined)?.threadId;
+          if (typeof to === "string") yield* carry(to);
+        }
+        return result;
       }),
   })),
   errorText: toolErrorText,

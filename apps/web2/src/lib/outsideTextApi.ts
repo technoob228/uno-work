@@ -6,6 +6,9 @@
  * this chat" (`POST /api/manager/threads/:id/trust-outside`, their own
  * session only).
  *
+ * A second mark is narrower: the chat's agent read someone's letter, and only
+ * what goes out asks. The same button lifts it.
+ *
  * An older daemon answers 404: nothing to show.
  */
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -15,7 +18,15 @@ import { environmentFetchJson } from "~/environments/http/target";
 
 interface OutsideTextState {
   readonly holdsOutsideText: boolean;
+  /** Absent: an older daemon. */
+  readonly holdsLetters?: boolean;
 }
+
+/** Why the chat's Uno Work tools ask first: a stranger's text, a letter it read, or not at all. */
+export type OutsideMark = "text" | "letter" | null;
+
+export const outsideMarkOf = (state: OutsideTextState | undefined): OutsideMark =>
+  state?.holdsOutsideText === true ? "text" : state?.holdsLetters === true ? "letter" : null;
 
 const threadPath = (threadId: string, leaf: string) =>
   `/api/manager/threads/${encodeURIComponent(threadId)}/${leaf}`;
@@ -45,7 +56,7 @@ export const chatOutsideTextQueryKey = (environmentId: EnvironmentId | null, thr
   ["chat-outside-text", environmentId, threadId] as const;
 
 /**
- * True while the daemon has the chat marked. `revision` (the chat's message
+ * The chat's mark while the daemon has one. `revision` (the chat's message
  * count) asks again when something new lands: a form's run marks the chat as
  * it starts.
  */
@@ -53,7 +64,7 @@ export function useChatOutsideText(
   environmentId: EnvironmentId | null,
   threadId: string | null,
   revision: number,
-): boolean {
+): OutsideMark {
   const query = useQuery({
     queryKey: [...chatOutsideTextQueryKey(environmentId, threadId ?? ""), revision] as const,
     queryFn: () => readChatOutsideText({ environmentId: environmentId!, threadId: threadId! }),
@@ -66,5 +77,5 @@ export function useChatOutsideText(
     staleTime: 30_000,
     retry: false,
   });
-  return query.data?.holdsOutsideText === true;
+  return outsideMarkOf(query.data);
 }

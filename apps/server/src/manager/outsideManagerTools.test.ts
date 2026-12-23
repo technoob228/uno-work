@@ -18,6 +18,7 @@ import { ManagerToolService, type ManagerCaller } from "./Services/ManagerToolSe
 
 const ownersChat = "thread-owner";
 const membersChat = "thread-members";
+const lettersChat = "thread-letters";
 
 const caller = {
   tokenId: "token-uno",
@@ -63,6 +64,8 @@ const call = async (
       has: (id) => Effect.succeed(id === membersChat),
       mark: () => Effect.void,
       markMembers: () => Effect.void,
+      hasLetters: (id) => Effect.succeed(id === lettersChat),
+      markLetters: (id) => Effect.sync(() => void reached.push(`letters:${id}`)),
       unmark: () => Effect.void,
     }),
   );
@@ -110,6 +113,12 @@ describe("uno-manager from a conversation with a stranger's text", () => {
       expect((await call(ownersChat, tool, args)).reached).toEqual([tool]);
     });
   }
+
+  it("a conversation that read a letter works on; the chat it writes in takes the mark first", async () => {
+    const [tool, args] = writes[0]!;
+    expect((await call(lettersChat, tool, args)).reached).toEqual([`letters:${target}`, tool]);
+    expect((await call(ownersChat, tool, args)).reached).toEqual([tool]);
+  });
 
   it("a conversation that can't be looked up keeps its mark", async () => {
     const [tool, args] = writes[0]!;

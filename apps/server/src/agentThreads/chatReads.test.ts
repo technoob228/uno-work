@@ -96,6 +96,35 @@ describe("chat_status and the push", () => {
   });
 });
 
+describe("chat_message from a chat that read someone's letter", () => {
+  const messaging = (carryLetters: AgentThreadsDeps["carryLetters"]) => {
+    const order: string[] = [];
+    const { handlers } = stage({
+      engine: { dispatch: () => Effect.sync(() => ({ sequence: order.push("turn") })) },
+      carryLetters: (from, to) =>
+        Effect.sync(() => void order.push(`${from}→${to}`)).pipe(
+          Effect.andThen(carryLetters?.(from, to) ?? Effect.void),
+        ),
+    } as Partial<AgentThreadsDeps>);
+    const send = Effect.runPromise(
+      handlers.sendMessage(caller, { threadId: CHILD, body: { text: "hi" } }),
+    );
+    return send.then((reply) => ({ reply, order }));
+  };
+
+  it("the chat gets the mark before the text", async () => {
+    const { reply, order } = await messaging(undefined);
+    expect(reply.status).toBe(200);
+    expect(order).toEqual([`${CALLER}→${CHILD}`, "turn"]);
+  });
+
+  it("the mark can't be saved: the text isn't passed on", async () => {
+    const { reply, order } = await messaging(() => Effect.die(new Error("ENOSPC")));
+    expect(reply).toMatchObject({ status: 500, body: { error: "letters_mark_failed" } });
+    expect(order).not.toContain("turn");
+  });
+});
+
 describe("chat_message into a chat on another computer", () => {
   const remote = (allowlist: AssistantAccessView["allowlist"]) => {
     const sent: unknown[] = [];

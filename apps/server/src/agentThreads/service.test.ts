@@ -142,7 +142,7 @@ function makeFixture(options?: {
   readonly personalDefault?: Effect.Effect<ModelSelection | null>;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly handed?: Pick<AgentThreadsDeps, "handedElsewhere" | "toRemoteHandler">;
-  readonly outcomes?: Pick<AgentThreadsDeps, "outcomesComeBack" | "noteRead">;
+  readonly outcomes?: Pick<AgentThreadsDeps, "outcomesComeBack" | "noteRead" | "carryLetters">;
 }): Fixture {
   const dispatched: Fixture["dispatched"] = [];
   const threads = new Map<string, OrchestrationThreadShell>(
@@ -263,6 +263,17 @@ describe("agent threads bridge: auth", () => {
 });
 
 describe("agent threads bridge: POST /api/threads", () => {
+  it.effect("a new chat takes the caller's letters mark before its first turn", () => {
+    const carried: unknown[] = [];
+    const carryLetters = (from: string, to: string) =>
+      Effect.sync(() => void carried.push([from, to, made.dispatched.length]));
+    const made: Fixture = makeFixture({ outcomes: { carryLetters } });
+    return Effect.gen(function* () {
+      const reply = yield* made.handlers.createThread(scoped(), { text: "hi" });
+      assert.deepStrictEqual(carried, [[CALLER, body(reply).threadId, 1]]);
+    });
+  });
+
   it.effect("spawns in the caller's project with its model and modes, then starts the turn", () =>
     Effect.gen(function* () {
       const { handlers, dispatched } = makeFixture();

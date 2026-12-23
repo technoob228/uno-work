@@ -350,6 +350,7 @@ export const ASSISTANT_MODE_COPY: Readonly<
       "Can approve what those chats ask for.",
       "Sends email, publishes sites and deploys without asking.",
       "Still asks, like any chat: deleting a Spark, an app with its code, or taking a site down.",
+      "Asks before it sends, publishes or shares from a chat where it read someone's letter.",
     ],
   },
   "asks-first": {

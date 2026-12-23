@@ -23,6 +23,10 @@ export function outsideTextSource(
   return null;
 }
 
+/** The agent read someone's letter: the rest of the chat works as usual. */
+export const LETTER_NOTE_LINE =
+  "This chat read a letter someone sent. Uno asks you before anything is sent, published or shared.";
+
 export function outsideTextNoteLine(source: OutsideTextSource): string {
   const from =
     source === "site form"
