@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   copyKeyIn,
+  deleteLinkCopy,
   linkOpensFor,
   newCopyFolder,
   olderLinksForOthers,
+  turnOffLink,
   uploadSharedCopy,
   withoutCopyFolder,
 } from "./sharedCopy.ts";
@@ -140,5 +142,85 @@ describe("olderLinksForOthers", () => {
     expect(linkOpensFor(open)).toBe("Anyone with the link");
     expect(linkOpensFor({ hasPassword: true })).toBe("Anyone with the link and its password");
     expect(linkOpensFor(bob)).toMatch(/^Only .*bob@acme\.test/);
+  });
+});
+
+describe("a link turned off and its copy", () => {
+  const key = `Shared/${OWN}/report.pdf`;
+  function uno(over: { links?: string[]; listFails?: boolean; objects?: string[] } = {}) {
+    const links = (over.links ?? []).map((linkKey) => ({ key: linkKey }));
+    const deleted: string[] = [];
+    const revoked: number[] = [];
+    return {
+      links,
+      deleted,
+      revoked,
+      api: {
+        driveShareRevoke: async ({ id }: { readonly id: number }) => revoked.push(id),
+        driveShareList: async () => {
+          if (over.listFails) throw new Error("down");
+          return { shares: links };
+        },
+        driveState: async () => ({ available: true, bucketId: 7, message: null }),
+        cloudList: async () => ({
+          objects: (over.objects ?? [key]).map((object) => ({
+            key: object,
+            name: "report.pdf",
+            size: 2048,
+            modifiedAt: null,
+          })),
+          truncated: false,
+          listingSupported: true,
+        }),
+        cloudDelete: async (input: { readonly key: string }) => deleted.push(input.key),
+      },
+    };
+  }
+
+  it("Turn off deletes nothing; Delete copy deletes exactly one key", async () => {
+    const { api, deleted, revoked } = uno({ links: ["Shared/plan.pdf"] });
+    expect(await turnOffLink(api, { id: 5, key })).toEqual({ key, size: 2048 });
+    expect(revoked).toEqual([5]);
+    expect(deleted).toEqual([]);
+    await deleteLinkCopy(api, key);
+    expect(deleted).toEqual([key]);
+  });
+
+  it("offers nothing when another link opens the copy, or that can't be told", async () => {
+    for (const drive of [
+      uno({ links: [key] }),
+      uno({ listFails: true }),
+      uno({ links: Array.from({ length: 200 }, (_, index) => `Shared/${index}.pdf`) }),
+      // Deleted by hand before.
+      uno({ objects: [] }),
+    ]) {
+      expect(await turnOffLink(drive.api, { id: 5, key })).toBeNull();
+      expect(drive.revoked).toEqual([5]);
+      expect(drive.deleted).toEqual([]);
+    }
+  });
+
+  it("never touches a file that isn't a copy made for one link", async () => {
+    for (const other of [
+      "Shared/report.pdf",
+      "Reports/q3.pdf",
+      `Shared/${OWN}/`,
+      `Shared/${OWN}/more/report.pdf`,
+      `sent-from-chats/${OWN}/report.pdf`,
+      `Work/Shared/${OWN}/report.pdf`,
+    ]) {
+      const { api, deleted } = uno({ objects: [other] });
+      expect(await turnOffLink(api, { id: 5, key: other }), other).toBeNull();
+      await expect(deleteLinkCopy(api, other), other).rejects.toThrow();
+      expect(deleted).toEqual([]);
+    }
+  });
+
+  it("a link made to the copy in between keeps it", async () => {
+    const { api, deleted, links } = uno();
+    expect(await turnOffLink(api, { id: 5, key })).not.toBeNull();
+    links.push({ key });
+    await expect(deleteLinkCopy(api, key)).rejects.toThrow(/another link/);
+    expect(deleted).toEqual([]);
   });
 });
