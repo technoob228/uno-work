@@ -187,6 +187,13 @@ const hasOpenConnectorReply = (threadId: ThreadId) =>
     Effect.orElseSucceed(() => true),
   );
 
+/** Chats with a message the last daemon still held (orchestration/unsentMessages.ts). */
+type ChatsWithMessages = ReadonlySet<string>;
+
+/** The agent was still starting: the message itself goes to it, there is nothing to go on with. */
+const nothingWasCut = (turn: WorkingTurn, messagesWait: ChatsWithMessages | undefined) =>
+  turn.turnId === null && messagesWait?.has(turn.threadId) === true;
+
 const dispatchContinuation = (thread: OrchestrationThread, noteBody: string) =>
   Effect.gen(function* () {
     const engine = yield* OrchestrationEngineService;
@@ -273,13 +280,17 @@ export const rememberTurnsCutByDesktopRestart = Effect.gen(function* () {
  * the previous daemon remembered at its clean stop one continuation. Nothing
  * to read after a crash.
  */
-export const continueTurnsAfterRestart = Effect.gen(function* () {
-  const config = yield* ServerConfig;
-  if (config.mode !== "desktop" && !selfUpdatePathsFromEnv()) return;
-  yield* continueTurnsAfterRestartWith({ stateDir: config.stateDir });
-});
+export const continueTurnsAfterRestart = (messagesWait: ChatsWithMessages) =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    if (config.mode !== "desktop" && !selfUpdatePathsFromEnv()) return;
+    yield* continueTurnsAfterRestartWith({ stateDir: config.stateDir, messagesWait });
+  });
 
-export const continueTurnsAfterRestartWith = (input: { readonly stateDir: string }) =>
+export const continueTurnsAfterRestartWith = (input: {
+  readonly stateDir: string;
+  readonly messagesWait?: ChatsWithMessages;
+}) =>
   Effect.gen(function* () {
     const { stateDir } = input;
     const snapshot = yield* Effect.promise(() => readRestartTurns(stateDir));
@@ -294,6 +305,7 @@ export const continueTurnsAfterRestartWith = (input: { readonly stateDir: string
     for (const turn of candidates) {
       const thread = byId.get(turn.threadId);
       if (!thread) continue;
+      if (nothingWasCut(turn, input.messagesWait)) continue;
       if (yield* hasOpenConnectorReply(thread.id)) continue;
       // Recorded before the dispatch: at most once, even if this daemon dies right after.
       continuedAt[turn.threadId] = now;
@@ -319,20 +331,23 @@ export const continueTurnsAfterRestartWith = (input: { readonly stateDir: string
  * provider session resumes from its saved cursor), once per chat per update.
  * Run forked; never fails.
  */
-export const continueTurnsAfterSelfUpdate = Effect.gen(function* () {
-  if (!selfUpdatePathsFromEnv()) return;
-  const config = yield* ServerConfig;
-  yield* continueTurnsAfterSelfUpdateWith({
-    stateDir: config.stateDir,
-    controller: selfUpdateController(),
-    processStartedAt: PROCESS_STARTED_AT,
+export const continueTurnsAfterSelfUpdate = (messagesWait: ChatsWithMessages) =>
+  Effect.gen(function* () {
+    if (!selfUpdatePathsFromEnv()) return;
+    const config = yield* ServerConfig;
+    yield* continueTurnsAfterSelfUpdateWith({
+      stateDir: config.stateDir,
+      controller: selfUpdateController(),
+      processStartedAt: PROCESS_STARTED_AT,
+      messagesWait,
+    });
   });
-});
 
 export const continueTurnsAfterSelfUpdateWith = (input: {
   readonly stateDir: string;
   readonly controller: SelfUpdateController;
   readonly processStartedAt: number;
+  readonly messagesWait?: ChatsWithMessages;
 }) =>
   Effect.gen(function* () {
     const { stateDir, controller, processStartedAt } = input;
@@ -372,6 +387,7 @@ export const continueTurnsAfterSelfUpdateWith = (input: {
     for (const turn of candidates) {
       const thread = byId.get(turn.threadId);
       if (!thread) continue;
+      if (nothingWasCut(turn, input.messagesWait)) continue;
       if (yield* hasOpenConnectorReply(thread.id)) continue;
       // Recorded before the dispatch: at most once, even if this daemon dies right after.
       continued.add(turn.threadId);

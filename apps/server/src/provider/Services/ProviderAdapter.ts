@@ -62,6 +62,11 @@ export interface ProviderAdapterCapabilities {
    * started at a cloud chat's request — is refused on this harness.
    */
   readonly commandGuard?: boolean;
+  /**
+   * `sendTurn` keeps a message until the turn before it is over, and says by
+   * `handOver` when the agent gets it. Absent: the agent gets it at once.
+   */
+  readonly holdsMessages?: boolean;
 }
 
 /**
@@ -107,10 +112,13 @@ export interface ProviderAdapterShape<TError> {
    * `startNextSession` is for an adapter that keeps a message waiting for the
    * turn before it: when the agent dies in that turn, the message goes to the
    * next session. False: the person pressed Stop or closed the chat meanwhile.
+   * `handOver` (`holdsMessages`) runs right before the agent gets the message;
+   * it fails when the message must not go any more.
    */
   readonly sendTurn: (
     input: ProviderSendTurnInput,
     startNextSession?: Effect.Effect<boolean, ProviderAdapterRequestError>,
+    handOver?: Effect.Effect<void, ProviderAdapterRequestError>,
   ) => Effect.Effect<ProviderTurnStartResult, TError>;
 
   /**

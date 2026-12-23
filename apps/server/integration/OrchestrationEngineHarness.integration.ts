@@ -59,6 +59,14 @@ import { ProviderCommandReactorLive } from "../src/orchestration/Layers/Provider
 import { ProviderRuntimeIngestionLive } from "../src/orchestration/Layers/ProviderRuntimeIngestion.ts";
 import { TurnAutoRetryLive } from "../src/orchestration/Layers/TurnAutoRetry.ts";
 import {
+  chatsLeftWaiting,
+  readMessagesLeftUnsent,
+  sendMessagesLeftUnsent,
+} from "../src/orchestration/unsentMessages.ts";
+import { ManagerConnectorPendingReplyRepositoryLive } from "../src/persistence/Layers/ManagerConnectorPendingReplies.ts";
+import { continueTurnsAfterRestartWith } from "../src/selfUpdateTurnsRuntime.ts";
+import { reconcileProviderSessions } from "../src/serverRuntimeStartup.ts";
+import {
   OrchestrationEngineService,
   type OrchestrationEngineShape,
 } from "../src/orchestration/Services/OrchestrationEngine.ts";
@@ -176,6 +184,7 @@ const tryRuntimePromise = <A>(operation: string, run: () => Promise<A>) =>
 export interface OrchestrationIntegrationHarness {
   readonly rootDir: string;
   readonly workspaceDir: string;
+  readonly stateDir: string;
   readonly dbPath: string;
   readonly adapterHarness: TestProviderAdapterHarness | null;
   readonly engine: OrchestrationEngineShape;
@@ -227,6 +236,8 @@ interface MakeOrchestrationIntegrationHarnessOptions {
   readonly realCodex?: boolean;
   /** A ready adapter in place of the scripted one (`adapterHarness` is null then). */
   readonly adapter?: ProviderAdapterShape<ProviderAdapterError>;
+  /** The files another daemon left: this one starts on them, as after a restart. */
+  readonly restartOn?: string;
 }
 
 export const makeOrchestrationIntegrationHarness = (
@@ -251,16 +262,16 @@ export const makeOrchestrationIntegrationHarness = (
           makeAdapterRegistryMock({ [adapter.provider]: adapter }),
         )
       : null;
-    const rootDir = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t3-orchestration-integration-",
-    });
+    const rootDir =
+      options?.restartOn ??
+      (yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-orchestration-integration-" }));
     const workspaceDir = path.join(rootDir, "workspace");
     const { stateDir, dbPath } = yield* deriveServerPaths(rootDir, undefined).pipe(
       Effect.provideService(Path.Path, path),
     );
     yield* fileSystem.makeDirectory(workspaceDir, { recursive: true });
     yield* fileSystem.makeDirectory(stateDir, { recursive: true });
-    yield* initializeGitWorkspace(workspaceDir);
+    if (options?.restartOn === undefined) yield* initializeGitWorkspace(workspaceDir);
 
     const persistenceLayer = makeSqlitePersistenceLive(dbPath);
     const orchestrationLayer = OrchestrationEngineLive.pipe(
@@ -373,7 +384,7 @@ export const makeOrchestrationIntegrationHarness = (
     const layer = Layer.empty.pipe(
       Layer.provideMerge(runtimeServicesLayer),
       Layer.provideMerge(orchestrationReactorLayer),
-      Layer.provide(persistenceLayer),
+      Layer.provideMerge(persistenceLayer),
       Layer.provideMerge(RepositoryIdentityResolverLive),
       Layer.provideMerge(ServerSettingsService.layerTest()),
       Layer.provideMerge(ServerConfig.layerTest(workspaceDir, rootDir)),
@@ -409,9 +420,34 @@ export const makeOrchestrationIntegrationHarness = (
     ).pipe(Effect.orDie);
 
     const scope = yield* Scope.make("sequential");
+    const leftUnsent = yield* tryRuntimePromise("read the messages left unsent", () =>
+      runtime.runPromise(readMessagesLeftUnsent),
+    ).pipe(Effect.orDie);
     yield* tryRuntimePromise("start OrchestrationReactor", () =>
       runtime.runPromise(reactor.start().pipe(Scope.provide(scope))),
     ).pipe(Effect.orDie);
+    if (options?.restartOn !== undefined) {
+      // As serverRuntimeStartup.ts does it.
+      yield* tryRuntimePromise("pick up what the last daemon left", () =>
+        runtime.runPromise(
+          reconcileProviderSessions.pipe(
+            Effect.andThen(
+              continueTurnsAfterRestartWith({
+                stateDir,
+                messagesWait: chatsLeftWaiting(leftUnsent),
+              }),
+            ),
+            Effect.andThen(sendMessagesLeftUnsent(leftUnsent)),
+            Effect.provide(
+              Layer.merge(
+                providerSessionDirectoryLayer,
+                ManagerConnectorPendingReplyRepositoryLive,
+              ).pipe(Layer.provide(persistenceLayer)),
+            ),
+          ),
+        ),
+      ).pipe(Effect.orDie);
+    }
     const receiptHistory = yield* Ref.make<ReadonlyArray<OrchestrationRuntimeReceipt>>([]);
     yield* Stream.runForEach(runtimeReceiptBus.streamEventsForTest, (receipt) =>
       Ref.update(receiptHistory, (history) => [...history, receipt]).pipe(Effect.asVoid),
@@ -538,6 +574,7 @@ export const makeOrchestrationIntegrationHarness = (
 
     return {
       rootDir,
+      stateDir,
       workspaceDir,
       dbPath,
       adapterHarness,

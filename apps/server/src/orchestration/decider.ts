@@ -6,13 +6,14 @@ import type {
   OrchestrationReadModel,
   OrchestrationThread,
 } from "@t3tools/contracts";
-import { PERSON_CALL_REASON_MAX_CHARS } from "@t3tools/contracts";
+import { EventId, PERSON_CALL_REASON_MAX_CHARS } from "@t3tools/contracts";
 import { Effect } from "effect";
 import {
   coerceAssistantModelSelection,
   isAssistantHarnessSelection,
 } from "@t3tools/shared/assistantLlm";
 import { findMarkedAssistantChat, isAssistantConversation } from "@t3tools/shared/assistantChat";
+import { MESSAGE_SENT_AGAIN_ACTIVITY_KIND } from "@t3tools/shared/unsentMessage";
 
 import { OrchestrationCommandInvariantError } from "./Errors.ts";
 import {
@@ -1554,9 +1555,25 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           updatedAt: command.createdAt,
         },
       };
+      const sentAgainEvent: Omit<OrchestrationEvent, "sequence"> = {
+        ...mkTurnBase(),
+        type: "thread.activity-appended",
+        payload: {
+          threadId: command.threadId,
+          activity: {
+            id: EventId.make(crypto.randomUUID()),
+            tone: "info",
+            kind: MESSAGE_SENT_AGAIN_ACTIVITY_KIND,
+            summary: "Message sent again",
+            payload: { messageId: command.message.messageId },
+            turnId: null,
+            createdAt: command.createdAt,
+          },
+        },
+      };
       const turnStartRequestedEvent: Omit<OrchestrationEvent, "sequence"> = {
         ...mkTurnBase(),
-        causationEventId: userMessageEvent.eventId,
+        causationEventId: (command.resend === true ? sentAgainEvent : userMessageEvent).eventId,
         type: "thread.turn-start-requested",
         payload: {
           threadId: command.threadId,
@@ -1616,7 +1633,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         ...(wakeEvent === null ? [] : [wakeEvent]),
         ...(pauseBotHandlerEvent === null ? [] : [pauseBotHandlerEvent]),
         ...(takeControlEvent === null ? [] : [takeControlEvent]),
-        userMessageEvent,
+        command.resend === true ? sentAgainEvent : userMessageEvent,
         turnStartRequestedEvent,
       ];
     }

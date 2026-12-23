@@ -1182,7 +1182,11 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         }).pipe(Effect.scoped),
       );
 
-    const sendTurn: AcpAgentAdapterShape["sendTurn"] = (input, startNextSession) =>
+    const sendTurn: AcpAgentAdapterShape["sendTurn"] = (
+      input,
+      startNextSession,
+      handOver = Effect.void,
+    ) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
         const refused = profile.refusePrompt?.(input.input ?? "");
@@ -1483,6 +1487,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               liveCtx = next;
             }
             const session = liveCtx;
+            yield* handOver;
             const withItsSession = whenSessionEnds(session, endAsStopped(session));
             // The prompt ends with its session, or it would hold the lock
             // of this chat for an agent that is gone.
@@ -1619,6 +1624,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
       provider: PROVIDER,
       capabilities: {
         sessionModelSwitch: "in-session",
+        holdsMessages: true,
         ...(profile.computerWorkspace === true ? { computerWorkspace: true } : {}),
       },
       startSession,

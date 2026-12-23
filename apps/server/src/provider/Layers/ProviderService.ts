@@ -1033,7 +1033,10 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     );
   });
 
-  const sendTurn: ProviderServiceShape["sendTurn"] = Effect.fn("sendTurn")(function* (rawInput) {
+  const sendTurn: ProviderServiceShape["sendTurn"] = Effect.fn("sendTurn")(function* (
+    rawInput,
+    handOver = Effect.void,
+  ) {
     const parsed = yield* decodeInputOrValidationError({
       operation: "ProviderService.sendTurn",
       schema: ProviderSendTurnInput,
@@ -1093,7 +1096,8 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           ),
         ),
       );
-      const turn = yield* routed.adapter.sendTurn(input, startNextSession);
+      if (routed.adapter.capabilities.holdsMessages !== true) yield* handOver;
+      const turn = yield* routed.adapter.sendTurn(input, startNextSession, handOver);
       yield* directory.upsert({
         threadId: input.threadId,
         provider: routed.adapter.provider,

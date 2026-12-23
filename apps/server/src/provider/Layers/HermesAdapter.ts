@@ -1467,7 +1467,11 @@ export function makeHermesAdapter(
         ctx.session = { ...ctx.session, activeTurnId: undefined, updatedAt: yield* nowIso };
       });
 
-    const sendTurn: HermesAdapterShape["sendTurn"] = (input, startNextSession) =>
+    const sendTurn: HermesAdapterShape["sendTurn"] = (
+      input,
+      startNextSession,
+      handOver = Effect.void,
+    ) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
         const turnId = TurnId.make(crypto.randomUUID());
@@ -1603,6 +1607,7 @@ export function makeHermesAdapter(
                 resumeCursor: waitedFor.session.resumeCursor,
               };
             }
+            yield* handOver;
             const stopsAtStart = liveCtx.stops;
             yield* offerRuntimeEvent({
               type: "turn.started",
@@ -1923,6 +1928,7 @@ export function makeHermesAdapter(
       provider: PROVIDER,
       capabilities: {
         sessionModelSwitch: "in-session",
+        holdsMessages: true,
         harnessSandbox: true,
         computerWorkspace: true,
       },
