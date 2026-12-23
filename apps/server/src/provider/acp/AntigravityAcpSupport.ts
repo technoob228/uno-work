@@ -480,6 +480,7 @@ export async function probeAntigravityAuth(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
   home = os.homedir(),
+  keyringLook: () => Promise<boolean> = () => probeAntigravityKeyring(platform),
 ): Promise<AntigravityAuthState> {
   const apiKey = Boolean(env[ANTIGRAVITY_API_KEY_ENV]?.trim());
   if (!apiKey && isAntigravityAgentPlatformConfigured(env)) {
@@ -498,7 +499,7 @@ export async function probeAntigravityAuth(
   }
   const isolated = Boolean(antigravityProfileDir(env));
   const tokenFile = apiKey ? false : await hasAntigravityTokenFile(env, home);
-  const keyring = apiKey || tokenFile || isolated ? false : await probeAntigravityKeyring(platform);
+  const keyring = apiKey || tokenFile || isolated ? false : await keyringLook();
   return describeAntigravityAuth({ apiKey, tokenFile, keyring });
 }
 

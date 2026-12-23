@@ -43,7 +43,6 @@ import {
   ANTIGRAVITY_DRIVER_KIND,
   isAntigravityAgentPlatformConfigured,
   prepareAntigravityLaunch,
-  probeAntigravityAuth,
 } from "../acp/AntigravityAcpSupport.ts";
 import { resolveAntigravityExecutable } from "../AntigravityInstallation.ts";
 import { harnessPath } from "../acp/CustomAcpSupport.ts";
@@ -65,6 +64,7 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
+import { makeAntigravitySignInTrace } from "../signInTrace.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make(ANTIGRAVITY_DRIVER_KIND);
 const SNAPSHOT_REFRESH_INTERVAL = Duration.minutes(5);
@@ -212,14 +212,18 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
         // Installed and signed in elsewhere (its app, a terminal `agy`): seen in seconds.
         signInWatch: {
-          trace: Effect.promise(async () => {
-            const executable = await resolveAntigravityExecutable({
-              binaryPath: effectiveConfig.binaryPath,
-              env: processEnv,
-            });
-            const auth = await probeAntigravityAuth(processEnv);
-            return `${executable.ok ? executable.path : "-"}|${auth.status}`;
-          }),
+          trace: Effect.promise(
+            makeAntigravitySignInTrace({
+              executable: async () => {
+                const executable = await resolveAntigravityExecutable({
+                  binaryPath: effectiveConfig.binaryPath,
+                  env: processEnv,
+                });
+                return executable.ok ? executable.path : null;
+              },
+              environment: processEnv,
+            }),
+          ),
         },
       }).pipe(
         Effect.mapError(

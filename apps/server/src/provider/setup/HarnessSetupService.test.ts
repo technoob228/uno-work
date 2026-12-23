@@ -626,6 +626,39 @@ describe("auth jobs", () => {
     expect(harness.latest().killed).toBe(true);
   });
 
+  it("Antigravity: after Sign in is pressed the full check runs every few seconds, not once a minute", async () => {
+    const looks: boolean[] = [];
+    let signedIn = false;
+    const harness = makeHarness({
+      authWatchIntervalMs: 2,
+      resolveCliEnvironment: async () => ({ binaryPath: "agy", env: {} }),
+      probeAuth: async (_driver, options) => {
+        looks.push(options.refresh);
+        return {
+          authenticated: signedIn,
+          signature: signedIn ? "authenticated|google-keyring||" : "unauthenticated|||",
+        };
+      },
+      antigravity: {
+        install: async () => {
+          throw new Error("not in this test");
+        },
+        auth: async () => ({ status: "unauthenticated" }),
+        storeApiKey: async () => {},
+        removeApiKey: async () => false,
+        clearFileSignIn: async () => false,
+      },
+    });
+    const { jobId: id } = harness.runner.authStart({ driver: "antigravity", method: "oauth" });
+    await tick(8);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(looks.filter((refresh) => refresh).length).toBeGreaterThan(1);
+    signedIn = true;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await harness.runner.drain();
+    expect(harness.runner.authStatus({ jobId: id }).state).toBe("succeeded");
+  });
+
   it("does not take a sign-in that was already there for a new one", async () => {
     // Claude Code on Uno AI reads as signed in before the person's own login.
     const harness = makeHarness({
