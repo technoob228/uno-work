@@ -8,6 +8,14 @@
 
 ---
 
+## v0.0.230 — 2026-12-23
+
+- **Waiting messages survive a restart.** You write while the agent is busy, and Uno Work restarts or updates: the message is still there and goes once. If nobody can tell whether the agent got it, the chat marks it as not sent, with Send again.
+- **An answer cut off halfway says so.** When an agent's program ends in the middle of a message, the message is marked as cut off instead of looking finished.
+- **Bots (2.0).** A finished task shows its whole result first; more than three sources fold into one row below. A task open beside the chat asks the same question as the chat. Words you began before a question appeared are not taken as the answer to it.
+- **Share.** The window no longer says that a file is gone when its folder just didn't answer.
+- **Mail.** When an assistant read someone else's letter in a chat, that chat asks you before it sends mail, publishes or shares a link, also with Full access. An automation that reads mail and then sends waits for your Allow. "Trust this chat" lifts this until the next letter.
+
 ## v0.0.229 — 2026-12-23
 
 - **Messages to an agent are never lost.** When an agent's program ends while your next message waits, that message goes to the agent started in its place, once and in order. If no agent starts, the chat says so. Stop works at once, also while an agent is on its way.
