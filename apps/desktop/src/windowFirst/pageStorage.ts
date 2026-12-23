@@ -48,8 +48,6 @@ export function withoutLocal(storage: PageStorage, keys: readonly string[]): Pag
   return { ...storage, text: JSON.stringify({ ...dump, local }) };
 }
 
-/* oxlint-disable unicorn/consistent-function-scoping -- sent to a page as text: everything must be inside */
-
 export async function readPageStorage(unfinishedKey: string): Promise<PageStorage> {
   const done = <T>(request: IDBRequest<T>) =>
     new Promise<T>((resolve, reject) => {
