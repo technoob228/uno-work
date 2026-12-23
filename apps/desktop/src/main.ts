@@ -1254,7 +1254,7 @@ async function waitForBackendWindowReady(baseUrl: string): Promise<"listening" |
 }
 
 function ensureInitialBackendWindowOpen(): void {
-  const existingWindow = mainWindow ?? appWindows()[0] ?? null;
+  const existingWindow = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
   if (existingWindow !== null || backendInitialWindowOpenInFlight !== null) {
     return;
   }
@@ -1262,7 +1262,7 @@ function ensureInitialBackendWindowOpen(): void {
   const nextOpen = waitForBackendWindowReady(backendHttpUrl)
     .then((source) => {
       writeDesktopLogHeader(`bootstrap backend ready source=${source}`);
-      if (mainWindow ?? appWindows()[0]) {
+      if (mainWindow ?? BrowserWindow.getAllWindows()[0]) {
         return;
       }
       mainWindow = createWindow();
@@ -3214,6 +3214,10 @@ function registerIpcHandlers(): void {
   });
 
   if (uno2Lifetime) {
+    handleTrustedIpc(RECORDING_BAR_FIT_CHANNEL, async (event, size: unknown) => {
+      recordingBars.fit(event.sender, size);
+    });
+
     handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
       const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
       const method = input?.method;
@@ -3507,11 +3511,6 @@ function registerIpcHandlers(): void {
     } catch {
       return false;
     }
-  });
-
-  ipcMain.removeHandler(RECORDING_BAR_FIT_CHANNEL);
-  handleTrustedIpc(RECORDING_BAR_FIT_CHANNEL, async (event, size: unknown) => {
-    recordingBars.fit(event.sender, size);
   });
 
   // The renderer asks for this when the daemon needs a human decision (a
@@ -3900,7 +3899,7 @@ function createWindow(): BrowserWindow {
   // link can never load a third-party page next to the preload bridge.
   // The one window it may open is the empty one its recording bar is drawn into.
   window.webContents.setWindowOpenHandler((details) => {
-    if (isRecordingBarRequest(details) && !recordingBars.isOpen()) {
+    if (uno2Lifetime && isRecordingBarRequest(details) && !recordingBars.isOpen()) {
       return {
         action: "allow",
         overrideBrowserWindowOptions: recordingBarWindowOptions(process.platform),
