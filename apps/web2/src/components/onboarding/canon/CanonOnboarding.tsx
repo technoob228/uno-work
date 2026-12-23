@@ -58,6 +58,7 @@ import {
   readChipState,
   readFailureText,
   phasesBeforeBotsKnown,
+  plansSettling,
   setupRunKey,
   subscriptionNudges,
 } from "../../../uno2/onboarding/canon/canonFlow";
@@ -425,8 +426,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   }, [botsBefore, computers, connectedAiSources, connectors, existingBots, setup, targets]);
   // Opened before the bots were known: setup starts by itself once they are.
   const waitingForBots = step === "setup" && !snap.started;
-  // Opened right on this step after a restart: the computers and apps are still
-  // coming in, and a run without them would find nothing. Once they are here,
+  // Opened right on this step after a restart: the computers, apps and plans are
+  // still coming in, and a run without them would find nothing. Once they are here,
   // one that shows up late starts it over until the bots are on screen.
   const [waitedForComputers, setWaitedForComputers] = useState(false);
   useEffect(() => {
@@ -434,14 +435,17 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     const timer = window.setTimeout(() => setWaitedForComputers(true), RESUME_WAIT_MS);
     return () => window.clearTimeout(timer);
   }, []);
+  const plansComing = plansSettling({ loading: yourAi.isLoading, plans: yourAi.plans });
   useEffect(() => {
     if (step !== "setup" || !existingBots) return;
     if (resumeTo.current !== null) {
-      if ((targets.length > 0 && !connectorsPending) || waitedForComputers) startSetup();
+      const allHere = targets.length > 0 && !connectorsPending && !plansComing;
+      if (allHere || waitedForComputers) startSetup();
     } else if (waitingForBots) startSetup();
   }, [
     connectorsPending,
     existingBots,
+    plansComing,
     startSetup,
     step,
     targets.length,
@@ -710,10 +714,16 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         forgetCanonSetup();
         // Closed meanwhile: the person is somewhere else, so tell them instead of taking them away.
         if (!open.current) {
-          toastManager.add({
+          const ready = toastManager.add({
             type: "success",
             title: "Your bots are ready",
-            actionProps: { children: "Open", onClick: () => goToBot(end) },
+            actionProps: {
+              children: "Open",
+              onClick: () => {
+                toastManager.close(ready);
+                goToBot(end);
+              },
+            },
           });
         }
       }

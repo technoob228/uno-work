@@ -9,7 +9,7 @@
  *
  * @module uno2/onboarding/canon/canonFlow
  */
-import type { AiFamily } from "../../aiSetup.logic";
+import type { AiFamily, YourAiPlan } from "../../aiSetup.logic";
 import type { WorkingStyle } from "../magic/importPlan";
 import type { SetupAgentId, SetupScanV1 } from "../magic/setupScanTypes";
 import {
@@ -513,6 +513,19 @@ export function setupRunKey(input: {
   return JSON.stringify(
     [input.computerIds, input.connectors, input.botIds].map((ids) => [...new Set(ids)].toSorted()),
   );
+}
+
+/**
+ * The plan the bots start on hasn't told its models yet (the first moments
+ * after a reload): the app knows only older ones by heart, and a run started
+ * now would put the bots on one of those for good.
+ */
+export function plansSettling(input: {
+  readonly loading: boolean;
+  readonly plans: readonly Pick<YourAiPlan, "state" | "modelsNote">[];
+}): boolean {
+  if (input.loading) return true;
+  return input.plans.find((plan) => plan.state === "ready")?.modelsNote !== undefined;
 }
 
 /**

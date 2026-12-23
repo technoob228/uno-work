@@ -28,6 +28,7 @@ import {
   focusProject,
   mergeSetupScans,
   missingAiFamilies,
+  plansSettling,
   readChipState,
   readFailureText,
   readsNeedAttention,
@@ -538,5 +539,17 @@ describe("setup step view models", () => {
     );
     expect(readChipState({ ...base, setup: "ok", projects: "timeout" })).toBe("failed");
     expect(readChipState({ ...base, setup: "unsupported", projects: "error" })).toBe("failed");
+  });
+});
+
+describe("coming back to setup after a reload", () => {
+  it("waits for the models of the plan the bots start on, not of the others", () => {
+    const listed = { state: "ready" as const };
+    const unlisted = { state: "ready" as const, modelsNote: "Updating models" };
+    expect(plansSettling({ loading: true, plans: [] })).toBe(true);
+    expect(plansSettling({ loading: false, plans: [unlisted, listed] })).toBe(true);
+    expect(plansSettling({ loading: false, plans: [listed, unlisted] })).toBe(false);
+    // Nothing connected: Uno AI, nothing to wait for.
+    expect(plansSettling({ loading: false, plans: [] })).toBe(false);
   });
 });
