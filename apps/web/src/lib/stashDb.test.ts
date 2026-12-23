@@ -171,9 +171,7 @@ describe("stashDb draft-files store", () => {
     const remaining = await readDraftFilesForAccount("acc-1", after14Days);
     expect(remaining.map((f) => f.id)).toEqual(["fresh"]);
 
-    expect(
-      await readDraftFilesForAccount("acc-1", after14Days + 15 * DAY_MS),
-    ).toEqual([]);
+    expect(await readDraftFilesForAccount("acc-1", after14Days + 15 * DAY_MS)).toEqual([]);
   });
 
   it("deletes a single file or a single chat without affecting others", async () => {

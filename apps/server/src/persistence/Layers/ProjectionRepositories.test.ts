@@ -475,105 +475,99 @@ projectionRepositoriesLayer("Projection repositories", (it) => {
     }),
   );
 
-  it.effect(
-    "lists only user-input lifecycle activities in the same order as listByThreadId",
-    () =>
-      Effect.gen(function* () {
-        const activities = yield* ProjectionThreadActivityRepository;
-        const threadId = ThreadId.make("thread-user-input-filter");
-        const otherThreadId = ThreadId.make("thread-user-input-other");
+  it.effect("lists only user-input lifecycle activities in the same order as listByThreadId", () =>
+    Effect.gen(function* () {
+      const activities = yield* ProjectionThreadActivityRepository;
+      const threadId = ThreadId.make("thread-user-input-filter");
+      const otherThreadId = ThreadId.make("thread-user-input-other");
 
-        const rows = [
-          {
-            activityId: EventId.make("act-ui-seq-2"),
-            threadId,
-            turnId: null,
-            tone: "info" as const,
-            kind: "user-input.resolved",
-            summary: "Resolved",
-            payload: { requestId: "req-1" },
-            sequence: 2,
-            createdAt: "2026-04-01T00:00:02.000Z",
-          },
-          {
-            activityId: EventId.make("act-ui-unseq"),
-            threadId,
-            turnId: null,
-            tone: "info" as const,
-            kind: "user-input.requested",
-            summary: "Requested",
-            payload: { requestId: "req-1" },
-            createdAt: "2026-04-01T00:00:05.000Z",
-          },
-          {
-            activityId: EventId.make("act-ui-seq-1"),
-            threadId,
-            turnId: null,
-            tone: "error" as const,
-            kind: "provider.user-input.respond.failed",
-            summary: "Failed",
-            payload: { requestId: "req-2", detail: "stale pending user-input request" },
-            sequence: 1,
-            createdAt: "2026-04-01T00:00:01.000Z",
-          },
-          {
-            activityId: EventId.make("act-other-kind-tool"),
-            threadId,
-            turnId: null,
-            tone: "tool" as const,
-            kind: "tool.completed",
-            summary: "Tool",
-            payload: { requestId: "req-1" },
-            sequence: 3,
-            createdAt: "2026-04-01T00:00:03.000Z",
-          },
-          {
-            activityId: EventId.make("act-other-kind-approval"),
-            threadId,
-            turnId: null,
-            tone: "approval" as const,
-            kind: "approval.requested",
-            summary: "Approval",
-            payload: { requestId: "req-3" },
-            sequence: 4,
-            createdAt: "2026-04-01T00:00:04.000Z",
-          },
-          {
-            activityId: EventId.make("act-other-thread"),
-            threadId: otherThreadId,
-            turnId: null,
-            tone: "info" as const,
-            kind: "user-input.requested",
-            summary: "Other thread",
-            payload: { requestId: "req-other" },
-            sequence: 1,
-            createdAt: "2026-04-01T00:00:01.000Z",
-          },
-        ];
+      const rows = [
+        {
+          activityId: EventId.make("act-ui-seq-2"),
+          threadId,
+          turnId: null,
+          tone: "info" as const,
+          kind: "user-input.resolved",
+          summary: "Resolved",
+          payload: { requestId: "req-1" },
+          sequence: 2,
+          createdAt: "2026-04-01T00:00:02.000Z",
+        },
+        {
+          activityId: EventId.make("act-ui-unseq"),
+          threadId,
+          turnId: null,
+          tone: "info" as const,
+          kind: "user-input.requested",
+          summary: "Requested",
+          payload: { requestId: "req-1" },
+          createdAt: "2026-04-01T00:00:05.000Z",
+        },
+        {
+          activityId: EventId.make("act-ui-seq-1"),
+          threadId,
+          turnId: null,
+          tone: "error" as const,
+          kind: "provider.user-input.respond.failed",
+          summary: "Failed",
+          payload: { requestId: "req-2", detail: "stale pending user-input request" },
+          sequence: 1,
+          createdAt: "2026-04-01T00:00:01.000Z",
+        },
+        {
+          activityId: EventId.make("act-other-kind-tool"),
+          threadId,
+          turnId: null,
+          tone: "tool" as const,
+          kind: "tool.completed",
+          summary: "Tool",
+          payload: { requestId: "req-1" },
+          sequence: 3,
+          createdAt: "2026-04-01T00:00:03.000Z",
+        },
+        {
+          activityId: EventId.make("act-other-kind-approval"),
+          threadId,
+          turnId: null,
+          tone: "approval" as const,
+          kind: "approval.requested",
+          summary: "Approval",
+          payload: { requestId: "req-3" },
+          sequence: 4,
+          createdAt: "2026-04-01T00:00:04.000Z",
+        },
+        {
+          activityId: EventId.make("act-other-thread"),
+          threadId: otherThreadId,
+          turnId: null,
+          tone: "info" as const,
+          kind: "user-input.requested",
+          summary: "Other thread",
+          payload: { requestId: "req-other" },
+          sequence: 1,
+          createdAt: "2026-04-01T00:00:01.000Z",
+        },
+      ];
 
-        for (const row of rows) {
-          yield* activities.upsert(row);
-        }
+      for (const row of rows) {
+        yield* activities.upsert(row);
+      }
 
-        const all = yield* activities.listByThreadId({ threadId });
-        const narrow = yield* activities.listUserInputByThreadId({ threadId });
-        const expected = all.filter(
-          (row) =>
-            row.kind === "user-input.requested" ||
-            row.kind === "user-input.resolved" ||
-            row.kind === "provider.user-input.respond.failed",
-        );
+      const all = yield* activities.listByThreadId({ threadId });
+      const narrow = yield* activities.listUserInputByThreadId({ threadId });
+      const expected = all.filter(
+        (row) =>
+          row.kind === "user-input.requested" ||
+          row.kind === "user-input.resolved" ||
+          row.kind === "provider.user-input.respond.failed",
+      );
 
-        assert.deepStrictEqual(narrow, expected);
-        assert.deepStrictEqual(
-          narrow.map((row) => row.activityId),
-          [
-            EventId.make("act-ui-unseq"),
-            EventId.make("act-ui-seq-1"),
-            EventId.make("act-ui-seq-2"),
-          ],
-        );
-      }),
+      assert.deepStrictEqual(narrow, expected);
+      assert.deepStrictEqual(
+        narrow.map((row) => row.activityId),
+        [EventId.make("act-ui-unseq"), EventId.make("act-ui-seq-1"), EventId.make("act-ui-seq-2")],
+      );
+    }),
   );
 
   it.effect(

@@ -522,9 +522,8 @@ describe("files and pictures persisted in IndexedDB across reloads", () => {
     stubBrowser({ idb: idb.factory });
 
     const before = await loadPage();
-    const { DraftId: DraftIdBrand, useComposerDraftStore } = await import(
-      "../../composerDraftStore"
-    );
+    const { DraftId: DraftIdBrand, useComposerDraftStore } =
+      await import("../../composerDraftStore");
     const draftId = DraftIdBrand.make("draft-discard");
     const draftStore = useComposerDraftStore.getState();
     draftStore.setLogicalProjectDraftThreadId(

@@ -471,14 +471,12 @@ describe("scheduled assistant turn", () => {
       const turn = await Effect.runPromise(
         Effect.gen(function* () {
           const turns = yield* AssistantScheduledTurns;
-          const running = yield* turns
-            .runInChat!({
-              target: { kind: "chat", threadId: MAIN },
-              prompt: "[Automation …]",
-              timeoutSec: 30,
-              reason: "automation 7",
-            })
-            .pipe(Effect.forkChild);
+          const running = yield* turns.runInChat!({
+            target: { kind: "chat", threadId: MAIN },
+            prompt: "[Automation …]",
+            timeoutSec: 30,
+            reason: "automation 7",
+          }).pipe(Effect.forkChild);
           // Let the turn dispatch, then run the tool call as the agent would during the turn.
           for (
             let i = 0;

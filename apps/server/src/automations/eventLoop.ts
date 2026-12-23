@@ -203,7 +203,9 @@ export function resultOfChatTurn(
     return {
       state: "failed",
       reason: result.reason ?? "The automation did not finish.",
-      ...(result.reply ? { summary: automationSummary({ kind: "answered", text: result.reply }) } : {}),
+      ...(result.reply
+        ? { summary: automationSummary({ kind: "answered", text: result.reply }) }
+        : {}),
       threadId: result.threadId,
     };
   }

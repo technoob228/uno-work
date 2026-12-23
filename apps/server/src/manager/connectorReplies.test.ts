@@ -605,7 +605,12 @@ describe("makeConnectorReplies startup reactor readiness", () => {
               requestedAt: nowIso,
               completedAt: null,
             });
-            session = { status: "running", activeTurnId: turnId, updatedAt: nowIso, lastError: null };
+            session = {
+              status: "running",
+              activeTurnId: turnId,
+              updatedAt: nowIso,
+              lastError: null,
+            };
           }
           return { sequence: dispatches.length };
         }),

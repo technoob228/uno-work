@@ -6036,9 +6036,7 @@ function lateRun(
         defect instanceof UnoWorkToolError ? Effect.fail(defect) : Effect.die(defect),
       ),
       Effect.tap(() =>
-        Effect.sync(() =>
-          recordTurnToolOutcome(deps.caller.threadId, { tool, title, kind: "ok" }),
-        ),
+        Effect.sync(() => recordTurnToolOutcome(deps.caller.threadId, { tool, title, kind: "ok" })),
       ),
       Effect.map((result) => lateApprovalNote(title, "approved", lateResultText(result))),
       Effect.catch((error) => {

@@ -142,13 +142,13 @@ export async function putDraftFile(entry: StoredDraftFile, now = Date.now()): Pr
       try {
         const transaction = db.transaction(DRAFT_FILES_STORE, "readwrite");
         const store = transaction.objectStore(DRAFT_FILES_STORE);
-        transaction.oncomplete = () => finish(accepted);
-        transaction.onerror = () => finish(false);
-        transaction.onabort = () => finish(false);
+        transaction.addEventListener("complete", () => finish(accepted));
+        transaction.addEventListener("error", () => finish(false));
+        transaction.addEventListener("abort", () => finish(false));
 
         const listReq = store.getAll();
-        listReq.onerror = () => finish(false);
-        listReq.onsuccess = () => {
+        listReq.addEventListener("error", () => finish(false));
+        listReq.addEventListener("success", () => {
           const cutoff = now - DRAFT_FILE_TTL_MS;
           const records = Array.isArray(listReq.result) ? listReq.result : [];
           let usedBytes = 0;
@@ -168,8 +168,8 @@ export async function putDraftFile(entry: StoredDraftFile, now = Date.now()): Pr
           }
           accepted = true;
           const putReq = store.put({ ...entry, sizeBytes: bytes });
-          putReq.onerror = () => finish(false);
-        };
+          putReq.addEventListener("error", () => finish(false));
+        });
       } catch {
         finish(false);
       }
@@ -203,13 +203,15 @@ export async function readDraftFilesForAccount(
         const transaction = db.transaction(DRAFT_FILES_STORE, "readwrite");
         const store = transaction.objectStore(DRAFT_FILES_STORE);
         const kept: StoredDraftFile[] = [];
-        transaction.oncomplete = () => finish(kept.toSorted((a, b) => a.updatedAt - b.updatedAt));
-        transaction.onerror = () => finish([]);
-        transaction.onabort = () => finish([]);
+        transaction.addEventListener("complete", () =>
+          finish(kept.toSorted((a, b) => a.updatedAt - b.updatedAt)),
+        );
+        transaction.addEventListener("error", () => finish([]));
+        transaction.addEventListener("abort", () => finish([]));
 
         const listReq = store.getAll();
-        listReq.onerror = () => finish([]);
-        listReq.onsuccess = () => {
+        listReq.addEventListener("error", () => finish([]));
+        listReq.addEventListener("success", () => {
           const cutoff = now - DRAFT_FILE_TTL_MS;
           const records = Array.isArray(listReq.result) ? listReq.result : [];
           for (const raw of records) {
@@ -220,7 +222,7 @@ export async function readDraftFilesForAccount(
             }
             if (raw.account === account) kept.push(raw);
           }
-        };
+        });
       } catch {
         finish([]);
       }
@@ -230,9 +232,7 @@ export async function readDraftFilesForAccount(
   }
 }
 
-async function runDraftFilesWrite(
-  action: (store: IDBObjectStore) => void,
-): Promise<void> {
+async function runDraftFilesWrite(action: (store: IDBObjectStore) => void): Promise<void> {
   if (typeof indexedDB === "undefined") return;
   let db: IDBDatabase;
   try {
@@ -251,9 +251,9 @@ async function runDraftFilesWrite(
       try {
         const transaction = db.transaction(DRAFT_FILES_STORE, "readwrite");
         const store = transaction.objectStore(DRAFT_FILES_STORE);
-        transaction.oncomplete = finish;
-        transaction.onerror = finish;
-        transaction.onabort = finish;
+        transaction.addEventListener("complete", finish);
+        transaction.addEventListener("error", finish);
+        transaction.addEventListener("abort", finish);
         action(store);
       } catch {
         finish();
@@ -284,7 +284,7 @@ export async function deleteDraftFilesForChat(
 ): Promise<void> {
   await runDraftFilesWrite((store) => {
     const listReq = store.getAll();
-    listReq.onsuccess = () => {
+    listReq.addEventListener("success", () => {
       const records = Array.isArray(listReq.result) ? listReq.result : [];
       for (const raw of records) {
         if (!isStoredDraftFile(raw)) continue;
@@ -292,19 +292,19 @@ export async function deleteDraftFilesForChat(
         if (options?.beforeOrAt !== undefined && raw.updatedAt > options.beforeOrAt) continue;
         store.delete(raw.key);
       }
-    };
+    });
   });
 }
 
 export async function deleteDraftFilesForAccount(account: string): Promise<void> {
   await runDraftFilesWrite((store) => {
     const listReq = store.getAll();
-    listReq.onsuccess = () => {
+    listReq.addEventListener("success", () => {
       const records = Array.isArray(listReq.result) ? listReq.result : [];
       for (const raw of records) {
         if (!isStoredDraftFile(raw)) continue;
         if (raw.account === account) store.delete(raw.key);
       }
-    };
+    });
   });
 }

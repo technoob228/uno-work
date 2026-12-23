@@ -577,7 +577,7 @@ function resetInMemoryState(): void {
         ? DraftId.make(draftKey)
         : parseScopedThreadKey(draftKey);
       if (!target) continue;
-      for (const image of [...draft.images]) {
+      for (const image of draft.images) {
         useComposerDraftStore.getState().removeImage(target, image.id);
       }
       useComposerDraftStore.getState().clearPersistedAttachments(target);

@@ -226,9 +226,7 @@ it.layer(ShellSummaryTestLayer)("OrchestrationProjectionPipeline shell summary",
             threadId: "thread-parity-answered",
             expectedPending: 0,
             expectedLatestUserAt: "2026-04-01T02:00:00.000Z",
-            messages: [
-              { id: "msg-ans-1", role: "user", createdAt: "2026-04-01T02:00:00.000Z" },
-            ],
+            messages: [{ id: "msg-ans-1", role: "user", createdAt: "2026-04-01T02:00:00.000Z" }],
             activities: [
               {
                 id: "act-ans-req",
@@ -248,9 +246,7 @@ it.layer(ShellSummaryTestLayer)("OrchestrationProjectionPipeline shell summary",
             threadId: "thread-parity-failed-respond",
             expectedPending: 1,
             expectedLatestUserAt: "2026-04-01T03:00:00.000Z",
-            messages: [
-              { id: "msg-fail-1", role: "user", createdAt: "2026-04-01T03:00:00.000Z" },
-            ],
+            messages: [{ id: "msg-fail-1", role: "user", createdAt: "2026-04-01T03:00:00.000Z" }],
             activities: [
               {
                 id: "act-fail-req-stale",
@@ -303,9 +299,7 @@ it.layer(ShellSummaryTestLayer)("OrchestrationProjectionPipeline shell summary",
             threadId: "thread-parity-multiple",
             expectedPending: 2,
             expectedLatestUserAt: "2026-04-01T04:00:00.000Z",
-            messages: [
-              { id: "msg-multi-1", role: "user", createdAt: "2026-04-01T04:00:00.000Z" },
-            ],
+            messages: [{ id: "msg-multi-1", role: "user", createdAt: "2026-04-01T04:00:00.000Z" }],
             activities: [
               {
                 id: "act-multi-1-req",

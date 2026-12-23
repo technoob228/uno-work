@@ -374,10 +374,7 @@ export async function hydrateChatBoxFiles(): Promise<void> {
     if (records.length === 0) return;
 
     const filesByChat = new Map<string, ComposerFileAttachment[]>();
-    const answerByChat = new Map<
-      string,
-      { requestId: string; files: ComposerFileAttachment[] }
-    >();
+    const answerByChat = new Map<string, { requestId: string; files: ComposerFileAttachment[] }>();
     const imagesByDraft = new Map<string, StoredDraftFile[]>();
     const staleKeysToDelete: string[] = [];
 
@@ -592,7 +589,7 @@ function resetInMemoryState(): void {
         ? DraftId.make(draftKey)
         : parseScopedThreadKey(draftKey);
       if (!target) continue;
-      for (const image of [...draft.images]) {
+      for (const image of draft.images) {
         useComposerDraftStore.getState().removeImage(target, image.id);
       }
       useComposerDraftStore.getState().clearPersistedAttachments(target);
