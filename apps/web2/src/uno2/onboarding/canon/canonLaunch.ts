@@ -29,6 +29,7 @@ import type {
   OnboardingQuizAnswers,
   OnboardingScanManifestV1,
 } from "../onboardingContract";
+import { joinNames } from "../teamDesign";
 
 /** What the agent setup brings into the bots. Work in progress and routines are the handover flow's. */
 export const CANON_IMPORT_ROWS: ReadonlySet<ImportRowId> = new Set<ImportRowId>([
@@ -66,6 +67,17 @@ export interface CanonLaunchResult {
   readonly apply: ApplyOnboardingProposalResult;
   /** Things that didn't carry over; launch still goes on. */
   readonly importWarnings: readonly string[];
+}
+
+/** What Start says when it isn't done: which bot is short of what, when that is it. */
+export function unfinishedStartText(
+  apply: Pick<ApplyOnboardingProposalResult, "missedProjects">,
+): string {
+  const [first, ...others] = apply.missedProjects;
+  if (!first) return "Some setup steps didn’t finish. Try again to complete them.";
+  const what = others.length === 0 ? joinNames(first.projects) : "their projects";
+  const them = others.length === 0 && first.projects.length === 1 ? "it" : "them";
+  return `${joinNames(apply.missedProjects.map((miss) => miss.botName))} didn’t get ${what}. Try again, or remove ${them} on the Bots step.`;
 }
 
 export async function launchCanonWorkspace(input: CanonLaunchInput): Promise<CanonLaunchResult> {

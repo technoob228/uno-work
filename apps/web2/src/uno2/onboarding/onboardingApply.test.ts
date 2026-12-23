@@ -743,6 +743,56 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(again.find((bot) => bot.id === shop.id)?.projects).toEqual(["shop", "shop-api"]);
   });
 
+  it("a project the bot didn't get keeps the setup open, and a second Start gives it once", async () => {
+    const demo = createDemoFluidBotsStore();
+    for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);
+    const shop = await demo.createBot({ name: "Shop", role: "Shop role", projects: ["shop"] });
+    const project = { ...MANIFEST.projects[0]!, slug: "shop-api", name: "shop-api" };
+    const manifest = { ...MANIFEST, projects: [project] };
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [manifest],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [shop.id],
+      existing_bots: [shop],
+    });
+    const completeOnboardingSettings = vi.fn(async () => {});
+    const start = (selections = buildInitialReviewSelections(proposal)) =>
+      applyOnboardingProposal({
+        proposal,
+        selections,
+        quiz,
+        manifests: [manifest],
+        rerun: true,
+        keepBotIds: new Set([shop.id]),
+        deps: { botsClient: demo, completeOnboardingSettings },
+      });
+    const projectsOfShop = async () =>
+      (await demo.listBots()).find((bot) => bot.id === shop.id)?.projects;
+
+    const refused = vi.spyOn(demo, "updateBot").mockRejectedValue(new Error("HTTP 502"));
+    const first = await start();
+    expect(first.completed).toBe(false);
+    expect(first.missedProjects).toEqual([{ botName: "Shop", projects: ["shop-api"] }]);
+    expect(completeOnboardingSettings).not.toHaveBeenCalled();
+    expect(await projectsOfShop()).toEqual(["shop"]);
+    // Taken away by the person: nothing holds them here any more.
+    const without = await start({
+      ...buildInitialReviewSelections(proposal),
+      extensions: { [shop.id]: [] },
+    });
+    expect(without.completed).toBe(true);
+
+    refused.mockRestore();
+    const second = await start();
+    expect(second.completed).toBe(true);
+    expect(second.missedProjects).toEqual([]);
+    expect(await projectsOfShop()).toEqual(["shop", "shop-api"]);
+  });
+
   it("a computer the person took away is not the one the bot works on", async () => {
     const demo = createDemoFluidBotsStore();
     for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);

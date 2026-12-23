@@ -7,7 +7,7 @@ import {
   buildInitialReviewSelections,
 } from "../onboardingApply";
 import { buildFallbackOnboardingProposal, createDefaultQuizAnswers } from "../onboardingContract";
-import { CANON_IMPORT_ROWS, launchCanonWorkspace } from "./canonLaunch";
+import { CANON_IMPORT_ROWS, launchCanonWorkspace, unfinishedStartText } from "./canonLaunch";
 
 const proposal = buildFallbackOnboardingProposal({
   manifests: [],
@@ -28,6 +28,7 @@ const applied = (
   createdBotIds: ["bot-main", "bot-code"],
   keptBotIds: [],
   extendedBotIds: [],
+  missedProjects: [],
   botIdByTempId: { main: "bot-main", code: "bot-code" },
   syncedProjectCount: 2,
   skippedProjects: [],
@@ -122,5 +123,27 @@ describe("launchCanonWorkspace", () => {
     );
     expect(out.apply.completed).toBe(true);
     expect(out.importWarnings).toEqual(["bots service down"]);
+  });
+});
+
+describe("unfinishedStartText", () => {
+  it("names the bot and the project it didn't get", () => {
+    expect(
+      unfinishedStartText({ missedProjects: [{ botName: "Shop", projects: ["shop-api", "blog"] }] }),
+    ).toBe("Shop didn’t get shop-api and blog. Try again, or remove them on the Bots step.");
+    expect(
+      unfinishedStartText({
+        missedProjects: [
+          { botName: "Shop", projects: ["shop-api"] },
+          { botName: "Pilot", projects: ["garden"] },
+        ],
+      }),
+    ).toBe("Shop and Pilot didn’t get their projects. Try again, or remove them on the Bots step.");
+    expect(
+      unfinishedStartText({ missedProjects: [{ botName: "Shop", projects: ["shop-api"] }] }),
+    ).toBe("Shop didn’t get shop-api. Try again, or remove it on the Bots step.");
+    expect(unfinishedStartText({ missedProjects: [] })).toBe(
+      "Some setup steps didn’t finish. Try again to complete them.",
+    );
   });
 });

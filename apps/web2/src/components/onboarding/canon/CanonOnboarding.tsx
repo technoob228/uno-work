@@ -64,7 +64,10 @@ import {
   subscriptionNudges,
   unoAiState,
 } from "../../../uno2/onboarding/canon/canonFlow";
-import { launchCanonWorkspace } from "../../../uno2/onboarding/canon/canonLaunch";
+import {
+  launchCanonWorkspace,
+  unfinishedStartText,
+} from "../../../uno2/onboarding/canon/canonLaunch";
 import {
   clearCanonDraft,
   readCanonDraft,
@@ -672,10 +675,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
       await queryClient.invalidateQueries({ queryKey: SUMMON_STATE_QUERY_KEY });
 
       if (!apply.completed) {
-        return {
-          ok: false,
-          error: "Some setup steps didn’t finish. Try again to complete them.",
-        };
+        return { ok: false, error: unfinishedStartText(apply) };
       }
       if (stuck.size > 0) {
         toastManager.add({

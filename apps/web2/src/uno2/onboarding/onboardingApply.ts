@@ -180,6 +180,11 @@ export interface ApplyOnboardingProposalResult {
   readonly keptBotIds: readonly string[];
   /** The bots of those that got projects now (or had them already on a retry). */
   readonly extendedBotIds: readonly string[];
+  /** Projects a bot of those was to get and didn't: the setup isn't done until it has them. */
+  readonly missedProjects: readonly {
+    readonly botName: string;
+    readonly projects: readonly string[];
+  }[];
   readonly botIdByTempId: Readonly<Record<string, string>>;
   readonly syncedProjectCount: number;
   readonly skippedProjects: readonly string[];
@@ -1153,6 +1158,7 @@ export async function applyOnboardingProposal(
   // Added to a fresh read of the bot, so a project given to it meanwhile stays,
   // and a retry changes nothing. Computers, apps and models are never touched.
   const extendedBotIds: string[] = [];
+  const missedProjects: { botName: string; projects: readonly string[] }[] = [];
   for (const extension of proposal.bot_extensions ?? []) {
     const bot = existingBotById.get(extension.bot_id);
     const wanted = (selections.extensions?.[extension.bot_id] ?? extension.projects).filter(
@@ -1176,6 +1182,7 @@ export async function applyOnboardingProposal(
         warnings.push(
           `${bot.name} didn’t get ${added.join(", ")}: ${err instanceof Error ? err.message : String(err)}`,
         );
+        missedProjects.push({ botName: bot.name, projects: added });
         continue;
       }
     }
@@ -1606,7 +1613,10 @@ export async function applyOnboardingProposal(
   const allProposalKeys = proposal.bots.map(
     (b) => proposalKeyByTempId.get(b.temp_id) ?? proposalKeyForBot(b),
   );
-  const completed = !workspaceUiFailed && isOnboardingJournalComplete(journal, allProposalKeys);
+  const completed =
+    !workspaceUiFailed &&
+    missedProjects.length === 0 &&
+    isOnboardingJournalComplete(journal, allProposalKeys);
 
   if (completed) {
     report("complete", "Opening your workspace…", 7);
@@ -1641,6 +1651,7 @@ export async function applyOnboardingProposal(
     createdBotIds,
     keptBotIds: [...keptBotIds],
     extendedBotIds,
+    missedProjects,
     botIdByTempId,
     syncedProjectCount,
     skippedProjects,
