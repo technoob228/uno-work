@@ -4,6 +4,9 @@
  * them back with their edits in place. No chats and no findings are kept here:
  * after a restart those are read again.
  *
+ * It belongs to the account it was made on: somebody else signing in on the
+ * same computer starts from the beginning, with their own bots and projects.
+ *
  * @module uno2/onboarding/canon/canonDraft
  */
 import type { OnboardingBotReviewOverride, OnboardingReviewSelections } from "../onboardingApply";
@@ -25,6 +28,8 @@ export const NO_EDITS: CanonEdits = { bots: {}, projects: {}, extensions: {} };
 
 export interface CanonDraft {
   readonly at: number;
+  /** Whose it is (see `canonAccountKey`). */
+  readonly account: string;
   readonly step: CanonStepId;
   readonly focus?: string | undefined;
   readonly edits: CanonEdits;
@@ -45,19 +50,40 @@ function deviceStore(): Store | null {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Whose setup it is: the account's number, or one name for a build without an account. */
+export const canonAccountKey = (userId: number | null | undefined, reachable: boolean) =>
+  !reachable ? "no-account" : typeof userId === "number" ? String(userId) : null;
+
+/** Somebody's draft is on this device; whose it is takes the account to tell. */
+export function hasCanonDraft(
+  store: Store | null = deviceStore(),
+  now: number = Date.now(),
+): boolean {
+  return keptDraft(store, now) !== null;
+}
+
+/** This account's draft; null for anybody else's, and while the account isn't known. */
 export function readCanonDraft(
+  account: string | null,
   store: Store | null = deviceStore(),
   now: number = Date.now(),
 ): CanonDraft | null {
+  const draft = keptDraft(store, now);
+  return draft !== null && draft.account === account ? draft : null;
+}
+
+function keptDraft(store: Store | null, now: number): CanonDraft | null {
   try {
     const raw: unknown = JSON.parse(store?.getItem(KEY) ?? "null");
     if (!isRecord(raw) || typeof raw["at"] !== "number" || now - raw["at"] > KEEP_MS) return null;
+    if (typeof raw["account"] !== "string") return null;
     const step = CANON_STEPS.find((one) => one.id === raw["step"])?.id;
     const edits = raw["edits"];
     if (!step || !isRecord(edits)) return null;
     if (![edits["bots"], edits["projects"], edits["extensions"]].every(isRecord)) return null;
     return {
       at: raw["at"],
+      account: raw["account"],
       step,
       ...(typeof raw["focus"] === "string" ? { focus: raw["focus"] } : {}),
       edits: edits as unknown as CanonEdits,

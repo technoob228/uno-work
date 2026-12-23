@@ -7,7 +7,9 @@ import {
   onboardingProjectSelectionKey,
 } from "../onboardingContract";
 import {
+  canonAccountKey,
   clearCanonDraft,
+  hasCanonDraft,
   NO_EDITS,
   readCanonDraft,
   saveCanonDraft,
@@ -28,24 +30,62 @@ describe("where the person stopped", () => {
   it("comes back with the step and the choices, and goes away when setup is done", () => {
     const store = memory();
     const edits = { ...NO_EDITS, extensions: { uno: ["shop"] } };
-    saveCanonDraft({ step: "start", focus: "shop", edits }, store, 1_000);
-    expect(readCanonDraft(store, 2_000)).toEqual({ at: 1_000, step: "start", focus: "shop", edits });
+    saveCanonDraft({ account: "7", step: "start", focus: "shop", edits }, store, 1_000);
+    expect(readCanonDraft("7", store, 2_000)).toEqual({
+      at: 1_000,
+      account: "7",
+      step: "start",
+      focus: "shop",
+      edits,
+    });
     // A Start that was cut short is remembered too.
-    saveCanonDraft({ step: "start", edits, startTried: true }, store, 1_000);
-    expect(readCanonDraft(store, 2_000)?.startTried).toBe(true);
+    saveCanonDraft({ account: "7", step: "start", edits, startTried: true }, store, 1_000);
+    expect(readCanonDraft("7", store, 2_000)?.startTried).toBe(true);
     clearCanonDraft(store);
-    expect(readCanonDraft(store, 2_000)).toBeNull();
+    expect(readCanonDraft("7", store, 2_000)).toBeNull();
   });
 
   it("is forgotten after a week, and a broken one is no draft", () => {
     const store = memory();
-    saveCanonDraft({ step: "review", edits: NO_EDITS }, store, 0);
-    expect(readCanonDraft(store, 8 * 86_400_000)).toBeNull();
-    for (const broken of ["{", "[]", '{"at":1,"step":"nope","edits":{}}', '{"at":1,"step":"ai"}']) {
+    saveCanonDraft({ account: "7", step: "review", edits: NO_EDITS }, store, 0);
+    expect(readCanonDraft("7", store, 8 * 86_400_000)).toBeNull();
+    for (const broken of [
+      "{",
+      "[]",
+      '{"at":1,"account":"7","step":"nope","edits":{}}',
+      '{"at":1,"account":"7","step":"ai"}',
+    ]) {
       store.setItem("uno2.setup-draft.v1", broken);
-      expect(readCanonDraft(store, 2)).toBeNull();
+      expect(readCanonDraft("7", store, 2)).toBeNull();
     }
-    expect(readCanonDraft(null)).toBeNull();
+    expect(readCanonDraft("7", null)).toBeNull();
+  });
+});
+
+describe("somebody else on the same computer", () => {
+  const edits = { ...NO_EDITS, bots: { main: { name: "Anna's helper" } } };
+
+  it("never sees the first person's step and choices, and doesn't take them away by looking", () => {
+    const store = memory();
+    saveCanonDraft({ account: "7", step: "start", edits }, store, 1_000);
+    expect(readCanonDraft("8", store, 2_000)).toBeNull();
+    // Something is there; whose it is isn't known until the account answers.
+    expect(hasCanonDraft(store, 2_000)).toBe(true);
+    expect(readCanonDraft(null, store, 2_000)).toBeNull();
+    expect(readCanonDraft("7", store, 2_000)?.step).toBe("start");
+  });
+
+  it("a draft that doesn't say whose it is is nobody's", () => {
+    const store = memory();
+    store.setItem("uno2.setup-draft.v1", JSON.stringify({ at: 1, step: "review", edits }));
+    expect(readCanonDraft("7", store, 2)).toBeNull();
+    expect(hasCanonDraft(store, 2)).toBe(false);
+  });
+
+  it("the account's number says whose it is; a build without an account has one name", () => {
+    expect(canonAccountKey(7, true)).toBe("7");
+    expect(canonAccountKey(undefined, true)).toBeNull();
+    expect(canonAccountKey(undefined, false)).toBe("no-account");
   });
 });
 

@@ -770,6 +770,8 @@ export async function fetchSubscription(): Promise<AccountSubscription | null> {
 // ---- balance ----
 
 export interface AccountBalance {
+  /** `/auth/me` `id`: whose account this is. */
+  readonly userId?: number | null;
   readonly email: string | null;
   readonly username: string | null;
   /**
@@ -800,6 +802,7 @@ export interface AccountBalance {
 export async function fetchBalance(): Promise<AccountBalance> {
   const me = rec(await accountRequest("GET", "/auth/me")) ?? {};
   return {
+    userId: numOrNull(me["id"]),
     email: strOrNull(me["email"]),
     username: strOrNull(me["username"]),
     name:

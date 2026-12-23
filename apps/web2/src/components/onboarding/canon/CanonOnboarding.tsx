@@ -69,7 +69,9 @@ import {
   unfinishedStartText,
 } from "../../../uno2/onboarding/canon/canonLaunch";
 import {
+  canonAccountKey,
   clearCanonDraft,
+  hasCanonDraft,
   readCanonDraft,
   saveCanonDraft,
 } from "../../../uno2/onboarding/canon/canonDraft";
@@ -78,6 +80,7 @@ import {
   canonSetupHasProposal,
   canonSetupStartedWith,
   forgetCanonSetup,
+  openCanonSetupFor,
   useCanonSetup,
 } from "../../../uno2/onboarding/canon/useCanonSetup";
 import { languageName, localUndoStorage } from "../../../uno2/onboarding/magic/importPlan";
@@ -146,8 +149,29 @@ type LaunchEnd =
 /** The launch going on in this window. Close doesn't stop it, and a second Start can't double it. */
 let launchInFlight: Promise<LaunchEnd> | null = null;
 
+/** A slow account isn't waited for longer: the setup then opens at its start. */
+const ACCOUNT_WAIT_MS = 4_000;
+
+/** An unfinished setup on this device opens where it stopped, once the account says it is theirs. */
 export function CanonOnboarding(props: { readonly rerun?: boolean }) {
+  const reachable = accountReachable();
+  const ask = useQuery({ ...balanceQuery(), enabled: reachable });
+  const account = canonAccountKey(ask.data?.userId, reachable);
+  const [waiting, setWaiting] = useState(() => hasCanonDraft() || canonSetupHasProposal());
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setWaiting(false), ACCOUNT_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [waiting]);
+  if (waiting && account === null && ask.isPending) {
+    return <div className="h-dvh bg-background" aria-busy data-testid="canon-opening" />;
+  }
+  return <CanonSetup {...props} account={account} />;
+}
+
+function CanonSetup(props: { readonly rerun?: boolean; readonly account: string | null }) {
   const rerun = props.rerun === true;
+  const { account } = props;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { updateSettings } = useUpdateSettings();
@@ -155,7 +179,11 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const phone = useIsMobile();
   // Where they stopped last time, with their edits. Bots come first: without
   // them the setup reads the chats again and goes on to that step by itself.
-  const [draft] = useState(() => readCanonDraft());
+  const [draft] = useState(() => {
+    openCanonSetupFor(account);
+    return readCanonDraft(account);
+  });
+  useEffect(() => openCanonSetupFor(account), [account]);
   const [step, setStep] = useState<CanonStepId>(() =>
     (draft?.step === "review" || draft?.step === "start") && !canonSetupHasProposal()
       ? "setup"
@@ -752,14 +780,15 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const { edits } = setup;
   useEffect(() => {
     // Nothing chosen yet: just looking in leaves no trace.
-    if (finished.current || (step === "ai" && !draft)) return;
+    if (finished.current || account === null || (step === "ai" && !draft)) return;
     saveCanonDraft({
+      account,
       step: resumeTo.current ?? step,
       focus: answers.focus,
       edits,
       ...(startTried ? { startTried } : {}),
     });
-  }, [answers.focus, draft, edits, startTried, step]);
+  }, [account, answers.focus, draft, edits, startTried, step]);
 
   const later = useCallback(async () => {
     // Also when it was opened from Settings: on a device that never finished a

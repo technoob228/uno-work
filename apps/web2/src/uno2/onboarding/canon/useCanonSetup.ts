@@ -63,6 +63,19 @@ export const canonSetupStartedWith = (): CanonSetupRequest["existingBots"] | nul
 /** Its bots are ready to look at. */
 export const canonSetupHasProposal = (): boolean => Boolean(kept?.snapshot.proposal);
 
+/** Whose the setup going on is. */
+let keptFor: string | null = null;
+
+/**
+ * The setup is opened on this account. Another one's, still in this window
+ * after "Switch account", is dropped: its bots were made from their projects.
+ */
+export function openCanonSetupFor(account: string | null): void {
+  if (account === null) return;
+  if (keptFor !== null && keptFor !== account) forgetCanonSetup();
+  keptFor = account;
+}
+
 /** Setup is finished: the next opening starts fresh. */
 export function forgetCanonSetup(): void {
   kept?.run.dispose();

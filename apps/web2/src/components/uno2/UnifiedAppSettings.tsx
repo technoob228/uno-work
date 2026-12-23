@@ -11,6 +11,7 @@
  *
  * @module components/uno2/UnifiedAppSettings
  */
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, SparklesIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -18,13 +19,14 @@ import { type ReactNode, useState } from "react";
 import { LookSection } from "../../blocks/LookSettings";
 import { useDevMode } from "../../devMode";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
+import { accountReachable, balanceQuery } from "../myuno/myUnoQueries";
 import { BrowserSettingsPanel } from "../settings/BrowserSettingsPanel";
 import { ExtensionsSettingsPanel } from "../settings/ExtensionsSettingsPanel";
 import { KeyboardSettings } from "../settings/KeyboardSettings";
 import { GeneralSettingsPanel } from "../settings/SettingsPanels";
 import { SettingsPageContainer } from "../settings/settingsLayout";
 import { cn } from "../../lib/utils";
-import { readCanonDraft } from "../../uno2/onboarding/canon/canonDraft";
+import { canonAccountKey, readCanonDraft } from "../../uno2/onboarding/canon/canonDraft";
 import { MagicImportUndoRow } from "../onboarding/magic/MagicImportUndoRow";
 import { ProactivitySettingsSection } from "./ProactivitySettingsSection";
 import { SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
@@ -100,7 +102,9 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
   const browserCompanion = useFeatureFlag("browserCompanion");
   // Waits for the uno-proactive service (Misha 17.12: off until it is live).
   const proactivity = useFeatureFlag("proactivity");
-  const [setupStarted] = useState(() => readCanonDraft() !== null);
+  const reachable = accountReachable();
+  const userId = useQuery({ ...balanceQuery(), enabled: reachable }).data?.userId;
+  const setupStarted = readCanonDraft(canonAccountKey(userId, reachable)) !== null;
   const tabs = appSettingsTabs({ plugins, browserCompanion });
   const tab = tabs.some((candidate) => candidate.id === props.tab) ? props.tab : "general";
 
