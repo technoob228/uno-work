@@ -230,7 +230,7 @@ function Row({
   return (
     <div
       className={cn(
-        "flex items-center gap-4 px-4 py-3.5 sm:px-5",
+        "flex items-center gap-4 px-4 py-3.5 max-sm:flex-wrap max-sm:gap-x-3 max-sm:gap-y-2.5 sm:px-5",
         !first && "border-t border-border",
         done && "bg-success/[0.03]",
       )}
@@ -245,11 +245,12 @@ function Row({
       >
         {logo}
       </span>
-      <div className={cn("min-w-0 flex-1", muted && "opacity-60")}>
+      <div className={cn("min-w-0 flex-1 max-sm:basis-[70%]", muted && "opacity-60")}>
         <div className="font-medium">{name}</div>
         <div className="mt-0.5 text-sm text-muted-foreground">{description}</div>
       </div>
-      <div className="shrink-0">{side}</div>
+      {/* On a phone the button goes under the text: beside it the text had 90px. */}
+      <div className="shrink-0 max-sm:max-w-full max-sm:ps-13">{side}</div>
     </div>
   );
 }
@@ -264,7 +265,7 @@ export function useConnectors(environmentId: ReturnType<typeof usePrimaryEnviron
         return await listConnectors({ environmentId: environmentId! });
       } catch {
         // An older daemon without the route, or the account out of reach:
-        // the providers show as Soon, your own server still works.
+        // the providers offer to try again, your own server still works.
         return { available: false, reason: "unavailable", connectors: [] };
       }
     },
@@ -630,6 +631,8 @@ function ProviderRow({
   onDisconnect,
   onSignIn,
   outdated = false,
+  checking = false,
+  onRetry = null,
 }: {
   meta: ProviderMeta;
   connector: SetupConnector | undefined;
@@ -648,6 +651,10 @@ function ProviderRow({
   onSignIn?: (() => void) | null;
   /** The console doesn't serve this computer yet (a Mac, before the console update). */
   outdated?: boolean;
+  /** The account hasn't answered yet: "Soon" would be a guess. */
+  checking?: boolean;
+  /** The account didn't answer: ask again. */
+  onRetry?: (() => void) | null;
 }) {
   const accountLevel = useContext(AccountLevelCopy);
   const available = connector?.available === true;
@@ -671,6 +678,20 @@ function ProviderRow({
         data-testid={`setup-sign-in-${meta.provider}`}
       >
         Sign in to Uno
+      </Button>
+    );
+  } else if (!available && checking) {
+    side = (
+      <Loader2Icon
+        className="size-4 animate-spin text-muted-foreground"
+        role="status"
+        aria-label={`Checking ${meta.name}`}
+      />
+    );
+  } else if (!available && onRetry) {
+    side = (
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        Try again
       </Button>
     );
   } else if (!available) side = <SoonBadge />;
@@ -748,13 +769,15 @@ function ProviderRow({
     <Row
       first={first}
       done={connected}
-      muted={!available && !onSignIn}
+      muted={!available && !onSignIn && !checking && !onRetry}
       logo={meta.logo}
       name={meta.name}
       testId={`setup-connector-${meta.provider}`}
       description={
         !available && onSignIn ? (
           "Sign in to Uno to connect."
+        ) : !available && onRetry ? (
+          "Your Uno account didn’t answer."
         ) : !available && outdated ? (
           accountLevel ? (
             "Comes with the next Uno update."
@@ -1453,6 +1476,11 @@ export function ConnectorsList(
                 onDisconnect={() => void disconnect(meta.provider, entry?.account, entry?.id)}
                 onSignIn={signIn}
                 outdated={gate === "outdated"}
+                checking={
+                  environmentId !== null &&
+                  (gate === "checking" || (gate === "unreachable" && connectors.isFetching))
+                }
+                onRetry={gate === "unreachable" ? () => void connectors.refetch() : null}
               />
             );
           });

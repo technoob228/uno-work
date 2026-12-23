@@ -19,20 +19,31 @@ export function connectorSignedIn(
  * - `sign-in` — no machine token and no account key there (a Mac nobody
  *   signed in to Uno on): "Sign in to Uno to connect", not "Soon";
  * - `outdated` — a Mac with the account key, the console predates its routes;
- * - `soon` — anything else (console down, an older daemon without the route).
+ * - `checking` — no answer yet: nothing is known, so nothing is claimed;
+ * - `unreachable` — the console or the daemon didn't answer: try again;
+ * - `soon` — any other reason.
  * A provider the console has no OAuth app for is "Soon" on its own row.
  */
-export type ConnectorsGate = "ready" | "sign-in" | "outdated" | "soon";
+export type ConnectorsGate =
+  | "ready"
+  | "sign-in"
+  | "outdated"
+  | "checking"
+  | "unreachable"
+  | "soon";
 
 export function connectorsGate(
   state: { readonly available: boolean; readonly reason: string | null } | undefined,
 ): ConnectorsGate {
-  if (state === undefined) return "soon";
+  if (state === undefined) return "checking";
   if (state.available) return "ready";
   if (state.reason === "sign_in_required" || state.reason === "not_cloud_computer") {
     return "sign-in";
   }
   if (state.reason === "console_outdated") return "outdated";
+  if (state.reason === "console_unreachable" || state.reason === "unavailable") {
+    return "unreachable";
+  }
   return "soon";
 }
 
