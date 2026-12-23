@@ -117,6 +117,11 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       expect.objectContaining({ method: "POST" }),
     );
 
+    // The layout is setup's own: no "Preset: founder · Undo" row in the sidebar.
+    const uiAfterFirst = await botsClient.getWorkspaceUI();
+    expect(uiAfterFirst.version).toBeGreaterThan(1);
+    expect(uiAfterFirst.changed_by).toMatchObject({ kind: "user", label: "Setup" });
+
     const botsAfterFirst = await botsClient.listBots();
     const docsAfterFirst = await botsClient.listDocs(first.mainBotId);
     const schedulesAfterFirst = await botsClient.listSchedules(first.mainBotId);

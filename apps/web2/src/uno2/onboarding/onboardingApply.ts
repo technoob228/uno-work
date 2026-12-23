@@ -1517,6 +1517,9 @@ export async function applyOnboardingProposal(
           ...(orderChanged ? { bot_order: orderedBots } : {}),
           ...(pinsAdded || !preserveExistingWorkspace ? { pinned_items: mergedPins } : {}),
           ...(addedHomeBlocks.length > 0 ? { home: [...existingHome, ...addedHomeBlocks] } : {}),
+          // Setup's own layout: a "Preset: founder · Undo" row would name a
+          // choice the person was never asked about.
+          changed_by: { kind: "user", label: "Setup" },
           summary: "Workspace set up by Uno Auto-Setup",
         };
 
