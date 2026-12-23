@@ -60,6 +60,7 @@ import {
   PROJECT_CONTEXT_CHATS_MAX,
 } from "../assistants/projectPassport.ts";
 import type { ManagerToolError } from "./Errors.ts";
+import { outsideTextRefusal } from "./outsideTextGate.ts";
 import type { ManagerCaller, ManagerToolServiceShape } from "./Services/ManagerToolService.ts";
 
 /** Optional services some tools need; absent → the tool explains it. */
@@ -89,6 +90,8 @@ export interface ManagerMcpExtras {
     caller: ManagerCaller,
     input: { readonly project: string; readonly chats?: number | undefined },
   ) => Effect.Effect<ProjectContextResult>;
+  /** The caller's conversation holds a stranger's text (`outsideTextGate.ts`). */
+  readonly outsideText?: Effect.Effect<boolean>;
 }
 
 type ManagerMcpToolError =
@@ -964,7 +967,13 @@ const MANAGER_MCP_SERVER: McpServerDefinition<ManagerMcpContext, ManagerMcpToolE
     description: tool.description,
     inputSchema: tool.inputSchema,
     run: (ctx: ManagerMcpContext, args: unknown) =>
-      tool.run(ctx.tools, ctx.caller, args, ctx.extras),
+      Effect.gen(function* () {
+        const refusal = outsideTextRefusal(tool.name);
+        if (refusal !== null && ctx.extras.outsideText) {
+          if (yield* ctx.extras.outsideText) return { error: refusal };
+        }
+        return yield* tool.run(ctx.tools, ctx.caller, args, ctx.extras);
+      }),
   })),
   errorText: toolErrorText,
 };

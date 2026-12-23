@@ -27,6 +27,7 @@ import { Duration, Effect, FileSystem, Option, Path, Schema, Stream } from "effe
 import { ChildProcessSpawner } from "effect/unstable/process";
 import * as os from "node:os";
 
+import { readOutsideMark } from "../../automations/outsideThreads.ts";
 import { ServerConfig } from "../../config.ts";
 import { buildUnoWorkBriefWithTaskRules } from "../../agentContext/unoWorkBrief.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -315,6 +316,9 @@ export const HermesDriver: ProviderDriver<HermesSettings, HermesDriverEnv> = {
               }),
             }),
           ),
+        // With people the owner let in, no tools of this computer.
+        outsideMark: (threadId) =>
+          Effect.promise(() => readOutsideMark(serverConfig.stateDir, threadId)),
         assistantsEnabled: serverSettingsService.getSettings.pipe(
           Effect.flatMap((settings) => Effect.promise(() => assistantsMvpEnabled(settings))),
           Effect.orElseSucceed(() => false),

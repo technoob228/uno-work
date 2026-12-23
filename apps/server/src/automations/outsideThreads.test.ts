@@ -5,7 +5,12 @@ import path from "node:path";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { makeOutsideThreads, parseOutsideThreads } from "./outsideThreads.ts";
+import {
+  makeOutsideThreads,
+  OUTSIDE_THREADS_FILE,
+  parseOutsideThreads,
+  readOutsideMark,
+} from "./outsideThreads.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -31,6 +36,29 @@ describe("chats holding a stranger's text", () => {
     const again = await Effect.runPromise(makeOutsideThreads(at));
     expect(await Effect.runPromise(again.has("t1"))).toBe(true);
     expect(statSync(at).mode & 0o777).toBe(0o600);
+  });
+
+  it("read from the file by code below the service: whose words, and fail-closed", async () => {
+    const dir = path.dirname(file());
+    const at = path.join(dir, OUTSIDE_THREADS_FILE);
+    expect(await readOutsideMark(dir, "form")).toBe(null);
+    const marks = await Effect.runPromise(makeOutsideThreads(at));
+    await Effect.runPromise(marks.mark("form"));
+    await Effect.runPromise(marks.markMembers("group"));
+    expect(await Effect.runPromise(marks.has("group"))).toBe(true);
+    expect(await readOutsideMark(dir, "form")).toBe("text");
+    expect(await readOutsideMark(dir, "group")).toBe("members");
+    expect(await readOutsideMark(dir, "other")).toBe(null);
+    // A chat marked before the update gets the second mark with the next message.
+    await Effect.runPromise(marks.markMembers("form"));
+    expect(await readOutsideMark(dir, "form")).toBe("members");
+    // "Trust this chat" lifts both.
+    await Effect.runPromise(marks.unmark("group"));
+    expect(await readOutsideMark(dir, "group")).toBe(null);
+    for (const broken of ["{ not json", "[]", "null"]) {
+      writeFileSync(at, broken);
+      expect(await readOutsideMark(dir, "other"), broken).toBe("text");
+    }
   });
 
   it("fails closed: a file it can't read gates every chat and stays for repair", async () => {

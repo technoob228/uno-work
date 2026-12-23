@@ -222,11 +222,19 @@ export async function prepareBotMicrothreadTurn(input: {
   readonly streamMessages: ReadonlyArray<BotStreamMessage>;
   readonly currentMessageId?: string;
   readonly currentMessageText: string;
+  /**
+   * People other than the owner write here: nothing they say is remembered —
+   * the memory goes into the owner's own chats too.
+   */
+  readonly outsideText?: boolean;
 }): Promise<string> {
   // Distill the most recent prior user message before this turn (idempotent by id).
-  const priorUsers = input.streamMessages.filter(
-    (msg) => msg.role === "user" && msg.id !== undefined && msg.id !== input.currentMessageId,
-  );
+  const priorUsers =
+    input.outsideText === true
+      ? []
+      : input.streamMessages.filter(
+          (msg) => msg.role === "user" && msg.id !== undefined && msg.id !== input.currentMessageId,
+        );
   const lastPriorUser = priorUsers.at(-1);
   if (lastPriorUser?.id) {
     await distillBotMemoryTurn({

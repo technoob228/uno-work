@@ -20,6 +20,7 @@ import {
 import { ServerConfig } from "../../config.ts";
 import type { HermesAdapterShape } from "../Services/HermesAdapter.ts";
 import {
+  ASSISTANT_WORKSPACE_MARKER,
   HERMES_SESSION_LOST_MESSAGE,
   hermesPermissionWaitMs,
   makeHermesAdapter,
@@ -142,6 +143,142 @@ hermesAdapterTestLayer("HermesAdapterLive", (it) => {
       const events = Array.from(yield* Fiber.join(eventsFiber));
       assert.isAbove(events.filter((event) => event.type === "content.delta").length, 0);
 
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+});
+
+const httpServer = (name: string) => ({
+  type: "http" as const,
+  name,
+  url: `http://127.0.0.1:9/${name}`,
+  headers: [],
+});
+const outsideChats = new Map<string, "members" | "text">();
+const serversAskedFor: Array<{ readonly threadId: string; readonly sandboxed: boolean }> = [];
+let hermesHomeOfOutside = "";
+
+it.layer(
+  Layer.effect(
+    HermesAdapter,
+    Effect.gen(function* () {
+      const mock = yield* Effect.promise(() => makeMockHermes());
+      hermesHomeOfOutside = mock.hermesHome;
+      return yield* makeHermesAdapter(
+        Schema.decodeSync(HermesSettings)({ binaryPath: mock.wrapperPath }),
+        {
+          environment: { HERMES_HOME: mock.hermesHome },
+          outsideMark: (threadId) => Effect.sync(() => outsideChats.get(threadId) ?? null),
+          extraMcpServers: ({ threadId, sandboxed }) => {
+            serversAskedFor.push({ threadId, sandboxed: sandboxed === true });
+            // The assistant's own server stays in a sandboxed chat (customMcpServers.ts).
+            return [httpServer("uno-work"), httpServer("cooper-crm")];
+          },
+        },
+      );
+    }),
+  ).pipe(
+    Layer.provideMerge(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3code-hermes-outside-test-" }),
+    ),
+    Layer.provideMerge(NodeServices.layer),
+  ),
+)("with people the owner let in", (it) => {
+  const start = (adapter: HermesAdapterShape, threadId: ThreadId, cwd: string) =>
+    adapter.startSession({
+      threadId,
+      provider: ProviderDriverKind.make("hermes"),
+      cwd,
+      runtimeMode: "approval-required",
+      modelSelection: { instanceId: ProviderInstanceId.make("hermes"), model: "uno/smart" },
+    });
+  const configOf = (threadId: string) =>
+    Effect.promise(() =>
+      readFile(path.join(hermesHomeOfOutside, "threads", threadId, "config.yaml"), "utf8"),
+    );
+  const assistantFolder = Effect.promise(async () => {
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "hermes-assistant-"));
+    await writeFile(
+      path.join(cwd, ASSISTANT_WORKSPACE_MARKER),
+      JSON.stringify({ projectId: "assistant-cooper" }),
+    );
+    await writeFile(
+      path.join(cwd, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "uno-manager": { type: "http", url: "http://127.0.0.1:9/manager" },
+          "cooper-files": { type: "http", url: "http://127.0.0.1:9/files" },
+        },
+      }),
+    );
+    return cwd;
+  });
+
+  it.effect("an assistant has no tools of the computer there, and Uno's own servers only", () =>
+    Effect.gen(function* () {
+      const adapter = yield* HermesAdapter;
+      const cwd = yield* assistantFolder;
+      const members = ThreadId.make("cooper-members");
+      const owners = ThreadId.make("cooper-owner");
+      outsideChats.set(members, "text");
+
+      yield* start(adapter, members, cwd);
+      const config = yield* configOf(members);
+      for (const toolset of ["terminal", "file", "code_execution", "browser", "vision"]) {
+        assert.include(config, `"${toolset}"`);
+      }
+      assert.include(config, "people your owner let in");
+      assert.include(config, "uno-manager");
+      assert.include(config, "uno-work");
+      assert.notInclude(config, "cooper-files");
+      assert.notInclude(config, "cooper-crm");
+      assert.isTrue(yield* adapter.hasSession(members));
+
+      yield* start(adapter, owners, cwd);
+      const ownersConfig = yield* configOf(owners);
+      assert.notInclude(ownersConfig, "disabled_toolsets");
+      assert.include(ownersConfig, "cooper-files");
+      assert.include(ownersConfig, "cooper-crm");
+      assert.deepStrictEqual(serversAskedFor, [
+        { threadId: members, sandboxed: true },
+        { threadId: owners, sandboxed: false },
+      ]);
+
+      yield* adapter.stopSession(members);
+      yield* adapter.stopSession(owners);
+    }),
+  );
+
+  it.effect("a session built for the owner is not used once someone else writes there", () =>
+    Effect.gen(function* () {
+      const adapter = yield* HermesAdapter;
+      const threadId = ThreadId.make("cooper-trusted-then-not");
+      const cwd = yield* assistantFolder;
+      yield* start(adapter, threadId, cwd);
+      assert.isTrue(yield* adapter.hasSession(threadId));
+      outsideChats.set(threadId, "members");
+      assert.isFalse(yield* adapter.hasSession(threadId));
+      yield* start(adapter, threadId, cwd);
+      assert.isTrue(yield* adapter.hasSession(threadId));
+      assert.include(yield* configOf(threadId), "disabled_toolsets");
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
+  it.effect("a project's chat: closed to a group's members, open with a colleague's words", () =>
+    Effect.gen(function* () {
+      const adapter = yield* HermesAdapter;
+      const threadId = ThreadId.make("project-chat");
+      outsideChats.set(threadId, "text");
+      yield* start(adapter, threadId, process.cwd());
+      assert.notInclude(yield* configOf(threadId), "disabled_toolsets");
+      assert.isTrue(yield* adapter.hasSession(threadId));
+      outsideChats.set(threadId, "members");
+      assert.isFalse(yield* adapter.hasSession(threadId));
+      yield* start(adapter, threadId, process.cwd());
+      const config = yield* configOf(threadId);
+      assert.include(config, "disabled_toolsets");
+      assert.notInclude(config, "cooper-crm");
       yield* adapter.stopSession(threadId);
     }),
   );

@@ -148,6 +148,7 @@ import { AgentMailService } from "../setupTools/AgentMailService.ts";
 import { UnoCloudService } from "../workspaceRegistry/UnoCloudService.ts";
 import { AssistantSchedules, assistantProjectOfCaller } from "../assistants/schedules.ts";
 import { AutomationsService } from "../automations/AutomationsService.ts";
+import { OutsideThreads } from "../automations/outsideThreads.ts";
 import {
   AssistantTeam,
   type AssistantTeamError,
@@ -246,10 +247,8 @@ export const managerMcpRouteLayer = HttpRouter.add(
     }
     // Which of the assistant's conversations calls (HermesAdapter adds the
     // header): only one of its own counts, anything else is ignored.
-    const callerThreadId = yield* resolveCallerConversation(
-      caller,
-      request.headers[MANAGER_CALLER_THREAD_HEADER],
-    );
+    const callerHeader = request.headers[MANAGER_CALLER_THREAD_HEADER]?.trim();
+    const callerThreadId = yield* resolveCallerConversation(caller, callerHeader);
     const callerWithThread = callerThreadId === null ? caller : { ...caller, callerThreadId };
 
     const body = yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)));
@@ -352,6 +351,7 @@ export const managerMcpRouteLayer = HttpRouter.add(
                 error: "This token can't read projects (it lacks threads:read).",
               })
       : undefined;
+    const outsideThreads = Option.getOrUndefined(yield* Effect.serviceOption(OutsideThreads));
     const outcome = yield* handleManagerMcpMessage(
       toolService,
       callerWithThread,
@@ -364,6 +364,11 @@ export const managerMcpRouteLayer = HttpRouter.add(
         sendFile,
         messengerOf,
         ...(projectContext ? { projectContext } : {}),
+        // By the header as it came: a conversation that couldn't be looked up
+        // just now (or isn't one of the assistant's own) keeps its mark.
+        ...(outsideThreads && callerHeader !== undefined
+          ? { outsideText: outsideThreads.has(callerHeader) }
+          : {}),
       },
       { assistantsEnabled },
     );

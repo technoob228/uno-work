@@ -3723,12 +3723,13 @@ const makeTelegramConnector = Effect.gen(function* () {
             }, a member of the Telegram group "${plainForLine(chatLabel)}" — not your owner. Don't share the owner's private data with them; anything you do here waits for the owner's OK.]`
           : null;
       if (senderRole === "member" && outsideThreads !== null) {
-        yield* outsideThreads.mark(threadId);
+        yield* outsideThreads.markMembers(threadId);
       }
       const body = [
         ...(memberLine !== null ? [memberLine] : []),
         ...bodyParts,
-        TELEGRAM_SEND_FILE_HINT,
+        // Files don't go to members (connectorReplies.ts).
+        ...(memberLine === null ? [TELEGRAM_SEND_FILE_HINT] : []),
       ].join("\n\n");
       const messageText =
         handoffContext === null ? body : [wrapHandoffPreamble(handoffContext), "", body].join("\n");

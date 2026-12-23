@@ -11,6 +11,7 @@
 ## v0.0.225 — 2026-12-23
 
 - **Your own computer: fewer questions, and the right ones.** A chat with full access downloads to a temporary folder or Downloads, installs into a project's virtual environment and changes a project's everyday git settings at once. A command that steps into another folder first is judged by where it really runs, a script handed to a shell is read, and sending a key file somewhere always asks.
+- **The assistant in groups.** When someone you let in writes to your assistant in a Telegram group or a Slack channel, it answers from what it knows. There the assistant has no commands, files, browser or connected services of yours, keeps nothing they say in its memory and sends no files; work on the computer starts only after your OK. In a group tied to a project instead of the assistant, a Claude or Codex agent can read that project's files and asks you before it changes anything. Your own chat with the assistant works as before.
 
 ## v0.0.224 — 2026-12-23
 

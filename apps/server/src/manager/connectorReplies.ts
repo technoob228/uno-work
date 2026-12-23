@@ -64,6 +64,7 @@ import {
   ProjectionTurnRepository,
   type ProjectionTurn,
 } from "../persistence/Services/ProjectionTurns.ts";
+import { OutsideThreads } from "../automations/outsideThreads.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { resolveConnectorOutgoingFile } from "./connectorOutgoingFiles.ts";
 import { driveLinkForFile, largeFileCloudDeps, largeFileText } from "./largeFileLink.ts";
@@ -441,6 +442,14 @@ const LARGE_FILE_LINK_TIMEOUT = Duration.minutes(15);
 export const fileRefusedText = (language: ReplyLanguage, name: string, reason: string) =>
   say(language, `Не могу отправить ${name}: ${reason}.`, `Could not send ${name}: ${reason}.`);
 
+/** A file marked in an answer to people the owner let in (`outsideThreads.ts`). */
+export const fileOwnerOnlyText = (language: ReplyLanguage, name: string) =>
+  say(
+    language,
+    `Файл ${name} сюда не отправляю: файлы в этот чат присылает только владелец.`,
+    `I don't send ${name} here: only the owner shares files in this chat.`,
+  );
+
 /** The re-run of a Uno turn the watchdog stopped: hand it off now, one line. */
 export const watchdogPromptText = (original: string) =>
   [
@@ -629,6 +638,7 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
   Effect.gen(function* () {
     const repository = yield* ManagerConnectorPendingReplyRepository;
     const serverSettings = Option.getOrNull(yield* Effect.serviceOption(ServerSettingsService));
+    const outsideThreads = Option.getOrNull(yield* Effect.serviceOption(OutsideThreads));
     const engine = yield* OrchestrationEngineService;
     const projections = yield* ProjectionSnapshotQuery;
     const turnRepository = yield* ProjectionTurnRepository;
@@ -912,6 +922,14 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
 
     const sendOneFile = (row: ConnectorPendingReply, rawPath: string, newerInChat: boolean) =>
       Effect.gen(function* () {
+        // Asked for by someone who isn't the owner, a file never goes out by itself.
+        if (outsideThreads !== null && (yield* outsideThreads.has(row.threadId))) {
+          return yield* transport.sendText(
+            row,
+            fileOwnerOnlyText(row.language, nodePath.basename(rawPath)),
+            { asReply: false, newerInChat },
+          );
+        }
         const roots = yield* sendableRootsOf(row.threadId);
         const resolved = yield* Effect.promise(() =>
           resolveConnectorOutgoingFile(rawPath, roots, os.homedir()),
