@@ -85,7 +85,7 @@ import {
   resolvePendingHandoffSeed,
 } from "../handoff.ts";
 import { type ChatLaneContext, makeChatLanes } from "../chatLanes.ts";
-import { connectorWatches, forgetUnsent, markHanding, markMessage } from "../unsentMessages.ts";
+import { forgetUnsent, markCutOff, markHanding } from "../unsentMessages.ts";
 import { buildProviderContextMessages } from "../providerContextMessages.ts";
 import { makeSessionStartSlots } from "../sessionStartSlots.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
@@ -1245,14 +1245,10 @@ const make = Effect.gen(function* () {
       ),
       Effect.andThen(settleUnsent(event)),
       Effect.andThen(
-        detail === RESTARTED_MID_TURN && turnEndedInEvents(cause) && !connectorWatches(event)
-          ? markMessage({
-              id: `cut-off:${event.sequence}`,
-              threadId,
-              messageId: event.payload.messageId,
-              cutOff: true,
-            }).pipe(
+        detail === RESTARTED_MID_TURN && turnEndedInEvents(cause)
+          ? markCutOff(event).pipe(
               Effect.provideService(OrchestrationEngineService, orchestrationEngine),
+              Effect.provideService(SqlClient.SqlClient, sql),
               Effect.ignore,
             )
           : Effect.void,

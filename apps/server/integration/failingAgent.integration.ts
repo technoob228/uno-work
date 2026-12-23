@@ -72,7 +72,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (text.includes("refuse at once")) return refuse();
   if (text.includes("refuse later")) return void setTimeout(refuse, 700);
   if (text.includes("exit later")) return void setTimeout(() => process.exit(3), 700);
-  const stop = /on stop (refuse|leave|ignore)/.exec(text);
+  const goesOn = text.includes("your last response was cut off") && existsSync(process.argv[1] + ".hold");
+  const stop = goesOn ? ["", "ignore"] : /on stop (refuse|leave|ignore)/.exec(text);
   if (stop) return void waiting.push({ id: msg.id, how: stop[1] });
   send({ method: "session/update", params: { sessionId: msg.params.sessionId, update: {
     sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All good: " + text.slice(-7) } } } });
@@ -88,6 +89,8 @@ interface FailingAgentOptions {
   readonly kind?: Kind;
   /** Every process takes a second to start. */
   readonly slowStart?: boolean;
+  /** Told to go on after a restart, it never finishes. */
+  readonly holdsWhenToldToGoOn?: boolean;
   /** The projects the chats' assistant is held to now; null = all of them. */
   readonly projects?: () => ReadonlyArray<string> | null;
 }
@@ -106,6 +109,8 @@ export const makeFailingAgent = (options: FailingAgentOptions = {}) =>
     );
     yield* fileSystem.chmod(binaryPath, 0o755);
     if (options.slowStart === true) yield* fileSystem.writeFileString(`${agent}.slow`, "");
+    if (options.holdsWhenToldToGoOn === true)
+      yield* fileSystem.writeFileString(`${agent}.hold`, "");
     const kind = options.kind ?? CUSTOM_HARNESS_DRIVER_KIND;
     const environment = { PATH: process.env.PATH ?? "", HERMES_HOME: path.join(directory, "home") };
     const makeAdapter = Effect.gen(function* () {
