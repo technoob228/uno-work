@@ -9,6 +9,7 @@
  * screen (or the agent) says these links work and offers to turn them off.
  */
 import type {
+  FilesCloudListResult,
   FilesCloudTransferResult,
   FilesDriveShare,
   FilesDriveState,
@@ -24,6 +25,8 @@ export const SENT_COPIES_FOLDER = "sent-from-chats";
 const COPY_FOLDERS = [SHARED_COPIES_FOLDER, SENT_COPIES_FOLDER].join("|");
 const OWN_FOLDER = "[0-9a-f]{32}";
 const COPY_KEY = new RegExp(`^(?:${COPY_FOLDERS})/(?:${OWN_FOLDER}/)?([^/]+)$`);
+/** A copy made for one link, in its own folder: the only thing "Delete copy" may delete. */
+const OWN_COPY_KEY = new RegExp(`^${SHARED_COPIES_FOLDER}/${OWN_FOLDER}/[^/]+$`);
 const OWN_FOLDER_IN_KEY = new RegExp(`^(${COPY_FOLDERS})/${OWN_FOLDER}/`);
 
 /** A folder for one link: `Shared/<128 random bits>`, no slash at the end. */
@@ -151,4 +154,72 @@ export function olderLinksForOthers(
     const same = share.key === made.key || (copy !== null && copyNameOf(share.key) === copy);
     return same && opensForOthers(share, made.people);
   });
+}
+
+/** The console lists no more live links than this: a list this long may miss some. */
+const LISTED_LINKS_MAX = 200;
+
+/** The copy a turned off link leaves in Uno Drive, when the person may delete it. */
+export interface CopyLeft {
+  readonly key: string;
+  /** Null when the Drive didn't say. */
+  readonly size: number | null;
+}
+
+export interface LinkCopyApi {
+  readonly driveShareRevoke: (input: { readonly id: number }) => Promise<unknown>;
+  readonly driveShareList: () => Promise<{
+    readonly shares: ReadonlyArray<Pick<FilesDriveShare, "key">>;
+  }>;
+  readonly driveState: SharedCopyApi["driveState"];
+  readonly cloudList: (input: {
+    readonly bucketId: number;
+    readonly prefix: string;
+  }) => Promise<Pick<FilesCloudListResult, "objects" | "truncated" | "listingSupported">>;
+  readonly cloudDelete: (input: {
+    readonly bucketId: number;
+    readonly key: string;
+  }) => Promise<unknown>;
+}
+
+/** The bucket, when the key is a link's own copy and a full, fresh list has no link to it. */
+async function bucketOfUnusedCopy(api: LinkCopyApi, key: string): Promise<number | null> {
+  if (!OWN_COPY_KEY.test(key)) return null;
+  const { shares } = await api.driveShareList();
+  if (shares.length >= LISTED_LINKS_MAX || shares.some((share) => share.key === key)) return null;
+  const drive = await api.driveState();
+  return drive.available ? drive.bucketId : null;
+}
+
+/**
+ * Turn a link off. Nothing is deleted: the answer is the copy it leaves, or
+ * null when there is none, another link opens it, or that can't be told.
+ */
+export async function turnOffLink(
+  api: LinkCopyApi,
+  share: Pick<FilesDriveShare, "id" | "key">,
+): Promise<CopyLeft | null> {
+  await api.driveShareRevoke({ id: share.id });
+  const { key } = share;
+  try {
+    const bucketId = await bucketOfUnusedCopy(api, key);
+    if (bucketId === null) return null;
+    const folder = await api
+      .cloudList({ bucketId, prefix: key.slice(0, key.lastIndexOf("/") + 1) })
+      .catch(() => null);
+    const copy = folder?.objects.find((object) => object.key === key);
+    if (copy) return { key, size: copy.size };
+    // A full list without it: the person has deleted the copy already.
+    return folder?.listingSupported && !folder.truncated ? null : { key, size: null };
+  } catch {
+    // The link is off, that is what was asked; the copy stays.
+    return null;
+  }
+}
+
+/** "Delete copy": that one file, checked again, a link may have been made since. */
+export async function deleteLinkCopy(api: LinkCopyApi, key: string): Promise<void> {
+  const bucketId = await bucketOfUnusedCopy(api, key);
+  if (bucketId === null) throw new Error("another link may open it.");
+  await api.cloudDelete({ bucketId, key });
 }

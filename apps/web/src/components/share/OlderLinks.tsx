@@ -5,14 +5,16 @@
  * when it can't tell, it says that instead of keeping quiet.
  */
 import type { EnvironmentId, FilesDriveShare, FilesShare } from "@t3tools/contracts";
-import { linkOpensFor, olderLinksForOthers } from "@t3tools/shared/sharedCopy";
+import { linkOpensFor, olderLinksForOthers, turnOffLink } from "@t3tools/shared/sharedCopy";
 import type { SharePeople } from "@t3tools/shared/sharePeople";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon } from "lucide-react";
+import { useState } from "react";
 
 import { driveQueryKeys, driveSharesQueryOptions } from "../drive/driveApi";
 import { filesApi, filesSharesQueryOptions } from "../files/filesApi";
 import { Button } from "../ui/button";
+import { rowsWithTurnedOff, TurnedOffLink, type TurnedOff } from "./TurnedOffLink";
 
 export interface NewLink {
   /** The Uno Drive link's id; null when the console or the app didn't say. */
@@ -25,6 +27,8 @@ export interface NewLink {
   /** Who it is for; null for a password link. */
   readonly people: SharePeople | null;
 }
+
+const idOf = (link: OlderLink) => `${link.from}-${link.share.id}`;
 
 type OlderLink =
   | { readonly from: "drive"; readonly share: FilesDriveShare }
@@ -69,12 +73,15 @@ export function OlderLinks({
     enabled: environmentId !== null && path !== null,
     refetchOnMount: "always",
   });
+  const [off, setOff] = useState<ReadonlyArray<TurnedOff<OlderLink>>>([]);
   const turnOff = useMutation({
-    mutationFn: async (link: OlderLink) => {
+    mutationFn: async ({ link }: { link: OlderLink; at: number }) => {
       const api = filesApi(environmentId);
-      if (link.from === "drive") await api.driveShareRevoke({ id: link.share.id });
-      else await api.revokeShare({ id: link.share.id });
+      if (link.from === "drive") return turnOffLink(api, link.share);
+      await api.revokeShare({ id: link.share.id });
+      return null;
     },
+    onSuccess: (copy, row) => setOff((rows) => [...rows, { ...row, copy }]),
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: driveQueryKeys.shares(environmentId) }),
@@ -92,34 +99,45 @@ export function OlderLinks({
     })),
   ];
   const unknown = drive.isError || (path !== null && computer.isError);
-  if (links.length === 0 && !unknown) return null;
+  const rows = rowsWithTurnedOff(links, off, idOf);
+  const working = rows.filter((row) => row.off === null).length;
+  if (rows.length === 0 && !unknown) return null;
 
   return (
     <div
       className="flex w-full flex-col gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-foreground"
       data-testid="older-links"
     >
-      {links.length > 0 ? (
+      {rows.length > 0 ? (
         <>
           <p className="font-medium">
-            {links.length === 1 ? "An older link" : `${links.length} older links`} to “{made.name}”
-            still {links.length === 1 ? "works" : "work"}
+            {working === 0
+              ? `Older links to “${made.name}” are off`
+              : `${working === 1 ? "An older link" : `${working} older links`} to “${made.name}” still ${working === 1 ? "works" : "work"}`}
           </p>
           <ul className="flex flex-col gap-1.5">
-            {links.map((link) => (
-              <li key={`${link.from}-${link.share.id}`} className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 text-muted-foreground">{describe(link)}</span>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={turnOff.isPending}
-                  onClick={() => turnOff.mutate(link)}
-                >
-                  {turnOff.isPending && turnOff.variables === link ? (
-                    <Loader2Icon className="animate-spin" />
-                  ) : null}
-                  Turn off
-                </Button>
+            {rows.map((row, at) => (
+              <li key={idOf(row.link)} className="flex items-center gap-2">
+                {row.off ? (
+                  <TurnedOffLink environmentId={environmentId} copy={row.off.copy} />
+                ) : (
+                  <>
+                    <span className="min-w-0 flex-1 text-muted-foreground">
+                      {describe(row.link)}
+                    </span>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={turnOff.isPending}
+                      onClick={() => turnOff.mutate({ link: row.link, at })}
+                    >
+                      {turnOff.isPending && idOf(turnOff.variables.link) === idOf(row.link) ? (
+                        <Loader2Icon className="animate-spin" />
+                      ) : null}
+                      Turn off
+                    </Button>
+                  </>
+                )}
               </li>
             ))}
           </ul>

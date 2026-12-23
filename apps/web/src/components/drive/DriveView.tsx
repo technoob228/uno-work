@@ -6,9 +6,9 @@
  * over everything, recent files, share links that work while the computer
  * sleeps, and Telegram: send a file to the bot, it lands here.
  */
-import { withoutCopyFolder } from "@t3tools/shared/sharedCopy";
+import { turnOffLink, withoutCopyFolder } from "@t3tools/shared/sharedCopy";
 import { describeSharePeople } from "@t3tools/shared/sharePeople";
-import type { FilesDriveFile } from "@t3tools/contracts";
+import type { FilesDriveFile, FilesDriveShare } from "@t3tools/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -46,6 +46,7 @@ import {
   formatFileSize,
   formatModified,
 } from "../files/fileTypes";
+import { rowsWithTurnedOff, TurnedOffLink, type TurnedOff } from "../share/TurnedOffLink";
 import { DriveShareDialog } from "./DriveShareDialog";
 import { DriveTelegramPanel } from "./DriveTelegramPanel";
 import {
@@ -99,10 +100,14 @@ export function DriveView() {
   });
   const recent = useQuery(driveRecentQueryOptions(environmentId, tab === "recent" && !trimmed));
   const shares = useQuery(driveSharesQueryOptions(environmentId, tab === "links" && !trimmed));
+  const [turnedOff, setTurnedOff] = useState<ReadonlyArray<TurnedOff<FilesDriveShare>>>([]);
   const revoke = useMutation({
-    mutationFn: (id: number) => filesApi(environmentId).driveShareRevoke({ id }),
-    onSuccess: () =>
-      void queryClient.invalidateQueries({ queryKey: driveQueryKeys.shares(environmentId) }),
+    mutationFn: ({ link }: { link: FilesDriveShare; at: number }) =>
+      turnOffLink(filesApi(environmentId), link),
+    onSuccess: (copy, row) => {
+      setTurnedOff((rows) => [...rows, { ...row, copy }]);
+      void queryClient.invalidateQueries({ queryKey: driveQueryKeys.shares(environmentId) });
+    },
   });
 
   const bucketId = state.data?.bucketId ?? null;
@@ -360,7 +365,7 @@ export function DriveView() {
       )
     );
   } else if (tab === "links") {
-    const list = shares.data?.shares ?? [];
+    const list = rowsWithTurnedOff(shares.data?.shares ?? [], turnedOff, (share) => share.id);
     body = shares.isPending ? (
       <Busy text="Loading…" />
     ) : shares.isError ? (
@@ -372,41 +377,47 @@ export function DriveView() {
       />
     ) : (
       <ul className="divide-y divide-border/60">
-        {list.map((share) => (
+        {list.map(({ link: share, off }, at) => (
           <li key={share.id} className="flex items-center gap-3 px-3 py-2.5 sm:px-5">
             <LinkIcon className="size-4 shrink-0 text-sky-500" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">
                 {withoutCopyFolder(share.key)}
               </span>
-              <span className="block text-xs text-muted-foreground">
-                {share.expiresAt
-                  ? `Until ${new Date(share.expiresAt).toLocaleDateString()}`
-                  : "No end date"}{" "}
-                · {share.downloads} {share.downloads === 1 ? "open" : "opens"}
-                {share.hasPassword ? " · password" : ""}
-                {share.access === "people"
-                  ? ` · only ${describeSharePeople({
-                      emailsCount: share.emails?.length ?? 0,
-                      emails: share.emails ?? [],
-                      domains: share.domains ?? [],
-                    })}`
-                  : ""}
-                {share.createdVia === "telegram"
-                  ? " · from Telegram"
-                  : share.createdVia === "agent"
-                    ? " · made by an agent"
+              {off ? null : (
+                <span className="block text-xs text-muted-foreground">
+                  {share.expiresAt
+                    ? `Until ${new Date(share.expiresAt).toLocaleDateString()}`
+                    : "No end date"}{" "}
+                  · {share.downloads} {share.downloads === 1 ? "open" : "opens"}
+                  {share.hasPassword ? " · password" : ""}
+                  {share.access === "people"
+                    ? ` · only ${describeSharePeople({
+                        emailsCount: share.emails?.length ?? 0,
+                        emails: share.emails ?? [],
+                        domains: share.domains ?? [],
+                      })}`
                     : ""}
-              </span>
+                  {share.createdVia === "telegram"
+                    ? " · from Telegram"
+                    : share.createdVia === "agent"
+                      ? " · made by an agent"
+                      : ""}
+                </span>
+              )}
             </span>
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={revoke.isPending}
-              onClick={() => revoke.mutate(share.id)}
-            >
-              Turn off
-            </Button>
+            {off ? (
+              <TurnedOffLink environmentId={environmentId} copy={off.copy} />
+            ) : (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={revoke.isPending}
+                onClick={() => revoke.mutate({ link: share, at })}
+              >
+                Turn off
+              </Button>
+            )}
           </li>
         ))}
         <li className="px-5 py-3 text-xs text-muted-foreground">

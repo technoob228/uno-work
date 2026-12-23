@@ -12,6 +12,7 @@ const drive = vi.hoisted(() => ({
   copies: [] as string[],
   shares: [] as unknown[],
   turnedOff: [] as number[],
+  deleted: [] as string[],
   listFails: false,
 }));
 
@@ -37,6 +38,17 @@ vi.mock("../files/filesApi", async (importOriginal) => ({
       drive.shares = drive.shares.filter((share) => (share as FilesDriveShare).id !== id);
       return { ok: true };
     },
+    cloudList: async ({ prefix }: { prefix: string }) => ({
+      objects: [
+        { key: `${prefix}report.pdf`, name: "report.pdf", size: 2_097_152, modifiedAt: null },
+      ],
+      truncated: false,
+      listingSupported: true,
+    }),
+    cloudDelete: async ({ key }: { key: string }) => {
+      drive.deleted.push(key);
+      return { deleted: 1 };
+    },
   }),
 }));
 
@@ -58,6 +70,7 @@ beforeEach(() => {
   drive.copies = [];
   drive.shares = [link(3, "Shared/report.pdf"), link(4, "Shared/plan.pdf")];
   drive.turnedOff = [];
+  drive.deleted = [];
   drive.listFails = false;
 });
 
@@ -101,8 +114,29 @@ it("an older link anyone can open is named and turned off in one press", async (
   await expect.element(older).toHaveTextContent(/Anyone with the link · made Dec 12 · until Jan 5/);
   expect(drive.turnedOff).toEqual([]);
   await older.getByRole("button", { name: "Turn off" }).click();
-  await expect.element(older).not.toBeInTheDocument();
+  await expect.element(older).toHaveTextContent(/Older links to “report\.pdf” are off/);
   expect(drive.turnedOff).toEqual([3]);
+  // A copy from before links had their own: it is never offered for deletion.
+  await expect.element(page.getByTestId("link-is-off")).toHaveTextContent("Link is off");
+  expect(older.getByRole("button", { name: "Delete copy" }).query()).toBeNull();
+});
+
+it("the copy of a link turned off stays until the person deletes it", async () => {
+  const key = `Shared/${"a1".repeat(16)}/report.pdf`;
+  drive.shares = [link(3, "Shared/report.pdf"), link(6, key)];
+  await shareWithAna();
+  const older = page.getByTestId("older-links");
+  await expect.element(older).toHaveTextContent(/2 older links to “report\.pdf” still work/);
+  await older.getByRole("button", { name: "Turn off" }).nth(1).click();
+  await expect.element(older).toHaveTextContent(/An older link .* still works/);
+  await expect
+    .element(page.getByTestId("link-is-off"))
+    .toHaveTextContent("Link is off. The copy still takes 2.0 MB");
+  expect(drive.turnedOff).toEqual([6]);
+  expect(drive.deleted).toEqual([]);
+  await older.getByRole("button", { name: "Delete copy" }).click();
+  await expect.element(page.getByTestId("link-is-off")).toHaveTextContent(/The copy is deleted/);
+  expect(drive.deleted).toEqual([key]);
 });
 
 it("no list of links: says older ones may still work", async () => {
