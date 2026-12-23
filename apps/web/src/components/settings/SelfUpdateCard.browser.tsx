@@ -44,8 +44,8 @@ const { SelfUpdateCard } = await import("../../selfUpdate/SelfUpdateNotice");
 const waiting: SelfUpdateStatus = {
   supported: true,
   canUpdate: true,
-  currentVersion: "0.0.225",
-  latestVersion: "0.0.226",
+  currentVersion: "0.0.1",
+  latestVersion: "9.9.9",
   available: true,
   state: "idle",
   step: null,
@@ -74,9 +74,9 @@ const updateNow = async () => {
     ...waiting,
     waiting: null,
     available: false,
-    currentVersion: "0.0.226",
+    currentVersion: "9.9.9",
     state: "done",
-    toVersion: "0.0.226",
+    toVersion: "9.9.9",
     finishedAt: new Date().toISOString(),
   };
 };
@@ -91,7 +91,7 @@ beforeEach(() => {
 describe("the update notice", () => {
   it("cuts the agents only by the button that says so", async () => {
     await mountCard();
-    await page.getByText(/updates to 0.0.226 when the agents finish/).click();
+    await page.getByText(/updates to 9.9.9 when the agents finish/).click();
     await page.getByText(/3 agents are still working/).click();
     expect(computer.asked).toEqual([]);
     await page.getByRole("button", { name: "Update now" }).click();

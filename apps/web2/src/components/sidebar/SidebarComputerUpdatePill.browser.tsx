@@ -68,8 +68,8 @@ const { SidebarComputerUpdatePill } = await import("./SidebarComputerUpdatePill"
 const available = (workingAgents: number): SelfUpdateStatus => ({
   supported: true,
   canUpdate: true,
-  currentVersion: "0.0.225",
-  latestVersion: "0.0.226",
+  currentVersion: "0.0.1",
+  latestVersion: "9.9.9",
   available: true,
   state: "idle",
   step: null,
@@ -160,9 +160,9 @@ describe("the page after the update", () => {
     computer.status = {
       ...available(0),
       available: false,
-      currentVersion: "0.0.226",
+      currentVersion: "9.9.9",
       state: "done",
-      toVersion: "0.0.226",
+      toVersion: "9.9.9",
       finishedAt: new Date().toISOString(),
     };
   };
