@@ -115,19 +115,23 @@ const CHECK_EVERY_MS = 15_000;
 let lastCheckAt = Number.NEGATIVE_INFINITY;
 
 /**
- * The page lost the server although the shell thinks it is fine: it may hang
+ * The page gets no answer although the shell thinks the server is fine: it may hang
  * (alive, silent). Ask the shell to look — it restarts one that never answers.
  */
+export function checkHands(): void {
+  if (performance.now() - lastCheckAt < CHECK_EVERY_MS) return;
+  lastCheckAt = performance.now();
+  void bridge()
+    ?.check()
+    .catch(() => undefined);
+}
+
 export function useHandsCheckOnLostConnection(): void {
   const hands = useHands();
   const { phase } = useWsConnectionStatus();
   const lost = hands?.status === "ready" && phase === "disconnected";
   useEffect(() => {
-    if (!lost || performance.now() - lastCheckAt < CHECK_EVERY_MS) return;
-    lastCheckAt = performance.now();
-    void bridge()
-      ?.check()
-      .catch(() => undefined);
+    if (lost) checkHands();
   }, [lost]);
 }
 

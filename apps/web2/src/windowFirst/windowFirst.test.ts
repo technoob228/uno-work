@@ -31,6 +31,8 @@ const state = (
 let tellHands: (next: DesktopHandsState) => void;
 let stored: Map<string, string>;
 let reload: ReturnType<typeof vi.fn>;
+/** The page asked the shell to look whether the server hangs. */
+let check: ReturnType<typeof vi.fn>;
 /** The server's side: what it is and whether this window is signed in. */
 let server: { environmentId: string; label?: string; authenticated: boolean };
 let send: ReturnType<typeof vi.fn<typeof fetch>>;
@@ -46,6 +48,7 @@ function openPage(hands: DesktopHandsState | null): void {
   };
   stored = new Map();
   reload = vi.fn();
+  check = vi.fn(async () => undefined);
   const location = Object.assign(new URL("http://127.0.0.1:3773/"), { reload });
   send = vi.fn<typeof fetch>(async (input) => {
     const { pathname } = new URL(String(input), location.href);
@@ -67,6 +70,7 @@ function openPage(hands: DesktopHandsState | null): void {
       ? {
           getLocalEnvironmentBootstrap: () => credential && { bootstrapToken: credential },
           hands: {
+            check,
             getState: () => current,
             onState: (listener: (next: DesktopHandsState) => void) => {
               listeners.add(listener);
@@ -254,6 +258,9 @@ describe("opening the computer", () => {
     const opening = openPrimaryComputer();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await settled(opening)).toBe(false);
+    // Nobody else would: the shell looks only after sleep or when a page asks.
+    expect(check).toHaveBeenCalled();
+    expect(check.mock.calls.length).toBeLessThanOrEqual(4);
     tellHands(state("restarting"));
     send.mockImplementation(working);
     tellHands(state("ready"));
