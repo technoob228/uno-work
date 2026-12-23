@@ -293,11 +293,21 @@ const scenarios = {
     await first.close();
     const folders = storedFolders(workspace);
 
-    const run = await start({ port, serverDelayMs: 10_000 });
+    const run = await start({ port, serverDelayMs: 15_000 });
     const page = await mainPage(run);
     await send(page, "before the server");
     assert((await hands(page)).status === "starting", "the server was there already");
     await shot(page, "sent-before-the-server");
+    // An empty box here would take a second message, and one of the two would be lost.
+    await goTo(page, "/settings/general");
+    await waitFor("Settings open", async () => !(await visible(page, "home-composer")));
+    await goTo(page, "/");
+    await sees(page, "sends-when-ready");
+    const waiting = await page.inputValue('[data-testid="home-composer"]');
+    assert(waiting === "before the server", `Home shows ${JSON.stringify(waiting)}`);
+    assert(await page.isDisabled('button[aria-label="Start"]'), "Start can be pressed again");
+    assert((await hands(page)).status === "starting", "the server was there already");
+    await shot(page, "sent-before-the-server-back-home");
     await handsAre(page, "ready");
     await waitFor(
       "the message stored",

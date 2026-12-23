@@ -56,7 +56,15 @@ import {
   PaperclipIcon,
   XIcon,
 } from "lucide-react";
-import { type ClipboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { resolveComposerSubmissionIntent } from "~/composer-logic";
 import {
@@ -131,7 +139,12 @@ import {
 } from "../../computerSwitcher/useComputerSwitcher";
 import { useSpacesOn } from "../../../spaces";
 import { useStore } from "../../../store";
-import { homeTextGoesOut, keepHomeText, keptHomeText } from "../../../windowFirst/homeText";
+import {
+  homeTextGoesOut,
+  keepHomeText,
+  keptHomeText,
+  useHomeTextOnItsWay,
+} from "../../../windowFirst/homeText";
 import { SendsWhenReady } from "../../../windowFirst/SendsWhenReady";
 import { HomePlanRoomLine } from "../../chat/PlanRoomNotice";
 import { NewChatFolderPicker } from "../../chat/NewChatFolderPicker";
@@ -304,7 +317,12 @@ export function HomeComposer({
   const [folder, setFolder] = useState<PickedFolder | null>(handoff?.folder ?? defaultFolder);
   const assistants = useStartableAssistants();
   const [assistant, setAssistant] = useState<TeamMember | null>(null);
-  const [starting, setStarting] = useState(false);
+  const [startingHere, setStarting] = useState(false);
+  // Or started from this box before the person looked elsewhere and came back.
+  const onItsWay = useHomeTextOnItsWay(
+    useCallback((sent) => setText((current) => (current === sent ? "" : current)), []),
+  );
+  const starting = startingHere || onItsWay;
   // Null until the person picks here: Settings decide.
   const [pickedRuntimeMode, setRuntimeMode] = useState<RuntimeMode | null>(null);
   const computerRuntimeMode = useEnvironmentSettings(environmentId ?? null)?.defaultRuntimeMode;

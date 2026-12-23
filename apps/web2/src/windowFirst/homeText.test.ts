@@ -29,17 +29,32 @@ it("brings the typed text back after another screen and after the page starts ov
   expect(page.keptHomeText()).toBe("");
 });
 
-it("does not offer a message on its way to be sent again", async () => {
+it("a box opened while a message is on its way shows it as such, not an empty place", async () => {
   const page = await freshPage();
+  const onItsWay = () => page.useHomeTextStore.getState().onItsWay;
   page.keepHomeText("build a report");
   const done = page.homeTextGoesOut("build a report");
-  expect(page.keptHomeText()).toBe("");
-  // Home opened again while it waits: an empty box.
-  page.keepHomeText("");
-  // The page starts over before it went out: the text is not lost.
-  expect((await freshPage()).keptHomeText()).toBe("build a report");
+  expect(onItsWay()).toBe("build a report");
+  expect(page.keptHomeText()).toBe("build a report");
+  // The page starts over before it went out: typed again, and nothing is on its way.
+  const again = await freshPage();
+  expect(again.keptHomeText()).toBe("build a report");
+  expect(again.useHomeTextStore.getState().onItsWay).toBeNull();
   done(true);
-  expect((await freshPage()).keptHomeText()).toBe("");
+  expect(onItsWay()).toBeNull();
+  expect(page.keptHomeText()).toBe("");
+});
+
+it("tells the open box each time a message went out, also the same words again", async () => {
+  const page = await freshPage();
+  const heard: string[] = [];
+  page.useHomeTextStore.subscribe((now, before) => {
+    if (now.wentOut && now.wentOut !== before.wentOut) heard.push(now.wentOut.text);
+  });
+  page.homeTextGoesOut("again")(true);
+  page.homeTextGoesOut("again")(false);
+  page.homeTextGoesOut("again")(true);
+  expect(heard).toEqual(["again", "again"]);
 });
 
 it("keeps the text of a message that did not go out, and what was typed after it", async () => {
@@ -47,11 +62,12 @@ it("keeps the text of a message that did not go out, and what was typed after it
   page.keepHomeText("first");
   page.homeTextGoesOut("first")(false);
   expect(page.keptHomeText()).toBe("first");
+  expect(page.useHomeTextStore.getState().onItsWay).toBeNull();
 
   const done = page.homeTextGoesOut("first");
-  page.keepHomeText("second");
+  page.keepHomeText("first, and more");
   done(true);
-  expect(page.keptHomeText()).toBe("second");
+  expect(page.keptHomeText()).toBe("first, and more");
 });
 
 it("keeps nothing without window first", async () => {
