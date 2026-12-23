@@ -1674,7 +1674,13 @@ export default function ChatView(props: ChatViewProps) {
     activePendingUserInput: activePendingUserInput?.requestId ?? null,
     threadError: activeThread?.error,
   });
-  const isWorking = phase === "running" || isSendBusy || isConnecting || isRevertingCheckpoint;
+  // "connecting": the message is taken, its agent is being started or replaced.
+  const isWorking =
+    phase === "running" ||
+    phase === "connecting" ||
+    isSendBusy ||
+    isConnecting ||
+    isRevertingCheckpoint;
   // P5 (28.10): the browser's "Show notifications" window comes after a line
   // that says what for, at the moment it is useful — Uno works, the person may
   // switch tabs — not on the first click of the first screen.

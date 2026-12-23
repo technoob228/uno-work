@@ -1,0 +1,147 @@
+/**
+ * The agent's process ends by itself: in a turn, at rest, or it can't be
+ * stopped. The chat must say so and go on with the next message; it used to
+ * keep the dead session and wait for it forever.
+ */
+import * as path from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
+
+import {
+  CustomHarnessSettings,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderRuntimeEvent,
+  ThreadId,
+} from "@t3tools/contracts";
+
+import { ServerConfig } from "../../config.ts";
+import { makeCustomHarnessAdapter } from "./CustomHarnessAdapter.ts";
+
+const instanceId = ProviderInstanceId.make("harness-mortal");
+const PROVIDER = ProviderDriverKind.make("acp");
+
+/** An ACP agent that does what the prompt says: `die`, `rest-die`, or an echo. */
+const AGENT = `
+import { createInterface } from "node:readline";
+const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+const say = (sessionId, text) => send({ method: "session/update", params: { sessionId, update: {
+  sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.id === undefined) return;
+  if (msg.method === "initialize") return send({ id: msg.id, result: { protocolVersion: 1,
+    agentCapabilities: { loadSession: false }, agentInfo: { name: "mortal", version: "1" }, authMethods: [] } });
+  if (msg.method === "session/new") return send({ id: msg.id, result: { sessionId: "s-" + process.pid } });
+  if (msg.method !== "session/prompt") return send({ id: msg.id, error: { code: -32601, message: "no" } });
+  const text = msg.params.prompt.map((block) => block.text ?? "").join(" ");
+  if (/\\bdie\\b/.test(text)) { process.stderr.write("out of memory\\n"); process.exit(3); }
+  say(msg.params.sessionId, "pid " + process.pid);
+  send({ id: msg.id, result: { stopReason: "end_turn" } });
+  if (/rest-leave/.test(text)) setTimeout(() => process.exit(0), 50);
+});
+`;
+
+const withAdapter = <A, E, R>(
+  use: (input: {
+    readonly adapter: Effect.Success<ReturnType<typeof makeCustomHarnessAdapter>>;
+    readonly events: Array<ProviderRuntimeEvent>;
+    readonly waitFor: (what: string, seen: () => boolean) => Effect.Effect<void>;
+  }) => Effect.Effect<A, E, R>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "uno-mortal-" });
+      const agent = path.join(directory, "agent.mjs");
+      yield* fileSystem.writeFileString(agent, AGENT);
+      const adapter = yield* makeCustomHarnessAdapter(
+        Schema.decodeSync(CustomHarnessSettings)({ command: process.execPath, args: [agent] }),
+        {
+          instanceId,
+          displayName: "Mortal",
+          environment: { PATH: process.env.PATH ?? "" },
+        },
+      );
+      const events: Array<ProviderRuntimeEvent> = [];
+      yield* adapter.streamEvents.pipe(
+        Stream.runForEach((event) => Effect.sync(() => void events.push(event))),
+        Effect.forkScoped,
+      );
+      const waitFor = (what: string, seen: () => boolean) =>
+        Effect.gen(function* () {
+          for (let left = 200; left > 0; left -= 1) {
+            if (seen()) return;
+            yield* Effect.sleep("25 millis");
+          }
+          assert.fail(
+            `never came: ${what}; events: ${events.map((event) => event.type).join(", ")}`,
+          );
+        });
+      return yield* use({ adapter, events, waitFor });
+    }),
+  ).pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "uno-mortal-config-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  );
+
+const start = (threadId: ThreadId) => ({
+  threadId,
+  provider: PROVIDER,
+  cwd: process.cwd(),
+  runtimeMode: "full-access" as const,
+});
+
+const said = (events: ReadonlyArray<ProviderRuntimeEvent>) =>
+  events.flatMap((event) => (event.type === "content.delta" ? [event.payload.delta] : []));
+
+describe("an ACP agent whose process is gone", () => {
+  it.live("ends the session with the reason when it dies in a turn", () =>
+    withAdapter(({ adapter, events, waitFor }) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("dies-in-a-turn");
+        yield* adapter.startSession(start(threadId));
+        yield* adapter
+          .sendTurn({ threadId, input: "die", attachments: [] })
+          .pipe(Effect.ignore, Effect.timeout("5 seconds"));
+        yield* waitFor("session.exited", () =>
+          events.some((event) => event.type === "session.exited"),
+        );
+        const exited = events.find((event) => event.type === "session.exited");
+        if (exited?.type !== "session.exited") return;
+        assert.equal(exited.payload.exitKind, "error");
+        assert.match(exited.payload.reason ?? "", /Mortal stopped.*out of memory/s);
+        assert.isFalse(yield* adapter.hasSession(threadId));
+      }),
+    ),
+  );
+
+  it.live("starts anew for the next message when it left at rest", () =>
+    withAdapter(({ adapter, events, waitFor }) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("leaves-at-rest");
+        yield* adapter.startSession(start(threadId));
+        yield* adapter
+          .sendTurn({ threadId, input: "rest-leave", attachments: [] })
+          .pipe(Effect.timeout("5 seconds"));
+        yield* waitFor("session.exited", () =>
+          events.some((event) => event.type === "session.exited"),
+        );
+        assert.isFalse(yield* adapter.hasSession(threadId));
+
+        yield* adapter.startSession(start(threadId));
+        yield* adapter
+          .sendTurn({ threadId, input: "hello", attachments: [] })
+          .pipe(Effect.timeout("5 seconds"));
+        yield* waitFor("the second answer", () => said(events).length === 2);
+        const [first, second] = said(events);
+        assert.notEqual(first, second);
+      }),
+    ),
+  );
+});

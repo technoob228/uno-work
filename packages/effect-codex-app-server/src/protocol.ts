@@ -148,6 +148,9 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       );
     };
 
+    /** Why the connection is over; nothing answers a request made after that. */
+    let terminatedWith: CodexError.CodexAppServerError | undefined;
+
     const failAllPending = (error: CodexError.CodexAppServerError) =>
       Ref.get(pending).pipe(
         Effect.flatMap((current) =>
@@ -166,6 +169,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         return [
           Effect.gen(function* () {
             const error = yield* classify();
+            terminatedWith = error;
             yield* failAllPending(error);
             yield* Queue.end(outgoing);
             if (options.onTermination) {
@@ -282,7 +286,9 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     };
 
     const handleLine = (line: string): Effect.Effect<void, CodexError.CodexAppServerError> => {
-      if (line.trim().length === 0) {
+      // Every message is an object; other lines are logs that strayed to
+      // stdout. One of them used to end the connection, and with it the turn.
+      if (!line.trimStart().startsWith("{")) {
         return Effect.void;
       }
       return logProtocol({
@@ -387,6 +393,8 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
 
     const request = (method: string, payload?: unknown) =>
       Effect.gen(function* () {
+        // A chat whose Codex had ended waited for this answer forever.
+        if (terminatedWith !== undefined) return yield* terminatedWith;
         const requestId = yield* Ref.modify(
           nextRequestId,
           (current) => [current, current + 1] as const,

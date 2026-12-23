@@ -28,6 +28,7 @@ import * as CodexRpc from "effect-codex-app-server/rpc";
 import * as EffectCodexSchema from "effect-codex-app-server/schema";
 
 import { buildCodexInitializeParams } from "./CodexProvider.ts";
+import { killWithDeadline } from "../childProcessDeadline.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
 import {
   prepareSandboxHost,
@@ -46,6 +47,7 @@ const CodexThreadSampleResponse = Schema.Struct({ text: Schema.NullOr(Schema.Str
 const decodeCodexThreadSampleResponse = Schema.decodeUnknownEffect(CodexThreadSampleResponse);
 
 const PROVIDER = ProviderDriverKind.make("codex");
+const FORCE_KILL_AFTER = "3 seconds";
 
 const ANSI_ESCAPE_CHAR = String.fromCharCode(27);
 const ANSI_ESCAPE_REGEX = new RegExp(`${ANSI_ESCAPE_CHAR}\\[[0-9;]*m`, "g");
@@ -867,6 +869,7 @@ export const makeCodexSessionRuntime = (
       readonly hasAttachments: boolean;
     } | null>(null);
     const closedRef = yield* Ref.make(false);
+    const endedByItselfRef = yield* Ref.make(false);
 
     // `~` is not shell-expanded when env vars are set via
     // `child_process.spawn`; `expandHomePath` lets a configured
@@ -917,10 +920,12 @@ export const makeCodexSessionRuntime = (
         ),
       );
 
-    const clientContext = yield* CodexClient.layerChildProcess(child).pipe(
-      Layer.build,
-      Effect.provideService(Scope.Scope, runtimeScope),
-    );
+    yield* killWithDeadline(runtimeScope, child, FORCE_KILL_AFTER);
+
+    const connectionOver = yield* Deferred.make<CodexErrors.CodexAppServerError>();
+    const clientContext = yield* CodexClient.layerChildProcess(child, {
+      onTermination: (error) => Effect.asVoid(Deferred.succeed(connectionOver, error)),
+    }).pipe(Layer.build, Effect.provideService(Scope.Scope, runtimeScope));
     const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
       Effect.provide(clientContext),
     );
@@ -1417,29 +1422,30 @@ export const makeCodexSessionRuntime = (
       Effect.forkIn(runtimeScope),
     );
 
+    // Codex is gone without being asked: its process ended, or it no longer
+    // talks to us. Said once, and the adapter ends the session with it.
+    const endedByItself = (status: "closed" | "error", message: string) =>
+      Effect.gen(function* () {
+        if (yield* Ref.get(closedRef)) return;
+        if (yield* Ref.getAndSet(endedByItselfRef, true)) return;
+        yield* updateSession(sessionRef, { status, activeTurnId: undefined });
+        yield* emitSessionEvent("session/exited", message);
+      });
     yield* child.exitCode.pipe(
       Effect.flatMap((exitCode) =>
-        Ref.get(closedRef).pipe(
-          Effect.flatMap((closed) => {
-            if (closed) {
-              return Effect.void;
-            }
-            const nextStatus = exitCode === 0 ? "closed" : "error";
-            return updateSession(sessionRef, {
-              status: nextStatus,
-              activeTurnId: undefined,
-            }).pipe(
-              Effect.andThen(
-                emitSessionEvent(
-                  "session/exited",
-                  exitCode === 0
-                    ? "Codex App Server exited."
-                    : `Codex App Server exited with code ${exitCode}.`,
-                ),
-              ),
-            );
-          }),
-        ),
+        exitCode === 0
+          ? endedByItself("closed", "Codex App Server exited.")
+          : endedByItself("error", `Codex App Server exited with code ${exitCode}.`),
+      ),
+      // Killed by a signal (out of memory): no code, still gone.
+      Effect.catch((error) => endedByItself("error", `Codex App Server ended: ${error.message}`)),
+      Effect.forkIn(runtimeScope),
+    );
+    yield* Deferred.await(connectionOver).pipe(
+      // The exit, when there is one, says it better.
+      Effect.tap(() => Effect.sleep("1 second")),
+      Effect.flatMap((error) =>
+        endedByItself("error", `Codex App Server stopped answering: ${error.message}`),
       ),
       Effect.forkIn(runtimeScope),
     );

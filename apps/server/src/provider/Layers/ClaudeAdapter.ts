@@ -723,6 +723,9 @@ function buildClaudeImageContentBlock(input: {
   };
 }
 
+/** Past the SDK's own SIGKILL. */
+const CLOSE_TIMEOUT = "10 seconds";
+
 const buildUserMessageEffect = Effect.fn("buildUserMessageEffect")(function* (
   input: ProviderSendTurnInput,
   dependencies: {
@@ -2665,17 +2668,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     yield* Queue.shutdown(context.promptQueue);
 
-    const streamFiber = context.streamFiber;
-    context.streamFiber = undefined;
-    if (streamFiber && streamFiber.pollUnsafe() === undefined) {
-      yield* Fiber.interrupt(streamFiber);
-    }
-
+    // The process first, its reader second: the reader waits for the next
+    // message, and a process that hangs, or waits for its background command,
+    // sends none until it is closed. The other way round such a session never
+    // ended, nor did its process.
     // @effect-diagnostics-next-line tryCatchInEffectGen:off
     try {
       context.query.close();
     } catch (cause) {
       yield* emitRuntimeError(context, "Failed to close Claude runtime query.", cause);
+    }
+
+    const streamFiber = context.streamFiber;
+    context.streamFiber = undefined;
+    if (streamFiber && streamFiber.pollUnsafe() === undefined) {
+      // The SDK ends the process (SIGTERM after 2 s, SIGKILL after 7) and lets
+      // go of its reader by itself. Nobody waits longer than this if it does not:
+      // 23.12 a Claude with a background command held its chat for 35 minutes.
+      yield* Fiber.interrupt(streamFiber).pipe(Effect.timeoutOption(CLOSE_TIMEOUT));
     }
 
     const updatedAt = yield* nowIso;
@@ -3658,7 +3668,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         stopSessionInternal(context, {
           emitExitEvent: true,
         }),
-      { discard: true },
+      { concurrency: "unbounded", discard: true },
     );
 
   yield* Effect.addFinalizer(() =>
@@ -3668,7 +3678,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         stopSessionInternal(context, {
           emitExitEvent: false,
         }),
-      { discard: true },
+      { concurrency: "unbounded", discard: true },
     ).pipe(Effect.tap(() => Queue.shutdown(runtimeEventQueue))),
   );
 

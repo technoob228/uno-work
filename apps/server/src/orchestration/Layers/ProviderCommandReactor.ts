@@ -9,7 +9,6 @@ import {
   type OrchestrationEvent,
   type OrchestrationThread,
   PROVIDER_DISPLAY_NAMES,
-  type ProviderContextMessage,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProjectId,
@@ -35,10 +34,10 @@ import {
   Fiber,
   Layer,
   Option,
+  Schedule,
   Schema,
   Stream,
 } from "effect";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import {
   coerceAssistantModelSelection,
   isAssistantHarnessSelection,
@@ -56,6 +55,7 @@ import { ACCOUNT_SWITCH_NOTE_BODY } from "@t3tools/shared/planLimitRules";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
 
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
+import { isDaemonStopping } from "../../daemonStopping.ts";
 import {
   askCardAnswerText,
   findAskCardQuestion,
@@ -83,6 +83,9 @@ import {
   latestAgentSwitch,
   resolvePendingHandoffSeed,
 } from "../handoff.ts";
+import { type ChatLaneContext, makeChatLanes } from "../chatLanes.ts";
+import { buildProviderContextMessages } from "../providerContextMessages.ts";
+import { makeSessionStartSlots } from "../sessionStartSlots.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { classifyOrchestrationErrorDetail as classifyProviderErrorDetail } from "../../provider/unoBilling.ts";
@@ -121,7 +124,7 @@ type ProviderIntentEvent = Extract<
   }
 >;
 
-/** A prewarm request riding the same queue as turn starts (see `prewarmSession`). */
+/** A prewarm request riding the chat's own queue (see `prewarmSession`). */
 interface SessionPrewarmRequest {
   readonly type: "assistant.session-prewarm";
   readonly threadId: ThreadId;
@@ -147,26 +150,6 @@ function toNonEmptyProviderInput(value: string | undefined): string | undefined 
   return normalized && normalized.length > 0 ? normalized : undefined;
 }
 
-const GENERATED_IMAGE_MARKDOWN_REGEX =
-  /!\[([^\]]*)]\(data:image\/[^;,\s)]+(?:;[^,)]+)*;base64,[a-z0-9+/=\r\n ]+\)/gi;
-const DATA_IMAGE_URL_REGEX = /data:image\/[^;,\s)]+(?:;[^,)]+)*;base64,[a-z0-9+/=\r\n ]+/gi;
-const PROVIDER_CONTEXT_TEXT_MAX_CHARS = 20_000;
-
-function sanitizeProviderContextText(value: string): string {
-  let generatedImageIndex = 0;
-  const compacted = value
-    .replace(GENERATED_IMAGE_MARKDOWN_REGEX, (_match, altText: string | undefined) => {
-      generatedImageIndex += 1;
-      const label = altText?.trim() || `Generated image ${generatedImageIndex}`;
-      return `[${label} displayed in this chat; binary image data omitted]`;
-    })
-    .replace(DATA_IMAGE_URL_REGEX, "[inline image data omitted]");
-  if (compacted.length <= PROVIDER_CONTEXT_TEXT_MAX_CHARS) {
-    return compacted;
-  }
-  return `${compacted.slice(0, PROVIDER_CONTEXT_TEXT_MAX_CHARS)}\n[message truncated]`;
-}
-
 /** The Uno chat (the pinned assistant, a dispatcher): its history carries launch facts. */
 const isUnoDispatcherThread = (thread: OrchestrationThread): boolean =>
   thread.projectId === ASSISTANT_PROJECT_ID && isAssistantConversation(thread);
@@ -177,55 +160,6 @@ const homeRelative = (folder: string): string => {
     ? `~${folder.slice(home.length)}`
     : folder;
 };
-
-function buildProviderContextMessages(input: {
-  readonly messages: ReadonlyArray<{
-    readonly role: "user" | "assistant" | "system";
-    readonly text: string;
-    readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
-  }>;
-  readonly currentMessageText: string;
-  readonly currentAttachments: ReadonlyArray<ChatAttachment>;
-  /** Where each attachment is on disk, for the model (see files/chatUploads). */
-  readonly attachmentsNote?: (attachments: ReadonlyArray<ChatAttachment>) => string | null;
-}): ReadonlyArray<ProviderContextMessage> {
-  const withNote = (text: string, attachments: ReadonlyArray<ChatAttachment> | undefined) =>
-    attachments && attachments.length > 0 && input.attachmentsNote
-      ? appendChatAttachmentsNote(text, input.attachmentsNote(attachments))
-      : text;
-  const recent = input.messages.slice(-49);
-  const messages = recent.map((message) => {
-    const text = withNote(sanitizeProviderContextText(message.text), message.attachments);
-    if (message.attachments && message.attachments.length > 0) {
-      return {
-        role: message.role,
-        text,
-        attachments: [...message.attachments],
-      } satisfies ProviderContextMessage;
-    }
-    return {
-      role: message.role,
-      text,
-    } satisfies ProviderContextMessage;
-  });
-  // Compared without the attachment note: it is ours, not the message's.
-  const lastUserMessage = recent.toReversed().find((message) => message.role === "user");
-  const lastUserText =
-    lastUserMessage === undefined ? undefined : sanitizeProviderContextText(lastUserMessage.text);
-  if (lastUserText?.trim() !== input.currentMessageText.trim()) {
-    messages.push({
-      role: "user",
-      text: withNote(
-        sanitizeProviderContextText(input.currentMessageText),
-        input.currentAttachments,
-      ),
-      ...(input.currentAttachments.length > 0
-        ? { attachments: [...input.currentAttachments] }
-        : {}),
-    });
-  }
-  return messages.slice(-50);
-}
 
 function mapProviderSessionStatusToOrchestrationStatus(
   status: "connecting" | "ready" | "running" | "error" | "closed",
@@ -253,7 +187,7 @@ const serverCommandId = (tag: string): CommandId =>
 
 const HANDLED_TURN_START_KEY_MAX = 10_000;
 const HANDLED_TURN_START_KEY_TTL = Duration.minutes(30);
-/** Longest an assistant prewarm may hold the reactor's serial worker. */
+/** Longest an assistant prewarm may hold its chat's queue. */
 const SESSION_PREWARM_TIMEOUT = Duration.seconds(90);
 const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
 const DEFAULT_THREAD_TITLE = "New thread";
@@ -370,6 +304,7 @@ const make = Effect.gen(function* () {
   // Parallel chats (parallelChats/): a chat starting next to a busy one gets its own copy.
   const parallelChats = Option.getOrUndefined(yield* Effect.serviceOption(ParallelChats));
   const reactorScope = yield* Effect.scope;
+  const withStartSlot = yield* makeSessionStartSlots();
   /**
    * Turn starts waiting for another chat to leave the project folder, per
    * thread, oldest first: one watcher per thread sends them on in order.
@@ -787,10 +722,33 @@ const make = Effect.gen(function* () {
           runtimeMode: desiredRuntimeMode,
         })
         .pipe(
+          (start) => withStartSlot(providerErrorLabel(preferredProvider), start),
           Effect.tap(() =>
             Effect.sync(() => sessionStartSelections.set(threadId, desiredModelSelection)),
           ),
         );
+
+    // Closing the old agent and starting the new one takes seconds: the chat
+    // reads as starting, not as idle (23.12). If it fails, as it was; when the
+    // server stops in the middle, the next one sees a chat it cut off.
+    const readsAsStarting = <A, E, R>(start: Effect.Effect<A, E, R>) => {
+      const session = thread.session;
+      if (!session || session.status === "running" || session.status === "starting") return start;
+      const show = (status: OrchestrationSession["status"]) => {
+        const now = new Date().toISOString();
+        return setThreadSession({
+          threadId,
+          session: { ...session, status, updatedAt: now },
+          createdAt: now,
+        });
+      };
+      return show("starting").pipe(
+        Effect.andThen(start),
+        Effect.onError(() =>
+          isDaemonStopping() ? Effect.void : show(session.status).pipe(Effect.ignore),
+        ),
+      );
+    };
 
     const bindSessionToThread = (session: ProviderSession) =>
       Effect.gen(function* () {
@@ -877,8 +835,8 @@ const make = Effect.gen(function* () {
         shouldRestartForModelSelectionChange,
         hasResumeCursor: resumeCursor !== undefined,
       });
-      const restartedSession = yield* startProviderSession(
-        resumeCursor !== undefined ? { resumeCursor } : undefined,
+      const restartedSession = yield* readsAsStarting(
+        startProviderSession(resumeCursor !== undefined ? { resumeCursor } : undefined),
       );
       yield* Effect.logInfo("provider command reactor restarted provider session", {
         threadId,
@@ -1209,6 +1167,41 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  /**
+   * The message didn't reach the agent: the chat says so. An interrupt counts:
+   * our own (Stop, shutdown) never gets here, so the agent's session ended
+   * under it. It used to pass in silence, and the message with it.
+   */
+  const turnStartFailed = (event: TurnStartRequestedEvent, cause: Cause.Cause<unknown>) => {
+    // The next daemon picks the message up (selfUpdateTurns.ts).
+    if (isDaemonStopping()) return Effect.void;
+    const { threadId, createdAt } = event.payload;
+    const detail = formatFailureDetail(cause);
+    return setThreadSessionErrorOnTurnStartFailure({ threadId, detail, createdAt }).pipe(
+      Effect.andThen(
+        appendProviderFailureActivity({
+          threadId,
+          kind: "provider.turn.start.failed",
+          summary: "Provider turn start failed",
+          detail,
+          turnId: null,
+          createdAt,
+        }),
+      ),
+      // A busy database for a moment must not leave the chat "working" for ever.
+      Effect.retry({ times: 4, schedule: Schedule.exponential("250 millis") }),
+      Effect.asVoid,
+      Effect.catchCause((recoveryCause) =>
+        Effect.logWarning("provider command reactor failed to recover turn start failure", {
+          eventType: event.type,
+          threadId,
+          cause: Cause.pretty(recoveryCause),
+          originalCause: Cause.pretty(cause),
+        }),
+      ),
+    );
+  };
+
   const processTurnStartRequested = Effect.fn("processTurnStartRequested")(function* (
     event: TurnStartRequestedEvent,
     options: { readonly retry?: boolean } = {},
@@ -1301,42 +1294,6 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const handleTurnStartFailure = (cause: Cause.Cause<unknown>) => {
-      if (Cause.hasInterruptsOnly(cause)) {
-        return Effect.void;
-      }
-      const detail = formatFailureDetail(cause);
-      return setThreadSessionErrorOnTurnStartFailure({
-        threadId: event.payload.threadId,
-        detail,
-        createdAt: event.payload.createdAt,
-      }).pipe(
-        Effect.flatMap(() =>
-          appendProviderFailureActivity({
-            threadId: event.payload.threadId,
-            kind: "provider.turn.start.failed",
-            summary: "Provider turn start failed",
-            detail,
-            turnId: null,
-            createdAt: event.payload.createdAt,
-          }),
-        ),
-        Effect.asVoid,
-      );
-    };
-
-    const recoverTurnStartFailure = (cause: Cause.Cause<unknown>) =>
-      handleTurnStartFailure(cause).pipe(
-        Effect.catchCause((recoveryCause) =>
-          Effect.logWarning("provider command reactor failed to recover turn start failure", {
-            eventType: event.type,
-            threadId: event.payload.threadId,
-            cause: Cause.pretty(recoveryCause),
-            originalCause: Cause.pretty(cause),
-          }),
-        ),
-      );
-
     // A thread seeded by "Continue on <machine>" carries the old chat as a
     // user message that never ran. Fold it into the first real prompt so the
     // harness sees it; after that its own session history has the context.
@@ -1393,7 +1350,7 @@ const make = Effect.gen(function* () {
       createdAt: event.payload.createdAt,
     }).pipe(
       Effect.map(Option.some),
-      Effect.catchCause((cause) => handleTurnStartFailure(cause).pipe(Effect.as(Option.none()))),
+      Effect.catchCause((cause) => turnStartFailed(event, cause).pipe(Effect.as(Option.none()))),
     );
 
     if (Option.isNone(sendTurnRequest)) {
@@ -1431,20 +1388,24 @@ const make = Effect.gen(function* () {
         );
     }
 
+    // Uninterruptible: a Stop that lands here finds the turn counted and sent.
     const inFlightKey = String(event.payload.threadId);
-    turnsInFlight.set(inFlightKey, (turnsInFlight.get(inFlightKey) ?? 0) + 1);
-    yield* providerService.sendTurn(sendTurnRequest.value).pipe(
-      Effect.catchCause(recoverTurnStartFailure),
-      Effect.ensuring(
-        Effect.sync(() => {
-          const left = (turnsInFlight.get(inFlightKey) ?? 1) - 1;
-          if (left > 0) turnsInFlight.set(inFlightKey, left);
-          else turnsInFlight.delete(inFlightKey);
-        }),
-      ),
-      Effect.andThen(titleAfterTurn ?? Effect.void),
-      Effect.forkScoped,
-    );
+    yield* Effect.suspend(() => {
+      turnsInFlight.set(inFlightKey, (turnsInFlight.get(inFlightKey) ?? 0) + 1);
+      return providerService.sendTurn(sendTurnRequest.value).pipe(
+        Effect.catchCause((cause) => turnStartFailed(event, cause)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            const left = (turnsInFlight.get(inFlightKey) ?? 1) - 1;
+            if (left > 0) turnsInFlight.set(inFlightKey, left);
+            else turnsInFlight.delete(inFlightKey);
+          }),
+        ),
+        Effect.andThen(titleAfterTurn ?? Effect.void),
+        Effect.interruptible,
+        Effect.forkIn(reactorScope),
+      );
+    }).pipe(Effect.uninterruptible);
   });
 
   /** The window of the model the turn runs on, when the provider says. */
@@ -1586,9 +1547,9 @@ const make = Effect.gen(function* () {
 
   const runSessionPrewarm = (request: SessionPrewarmRequest) =>
     processSessionPrewarm(request).pipe(
-      // The worker is serial: a prewarm that never ends holds every chat's
-      // turn start on the machine (0.0.93: an ACP session/load that never
-      // returned). A slow start gives up; the next message starts the harness.
+      // The chat's queue is serial: a prewarm that never ends would hold its
+      // next message (0.0.93: an ACP session/load that never returned). A slow
+      // start gives up; the next message starts the harness.
       Effect.timeout(SESSION_PREWARM_TIMEOUT),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
@@ -1607,19 +1568,25 @@ const make = Effect.gen(function* () {
 
   const processTurnInterruptRequested = Effect.fn("processTurnInterruptRequested")(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-interrupt-requested" }>,
+    lane: ChatLaneContext,
   ) {
     const thread = yield* resolveThread(event.payload.threadId);
     if (!thread) {
       return;
     }
-    if (yield* dropHeldTurnStarts(thread.id)) {
+    const calledOff =
+      lane.cancelled > 0 &&
+      !turnsInFlight.has(String(thread.id)) &&
+      (thread.session?.activeTurnId ?? null) === null;
+    if ((yield* dropHeldTurnStarts(thread.id)) || calledOff) {
       // Nothing ran yet: the chat only has to stop reading as busy.
       const now = event.payload.createdAt;
+      const status = thread.session?.status ?? "stopped";
       yield* setThreadSession({
         threadId: thread.id,
         session: {
           threadId: thread.id,
-          status: thread.session?.status ?? "stopped",
+          status: calledOff && (status === "starting" || status === "running") ? "stopped" : status,
           providerName: thread.session?.providerName ?? null,
           ...(thread.session?.providerInstanceId !== undefined
             ? { providerInstanceId: thread.session.providerInstanceId }
@@ -1840,6 +1807,7 @@ const make = Effect.gen(function* () {
 
   const processDomainEvent = Effect.fn("processDomainEvent")(function* (
     event: ProviderIntentEvent,
+    lane: ChatLaneContext,
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration.event_type": event.type,
@@ -1867,7 +1835,7 @@ const make = Effect.gen(function* () {
         yield* processTurnStartRequested(event);
         return;
       case "thread.turn-interrupt-requested":
-        yield* processTurnInterruptRequested(event);
+        yield* processTurnInterruptRequested(event, lane);
         return;
       case "thread.approval-response-requested":
         yield* processApprovalResponseRequested(event);
@@ -1881,36 +1849,42 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const processDomainEventSafely = (event: ProviderIntentEvent) =>
-    processDomainEvent(event).pipe(
-      Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) {
-          return Effect.failCause(cause);
-        }
-        return Effect.logWarning("provider command reactor failed to process event", {
-          eventType: event.type,
-          cause: Cause.pretty(cause),
-        });
-      }),
-    );
-
-  const worker = yield* makeDrainableWorker((item: ReactorWorkItem) =>
-    item.type === "assistant.session-prewarm"
-      ? runSessionPrewarm(item)
-      : item.type === "parallel-chats.turn-start-retry"
-        ? processTurnStartRequested(item.event, { retry: true }).pipe(
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.failCause(cause)
-                : Effect.logWarning("provider command reactor failed to start a held turn", {
-                    threadId: item.event.payload.threadId,
-                    cause: Cause.pretty(cause),
-                  }),
-            ),
-          )
-        : processDomainEventSafely(item),
-  );
-  enqueueHeldTurnStart = (item) => worker.enqueue(item);
+  const lanes = yield* makeChatLanes({
+    keyOf: (item: ReactorWorkItem) =>
+      "payload" in item
+        ? item.payload.threadId
+        : "event" in item
+          ? item.event.payload.threadId
+          : item.threadId,
+    cancels: (item) =>
+      item.type === "thread.turn-interrupt-requested" ||
+      item.type === "thread.session-stop-requested",
+    cancellable: (item) =>
+      item.type === "thread.turn-start-requested" ||
+      item.type === "parallel-chats.turn-start-retry" ||
+      item.type === "thread.runtime-mode-set" ||
+      item.type === "assistant.session-prewarm",
+    process: (item, lane) =>
+      item.type === "assistant.session-prewarm"
+        ? runSessionPrewarm(item)
+        : item.type === "parallel-chats.turn-start-retry"
+          ? processTurnStartRequested(item.event, { retry: true })
+          : processDomainEvent(item, lane),
+    onDropped: (item) =>
+      item.type === "assistant.session-prewarm"
+        ? Effect.asVoid(Deferred.succeed(item.outcome, "skipped"))
+        : Effect.void,
+    onFailure: (item, cause) =>
+      item.type === "thread.turn-start-requested"
+        ? turnStartFailed(item, cause)
+        : item.type === "parallel-chats.turn-start-retry"
+          ? turnStartFailed(item.event, cause)
+          : Effect.logWarning("provider command reactor failed to process event", {
+              eventType: item.type,
+              cause: Cause.pretty(cause),
+            }),
+  });
+  enqueueHeldTurnStart = (item) => lanes.enqueue(item);
 
   const prewarmSession: NonNullable<ProviderCommandReactorShape["prewarmSession"]> = (
     threadId,
@@ -1918,7 +1892,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const outcome = yield* Deferred.make<ProviderSessionPrewarmOutcome>();
-      yield* worker.enqueue({
+      yield* lanes.enqueue({
         type: "assistant.session-prewarm",
         threadId,
         restart: options?.restart === true,
@@ -1937,7 +1911,7 @@ const make = Effect.gen(function* () {
         event.type === "thread.user-input-response-requested" ||
         event.type === "thread.session-stop-requested"
       ) {
-        return yield* worker.enqueue(event);
+        return yield* lanes.enqueue(event);
       }
     });
 
@@ -1948,7 +1922,7 @@ const make = Effect.gen(function* () {
 
   return {
     start,
-    drain: worker.drain,
+    drain: lanes.drain,
     prewarmSession,
   } satisfies ProviderCommandReactorShape;
 });

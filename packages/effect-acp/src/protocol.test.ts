@@ -7,6 +7,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
 import { it, assert } from "@effect/vitest";
@@ -21,6 +22,12 @@ import {
   jsonRpcResponse,
 } from "./_internal/shared.ts";
 import { makeInMemoryStdio, makeTerminationError, makeChildStdio } from "./_internal/stdio.ts";
+
+const failure = <A, E>(request: Effect.Effect<A, E>) =>
+  Effect.match(request, {
+    onFailure: (error) => error,
+    onSuccess: () => assert.fail("Expected the request to fail"),
+  });
 
 const SessionCancelNotification = jsonRpcNotification(
   "session/cancel",
@@ -443,6 +450,77 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       );
       assert.instanceOf(error, AcpError.AcpProcessExitedError);
       assert.equal(error.code, 0);
+    }),
+  );
+
+  it.effect("fails a request made after the agent is gone", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const ended = yield* Deferred.make<AcpError.AcpError>();
+      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+        stdio,
+        terminationError: Effect.succeed(new AcpError.AcpProcessExitedError({ code: 9 })),
+        serverRequestMethods: new Set(),
+        onTermination: (error) => Deferred.succeed(ended, error).pipe(Effect.asVoid),
+      });
+      yield* Queue.end(input);
+      yield* Deferred.await(ended);
+
+      const late = yield* transport.request("x/test", {}).pipe(failure, Effect.forkScoped);
+      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      const exit = late.pollUnsafe();
+      assert.isDefined(exit, "the request still waits for an agent that is gone");
+      assert.instanceOf(yield* Fiber.join(late), AcpError.AcpProcessExitedError);
+    }),
+  );
+
+  it.effect("ends when output closes while the process keeps running", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+        stdio,
+        terminationError: Effect.never,
+        serverRequestMethods: new Set(),
+      });
+      const pending = yield* transport.request("x/test", {}).pipe(failure, Effect.forkScoped);
+      yield* Queue.take(output);
+      yield* Queue.end(input);
+      yield* TestClock.adjust("250 millis");
+      assert.isDefined(pending.pollUnsafe(), "the request still waits");
+      assert.instanceOf(yield* Fiber.join(pending), AcpError.AcpTransportError);
+    }),
+  );
+
+  it.effect("goes on after a log line and an update of an unknown kind", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const terminations = yield* Ref.make(0);
+      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+        stdio,
+        serverRequestMethods: new Set(),
+        onTermination: () => Ref.update(terminations, (count) => count + 1),
+      });
+      const updates = yield* transport.incoming.pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const line = (text: string) => Queue.offer(input, new TextEncoder().encode(`${text}\n`));
+      const update = (body: unknown) =>
+        line(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "session-1", update: body },
+          }),
+        );
+      yield* line("Update available: run `agent upgrade`");
+      yield* update({ sessionUpdate: "kind_from_a_newer_agent", anything: true });
+      yield* update({ sessionUpdate: "plan", entries: [] });
+
+      const [seen] = yield* Fiber.join(updates);
+      assert.equal(seen?._tag, "SessionUpdate");
+      assert.equal(yield* Ref.get(terminations), 0);
     }),
   );
 });

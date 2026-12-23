@@ -15,6 +15,7 @@ import {
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
+import { killWithDeadline } from "../childProcessDeadline.ts";
 import { sanitizeInheritedHarnessEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   prepareSandboxHost,
@@ -194,6 +195,8 @@ export interface AcpSessionRuntimeShape {
   readonly handleExtNotification: EffectAcpClient.AcpClientShape["handleExtNotification"];
   readonly start: () => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
   readonly getEvents: () => Stream.Stream<AcpParsedSessionEvent, never>;
+  /** Resolves when the agent is gone: its process ended, or its output can't be read. */
+  readonly awaitTermination: Effect.Effect<EffectAcpErrors.AcpError>;
   readonly getModeState: Effect.Effect<AcpSessionModeState | undefined>;
   readonly getConfigOptions: Effect.Effect<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
   /** Latest context window usage observed via ACP `usage_update` notifications. */
@@ -267,6 +270,7 @@ const makeAcpSessionRuntime = (
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const runtimeScope = yield* Scope.Scope;
     const eventQueue = yield* Queue.unbounded<AcpParsedSessionEvent>();
+    const terminated = yield* Deferred.make<EffectAcpErrors.AcpError>();
     const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(undefined);
     const toolCallsRef = yield* Ref.make(new Map<string, AcpToolCallState>());
     const assistantSegmentRef = yield* Ref.make<AcpAssistantSegmentState>({ nextSegmentIndex: 0 });
@@ -355,24 +359,7 @@ const makeAcpSessionRuntime = (
 
     const forceKillAfterMs = options.spawn.forceKillAfterMs;
     if (forceKillAfterMs !== undefined) {
-      // Added after the spawn, so it runs first on close. The spawner's own
-      // release awaits the exit after SIGTERM with no deadline (its
-      // forceKillAfter only bounds sending the signal), so an agent that
-      // ignores SIGTERM would hang the session's scope forever.
-      yield* Scope.addFinalizer(
-        runtimeScope,
-        child.kill({ killSignal: "SIGTERM" }).pipe(
-          Effect.timeoutOption(Duration.millis(forceKillAfterMs)),
-          Effect.flatMap((exited) =>
-            exited._tag === "Some"
-              ? Effect.void
-              : child
-                  .kill({ killSignal: "SIGKILL" })
-                  .pipe(Effect.timeoutOption(Duration.millis(forceKillAfterMs))),
-          ),
-          Effect.ignore,
-        ),
-      );
+      yield* killWithDeadline(runtimeScope, child, Duration.millis(forceKillAfterMs));
     }
 
     if (options.onStderr) {
@@ -394,6 +381,7 @@ const makeAcpSessionRuntime = (
           ? { logOutgoing: options.protocolLogging.logOutgoing }
           : {}),
         ...(options.protocolLogging?.logger ? { logger: options.protocolLogging.logger } : {}),
+        onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
       }),
     ).pipe(Effect.provideService(Scope.Scope, runtimeScope));
 
@@ -721,6 +709,7 @@ const makeAcpSessionRuntime = (
       handleExtNotification: acp.handleExtNotification,
       start: () => start,
       getEvents: () => Stream.fromQueue(eventQueue),
+      awaitTermination: Deferred.await(terminated),
       getModeState: Ref.get(modeStateRef),
       getConfigOptions: Ref.get(configOptionsRef),
       getContextUsage: Ref.get(contextUsageRef),
