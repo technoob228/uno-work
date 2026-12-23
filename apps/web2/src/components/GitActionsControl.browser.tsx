@@ -145,6 +145,8 @@ vi.mock("~/localApi", () => ({
 
 vi.mock("~/composerDraftStore", async () => {
   const draftStoreState = {
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
     getDraftThreadByRef: () => activeDraftThreadRef.current,
     getDraftSession: () => activeDraftThreadRef.current,
     getDraftThread: () => activeDraftThreadRef.current,
