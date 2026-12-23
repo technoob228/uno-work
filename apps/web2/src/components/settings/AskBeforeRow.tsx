@@ -13,7 +13,7 @@ import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { useSettingsTargetMachine } from "./SettingsScopeContext";
-import { SettingsRow } from "./settingsLayout";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -48,6 +48,16 @@ function useHonoursAskBefore(): boolean {
   return primary && primary.environmentId === environmentId
     ? primary.capabilities.askBefore === true
     : saved;
+}
+
+/** Work 2.0's AI page: the same row on its own, gone with a computer that can't do it yet. */
+export function AskBeforeSection() {
+  if (!useHonoursAskBefore()) return null;
+  return (
+    <SettingsSection title="Permissions">
+      <AskBeforeRow />
+    </SettingsSection>
+  );
 }
 
 export function AskBeforeRow() {
