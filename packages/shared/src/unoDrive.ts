@@ -13,6 +13,10 @@ import type {
 import { sharePeopleErrorMessage } from "./sharePeople.ts";
 import { controlPlaneErrorStatus } from "./unoCloud.ts";
 
+/** What the daemon answers when the computer has no key of an Uno account. */
+export const DRIVE_NOT_CONNECTED =
+  "Connect this computer to your Uno account to use Uno Drive (Settings → Account).";
+
 type Json = Record<string, unknown>;
 
 function rec(value: unknown): Json {

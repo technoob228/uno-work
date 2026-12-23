@@ -9,18 +9,20 @@ import type { EnvironmentId, FilesDriveShare, FilesShare } from "@t3tools/contra
 import {
   driveLinksToFile,
   fileNameOf,
+  folderOf,
   linkOpensFor,
   linkTime,
   LISTED_LINKS_MAX,
   turnOffLink,
   withoutCopyFolder,
 } from "@t3tools/shared/sharedCopy";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { DRIVE_NOT_CONNECTED } from "@t3tools/shared/unoDrive";
+import { onlineManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloudIcon, Loader2Icon, TriangleAlertIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { driveQueryKeys, driveSharesQueryOptions } from "../drive/driveApi";
-import { filesApi, filesSharesQueryOptions } from "../files/filesApi";
+import { filesApi, filesListQueryOptions, filesSharesQueryOptions } from "../files/filesApi";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { rowsWithTurnedOff, TurnedOffLink, type TurnedOff } from "./TurnedOffLink";
@@ -34,7 +36,11 @@ export interface FileLinks {
   readonly copies: ReadonlyArray<FilesDriveShare>;
   /** Links to files in Uno Drive that only have its name. */
   readonly maybe: ReadonlyArray<FilesDriveShare>;
+  /** Links to copies of a file its folder doesn't have anymore: maybe this one, renamed. */
+  readonly renamed: ReadonlyArray<FilesDriveShare>;
   readonly checking: boolean;
+  /** The computer has no Uno account, so nobody can list its links in Uno Drive. */
+  readonly notConnected: boolean;
   /** Why links may be missing from the lists; null when all are there. */
   readonly missing: string | null;
   readonly refresh: () => void;
@@ -62,6 +68,9 @@ export function useOnReturn(active: boolean, run: () => void): void {
     };
   }, [active]);
 }
+
+const isNotConnected = (error: unknown) =>
+  error instanceof Error && error.message.includes(DRIVE_NOT_CONNECTED);
 
 function whatIsMissing(computerFailed: boolean, driveFailed: boolean, driveCut: boolean) {
   if (computerFailed && driveFailed) return "Couldn't load the links, so some may be missing here.";
@@ -91,7 +100,20 @@ export function useFileLinks({
   // Only files are copied to Uno Drive.
   const inDrive = active && !isFolder;
   // Asked anew each time the window opens: a link may be made elsewhere.
-  const fresh = { staleTime: 0, retry: 1 };
+  // The browser may be offline and the computer still in reach (the desktop app).
+  const fresh = {
+    staleTime: 0,
+    retry: (failures: number, error: Error) => failures < 1 && !isNotConnected(error),
+    networkMode: "always",
+    refetchOnReconnect: true,
+  } as const;
+  const offline = !useSyncExternalStore(onlineManager.subscribe, () => onlineManager.isOnline());
+  // It failed, or waits for the network with no end in sight.
+  const noAnswer = (query: {
+    readonly isError: boolean;
+    readonly isPaused: boolean;
+    readonly isFetching: boolean;
+  }) => query.isError || query.isPaused || (offline && query.isFetching);
   const computer = useQuery({
     ...filesSharesQueryOptions(environmentId, null),
     ...fresh,
@@ -106,9 +128,23 @@ export function useFileLinks({
 
   const own = active ? (computer.data?.shares ?? []) : [];
   const listed = inDrive ? (drive.data?.shares ?? []) : [];
-  const { sure, maybe } = inDrive
+  const { sure, maybe, beside } = inDrive
     ? driveLinksToFile(listed, { path, computer: environmentId })
-    : { sure: [], maybe: [] };
+    : { sure: [], maybe: [], beside: [] };
+  const folder = useQuery({
+    ...filesListQueryOptions(
+      environmentId,
+      path === null ? null : folderOf(path).replace(/(.)[\\/]$/, "$1"),
+      false,
+    ),
+    enabled: beside.length > 0,
+    networkMode: "always",
+  });
+  const stillThere = new Set(folder.data?.entries.map((entry) => entry.name.normalize("NFC")));
+  const checkingFolder = beside.length > 0 && folder.isPending && !noAnswer(folder);
+  const computerFailed = active && noAnswer(computer);
+  const driveFailed = inDrive && noAnswer(drive);
+  const notConnected = inDrive && drive.isError && isNotConnected(drive.error);
   return {
     computer: own.filter((share) => share.path === path),
     around: own.filter(
@@ -120,10 +156,17 @@ export function useFileLinks({
     ),
     copies: sure,
     maybe,
-    checking: (active && computer.isLoading) || (inDrive && drive.isLoading),
+    renamed: checkingFolder
+      ? []
+      : beside.filter((share) => !stillThere.has(fileNameOf(share.key).normalize("NFC"))),
+    checking:
+      checkingFolder ||
+      (active && computer.isPending && !computerFailed) ||
+      (inDrive && drive.isPending && !driveFailed),
+    notConnected,
     missing: whatIsMissing(
-      active && computer.isError,
-      inDrive && drive.isError,
+      computerFailed,
+      driveFailed && !notConnected,
       listed.length >= LISTED_LINKS_MAX,
     ),
     refresh,
@@ -241,7 +284,7 @@ export function FileLinksList({
   computerRows: ReactNode;
 }) {
   const count = links.computer.length + links.around.length + links.copies.length;
-  const all = !links.checking && links.missing === null;
+  const all = !links.checking && links.missing === null && !links.notConnected;
   const namesakes = links.maybe.length;
   return (
     <section className="flex flex-col gap-2 empty:hidden" data-testid="file-links">
@@ -272,6 +315,23 @@ export function FileLinksList({
         links={links.maybe}
         nameOf={(share) => `Uno Drive → ${withoutCopyFolder(share.key)}`}
       />
+      {links.renamed.length > 0 ? (
+        <p className="pt-1 text-xs text-muted-foreground" data-testid="renamed-links">
+          {links.renamed.length === 1
+            ? "Uno Drive also has a link to a file that isn't in this folder anymore. It may be this file under its old name."
+            : "Uno Drive also has links to files that aren't in this folder anymore. One of them may be this file under its old name."}
+        </p>
+      ) : null}
+      <DriveLinkRows
+        environmentId={environmentId}
+        links={links.renamed}
+        nameOf={(share) => `Uno Drive → ${withoutCopyFolder(share.key)}`}
+      />
+      {links.notConnected ? (
+        <p className="text-xs text-muted-foreground" data-testid="drive-not-connected">
+          The computer isn't connected to Uno, so links from Uno Drive aren't listed here.
+        </p>
+      ) : null}
       {links.checking ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2Icon className="size-3.5 animate-spin" />

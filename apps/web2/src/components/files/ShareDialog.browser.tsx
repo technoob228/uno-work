@@ -7,8 +7,9 @@ import {
   type FilesShare,
 } from "@t3tools/contracts";
 import { newCopyFolder } from "@t3tools/shared/sharedCopy";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, expect, it, vi } from "vitest";
+import { DRIVE_NOT_CONNECTED } from "@t3tools/shared/unoDrive";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
@@ -20,8 +21,13 @@ const PATH = "/home/me/Documents/offer.txt";
 const uno = vi.hoisted(() => ({
   computer: [] as unknown[],
   drive: [] as unknown[],
-  driveFails: false,
+  driveFails: false as boolean | string,
+  /** Nothing answers, as when the browser has no network. */
+  silent: false,
   driveAsked: 0,
+  /** The names in the file's folder, and the folders asked for. */
+  folder: [] as string[],
+  listed: [] as unknown[],
   turnedOff: [] as unknown[],
 }));
 
@@ -34,11 +40,21 @@ vi.mock("../computer/computerQueries", () => ({
 
 vi.mock("./filesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./filesApi")>()),
+  filesListQueryOptions: (environmentId: string, path: string | null) => ({
+    queryKey: ["files", "list", environmentId, path, false],
+    queryFn: async () => {
+      uno.listed.push(path);
+      return { entries: uno.folder.map((name) => ({ name })) };
+    },
+  }),
   filesSharesQueryOptions: (environmentId: string, path: string | null) => ({
     queryKey: ["files", "shares", environmentId, path],
-    queryFn: async () => ({
-      shares: (uno.computer as FilesShare[]).filter((share) => !path || share.path === path),
-    }),
+    queryFn: async () => {
+      while (uno.silent) await new Promise((done) => setTimeout(done, 20));
+      return {
+        shares: (uno.computer as FilesShare[]).filter((share) => !path || share.path === path),
+      };
+    },
     enabled: true,
   }),
   filesApi: () => ({
@@ -55,7 +71,8 @@ vi.mock("./filesApi", async (importOriginal) => ({
     },
     driveShareList: async () => {
       uno.driveAsked += 1;
-      if (uno.driveFails) throw new Error("down");
+      while (uno.silent) await new Promise((done) => setTimeout(done, 20));
+      if (uno.driveFails) throw new Error(uno.driveFails === true ? "down" : uno.driveFails);
       return { shares: [...uno.drive] };
     },
     driveShareRevoke: async ({ id }: { id: number }) => {
@@ -133,9 +150,14 @@ beforeEach(() => {
   uno.computer = [onComputer("one"), onComputer("two", { accessCount: 1 })];
   uno.drive = [];
   uno.driveFails = false;
+  uno.silent = false;
   uno.driveAsked = 0;
+  uno.folder = ["offer.txt"];
+  uno.listed = [];
   uno.turnedOff = [];
 });
+
+afterEach(() => onlineManager.setOnline(true));
 
 it("links to the copy in Uno Drive are in the list, with who, when, until and opens", async () => {
   uno.drive = [
@@ -220,6 +242,50 @@ it("no list from Uno Drive: says links may be missing and gives no number", asyn
   await missing.getByRole("button", { name: "Try again" }).click();
   await expect.element(page.getByText("3 links that work now")).toBeVisible();
   await expect.element(missing).not.toBeInTheDocument();
+});
+
+it("a browser without network: says links may be missing, and lists them once it's back", async () => {
+  uno.drive = [inDrive(7, copyOf(PATH))];
+  uno.silent = true;
+  onlineManager.setOnline(false);
+  await openShare();
+  const missing = page.getByTestId("links-missing");
+  await expect.element(missing).toHaveTextContent(/some may be missing here.*Try again/);
+  expect(text()).not.toMatch(/links? that works? now/);
+  uno.silent = false;
+  onlineManager.setOnline(true);
+  await expect.element(page.getByText("3 links that work now")).toBeVisible();
+  await expect.element(missing).not.toBeInTheDocument();
+});
+
+it("a computer without an Uno account: its own links, one line about Uno Drive, no Try again", async () => {
+  uno.driveFails = DRIVE_NOT_CONNECTED;
+  await openShare();
+  await expect
+    .element(page.getByTestId("drive-not-connected"))
+    .toHaveTextContent("The computer isn't connected to Uno");
+  expect(page.getByRole("button", { name: "Stop sharing" }).elements()).toHaveLength(2);
+  expect(text()).toContain("Links that work now");
+  expect(page.getByTestId("links-missing").query()).toBeNull();
+  expect(uno.driveAsked).toBe(1);
+});
+
+it("a file renamed after sharing: the copy under its old name stands apart, in words", async () => {
+  const renamed = "/home/me/Documents/offer-final.txt";
+  uno.computer = [onComputer("one", { path: renamed, name: "offer-final.txt" })];
+  uno.drive = [
+    inDrive(7, copyOf(PATH)),
+    // Its file is still in the folder, so this one isn't it.
+    inDrive(6, `${newCopyFolder("/home/me/Documents/plan.txt", { computer: HERE })}/plan.txt`),
+  ];
+  uno.folder = ["offer-final.txt", "plan.txt"];
+  await openShare("file", renamed);
+  await expect.element(page.getByTestId("renamed-links")).toHaveTextContent(/under its old name/);
+  const rows = page.getByTestId("drive-link");
+  expect(rows.elements()).toHaveLength(1);
+  await expect.element(rows).toHaveTextContent(/Uno Drive → Shared\/offer\.txt.*Stop sharing/);
+  expect(text()).toContain("Link that works now");
+  expect(uno.listed).toEqual(["/home/me/Documents"]);
 });
 
 it("a list the console cut short isn't called full", async () => {
