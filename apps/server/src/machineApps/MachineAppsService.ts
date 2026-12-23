@@ -246,12 +246,15 @@ async function readTextFile(file: string): Promise<string | null> {
   }
 }
 
+/** How the search for apps on this machine signs its requests to every local port. */
+export const APP_DISCOVERY_USER_AGENT = "UnoWork-desktop/1 (app discovery)";
+
 async function probeHttpOnce(host: string, port: number): Promise<HttpProbe> {
   const response = await fetch(`http://${host}:${port}/`, {
     method: "GET",
     redirect: "manual",
     signal: AbortSignal.timeout(HTTP_PROBE_TIMEOUT_MS),
-    headers: { "User-Agent": "UnoWork-desktop/1 (app discovery)" },
+    headers: { "User-Agent": APP_DISCOVERY_USER_AGENT },
   });
   let title: string | null = null;
   if ((response.headers.get("content-type") ?? "").includes("html")) {

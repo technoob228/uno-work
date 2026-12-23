@@ -5,7 +5,7 @@
  * the machine, otherwise it says so and skips.
  */
 import dgram from "node:dgram";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import {
@@ -16,12 +16,21 @@ import {
 import { chromium, type Browser } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { APP_DISCOVERY_USER_AGENT, probeHttp } from "../machineApps/MachineAppsService.ts";
 import { capturePage } from "./pageCapture.ts";
 
 const listen = (server: Server) =>
   new Promise<number>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port));
   });
+
+/**
+ * Every Uno Work on this machine, the installed one or another test's, looks
+ * for apps on the local ports: its request is not the page's. A page can't
+ * pass for one, the browser signs its requests itself.
+ */
+const isAppDiscovery = (request: IncomingMessage) =>
+  request.url === "/" && request.headers["user-agent"] === APP_DISCOVERY_USER_AGENT;
 
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -147,8 +156,7 @@ describe("a page in the sandbox", () => {
 
     const requests: string[] = [];
     const attacker = createServer((request, response) => {
-      // The installed desktop app scans local ports with a plain GET /.
-      if (request.url !== "/") requests.push(`${request.method} ${request.url}`);
+      if (!isAppDiscovery(request)) requests.push(`${request.method} ${request.url}`);
       response.setHeader("access-control-allow-origin", "*");
       response.end("ok");
     });
@@ -165,7 +173,7 @@ describe("a page in the sandbox", () => {
     const app = createServer((request, response) => {
       if (request.url !== "/app") {
         // The tab's own favicon; anything else came from the page.
-        if (request.url !== "/favicon.ico") {
+        if (request.url !== "/favicon.ico" && !isAppDiscovery(request)) {
           requests.push(`app ${request.method} ${request.url} ${request.headers.cookie ?? ""}`);
         }
         response.end("no");
@@ -186,6 +194,10 @@ addEventListener("message", (event) => received.push(event.data));
     page.on("popup", (popup) => popups.push(popup.url()));
     try {
       await page.goto(appUrl);
+      // The search for apps passes by while the page is at work.
+      for (const url of [attackerUrl, appUrl]) {
+        expect((await probeHttp(Number(new URL(url).port))).http).toBe(true);
+      }
       await page.waitForFunction(
         "window.received.some((message) => message && message.report)",
         undefined,
