@@ -156,6 +156,9 @@ function flushDrafts(_event: Electron.IpcRendererEvent, requestId: unknown) {
     );
   });
 }
+// Always answered: with no document open there is nothing to save, and the app
+// must not wait out its whole time limit at every quit to find that out.
+ipcRenderer.on(FLUSH_UNSAVED_DRAFTS_CHANNEL, flushDrafts);
 
 function unwrapEnsureSshEnvironmentResult(result: unknown) {
   if (
@@ -512,13 +515,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   onFlushUnsavedDrafts: (listener) => {
-    if (!flushUnsavedDraftListeners.size) ipcRenderer.on(FLUSH_UNSAVED_DRAFTS_CHANNEL, flushDrafts);
     flushUnsavedDraftListeners.add(listener);
-    return () => {
-      flushUnsavedDraftListeners.delete(listener);
-      if (!flushUnsavedDraftListeners.size)
-        ipcRenderer.removeListener(FLUSH_UNSAVED_DRAFTS_CHANNEL, flushDrafts);
-    };
+    return () => flushUnsavedDraftListeners.delete(listener);
   },
   onBrowserOpenUrlRequest: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, url: unknown) => {

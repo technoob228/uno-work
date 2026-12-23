@@ -24,6 +24,7 @@ import {
   launchSteps,
   mainPage,
   pickFreePort,
+  quitTrail,
   requireBuild,
   serverPids,
   setServerDelay,
@@ -577,6 +578,8 @@ async function play(name, cloud) {
     });
     const boxes = errorBoxes(workspace);
     assert(boxes.length === 0, "the app showed an error box");
+    if (run && !run.exited()) await run.close();
+    assert(!runs.some((each) => each.closed()?.forced), "the app did not quit");
     return { name, ok: true, ms: Date.now() - startedAt, details };
   } catch (error) {
     const boxes = errorBoxes(workspace);
@@ -594,6 +597,7 @@ async function play(name, cloud) {
         [
           error?.stack ?? error,
           ...runs.map((each, index) => `--- start ${index + 1}\n${each.output()}`),
+          `--- quits\n${quitTrail(workspace)}`,
           workspace.log(),
         ].join("\n\n"),
       );
@@ -601,7 +605,7 @@ async function play(name, cloud) {
     const tail = run?.output().split("\n").slice(-25).join("\n") ?? "";
     return { name, ok: false, ms: Date.now() - startedAt, error: `${error}\n${tail}` };
   } finally {
-    await run?.close();
+    if (run && !run.exited()) await run.close();
     workspace.cleanup();
   }
 }

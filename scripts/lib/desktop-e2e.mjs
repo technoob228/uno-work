@@ -219,6 +219,20 @@ if (process.env.ELECTRON_RUN_AS_NODE === "1") {
   const { app } = require("electron");
   app.once("ready", () => note("shell ready"));
   app.on("browser-window-created", () => note("window created"));
+  // How a quit went, for the log of a run that did not end: which step was the last one.
+  const { BrowserWindow } = require("electron");
+  const trail = (step) => fs.appendFileSync(${JSON.stringify(join(workspace.root, "quit.log"))}, Date.now() + " " + step + "\\n");
+  const windows = () => BrowserWindow.getAllWindows().map((win) => win.id + " " + win.webContents.getURL()).join(", ");
+  let asked = false;
+  app.on("before-quit", () => {
+    trail("before-quit; windows: " + windows());
+    if (asked) return;
+    asked = true;
+    app.on("browser-window-created", (_event, win) => trail("window " + win.id + " created while quitting"));
+    setInterval(() => trail("still here; windows: " + windows()), 2000).unref();
+  });
+  app.on("browser-window-created", (_event, win) => win.on("closed", () => asked && trail("a window closed")));
+  for (const step of ["window-all-closed", "will-quit", "quit"]) app.on(step, () => trail(step));
   // A system error box stops the whole app until someone clicks it: nobody will here.
   const { dialog } = require("electron");
   dialog.showErrorBox = (title, content) => note("ERROR BOX " + (title + ": " + content).split("\\n").join(" | "));
@@ -237,6 +251,12 @@ export function launchSteps(workspace, startedAt) {
     steps[match[2]] ??= Number(match[1]) - startedAt;
   }
   return steps;
+}
+
+/** Every step of every quit, for a log. */
+export function quitTrail(workspace) {
+  const file = join(workspace.root, "quit.log");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
 }
 
 /** Messages of the system error boxes the app wanted to show. */
@@ -316,16 +336,19 @@ export async function launchApp(
     output: () => lines.map((entry) => `${entry.at} ${entry.line}`).join("\n"),
     exited: () => child.exitCode !== null || child.signalCode !== null,
     closed: () => closed,
-    /** Quits like a person does; `forced` when it had to be killed after all. */
+    /**
+     * Quits like a person does; `forced` when it had to be killed after all.
+     * From a timer of the app's own: Playwright's `close()` runs `app.quit()` in
+     * the middle of whatever the app is doing, which no person can.
+     */
     async close() {
       const askedAt = Date.now();
-      const quit = await Promise.race([
-        app.close().then(
-          () => true,
-          () => true,
-        ),
-        sleep(15_000).then(() => false),
-      ]);
+      const gone = new Promise((done) => child.once("exit", () => done(true)));
+      await app.evaluate(({ app: shell }) => void setTimeout(() => shell.quit())).catch(() => null);
+      const quit =
+        child.exitCode !== null ||
+        child.signalCode !== null ||
+        (await Promise.race([gone, sleep(15_000).then(() => false)]));
       lines.push({
         at: Date.now() - startedAt,
         line: `[e2e] ${quit ? "quit" : "KILLED: did not quit"} after ${Date.now() - askedAt} ms`,

@@ -833,6 +833,8 @@ function confirmUno2Launch(window: BrowserWindow): void {
     );
     clearTimeout(launchTimer);
     launchTimer = undefined;
+    // Already asked to quit: a window made now would only be in the way.
+    if (quitDraftFlushInFlight) return;
     try {
       getSummonController()?.warmUp();
     } catch {
