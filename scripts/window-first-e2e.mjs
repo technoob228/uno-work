@@ -20,6 +20,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   createWorkspace,
   launchApp,
+  errorBoxes,
   launchSteps,
   mainPage,
   pickFreePort,
@@ -89,6 +90,16 @@ const storedFolders = (workspace) =>
     workspace,
     "SELECT workspace_root FROM projection_projects WHERE deleted_at IS NULL ORDER BY workspace_root",
   ).map((project) => project.workspace_root);
+
+const send = async (page, words) => {
+  await sees(page, "home-composer");
+  await page.fill('[data-testid="home-composer"]', words);
+  await page.click('button[aria-label="Start"]');
+};
+const sent = (workspace, words) =>
+  storedMessages(workspace).filter((message) => message.text === words);
+/** As a click on a link inside the app does. */
+const goTo = (page, path) => page.evaluate((to) => window.history.pushState({}, "", to), path);
 
 const windowShown = (run) =>
   run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible()));
@@ -196,6 +207,16 @@ const scenarios = {
     await waitFor("Starting… in the computer chip", async () =>
       /Starting/.test(await page.evaluate(() => document.body.innerText)),
     );
+    // Home stops waiting for its lists after 1.5 s: it must not call them empty.
+    await sleep(2_500);
+    assert((await hands(page)).status === "starting", "the server was there already");
+    const early = await page.evaluate(
+      () =>
+        document.body.innerText.match(
+          /No chats yet|Nothing waits for you|Nothing in progress/,
+        )?.[0],
+    );
+    assert(!early, `said before the server could know: ${early}`);
     await shot(page, "later-start");
     assert(
       await page.evaluate(() => document.documentElement.dataset.unoMounted !== "1"),
@@ -215,18 +236,14 @@ const scenarios = {
 
   async "sent before the server: one chat, one message, one folder"({ start, workspace, shot }) {
     const port = await pickFreePort();
-    const send = async (page, words) => {
-      await sees(page, "home-composer");
-      await page.fill('[data-testid="home-composer"]', words);
-      await page.click('button[aria-label="Start"]');
-    };
-    const sent = (words) => storedMessages(workspace).filter((message) => message.text === words);
-
     const first = await start({ port });
     const page1 = await mainPage(first);
     await mounted(page1);
     await send(page1, "the usual way");
-    await waitFor("the first message stored", async () => sent("the usual way").length > 0);
+    await waitFor(
+      "the first message stored",
+      async () => sent(workspace, "the usual way").length > 0,
+    );
     await first.close();
     const folders = storedFolders(workspace);
 
@@ -236,15 +253,58 @@ const scenarios = {
     assert((await hands(page)).status === "starting", "the server was there already");
     await shot(page, "sent-before-the-server");
     await handsAre(page, "ready");
-    await waitFor("the message stored", async () => sent("before the server").length > 0);
+    await waitFor(
+      "the message stored",
+      async () => sent(workspace, "before the server").length > 0,
+    );
     // Time enough for a second try of the same message to show up.
     await sleep(8_000);
     await shot(page, "sent-before-the-server-after");
-    assert(sent("before the server").length === 1, "the message was sent more than once");
+    assert(
+      sent(workspace, "before the server").length === 1,
+      "the message was sent more than once",
+    );
     assert(
       JSON.stringify(storedFolders(workspace)) === JSON.stringify(folders),
       `folders before: ${JSON.stringify(folders)}, after: ${JSON.stringify(storedFolders(workspace))}`,
     );
+  },
+
+  async "a new chat's message waits for the server, however long"({ start, workspace, shot }) {
+    const run = await start();
+    const page = await mainPage(run);
+    await mounted(page);
+    await send(page, "makes the folder");
+    await waitFor(
+      "the first message stored",
+      async () => sent(workspace, "makes the folder").length > 0,
+    );
+    const newChat = page.locator('button[aria-label^="New chat in "]').first();
+    await newChat.waitFor({ state: "attached", timeout: 15_000 });
+    await newChat.evaluate((button) => button.click());
+    await waitFor("an empty chat", async () => page.url().includes("/draft/"));
+    await sees(page, "composer-editor");
+    setServerKind(workspace, "broken", true);
+    process.kill(await oneServer(run), "SIGKILL");
+    await handsAre(page, "restarting", 5_000);
+    await page.click('[data-testid="composer-editor"]');
+    await page.keyboard.type("sent while it was away");
+    await page.keyboard.press("Enter");
+    await sees(page, "sends-when-ready");
+    await shot(page, "new-chat-sent-while-away");
+    await handsAre(page, "down", 45_000);
+    // Longer than a request from Home is kept when nothing explains the wait.
+    await sleep(20_000);
+    setServerKind(workspace, "broken", false);
+    await page.click('[data-testid="hands-down-notice"] button:has-text("Try again")');
+    await handsAre(page, "ready");
+    await waitFor(
+      "the message stored",
+      async () => sent(workspace, "sent while it was away").length > 0,
+    );
+    await sleep(3_000);
+    assert(sent(workspace, "sent while it was away").length === 1, "sent more than once");
+    await shot(page, "new-chat-sent-after");
   },
 
   async "later start, but it is another computer now"({ start, workspace }) {
@@ -284,6 +344,12 @@ const scenarios = {
     await sees(page, "hands-down-notice", 45_000);
     assert(/several times/.test(await text(page, "hands-down-notice")), "the reason is not said");
     await shot(page, "server-gone");
+    await goTo(page, "/settings/general");
+    await waitFor("Settings open", async () => !(await visible(page, "home-composer")));
+    await sees(page, "hands-down-notice");
+    await shot(page, "server-gone-settings");
+    await goTo(page, "/");
+    await sees(page, "home-composer");
     setServerKind(workspace, "broken", false);
     await page.click('[data-testid="hands-down-notice"] button:has-text("Try again")');
     await handsAre(page, "ready");
@@ -503,11 +569,20 @@ async function play(name, cloud) {
         return run;
       },
     });
+    const boxes = errorBoxes(workspace);
+    assert(boxes.length === 0, "the app showed an error box");
     return { name, ok: true, ms: Date.now() - startedAt, details };
   } catch (error) {
+    const boxes = errorBoxes(workspace);
+    if (boxes.length > 0) error.message += `\n${boxes.join("\n")}`;
     if (logDir) {
       mkdirSync(logDir, { recursive: true });
-      const file = join(logDir, `${name.replace(/[^a-z0-9]+/gi, "-")}.log`);
+      const base = name.replace(/[^a-z0-9]+/gi, "-");
+      for (const [index, page] of (run?.app.windows() ?? []).entries()) {
+        const path = join(logDir, `${base}-window${index + 1}.png`);
+        await page.screenshot({ path, timeout: 5_000 }).catch(() => undefined);
+      }
+      const file = join(logDir, `${base}.log`);
       writeFileSync(
         file,
         [

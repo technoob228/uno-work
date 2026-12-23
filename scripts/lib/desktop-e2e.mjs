@@ -219,6 +219,9 @@ if (process.env.ELECTRON_RUN_AS_NODE === "1") {
   const { app } = require("electron");
   app.once("ready", () => note("shell ready"));
   app.on("browser-window-created", () => note("window created"));
+  // A system error box stops the whole app until someone clicks it: nobody will here.
+  const { dialog } = require("electron");
+  dialog.showErrorBox = (title, content) => note("ERROR BOX " + (title + ": " + content).split("\\n").join(" | "));
 }
 `;
 }
@@ -234,6 +237,11 @@ export function launchSteps(workspace, startedAt) {
     steps[match[2]] ??= Number(match[1]) - startedAt;
   }
   return steps;
+}
+
+/** Messages of the system error boxes the app wanted to show. */
+export function errorBoxes(workspace) {
+  return Object.keys(launchSteps(workspace, 0)).filter((step) => step.startsWith("ERROR BOX"));
 }
 
 const openApps = new Set();
