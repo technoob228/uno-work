@@ -37,10 +37,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import {
-  appendQuotesToPrompt,
-  type ChatQuote,
-} from "../../lib/chatQuotes";
+import { appendQuotesToPrompt, type ChatQuote } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
@@ -79,11 +76,9 @@ import {
 } from "../../uno2/fluidBotsClient";
 import { humanTasksQueryKeys, useBotOnboardingActions } from "../../uno2/humanTasksApi";
 import { useCaptureLater } from "../../uno2/laterApi";
-import { useBotBursts, useBurstActions } from "../../uno2/sharedBoardApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
   BotActivePanelContext,
-  BotBurst,
   BotChoiceCard,
   BotChoiceOption,
   BotMessage,
@@ -97,7 +92,6 @@ import {
   useBotMutations,
   useBotStream,
   useBotTasks,
-  useConnectedComputers,
   useFluidBots,
   useFluidBotsAccessKey,
   writeLastBotId,
@@ -140,7 +134,8 @@ import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent } from "./BotMessageContent";
 import { BotReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
-import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
+import { BotTaskLine } from "./BotTaskLine";
+import { providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
 import { formatTime, type UnsentActions, UserMessageBubble } from "./BotUserMessage";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import { SummonLiveVisualStrip } from "./SummonLiveVisualStrip";
@@ -601,11 +596,8 @@ export function FluidBotView(props: {
   const streamQuery = useBotStream(botId, { fastPoll: isThinking });
   const queryClient = useQueryClient();
   const tasksQuery = useBotTasks(botId);
-  const burstsQuery = useBotBursts(botId);
   const onboardingActions = useBotOnboardingActions(botId);
-  const computers = useConnectedComputers();
   const { sendMessage, steerTask } = useBotMutations();
-  const { closeOrCancelBurst } = useBurstActions();
   const workspaceEnvironmentId = useWorkspaceEnvironmentId();
   const envProjectById = useStore(
     (state) => selectEnvironmentState(state, workspaceEnvironmentId).projectById,
@@ -755,35 +747,11 @@ export function FluidBotView(props: {
     () => tasksQuery.data ?? streamQuery.data?.active_tasks ?? [],
     [streamQuery.data?.active_tasks, tasksQuery.data],
   );
-  const allBursts = useMemo(() => {
-    const byId = new Map<string, BotBurst>();
-    for (const burst of burstsQuery.data ?? []) byId.set(burst.id, burst);
-    for (const burst of streamQuery.data?.bursts ?? []) byId.set(burst.id, burst);
-    return [...byId.values()];
-  }, [burstsQuery.data, streamQuery.data?.bursts]);
   const activeTasks = useMemo(() => allTasks.filter(isActiveBotTask), [allTasks]);
-  const finishedTasks = useMemo(
-    () => allTasks.filter((task) => !isActiveBotTask(task)),
-    [allTasks],
-  );
   const taskById = useMemo(
     () => new Map(allTasks.map((task) => [task.id, task] as const)),
     [allTasks],
   );
-
-  // Tasks whose unanswered choice card is already shown in the latest non-user message:
-  // keep ActiveTasksBar calm instead of auto-expanding a duplicate question/buttons box.
-  const inlineChoiceTaskIds = useMemo(() => {
-    const ids = new Set<string>();
-    const latestNonUser = displayMessages.findLast((msg) => msg.sender !== "user");
-    if (!latestNonUser?.cards) return ids;
-    for (const card of latestNonUser.cards) {
-      if (card.kind === "choice" && card.task_id && !card.selected && !card.closed) {
-        ids.add(card.task_id);
-      }
-    }
-    return ids;
-  }, [displayMessages]);
 
   // ── Timeline follow (v1 timelineFollow + ResizeObserver) ───────────────────
 
@@ -1033,7 +1001,10 @@ export function FluidBotView(props: {
         const stream = await getSharedFluidBotsClient()
           .getStream(targetBotId, { limit: 50 })
           .catch(() => null);
-        if (stream && messageLanded(stream.messages, { ...optimistic, text }, options?.displayText)) {
+        if (
+          stream &&
+          messageLanded(stream.messages, { ...optimistic, text }, options?.displayText)
+        ) {
           queryClient.setQueryData(uno2QueryKeys.botStream(targetBotId), stream);
           if (maxBotMessageSeq(stream.messages) <= baselineBotSeq) {
             markBotAwaitingReply(targetBotId, { baselineBotSeq, startedAt });
@@ -1066,7 +1037,11 @@ export function FluidBotView(props: {
         setQuotes((current) => (current.length === 0 ? options.restoreQuotesOnError! : current));
       }
       if (!options?.quiet) {
-        toastManager.add({ type: "error", title: "Message not sent", description: errorText(error) });
+        toastManager.add({
+          type: "error",
+          title: "Message not sent",
+          description: errorText(error),
+        });
       }
       return false;
     } finally {
@@ -1105,10 +1080,7 @@ export function FluidBotView(props: {
   useEffect(() => {
     if (!botId) return;
     return watchUnsentMessages(botId, (message) =>
-      setOptimisticMessages((prev) => [
-        ...prev.filter((item) => item.id !== message.id),
-        message,
-      ]),
+      setOptimisticMessages((prev) => [...prev.filter((item) => item.id !== message.id), message]),
     );
   }, [botId]);
 
@@ -1871,53 +1843,10 @@ export function FluidBotView(props: {
                       activeTabId={panel.activeTab?.id ?? null}
                       panelOpen={panel.open}
                     />
-                    <ActiveTasksBar
+                    <BotTaskLine
                       botId={activeBot.id}
-                      botName={activeBot.name}
-                      botEmoji={activeBot.emoji}
-                      activeTasks={activeTasks}
-                      finishedTasks={finishedTasks}
-                      bursts={allBursts}
-                      computers={computers}
-                      expanded={false}
-                      opensPanel
-                      onExpandedChange={() => showInPanel(openReview)}
-                      focusTaskId={null}
-                      inlineChoiceTaskIds={inlineChoiceTaskIds}
-                      busy={steerTask.isPending || closeOrCancelBurst.isPending}
-                      onCloseOrCancelBurst={(burstId, mode, fallbackTaskIds) => {
-                        void closeOrCancelBurst
-                          .mutateAsync({
-                            botId: activeBot.id,
-                            burstId,
-                            mode,
-                            fallbackTaskIds,
-                          })
-                          .catch((error) => {
-                            toastManager.add({
-                              type: "error",
-                              title: mode === "cancel" ? "Couldn't stop burst" : "Couldn't close burst",
-                              description: errorText(error),
-                            });
-                          });
-                      }}
-                      onSteer={async (task, text) => {
-                        try {
-                          await steer(task.id, text);
-                          toastManager.add({
-                            type: "success",
-                            title: task.status === "waiting_user" ? "Answer sent" : "Sent to the task",
-                          });
-                        } catch (error) {
-                          toastManager.add({
-                            type: "error",
-                            title: "Not sent",
-                            description: errorText(error),
-                          });
-                          throw error;
-                        }
-                      }}
-                      onStop={stopTask}
+                      now={taskSections.now}
+                      onOpen={() => showInPanel(openReview)}
                     />
                   </div>
                 </div>

@@ -1,12 +1,7 @@
 /**
- * Home's "Tasks" widget and Bot Panel's "Tasks" section (Misha 15.12 &
- * TASKS_AUTOMATIONS_SECRETS.md step 1, wired to BOT_API_TASKS.md §1–2):
- *
- * Four human-language groups:
- *   1. Needs you — waiting questions (inline options + Close + How it was done)
- *   2. In progress — running & queued work (Not it + Close + How it was done)
- *   3. Recurring — bot schedules (cadence, Pause/Resume, Run now, Delete, How it was done)
- *   4. Done this week — finished/failed <= 7d, collapsed by default (Close, Again, Not it + comment, How it was done)
+ * Home's "Tasks" widget and the panel's "Tasks" section: the same rows, words
+ * and numbers as Tasks in the right panel (`useTaskApp`), plus what repeats on
+ * a schedule. A click opens the task's page next to its bot.
  *
  * "+ Task" focuses the message composer directly (no separate form).
  * Never uses the word "thread".
@@ -15,40 +10,33 @@
  */
 import { useNavigate } from "@tanstack/react-router";
 import {
-  ArrowUpIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
+  CheckIcon,
+  ClockIcon,
   EllipsisIcon,
-  ExternalLinkIcon,
   MessageSquareIcon,
+  PanelRightIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
   RotateCwIcon,
+  SquareIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 
-import { humanTaskQueuePosition } from "../../uno2/botBursts.logic";
 import { describeCron, formatRelativeTime } from "../../uno2/botSchedules.logic";
-import {
-  filterHumanTaskLinks,
-  plainHumanTaskLine,
-  sanitizeHumanTaskText,
-  synthesizeHumanTasks,
-  useHumanTaskActions,
-  useHumanTasks,
-} from "../../uno2/humanTasksApi";
-import { useBurstActions } from "../../uno2/sharedBoardApi";
+import { synthesizeHumanTasks, useHumanTaskActions, useHumanTasks } from "../../uno2/humanTasksApi";
+import { requestNewTaskHint } from "../../uno2/newTaskHint";
+import type { TaskAppGroup } from "../../uno2/taskApp.logic";
 import type { BotProfile, BotSchedule, BotTask, HumanTaskItem } from "../../uno2/types";
-import { type BotSchedulesGroup, useBotInboxMutations } from "../../uno2/useUno2Data";
+import type { BotSchedulesGroup } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { BotBurstRowCard, QueuePositionTag } from "./BotBurstCard";
 import { ChoiceOptions, choiceAnswer } from "./BotCards";
+import { LaterWordsRow, TaskRow, TaskSection } from "./TaskRows";
 import { BotMonogram, TextAction } from "./uno2Layout";
-import { requestNewTaskHint } from "../../uno2/newTaskHint";
+import { tasksOfBot, useParkTask, useTaskApp, useTaskPageActions } from "./useTaskApp";
 
 export interface HomeTaskRow {
   readonly bot: BotProfile;
@@ -245,300 +233,92 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function TaskItemRow(props: {
-  readonly item: HumanTaskItem;
-  readonly botProfile?: BotProfile | undefined;
-  readonly showBot: boolean;
-  readonly onOpenConversation: (botId: string, taskId?: string) => void;
-}) {
-  const { item } = props;
-  const { answer } = useBotInboxMutations();
-  const actions = useHumanTaskActions();
-  const { closeOrCancelBurst } = useBurstActions();
-  const [picked, setPicked] = useState<string | null>(null);
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [rejectComment, setRejectComment] = useState("");
-  const [hiddenLocally, setHiddenLocally] = useState(false);
-
-  if (hiddenLocally) return null;
-
-  const botId = item.how_it_worked.bot_id || item.bot.id;
-  if (item.burst) {
-    const burst = item.burst;
-    const handleBurstClose = async (mode: "close" | "cancel") => {
-      if (closeOrCancelBurst.isPending) return;
-      setHiddenLocally(true);
-      try {
-        await closeOrCancelBurst.mutateAsync({
-          botId,
-          burstId: burst.id,
-          mode,
-          fallbackTaskIds: item.how_it_worked.task_id ? [item.how_it_worked.task_id] : undefined,
-        });
-      } catch (error) {
-        setHiddenLocally(false);
-        toastManager.add({
-          type: "error",
-          title: mode === "cancel" ? "Couldn't stop burst" : "Couldn't close burst",
-          description: errorMessage(error),
-        });
-      }
-    };
-    return (
-      <li className="group/row" data-testid={`home-task-${item.id}`}>
-        <BotBurstRowCard
-          botId={botId}
-          botName={item.bot.name}
-          botEmoji={item.bot.emoji}
-          botProfile={props.botProfile}
-          burst={burst}
-          summary={plainHumanTaskLine(item.result_line)}
-          showBot={props.showBot}
-          busy={closeOrCancelBurst.isPending}
-          onOpenConversation={props.onOpenConversation}
-          onCloseOrCancel={(mode) => void handleBurstClose(mode)}
-        />
-      </li>
-    );
-  }
-
-  const taskId = item.how_it_worked.task_id ?? item.id;
-  const queuePosition = humanTaskQueuePosition(item);
-  const needsYou = item.group === "needs_you" || item.status === "waiting_user";
-  const failed = item.status === "failed";
-  const isActive = item.group === "in_progress" || needsYou;
-  const options =
-    needsYou && item.needs_from_user?.options && item.needs_from_user.options.length > 0
-      ? item.needs_from_user.options
-      : null;
-
-  const cleanResultLine = plainHumanTaskLine(item.result_line);
-  const cleanResultLinks = filterHumanTaskLinks(item.result_links);
-  const cleanQuestion = plainHumanTaskLine(item.needs_from_user?.question);
-
-  const detailLine = needsYou
-    ? cleanQuestion || cleanResultLine || (props.showBot ? item.bot.name : "")
-    : [props.showBot ? item.bot.name : null, cleanResultLine || null].filter(Boolean).join(" · ");
-
-  const canClose = item.actions.includes("close") || item.actions.includes("cancel");
-  const canRetry = item.actions.includes("retry");
-  const canReject = item.actions.includes("not_right");
-  const busy =
-    answer.isPending ||
-    actions.closeTask.isPending ||
-    actions.retryTask.isPending ||
-    actions.rejectTask.isPending;
-
-  const sendAnswer = async (text: string) => {
-    if (!text.trim() || busy) return;
-    setPicked(text);
-    try {
-      await answer.mutateAsync({ botId, taskId, text });
-      toastManager.add({ type: "success", title: `Sent to ${item.bot.name}` });
-    } catch (error) {
-      setPicked(null);
-      toastManager.add({
-        type: "error",
-        title: "Answer not sent",
-        description: errorMessage(error),
-      });
-    }
-  };
-
-  const handleClose = async () => {
-    if (busy) return;
-    setHiddenLocally(true);
-    try {
-      await actions.closeTask.mutateAsync({ botId, taskId });
-    } catch (error) {
-      setHiddenLocally(false);
-      toastManager.add({
-        type: "error",
-        title: "Couldn't close task",
-        description: errorMessage(error),
-      });
-    }
-  };
-
-  const handleRetry = async () => {
-    if (busy) return;
-    try {
-      await actions.retryTask.mutateAsync({ botId, taskId, wish: item.wish });
-      toastManager.add({ type: "success", title: `Started again with ${item.bot.name}` });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn't restart task",
-        description: errorMessage(error),
-      });
-    }
-  };
-
-  const submitReject = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    try {
-      await actions.rejectTask.mutateAsync({
-        botId,
-        taskId,
-        comment: rejectComment,
-        wish: item.wish,
-        active: isActive,
-      });
-      setRejectComment("");
-      setRejectOpen(false);
-      toastManager.add({ type: "success", title: `Sent feedback to ${item.bot.name}` });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Feedback not sent",
-        description: errorMessage(error),
-      });
-    }
-  };
-
-  const monogramBot = props.botProfile ?? { id: item.bot.id, emoji: item.bot.emoji };
-
+/** The same choices as on the task's page, one click away. */
+function TaskRowMenu(props: { readonly group: TaskAppGroup; readonly onOpen: () => void }) {
+  const { group } = props;
+  const { state } = group.outcome;
+  const actions = useTaskPageActions(group);
+  const park = useParkTask();
+  const single = group.parts.length === 0;
   return (
-    <li className="group/row py-2" data-testid={`home-task-${item.id}`}>
-      <div className="flex items-start gap-2.5">
-        {props.showBot ? (
-          <span className="mt-0.5 shrink-0">
-            <BotMonogram name={item.bot.name} bot={monogramBot} />
-          </span>
+    <Menu>
+      <MenuTrigger
+        aria-label={`Actions for ${group.title}`}
+        disabled={actions.busy}
+        data-testid={`home-task-menu-${group.task.id}`}
+        className="mt-1.5 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 outline-hidden transition-colors hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted data-[popup-open]:opacity-100"
+      >
+        <EllipsisIcon className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="end" className="w-40">
+        <MenuItem onClick={props.onOpen}>
+          <PanelRightIcon />
+          Open
+        </MenuItem>
+        {single && (state === "failed" || state === "no_proof") ? (
+          <MenuItem onClick={() => void actions.retry()}>
+            <RotateCwIcon />
+            Try again
+          </MenuItem>
         ) : null}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <TextAction
-              onClick={() => props.onOpenConversation(botId)}
-              className="line-clamp-2 min-w-0 shrink text-left text-sm font-medium break-words text-foreground hover:text-foreground/80"
-            >
-              {sanitizeHumanTaskText(item.wish) ?? item.wish}
-            </TextAction>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {queuePosition ? <QueuePositionTag position={queuePosition} /> : null}
-              {failed ? <span className="text-xs text-destructive">Failed</span> : null}
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-label={`Actions for ${item.wish}`}
-                      data-testid={`home-task-menu-${item.id}`}
-                      className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 outline-hidden transition-colors hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted data-[popup-open]:opacity-100"
-                    />
-                  }
-                >
-                  <EllipsisIcon className="size-3.5" />
-                </MenuTrigger>
-                <MenuPopup align="end" className="w-44">
-                  <MenuItem
-                    onClick={() => props.onOpenConversation(botId, taskId)}
-                    data-testid={`home-task-how-${item.id}`}
-                  >
-                    <MessageSquareIcon />
-                    How it was done
-                  </MenuItem>
-                  {canRetry ? (
-                    <MenuItem
-                      onClick={() => void handleRetry()}
-                      data-testid={`home-task-again-${item.id}`}
-                    >
-                      <RotateCwIcon />
-                      Again
-                    </MenuItem>
-                  ) : null}
-                  {canReject ? (
-                    <MenuItem
-                      onClick={() => setRejectOpen((open) => !open)}
-                      data-testid={`home-task-not-it-${item.id}`}
-                    >
-                      <MessageSquareIcon />
-                      Not it…
-                    </MenuItem>
-                  ) : null}
-                  {canClose ? (
-                    <>
-                      <MenuSeparator />
-                      <MenuItem
-                        onClick={() => void handleClose()}
-                        data-testid={`home-task-close-${item.id}`}
-                      >
-                        <XIcon />
-                        Close
-                      </MenuItem>
-                    </>
-                  ) : null}
-                </MenuPopup>
-              </Menu>
-            </div>
-          </div>
+        {state === "ready" || state === "failed" || state === "waiting" ? (
+          <MenuItem onClick={() => void park(group, true)}>
+            <ClockIcon />
+            Later
+          </MenuItem>
+        ) : null}
+        <MenuSeparator />
+        {state === "working" ? (
+          <MenuItem onClick={() => void actions.stop()}>
+            <SquareIcon />
+            Stop
+          </MenuItem>
+        ) : (
+          <MenuItem
+            onClick={() => void actions.close()}
+            data-testid={`home-task-close-${group.task.id}`}
+          >
+            {state === "ready" ? <CheckIcon /> : <XIcon />}
+            {state === "ready" ? "Accept" : "Not needed"}
+          </MenuItem>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
+}
 
-          {detailLine ? (
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">{detailLine}</p>
-          ) : null}
-
-          {cleanResultLinks && cleanResultLinks.length > 0 ? (
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              {cleanResultLinks.slice(0, 2).map((url) => (
-                <a
-                  key={url}
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                >
-                  <ExternalLinkIcon className="size-3 shrink-0" />
-                  <span className="max-w-44 truncate">{url.replace(/^https?:\/\//, "")}</span>
-                </a>
-              ))}
-            </div>
-          ) : null}
-
-          {options ? (
-            <div className="mt-2">
-              <ChoiceOptions
-                options={options}
-                selected={picked}
-                busy={busy}
-                testId={`home-task-choice-${item.id}`}
-                onChoose={(option) => void sendAnswer(choiceAnswer(option))}
-              />
-            </div>
-          ) : null}
-
-          {rejectOpen ? (
-            <form
-              onSubmit={(event) => void submitReject(event)}
-              className="mt-2 flex items-center gap-1.5"
-              data-testid={`home-task-reject-form-${item.id}`}
-            >
-              <div className="flex h-8 min-w-0 flex-1 items-center rounded-lg border border-border bg-background focus-within:border-foreground/25">
-                <input
-                  value={rejectComment}
-                  onChange={(event) => setRejectComment(event.target.value)}
-                  placeholder="What should change? (optional)"
-                  aria-label="What should change"
-                  disabled={busy}
-                  data-testid={`home-task-reject-input-${item.id}`}
-                  className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
-                />
-                <button
-                  type="submit"
-                  aria-label="Send correction"
-                  disabled={busy}
-                  data-testid={`home-task-reject-submit-${item.id}`}
-                  className="mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
-                >
-                  <ArrowUpIcon className="size-3.5" />
-                </button>
-              </div>
-            </form>
-          ) : null}
-        </div>
-      </div>
-    </li>
+function CurrentTaskRow(props: {
+  readonly group: TaskAppGroup;
+  readonly hideBot: boolean;
+  readonly onOpen: () => void;
+}) {
+  const { group } = props;
+  const actions = useTaskPageActions(group);
+  const [picked, setPicked] = useState<string | null>(null);
+  const options = group.outcome.state === "waiting" ? (group.task.waiting_options ?? []) : [];
+  return (
+    <TaskRow
+      group={group}
+      hideBot={props.hideBot}
+      onOpen={props.onOpen}
+      aside={<TaskRowMenu group={group} onOpen={props.onOpen} />}
+    >
+      {options.length > 0 ? (
+        <ChoiceOptions
+          options={options}
+          selected={picked}
+          busy={actions.busy}
+          testId={`home-task-choice-${group.task.id}`}
+          onChoose={(option) => {
+            const answer = choiceAnswer(option);
+            setPicked(answer);
+            void actions.tell(answer).then((sent) => {
+              if (!sent) setPicked(null);
+            });
+          }}
+        />
+      ) : null}
+    </TaskRow>
   );
 }
 
@@ -709,81 +489,83 @@ function RecurringItemRow(props: {
   );
 }
 
-/** Shared 4-group Tasks list used both on Home and inside a bot's right panel. */
+/** Enough to see what is going on; the rest is one click away. */
+const NOW_SHOWN = 5;
+const DONE_SHOWN = 10;
+
+/** The task list on Home (every bot) and in a bot's right panel (its own tasks). */
 export function HumanTasksList(props: {
   readonly botId?: string | undefined;
   readonly showBot?: boolean;
   readonly testId?: string;
 }) {
   const navigate = useNavigate();
-  const { data, bots } = useHumanTasks({ botId: props.botId });
-  const [doneExpanded, setDoneExpanded] = useState(false);
+  const { data: human, bots } = useHumanTasks({ botId: props.botId });
+  const all = useTaskApp();
+  const { sections, later, loading, failed } = tasksOfBot(all, props.botId ?? null);
+  const [showAll, setShowAll] = useState(false);
 
   const botById = new Map(bots.map((bot) => [bot.id, bot] as const));
   const showBot = props.showBot ?? !props.botId;
+  const recurring = human.groups.recurring;
+  const needsYou = sections.now.filter((group) => group.outcome.state !== "working");
+  const working = sections.now.filter((group) => group.outcome.state === "working");
+  const laterCount = sections.later.length + later.length;
+  const hidden = showAll ? 0 : Math.max(0, needsYou.length - NOW_SHOWN);
 
-  const totalCount =
-    data.groups.needs_you.length +
-    data.groups.in_progress.length +
-    data.groups.recurring.length +
-    data.groups.done_week.length;
-
-  const openBot = (targetBotId: string, targetTaskId?: string) =>
+  const openBot = (botId: string, taskId?: string) =>
     void navigate({
       to: "/bots/$botId",
-      params: { botId: targetBotId },
-      ...(targetTaskId ? { search: { task: targetTaskId } } : {}),
+      params: { botId },
+      ...(taskId ? { search: { task: taskId } } : {}),
     });
+  const openTask = (group: TaskAppGroup) => () => openBot(group.bot.id, group.task.id);
+  const key = (group: TaskAppGroup) => `${group.bot.id}:${group.task.id}`;
+  const current = (groups: readonly TaskAppGroup[]) =>
+    groups.map((group) => (
+      <CurrentTaskRow key={key(group)} group={group} hideBot={!showBot} onOpen={openTask(group)} />
+    ));
 
-  if (totalCount === 0) {
+  if (sections.now.length + recurring.length + laterCount + sections.done.length === 0) {
     return (
       <p className="py-1 text-sm text-muted-foreground" data-testid="home-tasks-empty">
-        Nothing running right now
+        {failed
+          ? "Couldn't load the tasks. They're safe; this list will try again by itself."
+          : loading
+            ? "Loading…"
+            : "Nothing running right now"}
       </p>
     );
   }
 
   return (
-    <div className="flex flex-col gap-1" data-testid={props.testId ?? "home-tasks"}>
-      {data.groups.needs_you.length > 0 ? (
+    <div className="flex min-w-0 flex-col gap-1" data-testid={props.testId ?? "home-tasks"}>
+      {needsYou.length > 0 ? (
         <div data-testid="home-tasks-group-needs-you">
-          <GroupHeading count={data.groups.needs_you.length}>Needs you</GroupHeading>
-          <ul className="divide-y divide-border/50">
-            {data.groups.needs_you.map((item) => (
-              <TaskItemRow
-                key={`${item.bot.id}:${item.id}`}
-                item={item}
-                botProfile={botById.get(item.bot.id)}
-                showBot={showBot}
-                onOpenConversation={openBot}
-              />
-            ))}
+          <GroupHeading count={needsYou.length}>For you</GroupHeading>
+          <ul className="-mx-2 flex flex-col">
+            {current(hidden > 0 ? needsYou.slice(0, NOW_SHOWN) : needsYou)}
           </ul>
+          {hidden > 0 ? (
+            <TextAction onClick={() => setShowAll(true)} className="py-1">
+              {hidden} more
+            </TextAction>
+          ) : null}
         </div>
       ) : null}
 
-      {data.groups.in_progress.length > 0 ? (
+      {working.length > 0 ? (
         <div data-testid="home-tasks-group-in-progress">
-          <GroupHeading count={data.groups.in_progress.length}>In progress</GroupHeading>
-          <ul className="divide-y divide-border/50">
-            {data.groups.in_progress.map((item) => (
-              <TaskItemRow
-                key={`${item.bot.id}:${item.id}`}
-                item={item}
-                botProfile={botById.get(item.bot.id)}
-                showBot={showBot}
-                onOpenConversation={openBot}
-              />
-            ))}
-          </ul>
+          <GroupHeading count={working.length}>Working</GroupHeading>
+          <ul className="-mx-2 flex flex-col">{current(working)}</ul>
         </div>
       ) : null}
 
-      {data.groups.recurring.length > 0 ? (
+      {recurring.length > 0 ? (
         <div data-testid="home-tasks-group-recurring">
-          <GroupHeading count={data.groups.recurring.length}>Recurring</GroupHeading>
+          <GroupHeading count={recurring.length}>Recurring</GroupHeading>
           <ul className="divide-y divide-border/50">
-            {data.groups.recurring.map((item) => (
+            {recurring.map((item) => (
               <RecurringItemRow
                 key={`${item.bot.id}:${item.id}`}
                 item={item}
@@ -796,39 +578,37 @@ export function HumanTasksList(props: {
         </div>
       ) : null}
 
-      {data.groups.done_week.length > 0 ? (
-        <div className="pt-1" data-testid="home-tasks-group-done-week">
-          <TextAction
-            onClick={() => setDoneExpanded((open) => !open)}
-            aria-expanded={doneExpanded}
-            data-testid="home-tasks-done-toggle"
-            className="flex w-full items-center gap-1 py-1 text-2xs font-medium tracking-wider text-muted-foreground uppercase hover:text-foreground"
-          >
-            {doneExpanded ? (
-              <ChevronDownIcon className="size-3.5 shrink-0" />
-            ) : (
-              <ChevronRightIcon className="size-3.5 shrink-0" />
-            )}
-            <span>Done this week</span>
-            <span className="tabular-nums text-muted-foreground/75">
-              {data.groups.done_week.length}
-            </span>
-          </TextAction>
-          {doneExpanded ? (
-            <ul className="divide-y divide-border/50">
-              {data.groups.done_week.map((item) => (
-                <TaskItemRow
-                  key={`${item.bot.id}:${item.id}`}
-                  item={item}
-                  botProfile={botById.get(item.bot.id)}
-                  showBot={showBot}
-                  onOpenConversation={openBot}
+      <div className="-mx-2 flex flex-col empty:hidden">
+        {laterCount > 0 ? (
+          <TaskSection title="Later" count={laterCount} testId="home-tasks-later">
+            <ul className="flex flex-col">
+              {current(sections.later)}
+              {later.map((entry) => (
+                <LaterWordsRow
+                  key={`${entry.bot.id}:${entry.item.id}`}
+                  entry={entry}
+                  hideBot={!showBot}
                 />
               ))}
             </ul>
-          ) : null}
-        </div>
-      ) : null}
+          </TaskSection>
+        ) : null}
+        {sections.done.length > 0 ? (
+          <TaskSection title="Done" count={sections.done.length} testId="home-tasks-done">
+            <ul className="flex flex-col">
+              {sections.done.slice(0, DONE_SHOWN).map((group) => (
+                <TaskRow
+                  key={key(group)}
+                  group={group}
+                  closed
+                  hideBot={!showBot}
+                  onOpen={openTask(group)}
+                />
+              ))}
+            </ul>
+          </TaskSection>
+        ) : null}
+      </div>
     </div>
   );
 }

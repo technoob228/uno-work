@@ -158,8 +158,13 @@ export async function fetchBotArtifactImageUrl(
       isDesktopAccountBotsBaseUrl(baseUrl) &&
       fetchUrl.startsWith(`${DESKTOP_ACCOUNT_BOTS_BASE_URL}/`)
     ) {
-      const payload = (await accountRequest("GET", fetchUrl)) as { readonly dataUrl?: unknown } | null;
-      if (typeof payload?.dataUrl !== "string" || !payload.dataUrl.startsWith("data:image/")) {
+      const payload = (await accountRequest("GET", fetchUrl)) as {
+        readonly dataUrl?: unknown;
+      } | null;
+      if (
+        typeof payload?.dataUrl !== "string" ||
+        !/^data:(?:image|video)\//.test(payload.dataUrl)
+      ) {
         throw new Error("Unexpected bot artifact image response");
       }
       setCachedObjectUrl(key, payload.dataUrl);
@@ -185,35 +190,49 @@ export async function fetchBotArtifactImageUrl(
   return promise;
 }
 
-/** Saves a stored file of a bot (a table, a PDF) to the person's computer. */
-export async function saveBotArtifactFile(rawSrc: string, fileName: string): Promise<void> {
+function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(",");
+  const head = dataUrl.slice(5, comma);
+  const body = dataUrl.slice(comma + 1);
+  const bytes = head.endsWith(";base64")
+    ? Uint8Array.from(atob(body), (char) => char.charCodeAt(0))
+    : new TextEncoder().encode(decodeURIComponent(body));
+  return new Blob([bytes], { type: head.replace(/;base64$/, "") });
+}
+
+/** A stored file of a bot (a table, a note, a PDF), read with the bot service's access. */
+export async function loadBotArtifactFile(rawSrc: string): Promise<Blob> {
   const client = getSharedFluidBotsClient();
   const baseUrl = client.getBaseUrl();
   const fetchUrl = resolveBotArtifactFetchUrl(rawSrc, baseUrl);
   if (!fetchUrl) throw new Error("Unknown file");
-  let href: string;
   if (isDesktopAccountBotsBaseUrl(baseUrl)) {
-    const payload = (await accountRequest("GET", fetchUrl)) as { readonly dataUrl?: unknown } | null;
+    const payload = (await accountRequest("GET", fetchUrl)) as {
+      readonly dataUrl?: unknown;
+    } | null;
     if (typeof payload?.dataUrl !== "string" || !payload.dataUrl.startsWith("data:")) {
       throw new Error("Unexpected bot file response");
     }
-    href = payload.dataUrl;
-  } else {
-    const viaProxy =
-      isProxyBotsBaseUrl(baseUrl) || fetchUrl.startsWith(`${FLUID_BOTS_PROXY_PATH}/`);
-    const apiKey = viaProxy ? null : client.getApiKey();
-    const response = await fetch(fetchUrl, {
-      headers: buildFluidBotsAuthHeaders({ viaProxy, apiKey, authToken: apiKey }),
-      credentials: viaProxy ? "include" : "omit",
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    href = URL.createObjectURL(await response.blob());
+    return dataUrlToBlob(payload.dataUrl);
   }
+  const viaProxy = isProxyBotsBaseUrl(baseUrl) || fetchUrl.startsWith(`${FLUID_BOTS_PROXY_PATH}/`);
+  const apiKey = viaProxy ? null : client.getApiKey();
+  const response = await fetch(fetchUrl, {
+    headers: buildFluidBotsAuthHeaders({ viaProxy, apiKey, authToken: apiKey }),
+    credentials: viaProxy ? "include" : "omit",
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.blob();
+}
+
+/** Saves a stored file of a bot to the person's computer. */
+export async function saveBotArtifactFile(rawSrc: string, fileName: string): Promise<void> {
+  const href = URL.createObjectURL(await loadBotArtifactFile(rawSrc));
   const link = document.createElement("a");
   link.href = href;
   link.download = fileName;
   link.click();
-  if (href.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(href), 30_000);
+  setTimeout(() => URL.revokeObjectURL(href), 30_000);
 }
 
 /** Clears cached blob object URLs (for tests). */

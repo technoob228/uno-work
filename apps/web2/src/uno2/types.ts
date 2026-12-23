@@ -653,6 +653,8 @@ export interface BotTask {
   readonly error?: string;
   /** The earlier attempt this task runs again. */
   readonly retry_of?: string;
+  /** What the person said was wrong with that attempt. */
+  readonly feedback?: string;
   /** Set while `waiting_user`: what the task asks. */
   readonly waiting_question?: string;
   readonly waiting_options?: readonly BotChoiceOption[];

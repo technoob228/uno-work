@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
-import type { BotBurst, BotTask } from "../../uno2/types";
+import type { BotProfile, BotTask } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { BotBurstRowCard, QueuePositionTag } from "./BotBurstCard";
 import {
@@ -14,7 +14,8 @@ import {
   stripInterimDuplicateEta,
 } from "./BotInterimStatus";
 import { describeTaskLine } from "../../uno2/taskLine.logic";
-import { ActiveTasksBar } from "./BotTaskTrace";
+import { groupTasks } from "../../uno2/taskApp.logic";
+import { BotTaskLine } from "./BotTaskLine";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -172,22 +173,10 @@ describe("Wave 1 UI Glue", () => {
         },
       }),
     ];
-    const burst: BotBurst = {
-      id: "b1",
-      bot_id: "cooper",
-      title: "Аудит 6 сервисов",
-      task_ids: slices.map((s) => s.id),
-      total: 6,
-      done: 4,
-      failed: 0,
-      cancelled: 0,
-      status: "running",
-      created_at: "2026-12-16T10:00:00Z",
-      updated_at: "2026-12-16T10:05:00Z",
-    };
-
-    expect(describeTaskLine(slices, [burst], [])).toEqual({
-      text: "Working on: Аудит 6 сервисов (4 of 6 done)",
+    const rows = groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: slices });
+    expect(rows).toHaveLength(1);
+    expect(describeTaskLine(rows, [])).toEqual({
+      text: "Working on: Аудит 6 сервисов (4 of 6 parts done)",
       tone: "quiet",
     });
 
@@ -220,29 +209,13 @@ describe("Wave 1 UI Glue", () => {
     expect(queueHtml).toContain("Queued #2");
     expect(queueHtml).not.toMatch(SIDE_STRIPE_RE);
 
-    // ActiveTasksBar collapses the 6 burst slices into ONE burst row.
-    const barHtml = renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
-        <ActiveTasksBar
-          botId="cooper"
-          botName="Cooper"
-          botEmoji="🧭"
-          activeTasks={slices.filter((s) => s.status !== "done")}
-          finishedTasks={slices.filter((s) => s.status === "done")}
-          bursts={[burst]}
-          computers={[]}
-          expanded
-          onExpandedChange={() => undefined}
-          focusTaskId={null}
-          busy={false}
-          onSteer={async () => undefined}
-          onStop={async () => undefined}
-        />
-      </QueryClientProvider>,
+    // The line under the message box counts the six parts as one job, in one button.
+    const lineHtml = renderToStaticMarkup(
+      <BotTaskLine botId="cooper" now={rows} onOpen={() => undefined} />,
     );
-    expect(barHtml).toContain('data-testid="burst-card-b1"');
-    expect(barHtml).not.toContain('data-testid="bot-task-card-s5"');
-    expect(barHtml).not.toContain('data-testid="bot-task-card-s6"');
+    expect(lineHtml).toContain("Working on: Аудит 6 сервисов (4 of 6 parts done)");
+    expect(lineHtml.match(/<button/g)?.length).toBe(1);
+    expect(lineHtml).not.toMatch(SIDE_STRIPE_RE);
   });
 
   it("wires live_interim, and persisted interim ETA tag inside FluidBotView", async () => {

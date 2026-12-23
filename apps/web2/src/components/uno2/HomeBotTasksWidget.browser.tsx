@@ -11,43 +11,60 @@ import { render } from "vitest-browser-react";
 
 vi.mock("@tanstack/react-router", { spy: true });
 vi.mock("../../uno2/humanTasksApi", { spy: true });
+vi.mock("./useTaskApp", { spy: true });
 
 import { useNavigate } from "@tanstack/react-router";
 import { useHumanTasks } from "../../uno2/humanTasksApi";
-import type { HumanTaskItem } from "../../uno2/types";
+import { groupTasks, taskSections } from "../../uno2/taskApp.logic";
+import type { BotProfile, BotTask, HumanTaskItem } from "../../uno2/types";
 import { HumanTasksList } from "./HomeBotTasksWidget";
+import { useTaskApp } from "./useTaskApp";
 
 const title = "after the sign-in the plan does not show in the limits or anywhere else in the app";
-const item = (id: string, kind: "task" | "schedule"): HumanTaskItem => ({
-  id,
-  kind,
-  group: kind === "schedule" ? "recurring" : "needs_you",
+const NOW = new Date().toISOString();
+const bots = [{ id: "cooper", name: "Cooper", emoji: "🤖" } as BotProfile];
+const failed = {
+  id: "t1",
+  bot_id: "cooper",
+  title,
+  status: "failed",
+  summary: "",
+  error: "The computer stopped answering before the check was over, so nothing changed yet",
+  created_at: NOW,
+  updated_at: NOW,
+} as unknown as BotTask;
+const daily: HumanTaskItem = {
+  id: "s1",
+  kind: "schedule",
+  group: "recurring",
   wish: title,
   bot: { id: "cooper", name: "Cooper", emoji: "🤖" },
-  status: "failed",
-  status_text: "Failed",
-  result_line: "The computer stopped answering before the check was over, so nothing changed yet",
-  how_it_worked: { bot_id: "cooper", task_id: id },
-  ...(kind === "schedule"
-    ? { schedule: { id, cron: "0 9 * * *", label: "Every day at 9:00", enabled: true } }
-    : {}),
+  status: "active",
+  status_text: "Every day",
+  how_it_worked: { bot_id: "cooper", task_id: "s1" },
+  schedule: { id: "s1", cron: "0 9 * * *", label: "Every day at 9:00", enabled: true },
   actions: ["close"],
-  created_at: "2026-12-22T09:00:00Z",
-  updated_at: "2026-12-22T09:00:00Z",
-});
+  created_at: NOW,
+  updated_at: NOW,
+};
 
-it("long titles stay inside a narrow panel, readable to a second line", async () => {
+it("long titles stay inside a narrow panel, one line each", async () => {
   vi.mocked(useNavigate).mockReturnValue(vi.fn() as never);
   vi.mocked(useHumanTasks).mockReturnValue({
-    data: {
-      groups: {
-        needs_you: [item("t1", "task")],
-        in_progress: [],
-        recurring: [item("s1", "schedule")],
-        done_week: [],
-      },
-    },
-    bots: [],
+    data: { groups: { needs_you: [], in_progress: [], recurring: [daily], done_week: [] } },
+    bots,
+  } as never);
+  const groups = groupTasks(bots, { cooper: [failed] });
+  vi.mocked(useTaskApp).mockReturnValue({
+    bots,
+    groups,
+    tasksByBot: { cooper: [failed] },
+    sections: taskSections(groups, { now: Date.now() }),
+    parked: new Set(),
+    later: [],
+    loading: false,
+    failed: false,
+    laterFailed: false,
   } as never);
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -58,13 +75,10 @@ it("long titles stay inside a narrow panel, readable to a second line", async ()
   );
   const panel = page.getByTestId("panel");
   await expect.element(panel).toBeVisible();
-  await expect.poll(() => panel.element().textContent).toContain(title);
+  await expect.poll(() => panel.element().textContent).toContain("The computer stopped answering");
   const box = panel.element() as HTMLElement;
   expect(box.scrollWidth).toBe(box.clientWidth);
-  const titles = page.getByRole("button", { name: title, exact: true }).elements();
-  expect(titles).toHaveLength(2);
-  for (const element of titles) {
-    // Two lines, not one cut in half.
-    expect(element.getBoundingClientRect().height).toBeGreaterThan(30);
+  for (const row of box.querySelectorAll("li")) {
+    expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(box.getBoundingClientRect().right);
   }
 });

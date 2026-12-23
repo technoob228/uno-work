@@ -3,13 +3,17 @@ import { describe, expect, it } from "vitest";
 import {
   acceptLine,
   canAccept,
+  failureReason,
   fileLabel,
   findTaskGroup,
+  groupLabel,
   groupTasks,
   resultLead,
   taskOutcome,
   taskPillLabel,
   taskSections,
+  taskTitle,
+  tryingAgain,
 } from "./taskApp.logic";
 import type { BotProfile, BotTask } from "./types";
 
@@ -78,14 +82,51 @@ describe("taskOutcome: what came out of a task", () => {
 
 describe("resultLead", () => {
   it("shows a short result whole", () => {
-    expect(resultLead("Two fixes are in.")).toEqual({ lead: "Two fixes are in.", more: false });
+    expect(resultLead("Two fixes are in.")).toEqual({ lead: "Two fixes are in.", rest: "" });
   });
 
-  it("cuts a long one at a paragraph, else at a sentence", () => {
-    expect(resultLead(`Fixed.\n\n${"detail ".repeat(80)}`)).toEqual({ lead: "Fixed.", more: true });
-    const { lead, more } = resultLead(`First thing works. ${"and more ".repeat(60)}`);
+  it("leads with the first sentence and keeps the rest", () => {
+    const paragraph = resultLead(`Fixed.\n\n${"detail ".repeat(80)}`);
+    expect(paragraph.lead).toBe("Fixed.");
+    expect(paragraph.rest).toMatch(/^detail detail/);
+    const { lead, rest } = resultLead(`First thing works. ${"And more ".repeat(60)}`);
     expect(lead).toBe("First thing works.");
-    expect(more).toBe(true);
+    expect(rest).toMatch(/^And more/);
+  });
+});
+
+describe("taskTitle: what it is about, not the raw request", () => {
+  const RAW =
+    "слушай а можешь посмотреть почему у нас сайт стал открываться медленно, вчера же нормально было, и сделай с этим что-нибудь";
+
+  it("a short title of the bot wins over the raw words", () => {
+    expect(taskTitle(task("a", "running", { title: "Скорость сайта", wish: RAW }))).toBe(
+      "Скорость сайта",
+    );
+  });
+
+  it("raw words are cut to one short thought", () => {
+    const title = taskTitle(task("a", "running", { title: RAW, wish: RAW }));
+    expect(title.length).toBeLessThanOrEqual(61);
+    expect(RAW.toLowerCase()).toContain(title.replace(/…$/, "").toLowerCase());
+  });
+});
+
+describe("failureReason: plain words, never a code", () => {
+  it.each([
+    "NATIVE_HARNESS_HEARTBEAT_TIMEOUT",
+    "STEP_BUDGET_EXCEEDED",
+    "Native harness dispatch HTTP 502",
+  ])("%s is put in words", (error) => {
+    const reason = failureReason(task("a", "failed", { error }));
+    expect(reason).toBeTruthy();
+    expect(reason).not.toMatch(/[A-Z]{3,}_|HTTP|harness/i);
+  });
+
+  it("the bot's own explanation stays as it is", () => {
+    expect(failureReason(task("a", "failed", { error: "The site didn't answer." }))).toBe(
+      "The site didn't answer.",
+    );
   });
 });
 
@@ -100,6 +141,48 @@ describe("groupTasks", () => {
     expect(list[0]!.task.id).toBe("new");
     expect(list[0]!.attempts.map((t) => t.id)).toEqual(["old", "older"]);
     expect(findTaskGroup(list, "uno", "older")).toBe(list[0]);
+  });
+
+  it("one request sent twice within the hour is one row, and the answered one leads", () => {
+    const wish = "Make the site faster";
+    const list = groups(
+      task("second", "failed", { wish, title: "Site speed", created_at: ago(1) }),
+      task("first", "done", {
+        wish,
+        title: "Faster site",
+        result: "It loads in one second now",
+        created_at: ago(1.5),
+      }),
+    );
+    expect(list.map((group) => group.task.id)).toEqual(["first"]);
+    expect(list[0]!.attempts.map((t) => t.id)).toEqual(["second"]);
+  });
+
+  it("several jobs from one message stay apart, and so do two short yeses", () => {
+    const wish = "Fix the site and send the letter";
+    const near = new Date(NOW - 3_600_000 + 20_000).toISOString();
+    expect(
+      groups(
+        task("letter", "done", { wish, title: "The letter", result: "Sent", created_at: near }),
+        task("site", "failed", { wish, title: "The site", created_at: ago(1) }),
+      ),
+    ).toHaveLength(2);
+    expect(
+      groups(
+        task("b", "done", { wish: "Давай", title: "Logo", result: "Here", created_at: ago(1) }),
+        task("a", "failed", { wish: "давай", title: "Prices", created_at: ago(1.5) }),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("says a task is being tried again", () => {
+    const failed = task("old", "failed", { wish: "Send the letter", created_at: ago(3) });
+    const [again] = groups(
+      failed,
+      task("new", "running", { wish: "Send the letter", retry_of: "old", created_at: ago(1) }),
+    );
+    expect(tryingAgain(again!)?.id).toBe("old");
+    expect(groupLabel(again!, false)).toBe("Trying again");
   });
 
   it("a run that still asks or works is not folded into a newer one", () => {
@@ -188,7 +271,7 @@ describe("taskPillLabel", () => {
     taskPillLabel(taskSections(groups(...tasks), { now: NOW }).now);
   it("counts work and what waits for the person; silent otherwise", () => {
     expect(label()).toBeNull();
-    expect(label(task("empty", "done"))).toBeNull();
+    expect(label(task("empty", "done"))).toBe("1 for you");
     expect(label(task("a", "running"), task("b", "failed"))).toBe("1 working · 1 for you");
   });
 });

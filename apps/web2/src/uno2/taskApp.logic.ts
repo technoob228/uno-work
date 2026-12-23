@@ -28,9 +28,12 @@ export interface TaskOutcome {
   /** The result, the question, the reason of a failure or the current step. */
   readonly text: string | null;
   readonly images: readonly string[];
+  readonly videos: readonly string[];
   readonly links: readonly string[];
-  /** Stored files that aren't pictures: saved to the computer on a click. */
+  /** Stored files that aren't pictures or videos. */
   readonly files: readonly string[];
+  /** What the bot called a link or a file (`Price page: https://…`), by address. */
+  readonly names: Readonly<Record<string, string>>;
 }
 
 export interface TaskAppGroup {
@@ -53,8 +56,12 @@ export interface TaskAppSections {
 }
 
 const IMAGE_RE = /\.(?:png|jpe?g|gif|webp|avif)(?:$|[?#])/i;
+const VIDEO_RE = /\.(?:mp4|webm|mov|m4v)(?:$|[?#])/i;
 const MD_IMAGE_RE = /!\[[^\]]*\]\(([^)\s]+)\)/g;
 const URL_RE = /https?:\/\/[^\s<>"'`)\]]+/g;
+const MD_LINK_RE = /(?<!!)\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|\/v1\/[^)\s]+)\)/g;
+/** A line that is only an address, with or without its name: `Page: https://…`. */
+const LINK_LINE_RE = /^[\s*_-]*(?:([^\n:]{1,60}):[\s*_]*)?(https?:\/\/\S+)[\s*_]*$/gm;
 const INTERNAL_FILE_RE = /(?:\/|%2F)(?:traces|logs)(?:\/|%2F)/i;
 /** Words that only repeat the status: not a result anybody can check. */
 const EMPTY_RESULT_RE =
@@ -88,28 +95,97 @@ function isSafeLink(url: string): boolean {
   return /^https?:\/\//i.test(url) || /^\/(?!\/)/.test(url);
 }
 
-/** Pictures, links and files of a task, without the bot's own trace files. */
-export function taskProof(task: BotTask): {
-  readonly images: readonly string[];
-  readonly links: readonly string[];
-  readonly files: readonly string[];
-} {
+type TaskProof = Pick<TaskOutcome, "images" | "videos" | "links" | "files" | "names">;
+
+const cleanUrl = (raw: string) => raw.trim().replace(/[.,;:!?*_]+$/, "");
+
+/** Pictures, videos, links and files of a task, without the bot's own trace files. */
+export function taskProof(task: BotTask): TaskProof {
   const images = new Set<string>();
+  const videos = new Set<string>();
   const links = new Set<string>();
   const files = new Set<string>();
   const result = task.result ?? "";
   const words = `${result}\n${task.summary ?? ""}`;
   const add = (raw: string, picture = false) => {
-    const url = raw.trim().replace(/[.,;:!?*_]+$/, "");
+    const url = cleanUrl(raw);
     if (!isSafeLink(url) || INTERNAL_FILE_RE.test(url)) return;
     if (picture || isImageUrl(url)) images.add(url);
+    else if (VIDEO_RE.test(decoded(url))) videos.add(url);
     else if (url.includes("/v1/artifacts/")) files.add(url);
     else links.add(url);
   };
   for (const url of task.artifact_urls ?? []) add(url);
   for (const match of words.matchAll(MD_IMAGE_RE)) add(match[1]!, true);
-  for (const match of words.replace(MD_IMAGE_RE, "").matchAll(URL_RE)) add(match[0]);
-  return { images: [...images], links: [...links], files: [...files] };
+  const noPictures = words.replace(MD_IMAGE_RE, "");
+  for (const match of noPictures.matchAll(URL_RE)) add(match[0]);
+  const names: Record<string, string> = {};
+  const name = (url: string, raw: string | undefined) => {
+    const text = raw?.replace(/[*_`]+/g, "").trim();
+    if (text && !EMPTY_RESULT_RE.test(text) && !/^https?:/i.test(text))
+      names[cleanUrl(url)] ??= text;
+  };
+  for (const match of noPictures.matchAll(MD_LINK_RE)) name(match[2]!, match[1]);
+  for (const match of noPictures.matchAll(LINK_LINE_RE)) name(match[2]!, match[1]);
+  return {
+    images: [...images],
+    videos: [...videos],
+    links: [...links],
+    files: [...files],
+    names,
+  };
+}
+
+/** Codes and transport errors, in words a person can use. The raw text stays in Details. */
+const FAILURE_WORDS: readonly (readonly [RegExp, string])[] = [
+  [/step[_ ]budget|лимит шагов/i, "It ran out of steps before it got to the end."],
+  [
+    /heartbeat|exceeded \d+-minute|harness dispatch|COMPUTER_OFFLINE|HARNESS_TARGET|\/boxes\/\d+\/run|uno-connect exec/i,
+    "The computer it was working on stopped answering.",
+  ],
+  [
+    /(?:issue with|find|access to) the (?:selected )?model|model .*(?:may not exist|not found)/i,
+    "The AI model picked for it isn't available.",
+  ],
+  [/rate.?limit|usage limit|quota|\b429\b|overloaded/i, "The AI plan it works on hit its limit."],
+  [
+    /signed in somewhere other|not (?:logged|signed) in|unauthori[sz]ed|\b401\b/i,
+    "The AI plan it works on isn't signed in there.",
+  ],
+];
+/** `NATIVE_X_TIMEOUT`, `HTTP 502`, `TypeError: …`: made for a log, not for a person. */
+const TECHNICAL_RE =
+  /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\bHTTP \d{3}\b|\b[A-Z]\w*(?:Error|Exception)\b|^\s*at \S+ \(/m;
+
+/** Why a task failed, in plain words; null when nobody said. */
+export function failureReason(task: BotTask): string | null {
+  const raw = [task.error, task.result, task.summary].map((text) => text ?? "");
+  for (const text of raw) {
+    const known = FAILURE_WORDS.find(([pattern]) => pattern.test(text));
+    if (known) return known[1];
+  }
+  for (const text of raw) {
+    const words = meaningfulText(text);
+    if (words && !TECHNICAL_RE.test(words)) return words;
+  }
+  return null;
+}
+
+const TITLE_CHARS = 60;
+const EMPTY_TITLE_RE = /^(?:(?:new|untitled)\s+)?task$|^(?:новая\s+)?задача$/i;
+
+/** At most one short line: a long request is cut at its first thought, else at a word. */
+export function shortTitle(raw: string): string {
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (text.length <= TITLE_CHARS) return text;
+  const thought = /^.{12,60}?(?=[.!?…;,](?:\s|$)|:\s|\s[-–—]\s)/u.exec(text)?.[0];
+  const cut =
+    thought ??
+    `${text
+      .slice(0, TITLE_CHARS)
+      .replace(/\s+\S*$/, "")
+      .replace(/[\s,;:-]+$/, "")}…`;
+  return cut.charAt(0).toUpperCase() + cut.slice(1);
 }
 
 function meaningfulText(raw: string | undefined): string | null {
@@ -136,9 +212,10 @@ function normalized(text: string): string {
     .trim();
 }
 
+/** What the task is about, in a few words. The person's own words are in its Details. */
 export function taskTitle(task: BotTask): string {
-  const raw = (task.wish || task.title || "").replace(/\s+/g, " ").trim();
-  return raw || "Task";
+  const own = task.title?.trim() ?? "";
+  return shortTitle(own && !EMPTY_TITLE_RE.test(own) ? own : task.wish || own) || "Task";
 }
 
 export function taskOutcome(task: BotTask): TaskOutcome {
@@ -155,10 +232,7 @@ export function taskOutcome(task: BotTask): TaskOutcome {
     case "running":
       return outcome("working", meaningfulText(task.live_snapshot?.current_action));
     case "failed":
-      return outcome(
-        "failed",
-        meaningfulText(task.error) ?? meaningfulText(task.result) ?? meaningfulText(task.summary),
-      );
+      return outcome("failed", failureReason(task));
     case "done": {
       const own = new Set([task.title, task.wish ?? ""].map(normalized));
       const text = [task.result, task.summary]
@@ -167,8 +241,7 @@ export function taskOutcome(task: BotTask): TaskOutcome {
         .find((candidate) => candidate !== null && !own.has(normalized(candidate)));
       const stoppedEarly = /reached step budget/i.test(`${task.result ?? ""} ${task.summary}`);
       if (stoppedEarly) return outcome("failed", text ?? null);
-      const seen =
-        Boolean(text) || [proof.images, proof.links, proof.files].some((list) => list.length > 0);
+      const seen = Boolean(text) || hasProof(proof);
       return outcome(seen ? "ready" : "no_proof", text ?? null);
     }
     default:
@@ -176,21 +249,38 @@ export function taskOutcome(task: BotTask): TaskOutcome {
   }
 }
 
-const LEAD_CHARS = 320;
+/** Something to open or look at, besides the words. */
+export function hasProof(proof: TaskProof): boolean {
+  return [proof.images, proof.videos, proof.links, proof.files].some((list) => list.length > 0);
+}
 
 /** The words without lines that are only an address: the link is right below as proof. */
 function withoutBareLinks(text: string): string {
-  return text.replace(/^[\s*_-]*https?:\/\/\S+\s*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  return text
+    .replace(LINK_LINE_RE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
-/** The first words of a result ("what came out of it") and whether there is more to read. */
-export function resultLead(text: string): { readonly lead: string; readonly more: boolean } {
-  if (text.length <= LEAD_CHARS) return { lead: text, more: false };
-  const paragraph = text.split(/\n\s*\n/, 1)[0]!.trim();
-  if (paragraph.length <= LEAD_CHARS) return { lead: paragraph, more: true };
-  const start = paragraph.slice(0, LEAD_CHARS);
-  const sentence = /^[\s\S]*[.!?…](?=\s)/.exec(start)?.[0];
-  return { lead: sentence ?? `${start.replace(/\s+\S*$/, "")}…`, more: true };
+const LEAD_CHARS = 200;
+
+/** The first sentence of a result ("what was done") and the rest of it. */
+export function resultLead(text: string): { readonly lead: string; readonly rest: string } {
+  const paragraph = text.split(/\n/, 1)[0]!.trim();
+  // A list, a table or code has no first sentence to take out.
+  if (/^(?:[-*+>|#]|\d+[.)]\s|```)/.test(paragraph)) return { lead: "", rest: text };
+  const sentence = /^[\s\S]*?[.!?…](?=\s+[\p{Lu}\p{N}«"*[`])/u.exec(paragraph)?.[0] ?? paragraph;
+  if (sentence.length > LEAD_CHARS) return { lead: "", rest: text };
+  return { lead: sentence, rest: text.slice(sentence.length).trim() };
+}
+
+/** `5 lines` of a longer text, cut where a paragraph ends if it can. */
+export function textStart(text: string, chars: number): string | null {
+  if (text.length <= chars) return null;
+  const start = text.slice(0, chars);
+  const paragraph = start.lastIndexOf("\n\n");
+  if (paragraph > chars / 3) return start.slice(0, paragraph);
+  return `${start.replace(/\s+\S*$/, "")}…`;
 }
 
 /** What exactly "Accept" accepts, in one line. */
@@ -200,6 +290,7 @@ export function acceptLine(outcome: TaskOutcome): string {
   const parts = [
     named(outcome.links, "page"),
     named(outcome.images, "picture"),
+    named(outcome.videos, "video"),
     named(outcome.files, "file"),
   ].filter((part) => part !== null);
   const what = parts.length > 0 ? parts.join(", ").replace(/, ([^,]*)$/, " and $1") : "answer";
@@ -212,7 +303,7 @@ export function canAccept(group: TaskAppGroup): boolean {
 }
 
 function burstTitle(task: BotTask): string {
-  return task.burst_title?.trim() || taskTitle(task);
+  return shortTitle(task.burst_title ?? "") || taskTitle(task);
 }
 
 function burstOutcome(parts: readonly BotTask[]): TaskOutcome {
@@ -235,12 +326,38 @@ function burstOutcome(parts: readonly BotTask[]): TaskOutcome {
     state,
     text: `${finished} of ${parts.length} parts done${failed > 0 ? `, ${failed} didn't finish` : ""}`,
     images: [...new Set(outcomes.flatMap((outcome) => outcome.images))],
+    videos: [...new Set(outcomes.flatMap((outcome) => outcome.videos))],
     links: [...new Set(outcomes.flatMap((outcome) => outcome.links))],
     files: [...new Set(outcomes.flatMap((outcome) => outcome.files))],
+    names: Object.assign({}, ...outcomes.map((outcome) => outcome.names)),
   };
 }
 
-const OPEN_STATUSES: ReadonlySet<BotTask["status"]> = new Set(["waiting_user", "running", "queued"]);
+/** The same words sent twice in a row: one request, whatever came out of each. */
+const TWICE_MS = 3_600_000;
+
+/** What makes two tasks one request: the person's words, or what the bot called it. */
+function requestKeys(task: BotTask): readonly string[] {
+  if (task.schedule_id) return [`schedule:${task.schedule_id}`];
+  const words = [task.wish, task.title].map((text) => normalized(text ?? ""));
+  return [...new Set(words)].filter((text) => text !== "" && !EMPTY_TITLE_RE.test(text));
+}
+
+/** One message can start several jobs: they come this close together, each with its own name. */
+const ONE_MESSAGE_MS = 120_000;
+
+/** The same thing asked again, not another job from the same message or a second "yes, do it". */
+function asksTheSame(newer: BotTask, older: BotTask, words: string): boolean {
+  if (older.schedule_id || normalized(newer.title) === normalized(older.title)) return true;
+  const apart = parseMs(newer.created_at) - parseMs(older.created_at);
+  return apart > ONE_MESSAGE_MS && words.split(" ").length >= 3;
+}
+
+const OPEN_STATUSES: ReadonlySet<BotTask["status"]> = new Set([
+  "waiting_user",
+  "running",
+  "queued",
+]);
 
 /** One group per wish: repeated attempts and parallel parts fold into one row. */
 export function groupTasks(
@@ -272,36 +389,48 @@ export function groupTasks(
       });
     }
 
-    // Newest first, so the first task seen for a wish is the one that counts.
+    // Newest first, so the first task seen for a request is the one that counts.
     const headById = new Map<string, BotTask>();
-    const headByWish = new Map<string, BotTask>();
+    const byRequest = new Map<string, { readonly head: BotTask; readonly task: BotTask }>();
     const attempts = new Map<string, BotTask[]>();
     for (const task of singles) {
-      const wish = task.schedule_id ? `schedule:${task.schedule_id}` : normalized(taskTitle(task));
-      const sameWish = headByWish.get(wish);
-      const gaveUp = task.status === "failed" || task.status === "cancelled";
+      const keys = requestKeys(task);
+      const same = keys
+        .filter((key) => byRequest.has(key) && asksTheSame(byRequest.get(key)!.task, task, key))
+        .map((key) => byRequest.get(key)!.head)[0];
+      const empty =
+        task.status === "failed" ||
+        task.status === "cancelled" ||
+        (task.status === "done" && taskOutcome(task).state === "no_proof");
+      const twice =
+        same !== undefined &&
+        !task.closed_at &&
+        parseMs(same.created_at) - parseMs(task.created_at) < TWICE_MS;
       // Yesterday's run that still asks or works is current: folded away, nobody would answer it.
       const open = OPEN_STATUSES.has(task.status) && !task.closed_at;
       const head = open
         ? task
         : (headById.get(task.id) ??
-          (sameWish && (gaveUp || task.schedule_id) ? sameWish : undefined) ??
+          (empty || twice || task.schedule_id ? same : undefined) ??
           task);
-      if (head === task) {
-        attempts.set(task.id, []);
-        if (!headByWish.has(wish)) headByWish.set(wish, task);
-      } else {
-        attempts.get(head.id)!.push(task);
-      }
+      if (head === task) attempts.set(task.id, []);
+      else attempts.get(head.id)!.push(task);
+      for (const key of keys) if (!byRequest.has(key)) byRequest.set(key, { head, task });
       if (task.retry_of) headById.set(task.retry_of, head);
     }
-    for (const task of singles) {
-      const earlier = attempts.get(task.id);
-      if (!earlier) continue;
+    for (const head of singles) {
+      const folded = attempts.get(head.id);
+      if (!folded) continue;
+      // Sent twice and only one came back with something: that one is the answer.
+      const answered =
+        head.status === "failed" && !head.retry_of
+          ? folded.find((other) => !other.closed_at && taskOutcome(other).state === "ready")
+          : undefined;
+      const task = answered ?? head;
       groups.push({
         task,
         bot,
-        attempts: earlier,
+        attempts: answered ? [head, ...folded.filter((other) => other !== answered)] : folded,
         parts: [],
         title: taskTitle(task),
         outcome: taskOutcome(task),
@@ -349,10 +478,7 @@ export function taskSections(
     } else if (state === "no_proof") {
       // "Finished" with nothing to show is worth one look, not a place in Later.
       (options.now - group.updatedMs > FRESH_MS ? done : now).push(group);
-    } else if (
-      options.parked?.has(group.task.id) ||
-      options.now - group.updatedMs > FRESH_MS
-    ) {
+    } else if (options.parked?.has(group.task.id) || options.now - group.updatedMs > FRESH_MS) {
       later.push(group);
     } else {
       now.push(group);
@@ -364,6 +490,12 @@ export function taskSections(
     later: later.toSorted(newest),
     done: done.toSorted(newest),
   };
+}
+
+/** This run is another go at a task that didn't work out. */
+export function tryingAgain(group: TaskAppGroup): BotTask | null {
+  if (group.outcome.state !== "working" || !group.task.retry_of) return null;
+  return group.attempts.find((task) => task.id === group.task.retry_of) ?? null;
 }
 
 /** One task as a page of its own: a part of a parallel job, or a helper's task. */
@@ -407,7 +539,14 @@ export function findTaskGroup(
 
 /** `/v1/artifacts/nova/files/price-list.csv` → `price-list.csv`. */
 export function fileLabel(url: string): string {
-  return decoded(url.split(/[?#]/, 1)[0]!.split("/").at(-1) ?? "") || "File";
+  return decoded(url.split(/[?#]/, 1)[0]!).split("/").at(-1) || "File";
+}
+
+/** The state of a row or a page, in a few words. */
+export function groupLabel(group: TaskAppGroup, closed: boolean): string {
+  const before = tryingAgain(group);
+  if (before) return taskOutcome(before).state === "failed" ? "Trying again" : "Fixing it";
+  return outcomeLabel(group.outcome, closed);
 }
 
 export function outcomeLabel(outcome: TaskOutcome, closed: boolean): string {
@@ -433,12 +572,10 @@ export function outcomeTone(outcome: TaskOutcome): "ok" | "attention" | "off" {
   return "off";
 }
 
-/** The quiet line in the bot's header; null when there is nothing to say. */
+/** The quiet line in the bot's header: every row of Now is counted. Null when there are none. */
 export function taskPillLabel(now: readonly TaskAppGroup[]): string | null {
-  const count = (...states: readonly TaskOutcomeState[]) =>
-    now.filter((group) => states.includes(group.outcome.state)).length;
-  const working = count("working");
-  const forYou = count("waiting", "ready", "failed");
+  const working = now.filter((group) => group.outcome.state === "working").length;
+  const forYou = now.length - working;
   const parts = [
     working > 0 ? `${working} working` : null,
     forYou > 0 ? `${forYou} for you` : null,

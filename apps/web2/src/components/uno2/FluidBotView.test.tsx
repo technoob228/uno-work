@@ -23,12 +23,8 @@ vi.mock("../ui/sidebar", () => ({
 
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
-const {
-  BotThinkingIndicator,
-  FluidBotView,
-  liveReplyVisible,
-  messageFallbackLine,
-} = await import("./FluidBotView");
+const { BotThinkingIndicator, FluidBotView, liveReplyVisible, messageFallbackLine } =
+  await import("./FluidBotView");
 const { clearAllAwaitingRepliesForTests, markBotAwaitingReply } =
   await import("../../uno2/botStreamState");
 const { PreviewPaneProvider } = await import("../preview/PreviewPaneContext");
@@ -56,6 +52,9 @@ describe("FluidBotView", () => {
     queryClient.setQueryData(uno2QueryKeys.bots, bots);
     queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), stream);
     queryClient.setQueryData(uno2QueryKeys.botTasks("cooper"), tasks);
+    queryClient.setQueryData([...uno2QueryKeys.allBotTasks, bots.map((bot) => bot.id).join(",")], {
+      cooper: tasks,
+    });
 
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
