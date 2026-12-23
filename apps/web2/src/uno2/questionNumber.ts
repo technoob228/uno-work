@@ -20,6 +20,12 @@ const NOT_SHOWN: ReadonlySet<string> = new Set([
   "value",
 ]);
 
+/**
+ * No question was on screen: words begun then answer none, and the service
+ * refuses them when the task asks something before they are sent.
+ */
+export const NO_QUESTION = "";
+
 /** An answer without the number of its question. */
 export function bareAnswer(answer: string): string {
   return answer.trim().replace(NUMBERED, "");

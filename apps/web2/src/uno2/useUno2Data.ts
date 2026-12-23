@@ -527,7 +527,7 @@ export function useBotInboxMutations() {
     }) =>
       getSharedFluidBotsClient().steerTask(vars.botId, vars.taskId, {
         text: vars.text,
-        ...(vars.question ? { question_id: vars.question } : {}),
+        ...(vars.question === undefined ? {} : { question_id: vars.question }),
       }),
     onSuccess: (_task, vars) => refresh(vars.botId),
     onError: (error, vars) => {

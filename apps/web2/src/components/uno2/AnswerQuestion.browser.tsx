@@ -323,6 +323,24 @@ describe("typed words", () => {
     await expect.element(screen.getByTestId("task-feedback")).toHaveValue("only to the first ten");
   });
 
+  it("begun before the task asked anything are no answer to what it asks by now", async () => {
+    task = { ...task, ...working };
+    const screen = await show(<OpenTask />);
+    await typeIn(screen, "task-feedback", "and keep it short");
+    newQuestion();
+    await lookAgain();
+    await expect.element(screen.getByText("And to the partners?")).toBeVisible();
+    await screen.getByTestId("task-feedback-send").click();
+    await expect.poll(() => answers).toEqual([{ text: "and keep it short", question_id: "" }]);
+    await expect.poll(() => toasts).toEqual([`Couldn't send: ${CHANGED}`]);
+    await expect.element(screen.getByTestId("task-feedback")).toHaveValue("and keep it short");
+    // Now they saw it: sent again, the words are the answer.
+    await screen.getByTestId("task-feedback-send").click();
+    await expect
+      .poll(() => answers[1])
+      .toEqual({ text: "and keep it short", question_id: "card_2" });
+  });
+
   it("in the Inbox answer the question they were written to, and stay when it is over", async () => {
     const screen = await show(<NeedsYou />);
     await screen.getByTestId("home-bot-reply-toggle").click();
@@ -381,6 +399,10 @@ describe("typed words", () => {
     await expect.element(screen.getByTestId("home-bot-closed")).toBeVisible();
     await expect.element(screen.getByTestId("home-bot-reply")).toHaveValue("only to the first ten");
     expect(screen.getByRole("button", { name: "Yes, send" }).elements()).toHaveLength(0);
+    // Sent all the same, they answer no question.
+    await userEvent.type(screen.getByTestId("home-bot-reply"), "{Enter}");
+    await expect.poll(() => answers[1]).toEqual({ text: "only to the first ten", question_id: "" });
+    await expect.poll(() => toasts).toHaveLength(2);
     await userEvent.clear(screen.getByTestId("home-bot-reply"));
     await expect.element(screen.getByTestId("home-bot-needs-you")).not.toBeInTheDocument();
   });

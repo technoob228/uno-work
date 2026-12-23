@@ -813,7 +813,7 @@ export interface BotTaskDetailResponse {
 
 export interface SteerTaskInput {
   readonly text: string;
-  /** The question the person was answering; the service refuses words to one that is over. */
+  /** The question the person was answering, "" when they saw none; words to one that is over are refused. */
   readonly question_id?: string;
   readonly cancel?: boolean;
 }
