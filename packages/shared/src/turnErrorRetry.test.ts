@@ -6,6 +6,8 @@ import {
   BUSY_DEFAULT_RETRY_SECONDS,
   NO_ANSWER_RETRY_DELAYS_MS,
   ORPHANED_PROVIDER_SESSION_ERROR,
+  BACKGROUND_STOPPED_NOTE,
+  RESTART_BACKGROUND_NOTE_BODY,
   RESTART_NOTE_BODY,
   TURN_AUTO_RETRY_MAX_ATTEMPTS,
   UPDATE_RESTART_NOTE_BODY,
@@ -214,6 +216,14 @@ describe("notes", () => {
     expect(parseUnoWorkNote(`${UNO_WORK_NOTE_PREFIX}${RESTART_NOTE_BODY}`)?.text).toBe(
       "Uno Work restarted. The agent goes on where it stopped.",
     );
+  });
+
+  it("a restart that ended background work has its own line, and only it", () => {
+    expect(parseUnoWorkNote(`${UNO_WORK_NOTE_PREFIX}${RESTART_BACKGROUND_NOTE_BODY}`)).toEqual({
+      kind: "update-restart",
+      text: "Uno Work restarted. The agent checks on what it had left running in the background.",
+    });
+    expect(updateRestartNoteLine(BACKGROUND_STOPPED_NOTE)).toBeNull();
   });
 
   it("Try again carries the task and shows one line instead of a copy of the message", () => {

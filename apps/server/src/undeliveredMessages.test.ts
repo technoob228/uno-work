@@ -14,13 +14,23 @@ import {
   type OrchestrationCommand,
   type OrchestrationCommandOrigin,
 } from "@t3tools/contracts";
-import { ORPHANED_PROVIDER_SESSION_ERROR, restartNoteUnseen } from "@t3tools/shared/turnErrorRetry";
+import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
+import {
+  BACKGROUND_STOPPED_NOTE,
+  ORPHANED_PROVIDER_SESSION_ERROR,
+  RESTART_BACKGROUND_NOTE_BODY,
+  restartNoteUnseen,
+} from "@t3tools/shared/turnErrorRetry";
 import { Effect, Layer, Option, Stream } from "effect";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ServerConfig } from "./config.ts";
+import {
+  BACKGROUND_ENDED_WITH_SERVER_SUMMARY,
+  backgroundStoppedNote,
+} from "./orchestration/backgroundWork.ts";
 import {
   systemCommandOrigin,
   SYSTEM_TURN_ORIGIN_COMPONENT,
@@ -48,6 +58,7 @@ import { writeRestartTurns } from "./selfUpdateTurns.ts";
 import {
   continueTurnsAfterRestartWith,
   tellMessagesTheRestartLost,
+  turnsARestartStops,
   workingTurnsNow,
 } from "./selfUpdateTurnsRuntime.ts";
 import { reconcileProviderSessions } from "./serverRuntimeStartup.ts";
@@ -147,6 +158,17 @@ const makeChat = Effect.gen(function* () {
         },
       }),
     stop: () => send({ type: "thread.turn.interrupt", threadId }),
+    /** Its turn is over, a command it started still runs. */
+    leavesInBackground: () =>
+      send(
+        {
+          type: "thread.background-work.set",
+          threadId,
+          backgroundWork: { count: 1, since: new Date().toISOString() },
+        },
+        systemCommandOrigin("test", "background work"),
+      ),
+    putAway: () => send({ type: "thread.archive", threadId }),
     /** The agent has this message, as this turn. */
     has: (text: string, turn: string) =>
       Effect.gen(function* () {
@@ -178,6 +200,14 @@ const makeChat = Effect.gen(function* () {
         ),
       ),
     ),
+    /** The lines about background work that is gone. */
+    toldOfBackground: detail.pipe(
+      Effect.map((thread) =>
+        thread.activities.flatMap((activity) =>
+          activity.kind === "background-work.stopped" ? [activity.summary] : [],
+        ),
+      ),
+    ),
     note: detail.pipe(
       Effect.map(
         (thread) => thread.messages.findLast((m) => m.text.startsWith("(Uno Work)"))?.text,
@@ -190,7 +220,7 @@ const makeChat = Effect.gen(function* () {
 });
 
 /** What the next server does before it takes commands (makeServerRuntimeStartup). */
-const nextServer = <E, R>(
+const nextServer = <E = never, R = never>(
   input: {
     readonly asked?: ReadonlyArray<string>;
     readonly telegram?: ReadonlyArray<string>;
@@ -202,7 +232,9 @@ const nextServer = <E, R>(
     const stateDir = mkdtempSync(join(tmpdir(), "uno-undelivered-state-"));
     if (input.asked !== undefined) {
       // A clean stop leaves the list of who was working.
-      const turns = (yield* workingTurnsNow).filter((turn) => input.asked!.includes(turn.threadId));
+      const turns = (yield* turnsARestartStops).filter((turn) =>
+        input.asked!.includes(turn.threadId),
+      );
       yield* Effect.promise(() => writeRestartTurns(stateDir, turns, Date.now()));
     }
     const again: TurnStartRequestedEvent[] = [];
@@ -405,6 +437,62 @@ it.layer(layer)("undelivered messages", (it) => {
         assert.deepStrictEqual(yield* other.told, [[UNDELIVERED_NEWS_SUMMARY, "a question"]]);
         assert.deepStrictEqual([yield* parent.owed, yield* other.owed], [[], []]);
       }),
+  );
+
+  // "I'll tell you when it's done", then an update: the command ended with the
+  // server, the agent was told nothing, and the chat stayed silent (23.12).
+  it.effect("a command left in the background: after an update the agent goes on by itself", () =>
+    Effect.gen(function* () {
+      const idle = yield* makeChat;
+      const working = yield* makeChat;
+      const away = yield* makeChat;
+      for (const chat of [idle, working, away]) {
+        yield* chat.say("run it");
+        yield* chat.has("run it", "turn-run");
+        yield* chat.session("running", "turn-run");
+        if (chat !== working) yield* chat.session("ready");
+        yield* chat.leavesInBackground();
+      }
+      yield* away.putAway();
+      // An update doesn't wait for it, though: it may run for a day.
+      assert.notInclude(
+        (yield* workingTurnsNow).map((turn) => turn.threadId),
+        idle.threadId,
+      );
+
+      yield* nextServer({ asked: [idle.threadId, working.threadId, away.threadId] });
+      assert.strictEqual(
+        yield* idle.note,
+        `${UNO_WORK_NOTE_PREFIX}${RESTART_BACKGROUND_NOTE_BODY}`,
+      );
+      // One note, about the turn and what ran beside it.
+      assert.strictEqual(yield* working.notes, 1);
+      assert.include(yield* working.note, BACKGROUND_STOPPED_NOTE);
+      assert.strictEqual(yield* away.notes, 0);
+      for (const chat of [idle, working]) {
+        assert.deepStrictEqual(yield* chat.toldOfBackground, []);
+        assert.strictEqual(backgroundStoppedNote(chat.threadId), "");
+        yield* chat.stop();
+      }
+    }),
+  );
+
+  it.effect("after a crash the chat says that its background work is gone, the agent hears", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      yield* chat.say("run it");
+      yield* chat.has("run it", "turn-run");
+      yield* chat.session("running", "turn-run");
+      yield* chat.session("ready");
+      yield* chat.leavesInBackground();
+
+      yield* nextServer();
+      assert.strictEqual(yield* chat.notes, 0);
+      assert.deepStrictEqual(yield* chat.toldOfBackground, [BACKGROUND_ENDED_WITH_SERVER_SUMMARY]);
+      // Once, with the next message to it.
+      assert.include(backgroundStoppedNote(chat.threadId), BACKGROUND_STOPPED_NOTE);
+      assert.strictEqual(backgroundStoppedNote(chat.threadId), "");
+    }),
   );
 
   // Two quick messages: the record of the first one's turn names the last message

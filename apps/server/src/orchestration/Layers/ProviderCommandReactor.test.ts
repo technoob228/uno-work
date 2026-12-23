@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { PARALLEL_CHATS_ACTIVITY_KIND } from "@t3tools/shared/parallelChats";
+import { BACKGROUND_STOPPED_NOTE } from "@t3tools/shared/turnErrorRetry";
 import {
   ApprovalRequestId,
   CommandId,
@@ -28,6 +29,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deriveServerPaths, ServerConfig } from "../../config.ts";
 import { TextGenerationError } from "@t3tools/contracts";
 import { ProviderAdapterProcessError, ProviderAdapterRequestError } from "../../provider/Errors.ts";
+import { getSessionActivity, recordRuntimeEvent } from "../../provider/sessionActivity.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
@@ -2141,6 +2143,86 @@ describe("ProviderCommandReactor", () => {
     const thread = readModel.threads.find((entry) => entry.id === ThreadId.make("thread-1"));
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.runtimeMode).toBe("full-access");
+  });
+
+  // 23.12: replacing the agent took half an hour, and the chat read as idle. The
+  // old one's background command went without a word to the person or the agent.
+  it("while its agent is replaced the chat reads as starting and says what was stopped", async () => {
+    const harness = await createHarness();
+    const threadId = ThreadId.make("thread-1");
+    const say = (text: string) =>
+      Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.make(`cmd-replace-${text}`),
+          threadId,
+          message: {
+            messageId: asMessageId(`message-replace-${text}`),
+            role: "user",
+            text,
+            attachments: [],
+          },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          createdAt: new Date().toISOString(),
+        }),
+      );
+    const setMode = (runtimeMode: "approval-required" | "full-access") =>
+      Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(`cmd-replace-mode-${runtimeMode}`),
+          threadId,
+          runtimeMode,
+          createdAt: new Date().toISOString(),
+        }),
+      );
+    const chat = async () =>
+      (await harness.readModel()).threads.find((entry) => entry.id === threadId);
+
+    await say("first");
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    recordRuntimeEvent({
+      threadId,
+      type: "task.started",
+      payload: { taskId: "task-1", isBackgrounded: true },
+    });
+
+    // The old agent takes its time to leave, and then the new one doesn't start.
+    let refuse = () => {};
+    const leaving = new Promise<void>((resolve) => (refuse = resolve));
+    harness.startSession.mockImplementationOnce(
+      () =>
+        Effect.promise(() => leaving).pipe(
+          Effect.andThen(Effect.fail(new Error("no new agent"))),
+        ) as never,
+    );
+    const before = (await chat())?.session?.status;
+    await setMode("full-access");
+    await waitFor(async () => (await chat())?.session?.status === "starting");
+    refuse();
+    await waitFor(async () => (await chat())?.session?.status === before);
+    expect(
+      (await chat())?.activities.filter((line) => line.kind === "background-work.stopped"),
+    ).toHaveLength(1);
+    expect(getSessionActivity(threadId).backgroundTaskCount).toBe(0);
+
+    // The agent hears of it once, with the next message; the person's text stays theirs.
+    await say("second");
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    await say("third");
+    await waitFor(() => harness.sendTurn.mock.calls.length === 3);
+    const sent = harness.sendTurn.mock.calls.map((call) => (call[0] as { input: string }).input);
+    expect(sent.map((input) => input.includes(BACKGROUND_STOPPED_NOTE))).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect((await chat())?.messages.map((message) => message.text)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
   });
 
   it("moves a chat to the person's other account: fresh session, history in the prompt", async () => {

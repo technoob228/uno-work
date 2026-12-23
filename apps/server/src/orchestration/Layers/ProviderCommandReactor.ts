@@ -82,6 +82,7 @@ import {
   latestAgentSwitch,
   resolvePendingHandoffSeed,
 } from "../handoff.ts";
+import { backgroundEndsWithReplacedAgent, backgroundStoppedNote } from "../backgroundWork.ts";
 import { type ChatLaneContext, makeChatLanes } from "../chatLanes.ts";
 import { buildProviderContextMessages } from "../providerContextMessages.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
@@ -729,6 +730,25 @@ const make = Effect.gen(function* () {
           ),
         );
 
+    // Closing the old agent and starting the new one takes seconds: the chat
+    // reads as starting, not as idle (23.12). If it fails, as it was.
+    const readsAsStarting = <A, E, R>(start: Effect.Effect<A, E, R>) => {
+      const session = thread.session;
+      if (!session || session.status === "running" || session.status === "starting") return start;
+      const show = (status: OrchestrationSession["status"]) => {
+        const now = new Date().toISOString();
+        return setThreadSession({
+          threadId,
+          session: { ...session, status, updatedAt: now },
+          createdAt: now,
+        });
+      };
+      return show("starting").pipe(
+        Effect.andThen(start),
+        Effect.onError(() => show(session.status).pipe(Effect.ignore)),
+      );
+    };
+
     const bindSessionToThread = (session: ProviderSession) =>
       Effect.gen(function* () {
         if (session.providerInstanceId === undefined) {
@@ -814,8 +834,10 @@ const make = Effect.gen(function* () {
         shouldRestartForModelSelectionChange,
         hasResumeCursor: resumeCursor !== undefined,
       });
-      const restartedSession = yield* startProviderSession(
-        resumeCursor !== undefined ? { resumeCursor } : undefined,
+      const stoppedInBackground = backgroundEndsWithReplacedAgent(threadId);
+      if (stoppedInBackground) yield* orchestrationEngine.dispatch(stoppedInBackground);
+      const restartedSession = yield* readsAsStarting(
+        startProviderSession(resumeCursor !== undefined ? { resumeCursor } : undefined),
       );
       yield* Effect.logInfo("provider command reactor restarted provider session", {
         threadId,
@@ -920,10 +942,9 @@ const make = Effect.gen(function* () {
     const normalizedAttachments = input.attachments ?? [];
     // Every harness hears where the attached files are on this computer
     // (~/Uploads/…); the stored message the UI shows stays clean.
-    const baseInputText = appendChatAttachmentsNote(
-      input.messageText,
-      attachmentsNote(normalizedAttachments),
-    );
+    const baseInputText =
+      appendChatAttachmentsNote(input.messageText, attachmentsNote(normalizedAttachments)) +
+      backgroundStoppedNote(input.threadId);
     let microthreadPrompt: string | undefined;
     if (useBotMicrothread) {
       const [project, shellSnapshot, streamMessages] = yield* Effect.all([

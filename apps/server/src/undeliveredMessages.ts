@@ -20,15 +20,23 @@
  * A message that joined a running turn is a case of its own: the agent has it,
  * but only in memory until its next step (`maybeUnseen`). The turn is cut off
  * and told as such; what came during it goes along with the note to go on, and
- * after a crash into a line in the chat.
+ * after a crash into a line in the chat. The same for what an agent had left
+ * running in the background: it ended with the server, whether the agent was in
+ * a turn or had said "I'll tell you when it's done".
  *
  * Either way the chat first reads as cut off by a restart
  * (`reconcileProviderSessions`), so whoever waits for it is not left waiting.
  */
 import { CommandId, EventId, type OrchestrationMessage, ThreadId } from "@t3tools/contracts";
+import { MESSAGE_NOT_DELIVERED_ACTIVITY_KIND } from "@t3tools/shared/turnErrorRetry";
 import { Cause, Effect, Option, Stream } from "effect";
 import * as crypto from "node:crypto";
 
+import {
+  BACKGROUND_ENDED_WITH_SERVER_SUMMARY,
+  backgroundStopped,
+  backgroundStoppedLine,
+} from "./orchestration/backgroundWork.ts";
 import { isBetweenChats } from "./orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -58,12 +66,15 @@ export interface UndeliveredMessages {
   readonly handedOver: Set<number>;
   /** Per chat whose turn was cut off; taken out when the agent hears of them. */
   readonly unseen: Map<string, ReadonlyArray<OrchestrationMessage>>;
+  /** Chats whose background work ended with the server; taken out when the agent hears of it. */
+  readonly background: Set<string>;
 }
 
 export const NO_UNDELIVERED_MESSAGES: UndeliveredMessages = {
   rows: [],
   handedOver: new Set(),
   unseen: new Map(),
+  background: new Set(),
 };
 
 const inboxService = Effect.serviceOption(TurnStartInbox).pipe(Effect.map(Option.getOrUndefined));
@@ -75,6 +86,23 @@ const inboxService = Effect.serviceOption(TurnStartInbox).pipe(Effect.map(Option
 export const messagesOnTheirWay = Effect.gen(function* () {
   const inbox = yield* inboxService;
   return inbox === undefined ? [] : yield* inbox.list();
+});
+
+/**
+ * Chats with something left running in the background, from the mark on the
+ * chat. Not the ones put away: the person is done with them.
+ */
+export const chatsWithBackgroundWork = Effect.gen(function* () {
+  const query = yield* ProjectionSnapshotQuery;
+  const { threads } = yield* query.getShellSnapshot();
+  return threads
+    .filter(
+      (thread) =>
+        thread.backgroundWork != null &&
+        thread.archivedAt === null &&
+        thread.settledOverride !== "settled",
+    )
+    .map((thread) => thread.id);
 });
 
 /** What the person wrote in the chat after this message, and the message itself. */
@@ -148,6 +176,7 @@ const readUnseen = (waiting: ReadonlySet<string>) =>
 export const readUndeliveredMessages = Effect.gen(function* () {
   const inbox = yield* inboxService;
   if (inbox === undefined) return NO_UNDELIVERED_MESSAGES;
+  const background = new Set<string>(yield* chatsWithBackgroundWork);
   const turns = yield* ProjectionTurnRepository;
   const rows = yield* Effect.filter(yield* inbox.list(), (row) =>
     Effect.gen(function* () {
@@ -163,7 +192,7 @@ export const readUndeliveredMessages = Effect.gen(function* () {
     }),
   );
   const unseen = yield* readUnseen(new Set(rows.map((row) => row.messageId)));
-  return { rows, handedOver: new Set<number>(), unseen } satisfies UndeliveredMessages;
+  return { rows, handedOver: new Set<number>(), unseen, background } satisfies UndeliveredMessages;
 }).pipe(
   Effect.catchCause((cause) =>
     Cause.hasInterruptsOnly(cause)
@@ -235,7 +264,7 @@ const tellInChat = (
       activity: {
         id: EventId.make(crypto.randomUUID()),
         tone: "error",
-        kind: "message.not-delivered",
+        kind: MESSAGE_NOT_DELIVERED_ACTIVITY_KIND,
         summary,
         payload: { detail: texts.join("\n\n").slice(0, 2_000) },
         turnId: null,
@@ -281,6 +310,36 @@ const tellUnseenMessages = <E, R>(
     { discard: true },
   );
 
+/** Nobody told the agent to go on: the chat says what ended, and the agent hears it with its next message. */
+const tellBackgroundEnded = <E, R>(
+  undelivered: UndeliveredMessages,
+  resends: (threadId: AcceptedTurnStart["threadId"]) => Effect.Effect<boolean, E, R>,
+) =>
+  Effect.forEach(
+    [...undelivered.background],
+    (id) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(id);
+        undelivered.background.delete(id);
+        backgroundStopped(id);
+        if (yield* resends(threadId)) return;
+        const engine = yield* OrchestrationEngineService;
+        yield* engine.dispatch(
+          backgroundStoppedLine(threadId, BACKGROUND_ENDED_WITH_SERVER_SUMMARY),
+        );
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.failCause(cause)
+            : Effect.logWarning("restart: could not tell that background work ended", {
+                threadId: id,
+                cause: Cause.pretty(cause),
+              }),
+        ),
+      ),
+    { discard: true },
+  );
+
 /**
  * The rest: a message between chats goes to the agent once more; for the others
  * one line per chat that the agent didn't get them. `resends`: a chat whose
@@ -292,6 +351,7 @@ export const tellUndeliveredMessages = <E, R>(
 ) =>
   Effect.gen(function* () {
     yield* tellUnseenMessages(undelivered, resends);
+    yield* tellBackgroundEnded(undelivered, resends);
     const inbox = yield* inboxService;
     const left = undelivered.rows.filter((row) => !undelivered.handedOver.has(row.sequence));
     if (inbox === undefined || left.length === 0) return;

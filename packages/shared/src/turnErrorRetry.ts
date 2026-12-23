@@ -243,8 +243,47 @@ export function restartNoteUnseen(messages: ReadonlyArray<string>): string {
 const UNSEEN_MAX_MESSAGES = 6;
 const UNSEEN_MAX_CHARS = 15_000;
 
-/** The person's words for those two notes; null for any other text. */
+/**
+ * What a restart or an agent's death took away, as a line of its own in the
+ * chat. No turn has it: the work log, which goes by turns, would leave it out.
+ */
+export const MESSAGE_NOT_DELIVERED_ACTIVITY_KIND = "message.not-delivered";
+export const BACKGROUND_STOPPED_ACTIVITY_KIND = "background-work.stopped";
+
+/** The line's words, the lost message at the end; null for any other activity. */
+export function lostWorkLine(activity: {
+  readonly kind: string;
+  readonly summary: string;
+  readonly payload: unknown;
+}): string | null {
+  if (activity.kind === BACKGROUND_STOPPED_ACTIVITY_KIND) return activity.summary;
+  if (activity.kind !== MESSAGE_NOT_DELIVERED_ACTIVITY_KIND) return null;
+  const detail = (activity.payload as { readonly detail?: unknown } | null)?.detail;
+  const text = typeof detail === "string" ? detail.replace(/\s+/g, " ").trim() : "";
+  if (text === "") return activity.summary;
+  return `${activity.summary} “${text.length > 120 ? `${text.slice(0, 119)}…` : text}”`;
+}
+
+/**
+ * What an agent had left running in the background (a command, a monitor, an
+ * agent of its own) ends with its process, and the agent goes on believing
+ * "you will be notified when it completes" (Claude Code 2.1.354 says nothing to
+ * a resumed session, tried 23.12).
+ */
+export const BACKGROUND_STOPPED_NOTE =
+  "What you had left running in the background was stopped, and you will not hear from it. Check how far it got, and start again what is still needed.";
+
+const RESTART_BACKGROUND_NOTE_OPENING =
+  "Uno Work restarted while something you had started still ran in the background";
+
+/** To an agent whose turn was over, and which had only its background work left. */
+export const RESTART_BACKGROUND_NOTE_BODY = `${RESTART_BACKGROUND_NOTE_OPENING}. ${BACKGROUND_STOPPED_NOTE} Then tell the person how it went.`;
+
+/** The person's words for those notes; null for any other text. */
 export function updateRestartNoteLine(body: string): string | null {
+  if (body.startsWith(RESTART_BACKGROUND_NOTE_OPENING)) {
+    return "Uno Work restarted. The agent checks on what it had left running in the background.";
+  }
   if (body.startsWith(UPDATE_RESTART_NOTE_OPENING)) {
     return "Uno Work restarted for an update. The agent goes on where it stopped.";
   }

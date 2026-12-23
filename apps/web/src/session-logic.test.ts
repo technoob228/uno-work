@@ -2108,6 +2108,21 @@ describe("deriveAgentSwitchEntries", () => {
     ).toEqual(["Switched to Claude", "Switched to Claude · 12 of 40 items carried over"]);
   });
 
+  // They have no turn, and the work log goes by turns: written since 23.12 and shown nowhere.
+  it("says what a restart took away, once", () => {
+    const lost = (kind: string, summary: string, payload: Record<string, unknown> = {}) =>
+      makeActivity({ kind, summary, payload, tone: "error" });
+    const activities = [
+      lost("message.not-delivered", "Send it again.", { detail: `fix\nthe ${"x".repeat(200)}` }),
+      lost("background-work.stopped", "The command was stopped."),
+    ];
+    expect(deriveAgentSwitchEntries(activities).map((entry) => entry.text)).toEqual([
+      `Send it again. “fix the ${"x".repeat(111)}…”`,
+      "The command was stopped.",
+    ]);
+    expect(deriveWorkLogEntries(activities, undefined)).toEqual([]);
+  });
+
   it("stays out of the work log, and leaves a line a note already says to the note", () => {
     expect(deriveAgentSwitchEntries([moved("a1", { silent: true })])).toEqual([]);
     expect(deriveWorkLogEntries([moved("a1", {})], undefined)).toEqual([]);

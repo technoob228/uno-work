@@ -19,6 +19,8 @@ import {
 } from "@t3tools/contracts";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
 import {
+  BACKGROUND_STOPPED_NOTE,
+  RESTART_BACKGROUND_NOTE_BODY,
   RESTART_NOTE_BODY,
   RESTART_NOTE_WAS_WAITING,
   restartNoteUnseen,
@@ -66,6 +68,7 @@ import {
   type WorkingTurn,
 } from "./selfUpdateTurns.ts";
 import {
+  chatsWithBackgroundWork,
   deliverAgain,
   leftOf,
   messagesOnTheirWay,
@@ -99,6 +102,23 @@ export const workingTurnsNow = Effect.gen(function* () {
     }
   }
   return [...working.values()];
+});
+
+/**
+ * Whom a restart stops: the chats that work, and the ones whose turn is over
+ * while a command of theirs still runs in the background. The agent of such a
+ * chat promised to report back, so it goes on after the restart too.
+ */
+export const turnsARestartStops = Effect.gen(function* () {
+  const turns = yield* workingTurnsNow;
+  const working = new Set(turns.map((turn) => turn.threadId));
+  const background = yield* chatsWithBackgroundWork;
+  return [
+    ...turns,
+    ...background
+      .filter((threadId) => !working.has(threadId))
+      .map((threadId): WorkingTurn => ({ threadId, turnId: null })),
+  ];
 });
 
 /**
@@ -168,7 +188,8 @@ export function makeSelfUpdateWatcherTick(input: {
       }
       const turns = yield* workingTurnsNow;
       if (keepSnapshot) {
-        yield* Effect.promise(() => writeTurnsSnapshot(stateDir, turns, now));
+        const stopped = yield* turnsARestartStops;
+        yield* Effect.promise(() => writeTurnsSnapshot(stateDir, stopped, now));
       }
       if (deferred === null) return;
       if (progress !== null) {
@@ -255,6 +276,7 @@ const sendContinuation = (
   thread: OrchestrationThread,
   noteBody: string,
   unseen: ReadonlyArray<OrchestrationMessage> = [],
+  backgroundStopped = false,
 ) =>
   wasWaitingForPerson(thread.id).pipe(
     Effect.flatMap((waiting) =>
@@ -262,6 +284,7 @@ const sendContinuation = (
         thread,
         [
           noteBody,
+          ...(backgroundStopped ? [BACKGROUND_STOPPED_NOTE] : []),
           ...(waiting ? [RESTART_NOTE_WAS_WAITING] : []),
           ...(unseen.length > 0 ? [restartNoteUnseen(unseen.map((message) => message.text))] : []),
         ].join(" "),
@@ -293,11 +316,23 @@ const goOn = (input: {
   Effect.gen(function* () {
     const { turn, thread, noteBody, undelivered } = input;
     const left = undelivered === undefined ? undefined : leftOf(undelivered, turn.threadId);
+    const cutOffTurn = turn.turnId !== null || left?.cutOffTurn === true;
+    const background = undelivered?.background.has(turn.threadId) === true;
     const noted =
-      turn.turnId !== null || left?.cutOffTurn === true || left?.messages !== true
-        ? yield* sendContinuation(thread, noteBody, undelivered?.unseen.get(turn.threadId))
-        : false;
-    if (noted) undelivered?.unseen.delete(turn.threadId);
+      background && !cutOffTurn
+        ? yield* sendContinuation(thread, RESTART_BACKGROUND_NOTE_BODY)
+        : cutOffTurn || left?.messages !== true
+          ? yield* sendContinuation(
+              thread,
+              noteBody,
+              undelivered?.unseen.get(turn.threadId),
+              background,
+            )
+          : false;
+    if (noted) {
+      undelivered?.unseen.delete(turn.threadId);
+      undelivered?.background.delete(turn.threadId);
+    }
     if (undelivered === undefined || left?.messages !== true) return noted;
     return (yield* deliverAgain(undelivered, turn.threadId)) || noted;
   });
@@ -311,7 +346,7 @@ const goOn = (input: {
 export const rememberWorkingTurnsAtStop = Effect.gen(function* () {
   if (!selfUpdatePathsFromEnv()) return;
   const config = yield* ServerConfig;
-  const turns = yield* workingTurnsNow;
+  const turns = yield* turnsARestartStops;
   if (turns.length === 0) return;
   yield* Effect.promise(() => writeRestartTurns(config.stateDir, turns, Date.now()));
 });
@@ -331,7 +366,7 @@ export const rememberTurnsCutByDesktopRestart = Effect.gen(function* () {
   if (config.mode !== "desktop") return;
   const intent = yield* Effect.promise(() => readDesktopRestartIntent(config.stateDir));
   if (intent === null) return;
-  const turns = yield* workingTurnsNow;
+  const turns = yield* turnsARestartStops;
   if (turns.length === 0) return;
   yield* Effect.promise(() => writeRestartTurns(config.stateDir, turns, Date.parse(intent.at)));
 });

@@ -36,6 +36,7 @@ import {
   SUPPORT_DRAFT_ACTIVITY_KIND,
   type SupportDraft,
 } from "@t3tools/shared/supportDraft";
+import { lostWorkLine } from "@t3tools/shared/turnErrorRetry";
 import { UNO_CODE_LABEL, UNO_HERMES_LABEL } from "./unoHarnessLabels";
 import {
   describeToolActivity,
@@ -644,6 +645,7 @@ export function deriveWorkLogEntries(
     .filter((activity) => activity.kind !== HTML_RENDER_ACTIVITY_KIND)
     .filter((activity) => activity.kind !== AGENT_SWITCH_ACTIVITY_KIND)
     .filter((activity) => activity.kind !== PARALLEL_CHATS_ACTIVITY_KIND)
+    .filter((activity) => lostWorkLine(activity) === null)
     .filter((activity) => activity.summary !== "Checkpoint captured")
     .filter((activity) => !isPlanBoundaryToolActivity(activity))
     .filter((activity) => !isClaudeBookkeepingWarning(activity))
@@ -697,8 +699,9 @@ export function deriveApprovalExpiredEntries(
 
 /**
  * Quiet centre lines: where the chat moved to another agent, every time it
- * did, and what happened to its work next to another chat (parallel chats:
- * "Joins the project when the other chat finishes." and the like).
+ * did, what happened to its work next to another chat (parallel chats:
+ * "Joins the project when the other chat finishes." and the like), and what a
+ * restart or an agent's death took away.
  */
 export function deriveAgentSwitchEntries(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
@@ -716,6 +719,17 @@ export function deriveAgentSwitchEntries(
               text: parallelChatsLine(line),
             },
           ];
+    }
+    const lost = lostWorkLine(activity);
+    if (lost !== null) {
+      return [
+        {
+          id: `lost-work:${activity.id}`,
+          kind: "agent-switch" as const,
+          createdAt: activity.createdAt,
+          text: lost,
+        },
+      ];
     }
     if (activity.kind !== AGENT_SWITCH_ACTIVITY_KIND) return [];
     const move = readAgentSwitch(activity.payload);

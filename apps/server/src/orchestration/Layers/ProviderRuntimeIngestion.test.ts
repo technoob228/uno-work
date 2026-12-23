@@ -37,7 +37,12 @@ import { RepositoryIdentityResolverLive } from "../../project/Layers/RepositoryI
 import { OrchestrationEngineLive } from "./OrchestrationEngine.ts";
 import { OrchestrationProjectionPipelineLive } from "./ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive } from "./ProjectionSnapshotQuery.ts";
-import { backgroundWorkOf, ProviderRuntimeIngestionLive } from "./ProviderRuntimeIngestion.ts";
+import {
+  BACKGROUND_ENDED_WITH_AGENT_SUMMARY,
+  backgroundStoppedNote,
+  backgroundWorkOf,
+} from "../backgroundWork.ts";
+import { ProviderRuntimeIngestionLive } from "./ProviderRuntimeIngestion.ts";
 import { recordRuntimeEvent, resetSessionActivity } from "../../provider/sessionActivity.ts";
 import { makeTurnAutoRetryLayer } from "./TurnAutoRetry.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
@@ -476,6 +481,39 @@ describe("ProviderRuntimeIngestion", () => {
         payload: { taskId: "upload-1" as never, status: "completed" },
       } as never);
       await waitForThread(harness.readModel, (thread) => thread.backgroundWork == null);
+    });
+
+    it("the agent's process is gone: the chat says what went with it, the agent hears of it", async () => {
+      const harness = await createHarness();
+      const base = {
+        provider: ProviderDriverKind.make("claudeAgent"),
+        threadId: asThreadId("thread-1"),
+        createdAt: new Date().toISOString(),
+      };
+      const emit = (event: Parameters<typeof harness.emit>[0]) => {
+        recordRuntimeEvent(event);
+        harness.emit(event);
+      };
+      emit({
+        ...base,
+        type: "task.started",
+        eventId: asEventId("evt-bg-lost-task"),
+        payload: { taskId: "upload-2" as never, isBackgrounded: true },
+      } as never);
+      await waitForThread(harness.readModel, (thread) => thread.backgroundWork?.count === 1);
+      emit({
+        ...base,
+        type: "session.exited",
+        eventId: asEventId("evt-bg-lost-exit"),
+        payload: { exitKind: "error" },
+      } as never);
+      await waitForThread(
+        harness.readModel,
+        (thread) =>
+          thread.backgroundWork == null &&
+          thread.activities.some((line) => line.summary === BACKGROUND_ENDED_WITH_AGENT_SUMMARY),
+      );
+      expect(backgroundStoppedNote("thread-1")).not.toBe("");
     });
 
     it("counts only live background tasks", () => {

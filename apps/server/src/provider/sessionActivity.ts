@@ -55,6 +55,8 @@ export interface ActivityEvent {
 }
 
 const activityByThread = new Map<string, ThreadActivity>();
+/** Threads whose harness went with background tasks still live, until somebody tells. */
+const lostWithHarness = new Set<string>();
 
 function payloadField(payload: unknown, key: string): unknown {
   return typeof payload === "object" && payload !== null
@@ -66,6 +68,9 @@ function payloadField(payload: unknown, key: string): unknown {
 export function recordRuntimeEvent(event: ActivityEvent, nowMs: number = Date.now()): void {
   if (event.type === "session.exited") {
     // The harness process is gone, and its background tasks with it.
+    if (getSessionActivity(event.threadId, nowMs).backgroundTaskCount > 0) {
+      lostWithHarness.add(event.threadId);
+    }
     activityByThread.delete(event.threadId);
     return;
   }
@@ -100,6 +105,17 @@ export function recordRuntimeEvent(event: ActivityEvent, nowMs: number = Date.no
     entry.backgroundTasks.delete(taskId);
     entry.turnTasks.delete(taskId);
   }
+}
+
+/** Once per harness that went with background tasks still live. */
+export const takeBackgroundLostWithHarness = (threadId: string): boolean =>
+  lostWithHarness.delete(threadId);
+
+/** The harness is being replaced, its background tasks end with it. False: it had none. */
+export function endBackgroundTasks(threadId: string): boolean {
+  const had = getSessionActivity(threadId).backgroundTaskCount > 0;
+  activityByThread.get(threadId)?.backgroundTasks.clear();
+  return had;
 }
 
 /** Forgets a thread whose harness was stopped on purpose. */
@@ -139,4 +155,5 @@ export function lastActivityMs(lastSeenMs: number, activity: SessionActivity): n
 /** Test helper. */
 export function resetSessionActivity(): void {
   activityByThread.clear();
+  lostWithHarness.clear();
 }

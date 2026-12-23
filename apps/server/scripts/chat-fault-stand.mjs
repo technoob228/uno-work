@@ -40,6 +40,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 //   ask <text>          asks the person first
 //   limit               the plan's limit is used up
 //   noise <text>        a line that is not JSON on stdout, then the answer
+//   hold <how> <text>   the answer, and a background command that is not over: the
+//                       agent stays until it is (waits), and does not listen to
+//                       SIGTERM either (stubborn), or leaves the command its
+//                       stdout when it goes (leaves)
 // `faults.json` next to the journal breaks the start: {"hang": true} etc.
 
 const [, , mode, dir] = process.argv;
@@ -61,6 +65,7 @@ const orderIn = (text) => {
   const continued = text.includes("don't repeat finished steps");
   return { id: found[1], what: found[2], rest: found[3], continued };
 };
+const HOLD_MS = 45_000;
 const LIMIT = "You've hit your limit · resets 3pm";
 
 /** The same life of a turn for all three; `io` says it in the agent's own protocol. */
@@ -91,6 +96,17 @@ async function live(io, text) {
       return (await io.ask()) ? io.answer(order.rest) : io.answer("not allowed");
     case "limit":
       return io.limit();
+    case "hold":
+      setTimeout(() => {}, HOLD_MS);
+      io.background?.();
+      if (arg === "stubborn") process.on("SIGTERM", () => {});
+      if (arg === "leaves") {
+        spawn("sleep", [`${HOLD_MS / 1000}`], {
+          detached: true,
+          stdio: ["ignore", "inherit", "inherit"],
+        }).unref();
+      }
+      return io.answer(more.join(" "));
     case "noise":
       process.stdout.write("npm WARN this is not JSON\n");
       return io.answer(order.rest);
@@ -245,6 +261,18 @@ async function claudeAgent(args) {
       {
         ...mine,
         partial: say,
+        // Only Claude tells of what runs in the background.
+        background: () =>
+          write({
+            type: "system",
+            subtype: "task_started",
+            task_id: `task-${randomUUID()}`,
+            tool_use_id: `toolu_${randomUUID()}`,
+            description: "a long command",
+            task_type: "local_bash",
+            is_backgrounded: true,
+            ...base(),
+          }),
         answer: (answer) => (say(answer), result({ result: answer })),
         cancelled: () =>
           result({ subtype: "error_during_execution", is_error: true, errors: ["interrupted"] }),
@@ -871,6 +899,143 @@ const scenarios = {
         signal === "SIGKILL" ? now.chat && !now.agent : now.agent && !now.chat,
         JSON.stringify(now),
       );
+    }
+  },
+
+  /**
+   * The chat's agent is replaced (the person changed the mode) while a background
+   * command of the old one still runs. A real Claude whose input ended stays
+   * until the command is over: 23.12 that held every chat of a computer for 35
+   * minutes.
+   */
+  async replace(c, check) {
+    const kinds = {
+      waits: "waits for its background command",
+      stubborn: "waits and ignores SIGTERM",
+      leaves: "leaves a command that holds its output",
+    };
+    for (const agent of NAMES) {
+      const answers = async (threadId, order, answer) => {
+        const id = await c.say(threadId, order);
+        return (await settle(c, [{ threadId, id, answer }], 20))[0];
+      };
+      const warm = await c.create(agent, `replace ${agent} warm`);
+      await answers(warm, "say BEFORE", "BEFORE");
+      const chats = [];
+      for (const kind of Object.keys(kinds)) {
+        const threadId = await c.create(agent, `replace ${agent} ${kind}`);
+        const { id } = await answers(threadId, `hold ${kind} BEFORE`, "BEFORE");
+        const { pid } = c.journal().find((entry) => entry.got === id);
+        chats.push({ what: `the old agent ${kinds[kind]}`, threadId, pid, answer: "AFTER" });
+      }
+      for (const chat of chats) {
+        await c.dispatch({
+          type: "thread.runtime-mode.set",
+          threadId: chat.threadId,
+          runtimeMode: "approval-required",
+        });
+        chat.id = await c.say(chat.threadId, "say AFTER", "approval-required");
+        chat.sentAt = Date.now();
+      }
+      for (const [what, threadId] of [
+        ["another chat goes on", warm],
+        ["a new chat starts", await c.create(agent, `replace ${agent} new`)],
+      ]) {
+        const id = await c.say(threadId, "say AFTER");
+        chats.push({ what, threadId, id, answer: "AFTER", sentAt: Date.now() });
+      }
+      // What the person sees meanwhile: from a second after the message on, the
+      // chat reads as busy until the answer is there.
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline && chats.some((chat) => chat.took === undefined)) {
+        const now = Date.now();
+        for (const [n, entry] of (await look(c, chats)).entries()) {
+          const chat = chats[n];
+          if (chat.took !== undefined) continue;
+          if (entry.answered) chat.took = now - chat.sentAt;
+          else if (!entry.busy && now - chat.sentAt > 1000) chat.silent = now - chat.sentAt;
+        }
+        await sleep(250);
+      }
+      for (const { what, took, silent, pid } of chats) {
+        check(
+          `${agent}: ${what}: the message is answered in time`,
+          took < (pid === undefined ? 5000 : 15_000),
+          `${took ?? "not in 30000"} ms`,
+        );
+        check(`${agent}: …until then the chat reads as busy`, silent === undefined, `${silent}`);
+      }
+      // One that ignores SIGTERM is killed 7 s after it was asked to leave.
+      const alive = () =>
+        chats.filter(({ pid }) => pid !== undefined && fs.existsSync(`/proc/${pid}`)).length;
+      for (let n = 0; n < 60 && alive() > 0; n += 1) await sleep(250);
+      check(`${agent}: no old agent is left running`, alive() === 0, `${alive()}`);
+    }
+  },
+
+  /**
+   * "I'll tell you when it's done", and then the command is gone with the
+   * agent's process. Claude only: its stand-in is the one that tells of
+   * background work.
+   */
+  async background(c, check) {
+    const ends = {
+      "an update restarts the server": async () => {
+        await c.stop("SIGTERM");
+        c.killAgents();
+        await c.start();
+      },
+      "the server is killed": async () => {
+        await c.stop("SIGKILL");
+        await c.start();
+      },
+      "the agent dies": () => c.killAgents(),
+      "the agent is replaced": (threadId) =>
+        c.dispatch({
+          type: "thread.runtime-mode.set",
+          threadId,
+          runtimeMode: "approval-required",
+        }),
+    };
+    for (const [what, end] of Object.entries(ends)) {
+      const threadId = await c.create("claude", `background ${what}`);
+      const chat = async () => (await c.snapshot()).threads.find((entry) => entry.id === threadId);
+      const until = async (holds, seconds = 20) => {
+        for (let n = 0; n < seconds * 4; n += 1) {
+          if (holds(await chat())) return true;
+          await sleep(250);
+        }
+        return false;
+      };
+      const heard = () =>
+        c
+          .journal()
+          .filter((entry) => entry.text?.includes("left running in the background was stopped"))
+          .length;
+      const first = await c.say(threadId, "hold waits BEFORE");
+      await settle(c, [{ threadId, id: first, answer: "BEFORE" }], 20);
+      const marked = await until((thread) => thread.backgroundWork != null, 5);
+      const before = heard();
+      await end(threadId);
+      const asked = what.startsWith("an update");
+      check(
+        `${what}: ${asked ? "the agent goes on by itself" : "the chat says that its command is gone"}`,
+        marked &&
+          (await until((thread) =>
+            asked
+              ? thread.messages.some((m) => m.role === "assistant" && m.text.includes("went on"))
+              : thread.activities.some((entry) => entry.kind === "background-work.stopped"),
+          )),
+        `marked=${marked}`,
+      );
+      check(
+        `${what}: …and no longer reads as working in the background`,
+        await until((thread) => thread.backgroundWork == null, 5),
+      );
+      const runtimeMode = what.endsWith("replaced") ? "approval-required" : undefined;
+      await c.say(threadId, "say AFTER", runtimeMode);
+      await until((thread) => thread.messages.some((m) => m.text === "AFTER"));
+      check(`${what}: …the agent hears of it once`, heard() - before === 1, `${heard() - before}`);
     }
   },
 
