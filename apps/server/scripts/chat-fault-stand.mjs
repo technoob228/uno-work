@@ -12,6 +12,8 @@
  *   once     the agent got it at most once;
  *   told     it was answered, or the chat shows an error (never just silence);
  *   settled  the chat does not read "working" with no agent behind it.
+ * And at the end of each scenario the server owes no message to anybody
+ * (turn_start_inbox is empty).
  * Exit 0: every scenario held.
  */
 import { execFile, spawn } from "node:child_process";
@@ -19,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -454,6 +457,10 @@ class Computer {
       HOME: path.join(this.dir, "home"),
       UNO_WORK_HARNESSES_DIR: path.join(this.dir, "harnesses"),
       UNO_WORK_ASSISTANT_PREWARM: "0",
+      // As on a computer that updates itself: a clean stop is remembered.
+      UNO_WORK_UPDATE_REQUEST: path.join(this.dir, "update/request"),
+      UNO_WORK_UPDATE_STATUS: path.join(this.dir, "update/status.json"),
+      UNO_WORK_UPDATE_BASE_URL: "http://127.0.0.1:9",
       // Nothing listens there: the stand never leaves this machine.
       UNO_WORK_DEV_CONTROL_PLANE_URL: "http://127.0.0.1:9",
       ...(process.env.STAND_ENV ? JSON.parse(process.env.STAND_ENV) : {}),
@@ -547,6 +554,17 @@ class Computer {
       }
     }
   }
+  /** Messages taken with no outcome yet; null: a build that does not keep count. */
+  owed() {
+    const db = new DatabaseSync(path.join(this.state, "state.sqlite"), { readOnly: true });
+    try {
+      return db.prepare("SELECT thread_id, message_id FROM turn_start_inbox").all();
+    } catch {
+      return null;
+    } finally {
+      db.close();
+    }
+  }
   async api(method, route, body) {
     const response = await fetch(`http://127.0.0.1:${this.port}${route}`, {
       method,
@@ -626,6 +644,7 @@ const look = async (computer, sent) => {
       answered: thread.messages.some((m) => m.role === "assistant" && m.text.includes(answer)),
       trouble: TROUBLE(thread),
       retried: thread.messages.some((m) => m.text.includes("(automatic retry")),
+      wentOn: thread.messages.some((m) => m.role === "assistant" && m.text.includes("went on")),
       busy: isBusy(thread),
       status: thread.session?.status ?? "none",
       error: thread.session?.lastError ?? null,
@@ -640,7 +659,7 @@ const show = (entries) =>
     Object.groupBy(
       entries,
       (e) =>
-        `got ${e.got}${e.continued ? `+cont ${e.continued}` : ""} answered=${e.answered} error=${e.trouble}${e.retried ? " retried" : ""} session=${e.status} turn=${e.turn}`,
+        `got ${e.got}${e.continued ? `+cont ${e.continued}` : ""} answered=${e.answered}${e.wentOn ? " went on" : ""} error=${e.trouble}${e.retried ? " retried" : ""} session=${e.status} turn=${e.turn}`,
     ),
   )
     .map(([what, all]) => `${all.length}× ${what}`)
@@ -712,6 +731,51 @@ const scenarios = {
       check(
         `${agent}: …none is done twice, no chat hangs`,
         entries.every((entry) => entry.got - entry.continued <= 1 && !entry.busy),
+      );
+    }
+  },
+
+  /** The same, but the restart was asked for (an update): the work goes on by itself. */
+  async restart(c, check) {
+    const POINTS = Number(process.env.POINTS ?? 24);
+    const GAP_MS = Number(process.env.GAP_MS ?? 40);
+    for (const agent of NAMES) {
+      const chats = [];
+      for (let n = 0; n < POINTS; n += 1)
+        chats.push(await c.create(agent, `restart ${agent} ${n}`));
+      const warm = chats.filter((_, n) => n % 2 === 1);
+      await settle(
+        c,
+        await Promise.all(
+          warm.map(async (threadId) => ({
+            threadId,
+            id: await c.say(threadId, "say BEFORE"),
+            answer: "BEFORE",
+          })),
+        ),
+        60,
+      );
+      const sent = [];
+      for (const [n, threadId] of chats.entries()) {
+        const id = await c.say(threadId, `work 1 ANSWER-${n}.`);
+        sent.push({ threadId, id, answer: `ANSWER-${n}.` });
+        await sleep(GAP_MS);
+      }
+      await c.stop("SIGTERM");
+      c.killAgents();
+      await c.start();
+      // Cut off and told to go on, the agent says "went on".
+      const done = (entry) => (entry.answered || entry.wentOn) && !entry.busy;
+      const entries = await settle(c, sent, 45, done);
+      check(
+        `${agent}: an update restarts the server, every message is worked on to the end`,
+        entries.every(done),
+        show(entries),
+      );
+      check(
+        `${agent}: …each reached the agent once`,
+        entries.every((entry) => entry.got === 1),
+        show(entries.filter((entry) => entry.got !== 1)),
       );
     }
   },
@@ -966,10 +1030,19 @@ async function main() {
   const root = fs.mkdtempSync(path.join(process.env.STAND_TMP ?? "/tmp", "chat-fault-"));
   const names = process.env.ONLY?.split(",") ?? Object.keys(scenarios);
   const results = [];
+  const computers = [];
+  // A stand that is stopped takes its servers with it.
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.once(signal, () => {
+      for (const computer of computers) void computer.stop("SIGKILL");
+      setTimeout(() => process.exit(1), 1000);
+    });
+  }
   // Each scenario has a computer of its own: they run side by side.
   await Promise.all(
     names.map(async (name, index) => {
       const computer = new Computer(root, name, PORT + index);
+      computers.push(computer);
       const check = (what, ok, detail = "") => {
         results.push(ok);
         console.log(`${ok ? "PASS" : "FAIL"}  ${name} — ${what}${detail ? ` — ${detail}` : ""}`);
@@ -979,6 +1052,12 @@ async function main() {
         await computer.start();
         await sleep(4000);
         await scenarios[name](computer, check);
+        let owed = computer.owed();
+        for (let left = 10; owed?.length && left > 0; left -= 1) {
+          await sleep(500);
+          owed = computer.owed();
+        }
+        if (owed !== null) check("the server owes no message", owed.length === 0, `${owed.length}`);
       } catch (error) {
         check("run", false, String(error.stack ?? error));
       } finally {

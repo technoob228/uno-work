@@ -1,0 +1,329 @@
+/**
+ * A server goes down with messages no agent got yet; the next one starts on
+ * the same database. No message may disappear without a word.
+ */
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  TurnId,
+  type OrchestrationCommand,
+} from "@t3tools/contracts";
+import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry";
+import { Effect, Layer, Option, Stream } from "effect";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { ServerConfig } from "./config.ts";
+import { OrchestrationEngineLive } from "./orchestration/Layers/OrchestrationEngine.ts";
+import { OrchestrationProjectionPipelineLive } from "./orchestration/Layers/ProjectionPipeline.ts";
+import { OrchestrationProjectionSnapshotQueryLive } from "./orchestration/Layers/ProjectionSnapshotQuery.ts";
+import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
+import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
+import {
+  ProviderCommandReactor,
+  type TurnStartRequestedEvent,
+} from "./orchestration/Services/ProviderCommandReactor.ts";
+import { OrchestrationCommandReceiptRepositoryLive } from "./persistence/Layers/OrchestrationCommandReceipts.ts";
+import { OrchestrationEventStoreLive } from "./persistence/Layers/OrchestrationEventStore.ts";
+import { ProjectionTurnRepositoryLive } from "./persistence/Layers/ProjectionTurns.ts";
+import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite.ts";
+import { TurnStartInboxLive } from "./persistence/Layers/TurnStartInbox.ts";
+import { ManagerConnectorPendingReplyRepository } from "./persistence/Services/ManagerConnectorPendingReplies.ts";
+import { TurnStartInbox } from "./persistence/Services/TurnStartInbox.ts";
+import { RepositoryIdentityResolverLive } from "./project/Layers/RepositoryIdentityResolver.ts";
+import { ProviderService } from "./provider/Services/ProviderService.ts";
+import { ProviderSessionDirectory } from "./provider/Services/ProviderSessionDirectory.ts";
+import { writeRestartTurns } from "./selfUpdateTurns.ts";
+import {
+  continueTurnsAfterRestartWith,
+  tellMessagesTheRestartLost,
+  workingTurnsNow,
+} from "./selfUpdateTurnsRuntime.ts";
+import { reconcileProviderSessions } from "./serverRuntimeStartup.ts";
+import { UNDELIVERED_MESSAGE_SUMMARY, readUndeliveredMessages } from "./undeliveredMessages.ts";
+
+const layer = OrchestrationEngineLive.pipe(
+  Layer.provideMerge(OrchestrationProjectionSnapshotQueryLive),
+  Layer.provide(OrchestrationProjectionPipelineLive),
+  Layer.provide(OrchestrationEventStoreLive),
+  Layer.provide(OrchestrationCommandReceiptRepositoryLive),
+  Layer.provide(RepositoryIdentityResolverLive),
+  Layer.provideMerge(ProjectionTurnRepositoryLive),
+  Layer.provideMerge(TurnStartInboxLive),
+  Layer.provideMerge(SqlitePersistenceMemory),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "uno-undelivered-" })),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+let chats = 0;
+
+const makeChat = Effect.gen(function* () {
+  const engine = yield* OrchestrationEngineService;
+  const snapshots = yield* ProjectionSnapshotQuery;
+  const inbox = yield* TurnStartInbox;
+  const name = `chat-${(chats += 1)}`;
+  const threadId = ThreadId.make(name);
+  const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  let steps = 0;
+  const send = (command: Record<string, unknown>) =>
+    engine.dispatch({
+      commandId: CommandId.make(`${name}-${(steps += 1)}`),
+      createdAt: new Date().toISOString(),
+      ...command,
+    } as unknown as OrchestrationCommand);
+  const projectId = ProjectId.make(`project-${name}`);
+  yield* send({
+    type: "project.create",
+    projectId,
+    title: name,
+    workspaceRoot: `/tmp/${name}`,
+    defaultModelSelection: null,
+  });
+  yield* send({
+    type: "thread.create",
+    threadId,
+    projectId,
+    title: name,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+  });
+  const detail = snapshots
+    .getThreadDetailById(threadId)
+    .pipe(Effect.map((thread) => Option.getOrThrow(thread)));
+  return {
+    threadId,
+    detail,
+    say: (text: string) =>
+      send({
+        type: "thread.turn.start",
+        threadId,
+        message: {
+          messageId: MessageId.make(`${name}:${text}`),
+          role: "user",
+          text,
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      }),
+    session: (status: "ready" | "running" | "starting", activeTurnId: string | null = null) =>
+      send({
+        type: "thread.session.set",
+        threadId,
+        session: {
+          threadId,
+          status,
+          providerName: "codex",
+          providerInstanceId: modelSelection.instanceId,
+          runtimeMode: "full-access",
+          activeTurnId: activeTurnId === null ? null : TurnId.make(activeTurnId),
+          lastError: null,
+          updatedAt: new Date().toISOString(),
+        },
+      }),
+    stop: () => send({ type: "thread.turn.interrupt", threadId }),
+    owed: inbox
+      .list()
+      .pipe(
+        Effect.map((rows) =>
+          rows.filter((row) => row.threadId === threadId).map((row) => row.messageId.split(":")[1]),
+        ),
+      ),
+    /** The lines the feed shows about lost messages. */
+    told: detail.pipe(
+      Effect.map((thread) =>
+        thread.activities.flatMap((activity) =>
+          activity.kind === "message.not-delivered"
+            ? [[activity.summary, (activity.payload as { detail: string }).detail]]
+            : [],
+        ),
+      ),
+    ),
+    notes: detail.pipe(
+      Effect.map((thread) => thread.messages.filter((m) => m.text.startsWith("(Uno Work)")).length),
+    ),
+  };
+});
+
+/** What the next server does before it takes commands (makeServerRuntimeStartup). */
+const nextServer = (
+  input: { readonly asked?: ReadonlyArray<string>; readonly telegram?: ReadonlyArray<string> } = {},
+) =>
+  Effect.gen(function* () {
+    const stateDir = mkdtempSync(join(tmpdir(), "uno-undelivered-state-"));
+    if (input.asked !== undefined) {
+      // A clean stop leaves the list of who was working.
+      const turns = (yield* workingTurnsNow).filter((turn) => input.asked!.includes(turn.threadId));
+      yield* Effect.promise(() => writeRestartTurns(stateDir, turns, Date.now()));
+    }
+    const again: TurnStartRequestedEvent[] = [];
+    const unused = () => Effect.die("unused");
+    yield* Effect.gen(function* () {
+      const undelivered = yield* readUndeliveredMessages;
+      yield* reconcileProviderSessions(undelivered);
+      yield* continueTurnsAfterRestartWith({ stateDir, undelivered });
+      yield* tellMessagesTheRestartLost(undelivered);
+    }).pipe(
+      Effect.provideService(ProviderCommandReactor, {
+        start: () => Effect.void,
+        drain: Effect.void,
+        deliverAgain: (event) => Effect.sync(() => void again.push(event)),
+      }),
+      Effect.provideService(ProviderService, {
+        listSessions: () => Effect.succeed([]),
+        streamEvents: Stream.empty,
+      } as unknown as ProviderService["Service"]),
+      Effect.provideService(ProviderSessionDirectory, {
+        getBinding: () => Effect.succeed(Option.none()),
+        upsert: () => Effect.void,
+        getProvider: unused,
+        listThreadIds: unused,
+        listBindings: unused,
+      } as unknown as ProviderSessionDirectory["Service"]),
+      Effect.provideService(ManagerConnectorPendingReplyRepository, {
+        listByThread: ({ threadId }: { threadId: ThreadId }) =>
+          Effect.succeed((input.telegram ?? []).includes(threadId) ? [{ status: "waiting" }] : []),
+      } as unknown as ManagerConnectorPendingReplyRepository["Service"]),
+    );
+    return again.map((event) => event.payload.messageId.split(":")[1]);
+  });
+
+it.layer(layer)("undelivered messages", (it) => {
+  it.effect("a message is owed from the moment it is taken; Stop calls it off", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      const other = yield* makeChat;
+      yield* chat.say("one");
+      yield* chat.say("two");
+      yield* other.say("three");
+      assert.deepStrictEqual(yield* chat.owed, ["one", "two"]);
+      // On its way is work: an update waits for it, and remembers it.
+      assert.includeDeepMembers(
+        [...(yield* workingTurnsNow)],
+        [
+          { threadId: chat.threadId, turnId: null },
+          { threadId: other.threadId, turnId: null },
+        ],
+      );
+      yield* chat.stop();
+      assert.deepStrictEqual(yield* chat.owed, []);
+      assert.deepStrictEqual(yield* other.owed, ["three"]);
+      yield* other.stop();
+    }),
+  );
+
+  it.effect("after a crash the chat says what the agent did not get, once", () =>
+    Effect.gen(function* () {
+      const fresh = yield* makeChat;
+      const talked = yield* makeChat;
+      yield* talked.say("before");
+      yield* talked.session("running", "turn-before");
+      yield* talked.session("ready");
+      yield* fresh.say("first");
+      yield* talked.say("next");
+      yield* talked.say("and one more");
+
+      assert.deepStrictEqual(yield* nextServer(), []);
+      for (const chat of [fresh, talked]) {
+        const { session } = yield* chat.detail;
+        assert.strictEqual(session?.status, "error");
+        assert.strictEqual(session?.lastError, ORPHANED_PROVIDER_SESSION_ERROR);
+        assert.deepStrictEqual(yield* chat.owed, []);
+      }
+      assert.deepStrictEqual(yield* fresh.told, [[UNDELIVERED_MESSAGE_SUMMARY, "first"]]);
+      // "before" had its turn: it is not lost.
+      assert.deepStrictEqual(yield* talked.told, [
+        [UNDELIVERED_MESSAGE_SUMMARY, "next\n\nand one more"],
+      ]);
+
+      yield* nextServer();
+      assert.strictEqual((yield* fresh.told).length, 1);
+    }),
+  );
+
+  it.effect("after a restart that was asked for the agent gets the same messages, in order", () =>
+    Effect.gen(function* () {
+      const starting = yield* makeChat;
+      const cutOff = yield* makeChat;
+      yield* starting.say("first");
+      yield* starting.session("starting");
+      yield* starting.say("second");
+      yield* cutOff.say("long work");
+      yield* cutOff.session("running", "turn-long");
+      yield* cutOff.say("also this");
+
+      const again = yield* nextServer({ asked: [starting.threadId, cutOff.threadId] });
+      assert.sameOrderedMembers(
+        again.filter((text) => text !== "also this"),
+        ["first", "second"],
+      );
+      assert.include(again, "also this");
+      // The note is for work that was cut off, not for a message never seen.
+      assert.strictEqual(yield* starting.notes, 0);
+      assert.strictEqual(yield* cutOff.notes, 1);
+      assert.deepStrictEqual([yield* starting.told, yield* cutOff.told], [[], []]);
+      // Still owed: the reactor settles them when the agent has them.
+      assert.deepStrictEqual(yield* starting.owed, ["first", "second"]);
+      yield* starting.stop();
+      yield* cutOff.stop();
+    }),
+  );
+
+  it.effect("the agent has it, its turn is not on record yet: that turn was cut off", () =>
+    Effect.gen(function* () {
+      const inbox = yield* TurnStartInbox;
+      const take = (chat: { readonly threadId: ThreadId }, turnId: string) =>
+        inbox.list().pipe(
+          Effect.map((rows) => rows.find((row) => row.threadId === chat.threadId)!),
+          Effect.tap(({ sequence }) => inbox.delivered({ sequence, turnId: TurnId.make(turnId) })),
+        );
+      const crashed = yield* makeChat;
+      yield* crashed.say("a");
+      yield* take(crashed, "turn-a");
+      yield* nextServer();
+      // Cut off, as any other turn; the agent did get the message.
+      assert.strictEqual((yield* crashed.detail).session?.status, "error");
+      assert.deepStrictEqual([yield* crashed.told, yield* crashed.owed], [[], []]);
+
+      const updated = yield* makeChat;
+      yield* updated.say("b");
+      yield* take(updated, "turn-b");
+      assert.deepStrictEqual(yield* nextServer({ asked: [updated.threadId] }), []);
+      assert.strictEqual(yield* updated.notes, 1);
+      yield* updated.stop();
+
+      // Whichever comes first, the turn on record or the agent's word.
+      const early = yield* makeChat;
+      yield* early.say("c");
+      yield* early.session("running", "turn-c");
+      assert.deepStrictEqual(yield* early.owed, ["c"]);
+      yield* take(early, "turn-c");
+      const late = yield* makeChat;
+      yield* late.say("d");
+      yield* take(late, "turn-d");
+      assert.deepStrictEqual(yield* late.owed, ["d"]);
+      yield* late.session("running", "turn-d");
+      assert.deepStrictEqual([yield* early.owed, yield* late.owed], [[], []]);
+    }),
+  );
+
+  it.effect("Telegram asks again by itself: the chat says nothing", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      yield* chat.say("from the phone");
+      const again = yield* nextServer({ asked: [chat.threadId], telegram: [chat.threadId] });
+      assert.deepStrictEqual(again, []);
+      assert.deepStrictEqual(yield* chat.told, []);
+      assert.deepStrictEqual(yield* chat.owed, []);
+    }),
+  );
+});

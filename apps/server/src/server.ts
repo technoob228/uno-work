@@ -82,6 +82,7 @@ import { ServerLifecycleEventsLive } from "./serverLifecycleEvents.ts";
 import { AnalyticsServiceLayerLive } from "./telemetry/Layers/AnalyticsService.ts";
 import { ProviderSessionDirectoryLive } from "./provider/Layers/ProviderSessionDirectory.ts";
 import { ProviderSessionRuntimeRepositoryLive } from "./persistence/Layers/ProviderSessionRuntime.ts";
+import { TurnStartInboxLive } from "./persistence/Layers/TurnStartInbox.ts";
 import { WorkspaceRegistryRepositoryLive } from "./persistence/Layers/WorkspaceRegistry.ts";
 import { WorkspaceServiceLive } from "./workspaceRegistry/WorkspaceService.ts";
 import { UnoCloudServiceLive } from "./workspaceRegistry/UnoCloudService.ts";
@@ -362,6 +363,9 @@ const ReactorLayerLive = Layer.empty.pipe(
   // Chats next to a busy one get their own copy, joined back after the turn
   // (parallelChats/). Below the provider command reactor, which asks it first.
   Layer.provideMerge(ParallelChatsLive),
+  // Messages taken and not delivered yet: the reactor and the next start read
+  // it, both do without where a test leaves it out. Keep it here.
+  Layer.provideMerge(TurnStartInboxLive),
   Layer.provideMerge(CheckpointReactorLive),
   Layer.provideMerge(ThreadDeletionReactorLive),
   Layer.provideMerge(RuntimeReceiptBusLive),

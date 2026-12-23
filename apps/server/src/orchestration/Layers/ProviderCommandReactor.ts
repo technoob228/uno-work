@@ -17,7 +17,7 @@ import {
   type ProviderInteractionMode,
   type ProviderSession,
   type RuntimeMode,
-  type TurnId,
+  TurnId,
 } from "@t3tools/contracts";
 import * as os from "node:os";
 
@@ -98,7 +98,9 @@ import {
   ProviderCommandReactor,
   type ProviderSessionPrewarmOutcome,
   type ProviderCommandReactorShape,
+  type TurnStartRequestedEvent,
 } from "../Services/ProviderCommandReactor.ts";
+import { makeTurnStartLedger } from "../turnStartLedger.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../../vcs/VcsStatusBroadcaster.ts";
 import { GitWorkflowService } from "../../git/GitWorkflowService.ts";
@@ -131,12 +133,10 @@ interface SessionPrewarmRequest {
   readonly outcome: Deferred.Deferred<ProviderSessionPrewarmOutcome>;
 }
 
-type TurnStartRequestedEvent = Extract<
-  ProviderIntentEvent,
-  { type: "thread.turn-start-requested" }
->;
-
-/** A turn start that waited for another chat to leave the folder (parallel chats), asked again. */
+/**
+ * A turn start asked again: it waited for another chat to leave the folder
+ * (parallel chats), or the last server went down with it.
+ */
 interface HeldTurnStartRetry {
   readonly type: "parallel-chats.turn-start-retry";
   readonly event: TurnStartRequestedEvent;
@@ -302,6 +302,12 @@ const make = Effect.gen(function* () {
   const worktreeCleanup = Option.getOrUndefined(yield* Effect.serviceOption(WorktreeCleanup));
   // Parallel chats (parallelChats/): a chat starting next to a busy one gets its own copy.
   const parallelChats = Option.getOrUndefined(yield* Effect.serviceOption(ParallelChats));
+  /**
+   * What became of each message. A hand-over runs outside the queue (forked),
+   * so the queue being idle does not mean the harness is (`isSending`): a
+   * prewarm restart must never kill a running turn.
+   */
+  const ledger = yield* makeTurnStartLedger;
   const reactorScope = yield* Effect.scope;
   const withStartSlot = yield* makeSessionStartSlots();
   /**
@@ -345,12 +351,6 @@ const make = Effect.gen(function* () {
    * process — resumed from the same Hermes session, so the context stays.
    */
   const sessionStartSelections = new Map<string, ModelSelection>();
-  /**
-   * Turns handed to the provider and not finished yet, per thread. The send
-   * runs outside the queue (forked), so the queue being idle does not mean
-   * the harness is: a prewarm restart must never kill a running turn.
-   */
-  const turnsInFlight = new Map<string, number>();
   /** Stops the person asked for, per chat: what they call off is no error. */
   const stopsAsked = new Map<string, number>();
   const noteStop = (threadId: string) =>
@@ -672,8 +672,7 @@ const make = Effect.gen(function* () {
       // one starts fresh; the turn carries the history (agentSwitchForTurn).
       if (
         activeSession !== undefined &&
-        ((thread.session?.activeTurnId ?? null) !== null ||
-          (turnsInFlight.get(String(threadId)) ?? 0) > 0)
+        ((thread.session?.activeTurnId ?? null) !== null || ledger.isSending(threadId))
       ) {
         return yield* new ProviderAdapterRequestError({
           provider: preferredProvider,
@@ -1186,7 +1185,7 @@ const make = Effect.gen(function* () {
       ),
       // A busy database for a moment must not leave the chat "working" for ever.
       Effect.retry({ times: 4, schedule: Schedule.exponential("250 millis") }),
-      Effect.asVoid,
+      Effect.andThen(ledger.settle(event)),
       Effect.catchCause((recoveryCause) =>
         Effect.logWarning("provider command reactor failed to recover turn start failure", {
           eventType: event.type,
@@ -1205,12 +1204,12 @@ const make = Effect.gen(function* () {
     // A held start comes back with a key already seen: it is the same request, asked again.
     const key = turnStartKeyForEvent(event);
     if ((yield* hasHandledTurnStartRecently(key)) && options.retry !== true) {
-      return;
+      return yield* ledger.settle(event);
     }
 
     const requestedThread = yield* resolveThread(event.payload.threadId);
     if (!requestedThread) {
-      return;
+      return yield* ledger.settle(event);
     }
 
     const message = requestedThread.messages.find((entry) => entry.id === event.payload.messageId);
@@ -1223,7 +1222,7 @@ const make = Effect.gen(function* () {
         turnId: null,
         createdAt: event.payload.createdAt,
       });
-      return;
+      return yield* ledger.settle(event);
     }
 
     // Another chat works in the project folder: this one may move to its own
@@ -1387,9 +1386,10 @@ const make = Effect.gen(function* () {
     // Uninterruptible: a Stop that lands here finds the turn counted and sent.
     const inFlightKey = String(event.payload.threadId);
     yield* Effect.suspend(() => {
-      turnsInFlight.set(inFlightKey, (turnsInFlight.get(inFlightKey) ?? 0) + 1);
+      const doneSending = ledger.beginSending(event);
       const stopsBefore = stopsAsked.get(inFlightKey);
       return providerService.sendTurn(sendTurnRequest.value).pipe(
+        Effect.andThen((turn) => ledger.delivered(event, turn.turnId)),
         Effect.catchCause((cause) =>
           stopsAsked.get(inFlightKey) === stopsBefore
             ? turnStartFailed(event, cause)
@@ -1397,13 +1397,7 @@ const make = Effect.gen(function* () {
                 Effect.annotateLogs({ threadId: inFlightKey, cause: Cause.pretty(cause) }),
               ),
         ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            const left = (turnsInFlight.get(inFlightKey) ?? 1) - 1;
-            if (left > 0) turnsInFlight.set(inFlightKey, left);
-            else turnsInFlight.delete(inFlightKey);
-          }),
-        ),
+        Effect.ensuring(Effect.sync(doneSending)),
         Effect.andThen(titleAfterTurn ?? Effect.void),
         Effect.interruptible,
         Effect.forkIn(reactorScope),
@@ -1518,7 +1512,7 @@ const make = Effect.gen(function* () {
       return "skipped" as const;
     }
     if (
-      (turnsInFlight.get(String(thread.id)) ?? 0) > 0 ||
+      ledger.isSending(thread.id) ||
       thread.session?.activeTurnId != null ||
       thread.session?.status === "running" ||
       thread.session?.status === "starting"
@@ -1580,7 +1574,7 @@ const make = Effect.gen(function* () {
     }
     const calledOff =
       lane.cancelled > 0 &&
-      !turnsInFlight.has(String(thread.id)) &&
+      !ledger.isSending(thread.id) &&
       (thread.session?.activeTurnId ?? null) === null;
     if ((yield* dropHeldTurnStarts(thread.id)) || calledOff) {
       // Nothing ran yet: the chat only has to stop reading as busy.
@@ -1923,12 +1917,20 @@ const make = Effect.gen(function* () {
     yield* Effect.forkScoped(
       Stream.runForEach(orchestrationEngine.streamDomainEvents, processEvent),
     );
+    yield* Effect.forkScoped(
+      Stream.runForEach(providerService.streamEvents, (event) =>
+        event.type === "turn.started" && event.turnId !== undefined
+          ? ledger.turnStarted(event.threadId, TurnId.make(event.turnId))
+          : Effect.void,
+      ),
+    );
   });
 
   return {
     start,
     drain: lanes.drain,
     prewarmSession,
+    deliverAgain: (event) => lanes.enqueue({ type: "parallel-chats.turn-start-retry", event }),
   } satisfies ProviderCommandReactorShape;
 });
 

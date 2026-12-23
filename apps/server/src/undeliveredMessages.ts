@@ -1,0 +1,174 @@
+/**
+ * Messages the last server took and never got to an agent.
+ *
+ * Between "Send" and the agent there is time: the chat waits for the project
+ * folder, the agent starts, another message is before this one. A server that
+ * went down there used to forget the message without a word. Now it is in the
+ * inbox (persistence/Services/TurnStartInbox.ts), and the next server:
+ *
+ * - after a restart it was asked for (an update, "Restart now"), hands the
+ *   same message over again, once per chat (selfUpdateTurnsRuntime.ts);
+ * - after a crash or a quit, says in the chat that the agent didn't get it.
+ *   The person decides, as with a turn that was cut off.
+ *
+ * Either way the chat first reads as cut off by a restart
+ * (`reconcileProviderSessions`), so whoever waits for it is not left waiting.
+ */
+import { CommandId, EventId } from "@t3tools/contracts";
+import { Cause, Effect, Option, Stream } from "effect";
+import * as crypto from "node:crypto";
+
+import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
+import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
+import { ProviderCommandReactor } from "./orchestration/Services/ProviderCommandReactor.ts";
+import { ProjectionTurnRepository } from "./persistence/Services/ProjectionTurns.ts";
+import { type AcceptedTurnStart, TurnStartInbox } from "./persistence/Services/TurnStartInbox.ts";
+
+export const UNDELIVERED_MESSAGE_SUMMARY =
+  "Uno Work restarted before the agent got your last message. Send it again.";
+
+/** What the last server left, and what this one already did about it. */
+export interface UndeliveredMessages {
+  readonly rows: ReadonlyArray<AcceptedTurnStart>;
+  /** Handed over again (event sequences). */
+  readonly handedOver: Set<number>;
+}
+
+export const NO_UNDELIVERED_MESSAGES: UndeliveredMessages = { rows: [], handedOver: new Set() };
+
+const inboxService = Effect.serviceOption(TurnStartInbox).pipe(Effect.map(Option.getOrUndefined));
+
+/**
+ * Messages on their way to a turn right now. Their chats count as working: an
+ * update must not lose them either.
+ */
+export const messagesOnTheirWay = Effect.gen(function* () {
+  const inbox = yield* inboxService;
+  return inbox === undefined ? [] : yield* inbox.list();
+});
+
+/**
+ * Read before the reactors start: from then on the inbox holds new messages
+ * too. A message whose turn did start is not lost, the turn was cut off; that
+ * is told and continued on its own.
+ */
+export const readUndeliveredMessages = Effect.gen(function* () {
+  const inbox = yield* inboxService;
+  if (inbox === undefined) return NO_UNDELIVERED_MESSAGES;
+  const turns = yield* ProjectionTurnRepository;
+  const rows = yield* Effect.filter(yield* inbox.list(), (row) =>
+    turns.listByThreadId({ threadId: row.threadId }).pipe(
+      Effect.map((all) =>
+        all.some(
+          (turn) =>
+            turn.turnId !== null &&
+            (turn.turnId === row.turnId || turn.pendingMessageId === row.messageId),
+        ),
+      ),
+      Effect.flatMap((started) =>
+        started ? inbox.settle(row).pipe(Effect.as(false)) : Effect.succeed(true),
+      ),
+    ),
+  );
+  return { rows, handedOver: new Set<number>() } satisfies UndeliveredMessages;
+}).pipe(
+  Effect.catchCause((cause) =>
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.failCause(cause)
+      : Effect.logWarning("restart: could not read the messages it cut off", {
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.as(NO_UNDELIVERED_MESSAGES)),
+  ),
+);
+
+/** The agent never had it: a row with a turn is a turn that was cut off, as any other. */
+const neverDelivered = (row: AcceptedTurnStart) => row.turnId === null;
+
+/** What the chat of a cut-off turn needs to go on. */
+export const leftOf = (undelivered: UndeliveredMessages, threadId: string) => {
+  const rows = undelivered.rows.filter((row) => row.threadId === threadId);
+  return {
+    messages: rows.some(neverDelivered),
+    cutOffTurn: rows.some((row) => !neverDelivered(row)),
+  };
+};
+
+/** Hand the chat's undelivered messages over again, in their order. True if there were any. */
+export const deliverAgain = (undelivered: UndeliveredMessages, threadId: string) =>
+  Effect.gen(function* () {
+    const rows = undelivered.rows.filter((row) => row.threadId === threadId && neverDelivered(row));
+    if (rows.length === 0) return false;
+    const reactor = yield* ProviderCommandReactor;
+    const engine = yield* OrchestrationEngineService;
+    if (reactor.deliverAgain === undefined) return false;
+    let handedOver = false;
+    for (const row of rows) {
+      const event = yield* engine
+        .readEvents(row.sequence - 1, { limit: 1 })
+        .pipe(Stream.runHead, Effect.map(Option.getOrNull));
+      if (event?.sequence !== row.sequence || event.type !== "thread.turn-start-requested") {
+        continue;
+      }
+      undelivered.handedOver.add(row.sequence);
+      yield* reactor.deliverAgain(event);
+      handedOver = true;
+    }
+    return handedOver;
+  });
+
+/**
+ * The rest: one line per chat that the agent didn't get it. `resends`: a chat
+ * whose sender asks again by itself (Telegram, Slack) hears nothing twice.
+ */
+export const tellUndeliveredMessages = <E, R>(
+  undelivered: UndeliveredMessages,
+  resends: (threadId: AcceptedTurnStart["threadId"]) => Effect.Effect<boolean, E, R>,
+) =>
+  Effect.gen(function* () {
+    const inbox = yield* inboxService;
+    const left = undelivered.rows.filter((row) => !undelivered.handedOver.has(row.sequence));
+    if (inbox === undefined || left.length === 0) return;
+    const engine = yield* OrchestrationEngineService;
+    const query = yield* ProjectionSnapshotQuery;
+    for (const threadId of new Set(left.map((row) => row.threadId))) {
+      const rows = left.filter((row) => row.threadId === threadId);
+      const messageIds = new Set(rows.filter(neverDelivered).map((row) => row.messageId));
+      yield* Effect.gen(function* () {
+        const thread = Option.getOrNull(yield* query.getThreadDetailById(threadId));
+        const texts = (thread?.messages ?? [])
+          .filter((message) => messageIds.has(message.id))
+          .map((message) => message.text);
+        if (texts.length > 0 && !(yield* resends(threadId))) {
+          const createdAt = new Date().toISOString();
+          yield* engine.dispatch({
+            type: "thread.activity.append",
+            commandId: CommandId.make(`undelivered-message:${crypto.randomUUID()}`),
+            threadId,
+            activity: {
+              id: EventId.make(crypto.randomUUID()),
+              tone: "error",
+              kind: "message.not-delivered",
+              summary: UNDELIVERED_MESSAGE_SUMMARY,
+              payload: { detail: texts.join("\n\n").slice(0, 2_000) },
+              turnId: null,
+              createdAt,
+            },
+            createdAt,
+          });
+        }
+        yield* Effect.forEach(rows, (row) => inbox.settle(row));
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.failCause(cause)
+            : Effect.logWarning("restart: could not tell about an undelivered message", {
+                threadId,
+                cause: Cause.pretty(cause),
+              }),
+        ),
+      );
+    }
+    yield* Effect.logInfo("restart: messages the last server took and did not deliver").pipe(
+      Effect.annotateLogs({ told: left.length, handedOver: undelivered.handedOver.size }),
+    );
+  });

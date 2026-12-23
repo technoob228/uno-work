@@ -41,9 +41,16 @@ import {
   rememberTurnsCutByDesktopRestart,
   rememberWorkingTurnsAtStop,
   runSelfUpdateWatcher,
+  tellMessagesTheRestartLost,
 } from "./selfUpdateTurnsRuntime.ts";
+import {
+  NO_UNDELIVERED_MESSAGES,
+  readUndeliveredMessages,
+  type UndeliveredMessages,
+} from "./undeliveredMessages.ts";
 import { isDaemonStopping, watchDaemonStop } from "./daemonStopping.ts";
 import { ManagerConnectorPendingReplyRepositoryLive } from "./persistence/Layers/ManagerConnectorPendingReplies.ts";
+import { ProjectionTurnRepositoryLive } from "./persistence/Layers/ProjectionTurns.ts";
 import { AnalyticsService } from "./telemetry/Services/AnalyticsService.ts";
 import { ServerAuth } from "./auth/Services/ServerAuth.ts";
 import { PluginRegistry } from "./plugins/PluginRegistry.ts";
@@ -370,84 +377,94 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
     Effect.withSpan(`server.startup.${phase}`),
   );
 
-export const reconcileProviderSessions = Effect.gen(function* () {
-  const directory = yield* ProviderSessionDirectory;
-  const orchestrationEngine = yield* OrchestrationEngineService;
-  const providerService = yield* ProviderService;
-  const query = yield* ProjectionSnapshotQuery;
+/**
+ * No agent survived the last server. A chat it left as working reads as cut
+ * off, and so does one with a message no agent got (`undelivered`).
+ */
+export const reconcileProviderSessions = (
+  undelivered: UndeliveredMessages = NO_UNDELIVERED_MESSAGES,
+) =>
+  Effect.gen(function* () {
+    const directory = yield* ProviderSessionDirectory;
+    const orchestrationEngine = yield* OrchestrationEngineService;
+    const providerService = yield* ProviderService;
+    const query = yield* ProjectionSnapshotQuery;
 
-  const liveThreadIds = new Set(
-    (yield* providerService.listSessions()).map((session) => session.threadId),
-  );
-  const { threads } = yield* query.getCommandReadModel();
-  const orphanedThreads = threads.filter(
-    (thread) =>
-      thread.session !== null &&
-      (thread.session.status === "starting" ||
-        thread.session.status === "running" ||
-        thread.session.activeTurnId !== null) &&
-      !liveThreadIds.has(thread.id),
-  );
-
-  for (const thread of orphanedThreads) {
-    const session = thread.session;
-    if (session === null) {
-      continue;
-    }
-    yield* Effect.gen(function* () {
-      const binding = yield* directory.getBinding(thread.id);
-      if (Option.isSome(binding)) {
-        yield* directory.upsert({
-          ...binding.value,
-          status: "stopped",
-          runtimePayload: { activeTurnId: null },
-        });
-      }
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterrupts(cause)
-          ? Effect.failCause(cause)
-          : Effect.logWarning("failed to reconcile orphaned provider session directory binding", {
-              threadId: thread.id,
-              cause,
-            }),
-      ),
+    const liveThreadIds = new Set(
+      (yield* providerService.listSessions()).map((session) => session.threadId),
+    );
+    const { threads } = yield* query.getCommandReadModel();
+    const waiting = new Set(undelivered.rows.map((row) => row.threadId));
+    const orphanedThreads = threads.filter(
+      (thread) =>
+        !liveThreadIds.has(thread.id) &&
+        (thread.session?.status === "starting" ||
+          thread.session?.status === "running" ||
+          (thread.session?.activeTurnId ?? null) !== null ||
+          (waiting.has(thread.id) && !thread.deletedAt)),
     );
 
-    yield* Effect.gen(function* () {
-      const reconciledAt = new Date().toISOString();
-      yield* orchestrationEngine.dispatch({
-        type: "thread.session.set",
-        commandId: CommandId.make(crypto.randomUUID()),
+    for (const thread of orphanedThreads) {
+      // A first message that never got an agent has no session yet.
+      const session = thread.session ?? {
         threadId: thread.id,
-        session: {
-          ...session,
-          status: "error",
-          activeTurnId: null,
-          lastError: ORPHANED_PROVIDER_SESSION_ERROR,
-          updatedAt: reconciledAt,
-        },
-        createdAt: reconciledAt,
-      });
-    }).pipe(
-      Effect.retry({ times: 1 }),
-      Effect.catchCause((cause) =>
-        Cause.hasInterrupts(cause)
-          ? Effect.failCause(cause)
-          : Effect.logWarning("failed to settle orphaned provider session projection", {
-              threadId: thread.id,
-              cause,
-            }),
-      ),
-    );
-  }
-}).pipe(
-  Effect.catchCause((cause) =>
-    Cause.hasInterrupts(cause)
-      ? Effect.failCause(cause)
-      : Effect.logWarning("provider session startup reconciliation failed", { cause }),
-  ),
-);
+        providerName: null,
+        runtimeMode: thread.runtimeMode,
+      };
+      yield* Effect.gen(function* () {
+        const binding = yield* directory.getBinding(thread.id);
+        if (Option.isSome(binding)) {
+          yield* directory.upsert({
+            ...binding.value,
+            status: "stopped",
+            runtimePayload: { activeTurnId: null },
+          });
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.failCause(cause)
+            : Effect.logWarning("failed to reconcile orphaned provider session directory binding", {
+                threadId: thread.id,
+                cause,
+              }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const reconciledAt = new Date().toISOString();
+        yield* orchestrationEngine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.make(crypto.randomUUID()),
+          threadId: thread.id,
+          session: {
+            ...session,
+            status: "error",
+            activeTurnId: null,
+            lastError: ORPHANED_PROVIDER_SESSION_ERROR,
+            updatedAt: reconciledAt,
+          },
+          createdAt: reconciledAt,
+        });
+      }).pipe(
+        Effect.retry({ times: 1 }),
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.failCause(cause)
+            : Effect.logWarning("failed to settle orphaned provider session projection", {
+                threadId: thread.id,
+                cause,
+              }),
+        ),
+      );
+    }
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause)
+        ? Effect.failCause(cause)
+        : Effect.logWarning("provider session startup reconciliation failed", { cause }),
+    ),
+  );
 
 export const makeServerRuntimeStartup = Effect.gen(function* () {
   watchDaemonStop();
@@ -529,6 +546,10 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
       ),
     );
 
+    const undelivered = yield* readUndeliveredMessages.pipe(
+      Effect.provide(ProjectionTurnRepositoryLive),
+    );
+
     yield* Effect.logDebug("startup phase: starting orchestration reactors");
     yield* runStartupPhase(
       "reactors.start",
@@ -554,7 +575,7 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
       }),
     );
 
-    yield* runStartupPhase("provider-sessions.reconcile", reconcileProviderSessions);
+    yield* runStartupPhase("provider-sessions.reconcile", reconcileProviderSessions(undelivered));
     // An update of Uno Work cut agents off: each gets one continuation, once
     // the updater is happy with this daemon (selfUpdateTurns.ts). Then the
     // watcher holds "Update when they finish" and, while an update is on its
@@ -562,8 +583,9 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
     yield* Effect.forkScoped(
       runStartupPhase(
         "self-update.continue",
-        continueTurnsAfterSelfUpdate.pipe(
-          Effect.andThen(continueTurnsAfterRestart),
+        continueTurnsAfterSelfUpdate(undelivered).pipe(
+          Effect.andThen(continueTurnsAfterRestart(undelivered)),
+          Effect.andThen(tellMessagesTheRestartLost(undelivered)),
           Effect.provide(ManagerConnectorPendingReplyRepositoryLive),
           Effect.ignore,
         ),

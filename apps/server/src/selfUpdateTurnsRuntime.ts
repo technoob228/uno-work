@@ -54,6 +54,13 @@ import {
   writeTurnsSnapshot,
   type WorkingTurn,
 } from "./selfUpdateTurns.ts";
+import {
+  deliverAgain,
+  leftOf,
+  messagesOnTheirWay,
+  tellUndeliveredMessages,
+  type UndeliveredMessages,
+} from "./undeliveredMessages.ts";
 
 /** When this daemon process started: tells "the update that restarted us" from "the one ahead". */
 export const PROCESS_STARTED_AT = Date.now() - process.uptime() * 1_000;
@@ -71,7 +78,17 @@ const UPDATER_SETTLE_MAX_MS = 3 * 60_000;
 export const workingTurnsNow = Effect.gen(function* () {
   const query = yield* ProjectionSnapshotQuery;
   const { threads } = yield* query.getCommandReadModel();
-  return workingTurnsOf(threads);
+  const working = new Map<string, WorkingTurn>(
+    workingTurnsOf(threads).map((turn) => [turn.threadId, turn]),
+  );
+  // A message still on its way to its turn is work too: nothing in the chat's
+  // own state says so yet.
+  for (const { threadId, turnId } of yield* messagesOnTheirWay) {
+    if ((working.get(threadId)?.turnId ?? null) === null) {
+      working.set(threadId, { threadId, turnId });
+    }
+  }
+  return [...working.values()];
 });
 
 /**
@@ -235,6 +252,28 @@ const sendContinuation = (thread: OrchestrationThread, noteBody: string) =>
   );
 
 /**
+ * What a chat needs to go on: the messages its agent never got, and, when a
+ * turn was cut off (or nothing else says what happened), the short note. The
+ * note alone would leave the agent guessing what it was asked.
+ */
+const goOn = (input: {
+  readonly turn: WorkingTurn;
+  readonly thread: OrchestrationThread;
+  readonly noteBody: string;
+  readonly undelivered: UndeliveredMessages | undefined;
+}) =>
+  Effect.gen(function* () {
+    const { turn, thread, noteBody, undelivered } = input;
+    const left = undelivered === undefined ? undefined : leftOf(undelivered, turn.threadId);
+    const noted =
+      turn.turnId !== null || left?.cutOffTurn === true || left?.messages !== true
+        ? yield* sendContinuation(thread, noteBody)
+        : false;
+    if (undelivered === undefined || left?.messages !== true) return noted;
+    return (yield* deliverAgain(undelivered, turn.threadId)) || noted;
+  });
+
+/**
  * While this daemon stops (a restart, a deploy, the computer shutting down):
  * who was working, for the next one. Runs before the provider sessions are
  * torn down, and nothing has marked those turns as failed: runtime events are
@@ -273,13 +312,17 @@ export const rememberTurnsCutByDesktopRestart = Effect.gen(function* () {
  * the previous daemon remembered at its clean stop one continuation. Nothing
  * to read after a crash.
  */
-export const continueTurnsAfterRestart = Effect.gen(function* () {
-  const config = yield* ServerConfig;
-  if (config.mode !== "desktop" && !selfUpdatePathsFromEnv()) return;
-  yield* continueTurnsAfterRestartWith({ stateDir: config.stateDir });
-});
+export const continueTurnsAfterRestart = (undelivered: UndeliveredMessages) =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    if (config.mode !== "desktop" && !selfUpdatePathsFromEnv()) return;
+    yield* continueTurnsAfterRestartWith({ stateDir: config.stateDir, undelivered });
+  });
 
-export const continueTurnsAfterRestartWith = (input: { readonly stateDir: string }) =>
+export const continueTurnsAfterRestartWith = (input: {
+  readonly stateDir: string;
+  readonly undelivered?: UndeliveredMessages;
+}) =>
   Effect.gen(function* () {
     const { stateDir } = input;
     const snapshot = yield* Effect.promise(() => readRestartTurns(stateDir));
@@ -298,7 +341,8 @@ export const continueTurnsAfterRestartWith = (input: { readonly stateDir: string
       // Recorded before the dispatch: at most once, even if this daemon dies right after.
       continuedAt[turn.threadId] = now;
       yield* Effect.promise(() => writeRestartContinued(stateDir, continuedAt));
-      if (yield* sendContinuation(thread, RESTART_NOTE_BODY)) sent += 1;
+      const { undelivered } = input;
+      if (yield* goOn({ turn, thread, noteBody: RESTART_NOTE_BODY, undelivered })) sent += 1;
     }
     yield* Effect.logInfo("restart: continued the chats a clean stop cut off").pipe(
       Effect.annotateLogs({ cutOff: snapshot.turns.length, continued: sent }),
@@ -319,23 +363,26 @@ export const continueTurnsAfterRestartWith = (input: { readonly stateDir: string
  * provider session resumes from its saved cursor), once per chat per update.
  * Run forked; never fails.
  */
-export const continueTurnsAfterSelfUpdate = Effect.gen(function* () {
-  if (!selfUpdatePathsFromEnv()) return;
-  const config = yield* ServerConfig;
-  yield* continueTurnsAfterSelfUpdateWith({
-    stateDir: config.stateDir,
-    controller: selfUpdateController(),
-    processStartedAt: PROCESS_STARTED_AT,
+export const continueTurnsAfterSelfUpdate = (undelivered: UndeliveredMessages) =>
+  Effect.gen(function* () {
+    if (!selfUpdatePathsFromEnv()) return;
+    const config = yield* ServerConfig;
+    yield* continueTurnsAfterSelfUpdateWith({
+      stateDir: config.stateDir,
+      controller: selfUpdateController(),
+      processStartedAt: PROCESS_STARTED_AT,
+      undelivered,
+    });
   });
-});
 
 export const continueTurnsAfterSelfUpdateWith = (input: {
   readonly stateDir: string;
   readonly controller: SelfUpdateController;
   readonly processStartedAt: number;
+  readonly undelivered?: UndeliveredMessages;
 }) =>
   Effect.gen(function* () {
-    const { stateDir, controller, processStartedAt } = input;
+    const { stateDir, controller, processStartedAt, undelivered } = input;
     const snapshot = yield* Effect.promise(() => readTurnsSnapshot(stateDir));
     if (snapshot === null) return;
 
@@ -378,7 +425,7 @@ export const continueTurnsAfterSelfUpdateWith = (input: {
       yield* Effect.promise(() => writeContinuedThreads(stateDir, runKey, continued));
       continuedAt[turn.threadId] = Date.now();
       yield* Effect.promise(() => writeRestartContinued(stateDir, continuedAt));
-      if (yield* sendContinuation(thread, UPDATE_RESTART_NOTE_BODY)) sent += 1;
+      if (yield* goOn({ turn, thread, noteBody: UPDATE_RESTART_NOTE_BODY, undelivered })) sent += 1;
     }
     yield* Effect.promise(() => clearTurnsSnapshot(stateDir));
     if (snapshot.turns.length > 0) {
@@ -395,3 +442,7 @@ export const continueTurnsAfterSelfUpdateWith = (input: {
           }),
     ),
   );
+
+/** Last of the three: what neither of the two above handed over again is told in its chat. */
+export const tellMessagesTheRestartLost = (undelivered: UndeliveredMessages) =>
+  tellUndeliveredMessages(undelivered, hasOpenConnectorReply);

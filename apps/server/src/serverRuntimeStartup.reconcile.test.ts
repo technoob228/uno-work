@@ -18,6 +18,7 @@ import { ProviderSessionDirectoryPersistenceError } from "./provider/Errors.ts";
 import * as ProviderService from "./provider/Services/ProviderService.ts";
 import * as ProviderSessionDirectory from "./provider/Services/ProviderSessionDirectory.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import type { UndeliveredMessages } from "./undeliveredMessages.ts";
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 const updatedAt = "2026-08-20T12:00:00.000Z";
@@ -66,10 +67,11 @@ const queryWithThreads = (threads: ReadonlyArray<ReturnType<typeof makeThread>>)
 const runReconciliation = (input: {
   readonly threads: ReadonlyArray<ReturnType<typeof makeThread>>;
   readonly liveThreadIds?: ReadonlyArray<ThreadId>;
+  readonly undelivered?: UndeliveredMessages;
   readonly directory: ProviderSessionDirectory.ProviderSessionDirectory["Service"];
   readonly dispatch: OrchestrationEngine.OrchestrationEngineService["Service"]["dispatch"];
 }) =>
-  ServerRuntimeStartup.reconcileProviderSessions.pipe(
+  ServerRuntimeStartup.reconcileProviderSessions(input.undelivered).pipe(
     Effect.provideService(
       ProjectionSnapshotQuery.ProjectionSnapshotQuery,
       queryWithThreads(input.threads),
@@ -264,7 +266,7 @@ it.effect("retries failed projections and continues after a persistent failure",
 
 it.effect("does not fail startup when the live provider session inventory cannot be read", () => {
   let queried = false;
-  return ServerRuntimeStartup.reconcileProviderSessions.pipe(
+  return ServerRuntimeStartup.reconcileProviderSessions().pipe(
     Effect.provideService(ProjectionSnapshotQuery.ProjectionSnapshotQuery, {
       getCommandReadModel: () =>
         Effect.sync(() => {

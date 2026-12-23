@@ -6,7 +6,7 @@
  *
  * @module ProviderCommandReactor
  */
-import type { ThreadId } from "@t3tools/contracts";
+import type { OrchestrationEvent, ThreadId } from "@t3tools/contracts";
 import { Context } from "effect";
 import type { Effect, Scope } from "effect";
 
@@ -24,6 +24,11 @@ export type ProviderSessionPrewarmOutcome =
   | "busy"
   | "skipped"
   | "failed";
+
+export type TurnStartRequestedEvent = Extract<
+  OrchestrationEvent,
+  { type: "thread.turn-start-requested" }
+>;
 
 /**
  * ProviderCommandReactorShape - Service API for provider command reactors.
@@ -59,6 +64,13 @@ export interface ProviderCommandReactorShape {
     threadId: ThreadId,
     options?: { readonly restart?: boolean },
   ) => Effect.Effect<ProviderSessionPrewarmOutcome>;
+
+  /**
+   * Hand a message over that the last server took and never got to an agent
+   * (undeliveredMessages.ts): the same request, on the same queue as new ones.
+   * Optional: test doubles omit it.
+   */
+  readonly deliverAgain?: (event: TurnStartRequestedEvent) => Effect.Effect<void>;
 }
 
 /**

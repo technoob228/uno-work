@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import { ServerConfig } from "./config.ts";
 import * as OrchestrationEngine from "./orchestration/Services/OrchestrationEngine.ts";
 import * as ProjectionSnapshotQuery from "./orchestration/Services/ProjectionSnapshotQuery.ts";
+import { ProviderCommandReactor } from "./orchestration/Services/ProviderCommandReactor.ts";
 import {
   ManagerConnectorPendingReplyRepository,
   type ConnectorPendingReply,
@@ -123,6 +124,11 @@ const provide =
           Effect.sync(() => input.dispatched?.push(command)).pipe(Effect.as({ sequence: 1 })),
         streamDomainEvents: Stream.empty,
       } as unknown as OrchestrationEngine.OrchestrationEngineService["Service"]),
+      // Nothing is undelivered here: undeliveredMessages.test.ts has those.
+      Effect.provideService(ProviderCommandReactor, {
+        start: () => Effect.void,
+        drain: Effect.void,
+      }),
       Effect.provideService(ManagerConnectorPendingReplyRepository, {
         listByThread: ({ threadId }: { threadId: ThreadId }) =>
           Effect.succeed(

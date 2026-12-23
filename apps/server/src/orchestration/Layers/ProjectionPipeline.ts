@@ -29,6 +29,7 @@ import {
   ProjectionTurnRepository,
 } from "../../persistence/Services/ProjectionTurns.ts";
 import { ProjectionThreadRepository } from "../../persistence/Services/ProjectionThreads.ts";
+import { TurnStartInbox } from "../../persistence/Services/TurnStartInbox.ts";
 import { ProjectionPendingApprovalRepositoryLive } from "../../persistence/Layers/ProjectionPendingApprovals.ts";
 import { ProjectionProjectRepositoryLive } from "../../persistence/Layers/ProjectionProjects.ts";
 import { ProjectionStateRepositoryLive } from "../../persistence/Layers/ProjectionState.ts";
@@ -37,6 +38,7 @@ import { ProjectionThreadMessageRepositoryLive } from "../../persistence/Layers/
 import { ProjectionThreadProposedPlanRepositoryLive } from "../../persistence/Layers/ProjectionThreadProposedPlans.ts";
 import { ProjectionThreadSessionRepositoryLive } from "../../persistence/Layers/ProjectionThreadSessions.ts";
 import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
+import { TurnStartInboxLive } from "../../persistence/Layers/TurnStartInbox.ts";
 import { ProjectionThreadRepositoryLive } from "../../persistence/Layers/ProjectionThreads.ts";
 import { ServerConfig } from "../../config.ts";
 import { isOnPersonsBehalf, startedByFromOrigin } from "../commandOrigin.ts";
@@ -482,6 +484,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
     const projectionThreadActivityRepository = yield* ProjectionThreadActivityRepository;
     const projectionThreadSessionRepository = yield* ProjectionThreadSessionRepository;
     const projectionTurnRepository = yield* ProjectionTurnRepository;
+    const turnStartInbox = yield* TurnStartInbox;
     const projectionPendingApprovalRepository = yield* ProjectionPendingApprovalRepository;
 
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1873,10 +1876,39 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
           ),
         );
 
+    /**
+     * Only for events as they are accepted, never for a replay of old ones:
+     * the inbox is about what this server still owes, not a view of the store.
+     */
+    const noteTurnStart = (event: OrchestrationEvent) => {
+      switch (event.type) {
+        case "thread.turn-start-requested":
+          return turnStartInbox.accept({
+            sequence: event.sequence,
+            threadId: event.payload.threadId,
+            messageId: event.payload.messageId,
+            acceptedAt: event.occurredAt,
+          });
+        case "thread.session-set": {
+          const { status, activeTurnId } = event.payload.session;
+          return status === "running" && activeTurnId !== null
+            ? turnStartInbox.recorded({ threadId: event.payload.threadId, turnId: activeTurnId })
+            : Effect.void;
+        }
+        case "thread.turn-interrupt-requested":
+        case "thread.session-stop-requested":
+        case "thread.deleted":
+          return turnStartInbox.settleThread({ threadId: event.payload.threadId });
+        default:
+          return Effect.void;
+      }
+    };
+
     const projectEvent: OrchestrationProjectionPipelineShape["projectEvent"] = (event) =>
       Effect.forEach(projectors, (projector) => runProjectorForEvent(projector, event), {
         concurrency: 1,
       }).pipe(
+        Effect.andThen(noteTurnStart(event)),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.provideService(ServerConfig, serverConfig),
@@ -1923,6 +1955,7 @@ export const OrchestrationProjectionPipelineLive = Layer.effect(
   Layer.provideMerge(ProjectionThreadActivityRepositoryLive),
   Layer.provideMerge(ProjectionThreadSessionRepositoryLive),
   Layer.provideMerge(ProjectionTurnRepositoryLive),
+  Layer.provideMerge(TurnStartInboxLive),
   Layer.provideMerge(ProjectionPendingApprovalRepositoryLive),
   Layer.provideMerge(ProjectionStateRepositoryLive),
 );
