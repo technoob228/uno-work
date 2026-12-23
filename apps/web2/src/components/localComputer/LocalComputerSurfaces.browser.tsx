@@ -22,6 +22,7 @@ import { localComputer, useLocalComputer } from "../../localComputer/localComput
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   useNavigate: () => vi.fn(),
+  useLocation: () => "/settings/my-computer",
 }));
 vi.mock("../assistants/TeammateAccess", () => ({
   useConnectorItems: () => ({ items: [], loading: false }),
@@ -42,6 +43,7 @@ vi.mock("../settings/useSettingsScope", async (original) => ({
 }));
 
 import { ConnectorsSettings } from "../settings/ConnectorsSettings";
+import { MyComputerTrustSettings } from "../settings/MyComputerTrustSettings";
 import { ConnectorsList } from "../setup/steps/ConnectorsStep";
 import { LocalComputerMenuItems } from "./LocalComputerConnector";
 
@@ -76,22 +78,24 @@ afterEach(() => {
   writePrimaryEnvironmentDescriptor(null);
 });
 
-describe("Settings → Connectors", () => {
-  it("has a Your computer section for an account with the feature", async () => {
+describe("Settings", () => {
+  it("Computers → Cloud permissions connects a computer when there is none", async () => {
     status = { enabled: true, computers: [] };
-    await show(<ConnectorsSettings />);
-    await expect.element(page.getByText("Your computer")).toBeVisible();
-    await page.getByTestId("connector-connect").click();
+    await show(<MyComputerTrustSettings />);
+    await expect.element(page.getByText("No computer connected")).toBeVisible();
+    await page.getByRole("button", { name: "Connect computer" }).click();
     expect(useLocalComputer.getState().dialog).toBe("connect");
   });
 
-  it("has no trace of it otherwise", async () => {
-    status = { enabled: false, computers: [] };
-    await show(<ConnectorsSettings />);
-    await expect.element(page.getByTestId("settings-connectors")).toBeVisible();
-    await new Promise((done) => setTimeout(done, 300));
-    await expect.element(page.getByText("Your computer")).not.toBeInTheDocument();
-    await expect.element(page.getByTestId("connector-my-computer")).not.toBeInTheDocument();
+  it("Connectors leave the computer to the Computers page, with the feature or without", async () => {
+    for (const enabled of [true, false]) {
+      status = { enabled, computers: [] };
+      const screen = await show(<ConnectorsSettings />);
+      await expect.element(page.getByTestId("settings-connectors")).toBeVisible();
+      await new Promise((done) => setTimeout(done, 300));
+      await expect.element(page.getByTestId("connector-my-computer")).not.toBeInTheDocument();
+      await screen.unmount();
+    }
   });
 });
 

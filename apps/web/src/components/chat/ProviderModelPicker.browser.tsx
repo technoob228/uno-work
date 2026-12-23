@@ -405,6 +405,22 @@ function getSidebarButton(instanceId: string): HTMLButtonElement {
   return button!;
 }
 
+/**
+ * Gemini CLI stays off the rail until it is in use (secondaryHarnesses.ts):
+ * the search is the way to set it up.
+ */
+async function openGeminiSetup() {
+  expect(getSidebarProviderOrder()).not.toContain("gemini");
+  await page.getByPlaceholder("Search models...").fill("gemini");
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-model-picker-setup-row="gemini"]')).not.toBeNull();
+  });
+  // By keyboard: this file loads no styles, and the mouse waits for ever on the
+  // full-size blurred Gemini icon while the page is still slow to draw it.
+  await userEvent.keyboard("{ArrowDown}");
+  await userEvent.keyboard("{Enter}");
+}
+
 function getSidebarProviderOrder() {
   return Array.from(document.querySelectorAll<HTMLElement>("[data-model-picker-provider]")).map(
     (element) => element.dataset.modelPickerProvider ?? "",
@@ -1620,7 +1636,7 @@ describe("ProviderModelPicker", () => {
 
     try {
       await page.getByRole("button").click();
-      await userEvent.click(getSidebarButton("gemini"));
+      await openGeminiSetup();
       const pane = () =>
         document.querySelector<HTMLElement>('[data-model-picker-pane="install"]')?.textContent ??
         "";
@@ -1678,7 +1694,7 @@ describe("ProviderModelPicker", () => {
     });
     try {
       await page.getByRole("button").click();
-      await userEvent.click(getSidebarButton("gemini"));
+      await openGeminiSetup();
       await vi.waitFor(() => {
         expect(document.querySelector("[data-gemini-antigravity]")?.textContent).toBe(
           GEMINI_ANTIGRAVITY_DETECTED_MESSAGE,

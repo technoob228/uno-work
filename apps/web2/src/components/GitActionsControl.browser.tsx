@@ -162,7 +162,7 @@ vi.mock("~/composerDraftStore", async () => {
     },
     useComposerDraftStore: Object.assign(
       (selector: (state: unknown) => unknown) => selector(draftStoreState),
-      { getState: () => draftStoreState },
+      { getState: () => draftStoreState, subscribe: () => () => {} },
     ),
     markPromotedDraftThread: vi.fn(),
     markPromotedDraftThreadByRef: vi.fn(),

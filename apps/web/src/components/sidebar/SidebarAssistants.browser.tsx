@@ -129,7 +129,7 @@ describe("the Assistants header", () => {
   it("the gear opens every assistant and the way into each one's settings", async () => {
     const screen = await mount();
     await userEvent.hover(screen.getByTestId("sidebar-assistants-settings"));
-    await expect.element(screen.getByText("All assistants and their settings")).toBeVisible();
+    await expect.element(screen.getByText("All bots and their settings")).toBeVisible();
     await screen.getByTestId("sidebar-assistants-settings").click();
     expect(navigate).toHaveBeenCalledWith({ to: "/assistants" });
   });
