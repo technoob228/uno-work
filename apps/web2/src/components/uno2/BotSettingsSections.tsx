@@ -185,7 +185,7 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2 px-5 py-3">
-              {!telegram?.chat_id ? (
+              {!telegram?.chat_id || linking.url ? (
                 <TelegramLinkControls linking={linking} linked={false} quiet={editing} />
               ) : null}
               {/* Without a chat it opens a bot that answers nobody: the link above comes first. */}
@@ -215,7 +215,7 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
               >
                 Update token
               </QuietButton>
-              {telegram?.chat_id ? (
+              {telegram?.chat_id && !linking.url ? (
                 <TelegramLinkControls linking={linking} linked quiet />
               ) : null}
               <TextAction
@@ -522,7 +522,10 @@ function TelegramConnectForm(props: {
   const shown =
     problem ??
     (props.usernameNeeded
-      ? { field: "username", error: "Add the bot’s username, then try again." }
+      ? {
+          field: "username",
+          error: `${telegram?.username ? "Check" : "Add"} the bot’s username, then try again.`,
+        }
       : null);
   const fieldError = (field: string) =>
     shown?.field === field ? (

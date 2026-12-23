@@ -100,7 +100,7 @@ export function TelegramLinkControls(props: {
   if (url) {
     // A link, not window.open: browsers block a window opened after a request.
     return (
-      <>
+      <div className="flex basis-full flex-wrap items-center gap-3">
         <a
           href={url}
           target="_blank"
@@ -119,7 +119,7 @@ export function TelegramLinkControls(props: {
         >
           New link
         </TextAction>
-      </>
+      </div>
     );
   }
   const button = {
