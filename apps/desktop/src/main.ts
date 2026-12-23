@@ -576,6 +576,7 @@ function getSummonController(): SummonController | null {
   if (!uno2Lifetime || isQuitting) return null;
   return (summon ??= createSummonController({
     preloadPath: Path.join(__dirname, "preload.cjs"),
+    getPageArguments: () => (windowFirst ? [WINDOW_FIRST_PAGE_ARG] : []),
     getAppBaseUrl: () =>
       resolveDesktopSummonBaseUrl({
         isDevelopment,
@@ -816,10 +817,18 @@ function confirmUno2Launch(window: BrowserWindow): void {
     ? `document.documentElement.dataset.unoMounted === "1"`
     : `Boolean(document.querySelector("#root")?.childElementCount &&
             (${isDevelopment} || document.querySelector('script[src*="/assets2/"]')))`;
+  const over = () => {
+    // Closed before it was up (macOS): nothing is late. The next window asks again.
+    if (windowFirst && launchTimer && window.isDestroyed()) {
+      clearTimeout(launchTimer);
+      launchTimer = undefined;
+    }
+    return !launchTimer || window.isDestroyed() || isQuitting;
+  };
   const checkContent = async () => {
-    if (!launchTimer || window.isDestroyed() || isQuitting) return;
+    if (over()) return;
     const ready = await window.webContents.executeJavaScript(mounted).catch(() => false);
-    if (!launchTimer || window.isDestroyed() || isQuitting) return;
+    if (over()) return;
     if (!ready) {
       setTimeout(() => void checkContent(), 200).unref();
       return;
@@ -1874,6 +1883,8 @@ function registerDesktopProtocol(): void {
 }
 
 function dispatchMenuAction(action: string): void {
+  // No window yet, and nothing to open it with: it comes by itself in a moment.
+  if (carryingDrafts) return;
   const existingWindow =
     BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0];
   const targetWindow = existingWindow ?? createWindow();
@@ -1919,7 +1930,7 @@ function handleCheckForUpdatesMenuClick(): void {
     return;
   }
 
-  if (!BrowserWindow.getAllWindows().length) {
+  if (!BrowserWindow.getAllWindows().length && !carryingDrafts) {
     mainWindow = createWindow();
   }
   void checkForUpdatesFromMenu();

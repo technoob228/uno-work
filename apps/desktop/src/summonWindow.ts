@@ -99,6 +99,8 @@ const CAPTURE_JPEG_QUALITY = 82;
 
 export interface SummonControllerDeps {
   readonly preloadPath: string;
+  /** What the preload is told about this launch ("window first"); asked when the window is made. */
+  readonly getPageArguments?: () => string[];
   readonly getAppBaseUrl: () => string | null;
   readonly getMainWindow: () => BrowserWindow | null;
   /**
@@ -707,6 +709,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       title: `${deps.getAppDisplayName()} Quick Bar`,
       webPreferences: {
         preload: deps.preloadPath,
+        additionalArguments: deps.getPageArguments?.() ?? [],
         autoplayPolicy: "no-user-gesture-required",
         backgroundThrottling: false,
         contextIsolation: true,
