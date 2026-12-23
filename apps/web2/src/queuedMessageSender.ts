@@ -129,6 +129,11 @@ function stillAwaitingAck(threadKey: string, chat: QueuedChatState, now: number)
   return !acknowledged;
 }
 
+/** A message of "Up next" has just gone to this chat, and the computer hasn't shown its turn yet. */
+export function queuedTurnUnderWay(threadKey: string, chat: QueuedChatState, now: number): boolean {
+  return inFlight.has(threadKey) || stillAwaitingAck(threadKey, chat, now);
+}
+
 /** What goes now: per chat with a queue, its first message if the chat is free. */
 export function dueQueuedMessages(
   queues: Readonly<Record<string, ReadonlyArray<QueuedChatMessage>>>,
@@ -214,7 +219,8 @@ export function sendDueQueuedMessagesOnce(deps: QueuedSenderDeps): Promise<void>
   return Promise.all(due.map((entry) => send(entry, deps))).then(() => undefined);
 }
 
-function readChatFromStore(ref: ScopedThreadRef): QueuedChatState | null {
+/** A chat as the chat list knows it; null while it isn't known here. */
+export function readChatFromStore(ref: ScopedThreadRef): QueuedChatState | null {
   const environment = selectEnvironmentState(useStore.getState(), ref.environmentId);
   const summary = environment.sidebarThreadSummaryById[ref.threadId];
   const shell = environment.threadShellById[ref.threadId];

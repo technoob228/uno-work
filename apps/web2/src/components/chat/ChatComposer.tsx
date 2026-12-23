@@ -3,7 +3,6 @@ import type {
   ApprovalRequestId,
   EnvironmentId,
   ModelSelection,
-  ModelCapabilities,
   ProjectEntry,
   ProviderApprovalDecision,
   ProviderInteractionMode,
@@ -215,6 +214,7 @@ import {
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { homeRecordingPrefill, recordingGoesNow } from "../../screenRecording/homeRecording";
+import { deriveImageAttachmentSupport } from "./imageAttachmentSupport";
 import { useRecordingBox } from "../../screenRecording/RecordingAutoSend";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import { useTeammateOfThread } from "../assistants/useAssistantTeam";
@@ -239,40 +239,6 @@ function inferVideoMimeType(file: File): VideoMimeType | null {
   if (lowerName.endsWith(".mov")) return "video/quicktime";
   if (lowerName.endsWith(".webm")) return "video/webm";
   return null;
-}
-
-type ImageAttachmentSupport = "supported" | "unsupported" | "unknown";
-
-// Claude, Codex, Gemini CLI, Grok and Antigravity always take images; their model lists simply
-// carry no vision metadata, so "unknown" would nag on every screenshot.
-const PROVIDERS_WITH_IMAGE_INPUT: ReadonlySet<string> = new Set([
-  "claudeAgent",
-  "codex",
-  "gemini",
-  "grok",
-  "antigravity",
-]);
-
-function deriveImageAttachmentSupport(
-  capabilities: ModelCapabilities | null | undefined,
-  provider?: string | null,
-): ImageAttachmentSupport {
-  if (provider && PROVIDERS_WITH_IMAGE_INPUT.has(provider)) return "supported";
-  const metadata = capabilities?.metadata;
-  if (!metadata) return "unknown";
-  const supports = metadata.supports;
-  const supportsImages =
-    supports?.attachments === true ||
-    supports?.vision === true ||
-    metadata.modalities?.input?.some((modality) => modality.toLowerCase() === "image") === true;
-  if (supportsImages) return "supported";
-
-  const hasKnownNegativeSupport = supports?.attachments === false || supports?.vision === false;
-  const modalitiesExcludeImages =
-    Array.isArray(metadata.modalities?.input) &&
-    !metadata.modalities.input.some((modality) => modality.toLowerCase() === "image");
-  if (hasKnownNegativeSupport || modalitiesExcludeImages) return "unsupported";
-  return "unknown";
 }
 
 function formatVideoProgressLabel(video: ComposerVideoAttachment): string {
@@ -2234,14 +2200,15 @@ export const ChatComposer = memo(
         text: promptRef.current,
         attachments: composerSendState.hasSendableContent ? 1 : 0,
       });
-      if (next.kind === "wait") return;
+      // The agent is still at work here: it goes when the agent is done.
+      if (next.kind === "wait" || (next.kind === "send" && chatIsBusy)) return;
       if (next.kind !== "none") keepRecordingForPerson(composerRecording.threadKey);
       const prefill = homeRecordingPrefill(composerRecording, promptRef.current);
       if (!prefill.mark) return;
       markRecordingPrefilled(composerRecording.threadKey);
       if (prefill.text !== null) setPromptFromTraits(prefill.text);
-      // "With the agent": it goes by itself, unless the agent is still at work here.
-      if (next.kind === "send" && !chatIsBusy) submitComposerRef.current();
+      // "With the agent": it goes by itself.
+      if (next.kind === "send") submitComposerRef.current();
     }, [
       chatIsBusy,
       composerRecording,
