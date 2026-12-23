@@ -4167,6 +4167,12 @@ const makeTelegramConnector = Effect.gen(function* () {
       concurrency: 4,
       discard: true,
     });
+    // Only a long poll slows this loop down. With every bot waiting for its
+    // next try there is none, and the loop would spin on a whole core.
+    const runtimes = yield* Effect.forEach(enabled, ({ projectId }) => getRuntime(projectId));
+    if (runtimes.every((runtime) => isBackingOff(runtime.health, Date.now()))) {
+      yield* Effect.sleep(IDLE_RECHECK);
+    }
   });
 
   // Proactive push (reminders/notifications): resolve the bot token from the

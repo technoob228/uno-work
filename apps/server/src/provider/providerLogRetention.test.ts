@@ -35,6 +35,11 @@ describe("providerLogsToDelete", () => {
     expect(providerLogsToDelete([file("a.log", 1, 15 * 24)], NOW, limits)).toEqual(["a.log"]);
   });
 
+  it("keeps the older parts of a log in use: they are being renamed", () => {
+    const files = [file("live.log", 60, 0.5), file("live.log.1", 60, 20 * 24), file("b.log", 9, 3)];
+    expect(providerLogsToDelete(files, NOW, limits)).toEqual(["b.log"]);
+  });
+
   it("never touches a log in use or a file that is not a log", () => {
     const files = [file("live.log", 500, 0.5), file("notes.txt", 500, 99 * 24)];
     expect(providerLogsToDelete(files, NOW, limits)).toEqual([]);

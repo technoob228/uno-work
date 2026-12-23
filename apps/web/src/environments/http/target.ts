@@ -30,6 +30,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { getPrimaryKnownEnvironment } from "../primary";
 import { resolvePrimaryEnvironmentHttpUrl } from "../primary/target";
 import { getSavedEnvironmentRecord, readSavedEnvironmentBearerToken } from "../runtime/catalog";
+import { getSelfHealNeedsAttention } from "../runtime/selfHeal";
 
 /** Where an owner HTTP request for a given environment should go. */
 export type EnvironmentHttpTarget =
@@ -93,6 +94,11 @@ export async function resolveEnvironmentHttpTarget(
 ): Promise<EnvironmentHttpTarget> {
   if (isPrimaryEnvironmentId(environmentId)) {
     return { kind: "primary" };
+  }
+
+  const attention = getSelfHealNeedsAttention(environmentId);
+  if (attention) {
+    throw new EnvironmentUnavailableError(environmentId, attention.message);
   }
 
   const record = getSavedEnvironmentRecord(environmentId);

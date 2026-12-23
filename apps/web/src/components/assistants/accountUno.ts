@@ -14,10 +14,11 @@ import {
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { listAssistants } from "../../lib/managerApi";
 import type { MachineRow } from "../settings/machineRows";
-import { LOCAL_ASSISTANTS_KEY } from "./useAssistants";
+import { isEnvironmentPollable, LOCAL_ASSISTANTS_KEY } from "./useAssistants";
 
 type HomeRow = Pick<MachineRow, "kind" | "environmentId" | "status" | "isPrimary">;
 
@@ -97,6 +98,7 @@ export function pickAccountUno<T extends { readonly environmentId: string }>(
 /** The account's home computer, where Uno and the personas live. */
 export function useAccountHomeEnvironmentId(): EnvironmentId | null {
   const rows = useMachineRows();
+  const runtimeById = useSavedEnvironmentRuntimeStore((state) => state.byId);
   const environmentIds = useMemo(
     () =>
       [
@@ -106,14 +108,18 @@ export function useAccountHomeEnvironmentId(): EnvironmentId | null {
   );
   // The same query (and cache) as the team's lists of assistants.
   const lists = useQueries({
-    queries: environmentIds.map((environmentId) => ({
-      queryKey: [...LOCAL_ASSISTANTS_KEY, "team", environmentId],
-      queryFn: async () =>
-        (await listAssistants({ environmentId: environmentId as EnvironmentId })).assistants,
-      refetchInterval: 15_000,
-      staleTime: 5_000,
-      retry: false,
-    })),
+    queries: environmentIds.map((environmentId) => {
+      const envId = environmentId as EnvironmentId;
+      const pollable = isEnvironmentPollable(envId, runtimeById[envId]?.connectionState);
+      return {
+        queryKey: [...LOCAL_ASSISTANTS_KEY, "team", environmentId],
+        queryFn: async () => (await listAssistants({ environmentId: envId })).assistants,
+        enabled: pollable,
+        refetchInterval: pollable ? 15_000 : false,
+        staleTime: 5_000,
+        retry: false,
+      };
+    }),
     combine: (results) => results.map((result) => result.data ?? null),
   });
   const claims = useMemo(

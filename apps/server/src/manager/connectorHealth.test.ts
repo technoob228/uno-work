@@ -147,6 +147,11 @@ describe("two programs on one bot", () => {
     runtime = onPollSuccess(runtime, T0 + CONFLICT_CLEAR_MS).runtime;
     const again = onPollFailure(runtime, "conflict", T0 + CONFLICT_CLEAR_MS).runtime;
     expect(again.nextAttemptAtMs).toBe(T0 + CONFLICT_CLEAR_MS + 5_000);
+    // The same when nothing was asked in between: the computer was asleep.
+    let asleep = INITIAL_CONNECTOR_HEALTH;
+    for (let i = 0; i < 6; i += 1) asleep = onPollFailure(asleep, "conflict", T0).runtime;
+    const awake = onPollFailure(asleep, "conflict", T0 + CONFLICT_CLEAR_MS).runtime;
+    expect(awake.nextAttemptAtMs).toBe(T0 + CONFLICT_CLEAR_MS + 5_000);
   });
 });
 

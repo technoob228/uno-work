@@ -664,7 +664,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   });
 
   // What a window gets of a long chat: the newest rows plus every rare one (a
-  // page, a question, an approval, a goal), however old. Only the kinds an agent
+  // page, a question, an approval, a goal) and the last context size, however old. Only the kinds an agent
   // writes by the thousand are cut. One chat had 61 000 rows, 126 MB, and each
   // opening sent them all; the window itself keeps 500 (23.12.2026).
   const listRecentThreadActivityRowsByThread = SqlSchema.findAll({
@@ -699,10 +699,21 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               FROM projection_thread_activities
               WHERE thread_id = ${threadId}
               ORDER BY
-                sequence DESC,
                 created_at DESC,
+                sequence DESC,
                 activity_id DESC
               LIMIT ${RECENT_THREAD_ACTIVITIES}
+            )
+            OR activity_id = (
+              SELECT activity_id
+              FROM projection_thread_activities
+              WHERE thread_id = ${threadId}
+                AND kind = 'context-window.updated'
+              ORDER BY
+                created_at DESC,
+                sequence DESC,
+                activity_id DESC
+              LIMIT 1
             )
           )
         ORDER BY

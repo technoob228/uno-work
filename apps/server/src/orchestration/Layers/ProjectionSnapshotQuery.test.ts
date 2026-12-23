@@ -1100,7 +1100,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           '2026-04-02T00:00:00.000Z', '2026-04-02T00:00:00.000Z'
         )
       `;
-      // Row 1 is an old page, row 2 an old question: both older than the newest rows.
+      // Rows 1 to 4: an old page, a question and two context sizes, all older than the newest rows.
       yield* sql`
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${total})
         INSERT INTO projection_thread_activities (
@@ -1108,7 +1108,8 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
         )
         SELECT
           'long-' || i, ${threadId}, NULL, 'info',
-          CASE i WHEN 1 THEN 'html.render' WHEN 2 THEN 'user-input.requested' ELSE 'tool.updated' END,
+          CASE i WHEN 1 THEN 'html.render' WHEN 2 THEN 'user-input.requested'
+            WHEN 3 THEN 'context-window.updated' WHEN 4 THEN 'context-window.updated' ELSE 'tool.updated' END,
           'row', '{}', i, '2026-04-02T00:00:01.000Z'
         FROM n
       `;
@@ -1119,10 +1120,10 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       const shown = Option.getOrThrow(
         yield* snapshotQuery.getThreadDetailById(threadId, { recentActivitiesOnly: true }),
       );
-      assert.equal(shown.activities.length, RECENT_THREAD_ACTIVITIES + 2);
+      assert.equal(shown.activities.length, RECENT_THREAD_ACTIVITIES + 3);
       assert.deepEqual(
-        shown.activities.slice(0, 3).map((activity) => activity.sequence),
-        [1, 2, 51],
+        shown.activities.slice(0, 4).map((activity) => activity.sequence),
+        [1, 2, 4, 51],
       );
       assert.equal(shown.activities.at(-1)?.sequence, total);
     }),

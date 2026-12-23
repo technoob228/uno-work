@@ -147,7 +147,9 @@ export const onPollFailure = (
 ): HealthTransition => {
   const status = failureStatus(kind);
   const consecutiveFailures = runtime.consecutiveFailures + 1;
-  const conflicts = kind === "conflict" ? runtime.conflicts + 1 : runtime.conflicts;
+  const conflictsSoFar =
+    nowMs - runtime.lastConflictAtMs >= CONFLICT_CLEAR_MS ? 0 : runtime.conflicts;
+  const conflicts = kind === "conflict" ? conflictsSoFar + 1 : conflictsSoFar;
   const statusChanged = runtime.status !== status;
   const shouldWarn = statusChanged || nowMs - runtime.lastWarnedAtMs >= WARN_INTERVAL_MS;
   return {

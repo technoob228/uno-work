@@ -4,7 +4,8 @@
  * Each chat rotates its own log (EventNdjsonLogger: 10 files of 10 MB), but
  * nothing limited the folder: a few hundred chats came to 2 GB. The oldest
  * files go first, once they are too old or the folder is over its limit. A
- * file written to within the last hour stays: its chat is probably running.
+ * file written to within the last hour stays, and so do its rotated ones: the
+ * chat is probably running and may be renaming them right now.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -18,7 +19,7 @@ const RECENT_MS = 60 * 60_000;
 const SWEEP_EVERY = "6 hours";
 
 /** `<chat>.log` and its rotated `<chat>.log.N`; nothing else is ours to delete. */
-const PROVIDER_LOG_FILE = /\.log(\.\d+)?$/;
+const PROVIDER_LOG_FILE = /^.+\.log(\.\d+)?$/;
 
 export interface ProviderLogFile {
   readonly name: string;
@@ -33,10 +34,14 @@ export function providerLogsToDelete(
 ): ReadonlyArray<string> {
   const ours = files.filter((file) => PROVIDER_LOG_FILE.test(file.name));
   let total = ours.reduce((sum, file) => sum + file.bytes, 0);
+  const chatOf = (name: string) => name.replace(/\.\d+$/, "");
+  const running = new Set(
+    ours.filter((file) => nowMs - file.modifiedAtMs < RECENT_MS).map((file) => chatOf(file.name)),
+  );
   const gone: string[] = [];
   for (const file of ours.toSorted((a, b) => a.modifiedAtMs - b.modifiedAtMs)) {
-    const ageMs = nowMs - file.modifiedAtMs;
-    if (ageMs < RECENT_MS || (ageMs < limits.maxAgeMs && total <= limits.maxBytes)) break;
+    if (running.has(chatOf(file.name))) continue;
+    if (nowMs - file.modifiedAtMs < limits.maxAgeMs && total <= limits.maxBytes) break;
     gone.push(file.name);
     total -= file.bytes;
   }

@@ -18,7 +18,7 @@ import { demoDesktop } from "../../demo/demoFlag";
 import { isElectron } from "../../env";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { appPrimaryAction } from "../computer/appPrimaryAction";
-import { computerAppsQueryOptions, MACHINE_APPS_OTHER_COMPUTERS_MS, machineAppsQueryOptions } from "../computer/computerQueries";
+import { computerAppsQueryOptions, MACHINE_APPS_ON_SCREEN_MS, machineAppsQueryOptions } from "../computer/computerQueries";
 import { buildProgramTiles, isBrowserOnMachine } from "../computer/programModel";
 import { type LauncherAppRow, launcherAppState, sortLauncherApps } from "./panelLauncher.logic";
 
@@ -50,7 +50,7 @@ export function useLauncherApps(): {
       machineAppsQueryOptions(
         machine.environmentId as EnvironmentId,
         true,
-        MACHINE_APPS_OTHER_COMPUTERS_MS,
+        MACHINE_APPS_ON_SCREEN_MS,
       ),
     ),
     combine: (all) => ({

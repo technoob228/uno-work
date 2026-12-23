@@ -20,7 +20,7 @@ import { useMachineRows } from "../../hooks/useMachineRows";
 import { appPrimaryAction } from "../computer/appPrimaryAction";
 import {
   computerAppsQueryOptions,
-  MACHINE_APPS_OTHER_COMPUTERS_MS,
+  MACHINE_APPS_ON_SCREEN_MS,
   machineAppsQueryOptions,
 } from "../computer/computerQueries";
 import { buildProgramTiles, isBrowserOnMachine } from "../computer/programModel";
@@ -54,7 +54,7 @@ export function useLauncherApps(): {
       machineAppsQueryOptions(
         machine.environmentId as EnvironmentId,
         true,
-        MACHINE_APPS_OTHER_COMPUTERS_MS,
+        MACHINE_APPS_ON_SCREEN_MS,
       ),
     ),
     combine: (all) => ({

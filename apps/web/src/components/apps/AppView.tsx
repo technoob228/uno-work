@@ -41,7 +41,11 @@ import { useOpenApp } from "../../navigation/useOpenApp";
 import { usePins } from "../../navigation/usePins";
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { computerLocalUrl } from "../computer/appPrimaryAction";
-import { appSignInApi, machineAppActionMutationOptions } from "../computer/computerQueries";
+import {
+  appSignInApi,
+  MACHINE_APPS_ON_SCREEN_MS,
+  machineAppActionMutationOptions,
+} from "../computer/computerQueries";
 import { useStartingAppId } from "../computer/useAppPrimaryAction";
 import { isNotetakerTile } from "../computer/notetakerApp";
 import { useProgramTiles } from "../computer/useProgramTiles";
@@ -78,7 +82,7 @@ export function AppView() {
   const here =
     placement.instances[0]?.environmentId === environmentId ? placement.instances[0] : null;
   const elsewhere = placement.instances.filter((entry) => entry.environmentId !== environmentId);
-  const programTiles = useProgramTiles(environmentId);
+  const programTiles = useProgramTiles(environmentId, MACHINE_APPS_ON_SCREEN_MS);
   const { tiles } = programTiles;
   const loading = programTiles.loading || workspace.loading;
   const navigate = useNavigate();
