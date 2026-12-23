@@ -482,7 +482,12 @@ const SUMMARY: Readonly<Record<LookAct, string>> = {
 const summaryOf = (job: LookJob) =>
   `${SUMMARY[job.act]} ${job.path}${
     job.act === "run"
-      ? `: ${clip(createSecretRedactor().redact(job.command ?? "").replace(/\s+/g, " "), 200)}`
+      ? `: ${clip(
+          createSecretRedactor()
+            .redact(job.command ?? "")
+            .replace(/\s+/g, " "),
+          200,
+        )}`
       : ""
   }`;
 
