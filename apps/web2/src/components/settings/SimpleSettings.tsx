@@ -39,6 +39,7 @@ import { Button } from "../ui/button";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Switch } from "../ui/switch";
 import { AiProviderKeysSection } from "./AiProviderKeysSection";
+import { AskBeforeRow } from "./AskBeforeRow";
 import { AiPlansSection } from "./AiPlansSection";
 import { AiAgentsSection, UnoAiBalanceSection } from "./AiProvidersSignIn";
 import { HarnessesSettingsPanel } from "./HarnessesSettingsPanel";
@@ -116,6 +117,7 @@ export function AiSettings() {
 
       <SettingsSection title="New chats">
         <NewChatAccessRow />
+        <AskBeforeRow />
       </SettingsSection>
 
       {singleComputer ? null : (

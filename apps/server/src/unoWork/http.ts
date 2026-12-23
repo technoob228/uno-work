@@ -88,7 +88,11 @@ import { makeThreadSendableRoots } from "../manager/threadSendableRoots.ts";
 import { isRestrictedAllowlist } from "../assistants/assistantSandboxRules.ts";
 import { readMailLedger, recordMailSent } from "../assistants/mailLedger.ts";
 import { readTeam } from "../assistants/teamStore.ts";
-import { assistantPresetAllows, presetAsksFirst } from "@t3tools/shared/assistantPreset";
+import {
+  ASKS_FIRST_CATEGORIES,
+  assistantPresetAllows,
+  presetAsksFirst,
+} from "@t3tools/shared/assistantPreset";
 import { ProjectSyncService } from "../projectSync/ProjectSyncService.ts";
 import { makeCancellableCalls } from "../myComputer/cancelCalls.ts";
 import { MyComputerService } from "../myComputer/MyComputerService.ts";
@@ -664,6 +668,12 @@ const makeDeps = (input: {
         Effect.map((owner) =>
           owner !== null && presetAsksFirst(owner.preset) ? { name: owner.title } : null,
         ),
+      ),
+      // The person's own "Ask me first" switches. Unreadable settings: ask for
+      // everything, never skip a question they switched on.
+      askBefore: serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.askBefore),
+        Effect.orElseSucceed(() => ASKS_FIRST_CATEGORIES),
       ),
       // A stranger's text is in this chat: everything but a few reads asks.
       ...(outsideThreads ? { outsideText: outsideThreads.has(input.threadId) } : {}),

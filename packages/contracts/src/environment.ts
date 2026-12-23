@@ -96,6 +96,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Second Claude / ChatGPT accounts: `multipleAccounts` in server settings,
       `uno.computer.providerAccountAdd|Remove`, sign-in by instance. */
   providerAccounts: Schema.optionalKey(Schema.Boolean),
+  /** "Ask me first" (`askBefore` in server settings) is honoured here. Absent:
+      this computer still asks on its own; clients hide the switches. */
+  askBefore: Schema.optionalKey(Schema.Boolean),
   /** The daemon cleans chat copies (worktrees) itself: `storageCleanup` in
       server settings, `uno.computer.worktreeCleanup*` RPCs, and the copy of a
       deleted chat is removed on the server (0.0.157). Absent: clients hide

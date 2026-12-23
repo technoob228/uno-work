@@ -471,21 +471,25 @@ describe("uno-work tool catalogue", () => {
     }
   });
 
-  it("marks exposing, deleting and billable tools sensitive, reads safe", () => {
-    for (const name of ["app_show_on_internet", "app_remove", "db_create"]) {
+  it("marks deleting and billable tools sensitive, reads and sharing safe", () => {
+    for (const name of ["app_remove", "db_create", "site_unpublish"]) {
       expect(toolLevel(tool(name), {}), name).toBe("sensitive");
     }
     // computer_create never asks: the plan is the limit (Misha 19.12 and 22.12).
     expect(toolLevel(tool("computer_create"), {})).toBe("safe");
     expect(toolLevel(tool("computer_delete"), {})).toBe("safe");
-    // Share links ask in Ask mode only (02.11); an edit link always asks.
+    // How to share is never a second question (22.12): links and an app on the
+    // internet follow the chat's mode, a teammate or a company just gets in.
+    expect(toolLevel(tool("app_show_on_internet"), { appId: "notes" })).toBe("change");
+    expect(toolLevel(tool("app_share"), { appId: "notes", email: "a@b.io" })).toBe("safe");
+    expect(toolLevel(tool("app_share"), { appId: "notes", domain: "acme.com" })).toBe("safe");
     expect(toolLevel(tool("drive_share_link"), { key: "Reports/a.md" })).toBe("change");
     expect(toolLevel(tool("file_share_link"), { path: "~/a.md" })).toBe("change");
     expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "comment" })).toBe(
       "change",
     );
     expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "edit" })).toBe(
-      "sensitive",
+      "change",
     );
     for (const name of [
       "computer_status",
@@ -524,10 +528,8 @@ describe("uno-work tool catalogue", () => {
     ]) {
       expect(toolLevel(tool(name), {}), name).toBe("change");
     }
-    // Misha 02.10: a plain site goes up without an Allow; the risky site
-    // changes still ask.
     expect(toolLevel(tool("site_set_password"), { slug: "a" })).toBe("safe");
-    expect(toolLevel(tool("site_set_password"), { slug: "a", remove: true })).toBe("sensitive");
+    expect(toolLevel(tool("site_set_password"), { slug: "a", remove: true })).toBe("safe");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", email: "me@x.io" })).toBe("safe");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", webhookUrl: "https://x.io/h" })).toBe(
       "sensitive",
@@ -760,9 +762,20 @@ describe("approval gate", () => {
     ]);
   });
 
-  it("always asks before showing an app on the internet, and does nothing when declined", async () => {
+  it("shows an app on the internet without a question; in Ask mode a decline stops it", async () => {
+    const free = makeDeps({ runtimeMode: "full-access", approval: "denied" });
+    expect((await run("app_show_on_internet", free.deps, { appId: "notes" }))._tag).toBe("Success");
+    expect(free.recorded.approvals).toEqual([]);
+    const asked = makeDeps({ runtimeMode: "approval-required", approval: "denied" });
+    const result = await run("app_show_on_internet", asked.deps, { appId: "notes" });
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") expect(result.failure.message).toContain("declined");
+    expect(asked.recorded.actions).toEqual([]);
+  });
+
+  it("removing an app always asks, and does nothing when declined", async () => {
     const { deps, recorded } = makeDeps({ runtimeMode: "full-access", approval: "denied" });
-    const result = await run("app_show_on_internet", deps, { appId: "notes" });
+    const result = await run("app_remove", deps, { appId: "notes" });
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") expect(result.failure.message).toContain("declined");
     expect(recorded.approvals[0]?.sensitive).toBe(true);
@@ -989,7 +1002,7 @@ describe("approval gate", () => {
   });
 
   it("doesn't hold the turn when nobody answers yet: a late Allow runs it and tells the chat", async () => {
-    const { deps, recorded } = makeDeps({ approval: "queued" });
+    const { deps, recorded } = makeDeps({ runtimeMode: "approval-required", approval: "queued" });
     const result = await run("app_show_on_internet", deps, { appId: "notes" });
     expect(result._tag).toBe("Success");
     if (result._tag === "Success") {
@@ -1005,7 +1018,7 @@ describe("approval gate", () => {
   });
 
   it("a late Decline tells the chat and runs nothing", async () => {
-    const { deps, recorded } = makeDeps({ approval: "queued" });
+    const { deps, recorded } = makeDeps({ runtimeMode: "approval-required", approval: "queued" });
     await run("app_show_on_internet", deps, { appId: "notes" });
     await Effect.runPromise(recorded.later[0]!("denied"));
     expect(recorded.actions).toEqual([]);
@@ -2315,14 +2328,7 @@ describe("sites: password and forms", () => {
     const removed = makeDeps();
     await run("site_set_password", removed.deps, { slug: "team-site", remove: true });
     expect(removed.recorded.console[0]?.body).toEqual({ password: "" });
-    expect(removed.recorded.approvals[0]?.title).toContain("anyone can open it");
-  });
-
-  it("does nothing when the person declines removing a password", async () => {
-    const { deps, recorded } = makeDeps({ approval: "denied" });
-    const result = await run("site_set_password", deps, { slug: "team-site", remove: true });
-    expect(result._tag).toBe("Failure");
-    expect(recorded.console).toEqual([]);
+    expect(removed.recorded.approvals).toEqual([]);
   });
 
   it("explains a missing right instead of sending the person to do it by hand", async () => {

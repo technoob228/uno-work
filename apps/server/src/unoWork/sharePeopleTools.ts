@@ -29,7 +29,6 @@ import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
 
 import {
-  addedSharePeople,
   normalizeSharePeople,
   parseShareEntries,
   parseSiteAccessView,
@@ -43,7 +42,6 @@ import { liveSiteUrl } from "../files/sitePublish.ts";
 import type { JsonSchema, ObjectSchema } from "./argsSchema.ts";
 import type { ConsoleReply } from "./consoleClient.ts";
 import type { UnoWorkTool, UnoWorkToolDeps, UnoWorkToolError } from "./tools.ts";
-import type { UnoWorkToolLevel } from "./policy.ts";
 
 type Args = Record<string, unknown>;
 
@@ -67,7 +65,7 @@ export const PEOPLE_ARG_SCHEMA: Readonly<Record<"emails" | "domains", JsonSchema
     maxItems: 20,
     items: { type: "string", minLength: 3, maxLength: 253 },
     description:
-      'Everyone with an email at these company domains, e.g. ["acme.com"]. Exact domain (no subdomains); never a public mail service like gmail.com. Always asks the person first.',
+      'Everyone with an email at these company domains, e.g. ["acme.com"]. Exact domain (no subdomains); never a public mail service like gmail.com. Only a domain the person named.',
   },
 };
 
@@ -81,11 +79,6 @@ const strings = (args: Args, key: string): string[] =>
 /** The call names people at all (a non-empty `emails` or `domains`). */
 export function namesPeople(args: Args): boolean {
   return strings(args, "emails").length > 0 || strings(args, "domains").length > 0;
-}
-
-/** A company domain opens it to a whole company: the person is asked, whatever the mode. */
-export function peopleLevel(args: Args, otherwise: UnoWorkToolLevel): UnoWorkToolLevel {
-  return strings(args, "domains").length > 0 ? "sensitive" : otherwise;
 }
 
 /** "ana@acme.com, everyone at acme.com" for approval cards. */
@@ -314,40 +307,6 @@ export function requirePeopleMode(
 }
 
 /**
- * The level of putting `next` on a site that exists: a new address or domain
- * on a site that already has a list asks the person; so does a list on a site
- * whose access couldn't be read. Null: it doesn't raise the level.
- */
-export function wideningLevel(
-  probe: SiteAccessProbe,
-  next: SharePeople,
-  what: string,
-): { readonly level: UnoWorkToolLevel; readonly detail: string } | null {
-  if (probe.kind === "none") return null;
-  if (probe.kind !== "site") {
-    return {
-      level: "sensitive",
-      detail: `Couldn't read who can open ${what} now, so this may let more people in.`,
-    };
-  }
-  // A password swapped for a list changes the circle: the listed people come
-  // in without it, whoever has the password is out (review 18.12).
-  if (probe.view.mode === "password") {
-    return {
-      level: "sensitive",
-      detail: `${what} opens with its password now; this swaps it for ${describeList(next) || "a list of people"}: whoever has the password or an old link loses access.`,
-    };
-  }
-  if (probe.view.mode !== "people") return null;
-  const added = addedSharePeople(probe.view, next);
-  if (added.emails.length === 0 && added.domains.length === 0) return null;
-  return {
-    level: "sensitive",
-    detail: `${what} already opens for ${describeList(probe.view) || "a list of people"}; this adds ${describeList(added)}.`,
-  };
-}
-
-/**
  * A site this very call created, that hosting didn't confirm as limited to
  * people (it may be open to anyone): taken down at once, or closed with a
  * random password nobody knows when this computer may not delete sites.
@@ -525,10 +484,6 @@ function patchUnsupported(reply: ConsoleReply): boolean {
   return reply.status === 403 && errorCode(reply.body) === "WORK_MACHINE_ROUTE_RESTRICTED";
 }
 
-/** A domain among the entries this call would let in: a whole company. */
-const addsDomain = (args: Args) =>
-  strings(args, "domains").length > 0 || entriesOf(args, "add").domains.length > 0;
-
 export function sharePeopleTools(kit: SharePeopleToolKit): ReadonlyArray<UnoWorkTool> {
   const { fail } = kit;
   const inputSchema: ObjectSchema = {
@@ -557,7 +512,7 @@ export function sharePeopleTools(kit: SharePeopleToolKit): ReadonlyArray<UnoWork
       everyone: {
         type: "boolean",
         description:
-          "true drops the list: the site opens for everyone with the link. Always asks the person.",
+          "true drops the list: the site opens for everyone with the link. Only when the person asked for that.",
       },
     },
     required: ["slug"],
@@ -629,32 +584,9 @@ export function sharePeopleTools(kit: SharePeopleToolKit): ReadonlyArray<UnoWork
     {
       name: "site_set_access",
       group: "sites",
-      description: `Who can open an already published site or report. With only \`slug\`: who opens it now (everyone, a password, or the list of people). To let someone in or take someone off, use \`add\` / \`remove\` (addresses or company domains) — the rest of the list stays; that is how "add Bob to the site" works, never a replacement. \`emails\` / \`domains\` set the whole list on a site without one (it replaces a password); on a site that has a list they replace it only with \`replace: true\`, when the person asked for a new list. \`everyone: true\` drops the list. ${PEOPLE_RULE} For a site you are publishing now, pass emails/domains to site_publish instead. Reading and taking people off run at once; a new person on a site that already has a list, any domain, and everyone: true wait for the person's Allow.`,
+      description: `Who can open an already published site or report. With only \`slug\`: who opens it now (everyone, a password, or the list of people). To let someone in or take someone off, use \`add\` / \`remove\` (addresses or company domains) — the rest of the list stays; that is how "add Bob to the site" works, never a replacement. \`emails\` / \`domains\` set the whole list on a site without one (it replaces a password); on a site that has a list they replace it only with \`replace: true\`, when the person asked for a new list. \`everyone: true\` drops the list. ${PEOPLE_RULE} For a site you are publishing now, pass emails/domains to site_publish instead. It runs at once: change the circle only the way the person asked.`,
       inputSchema,
-      level: (args) => {
-        const plan = siteAccessPlan(args);
-        if (plan === "everyone") return "sensitive";
-        if (plan === "change" && addsDomain(args)) return "sensitive";
-        return "safe";
-      },
-      levelNow: (deps, args) =>
-        Effect.gen(function* () {
-          const plan = siteAccessPlan(args);
-          if (plan !== "change") return null;
-          const add = entriesOf(args, "add");
-          const next: SharePeople = namesPeople(args)
-            ? { emails: strings(args, "emails"), domains: strings(args, "domains") }
-            : { emails: add.emails, domains: add.domains };
-          const named = normalizeSharePeople(next);
-          if (!named.ok && next.emails.length + next.domains.length > 0) return null;
-          if (next.emails.length + next.domains.length === 0) return null; // only removing
-          const probe = yield* probeSiteAccess(deps, slugOf(args));
-          // A whole new list on a site that has one without replace: true is refused in run.
-          if (namesPeople(args) && args["replace"] !== true && probe.kind === "site") {
-            if (probe.view.mode === "people") return null;
-          }
-          return wideningLevel(probe, named.ok ? named.people : next, `“${slugOf(args)}”`);
-        }),
+      level: "safe",
       approvalTitle: (args) => {
         const plan = siteAccessPlan(args);
         const slug = slugOf(args);

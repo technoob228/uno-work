@@ -22,6 +22,7 @@
  * Pure: no I/O, no Effect.
  */
 import type {
+  AskBeforeCategory,
   AssistantAppLevel,
   AssistantPreset,
   ManagerProjectAllowlist,
@@ -251,15 +252,7 @@ export function presetAsksFirst(preset: AssistantPreset): boolean {
 }
 
 /** What an "Cautious" assistant asks before — exactly what the daemon checks. */
-export type AsksFirstCategory =
-  | "email"
-  | "sites"
-  | "internet"
-  | "share"
-  | "delete"
-  | "create"
-  | "connected-apps"
-  | "my-computer";
+export type AsksFirstCategory = AskBeforeCategory;
 
 export const ASKS_FIRST_CATEGORY_LABEL: Readonly<Record<AsksFirstCategory, string>> = {
   email: "Sending email",
@@ -282,6 +275,14 @@ export const ASKS_FIRST_CATEGORIES: ReadonlyArray<AsksFirstCategory> = [
   "connected-apps",
   "my-computer",
 ];
+
+/**
+ * What the person can switch on for every chat (Settings → AI → "Ask me
+ * first"). Without `delete`: what can't be undone always asks anyway.
+ */
+export const ASK_BEFORE_CHOICES: ReadonlyArray<AsksFirstCategory> = ASKS_FIRST_CATEGORIES.filter(
+  (category) => category !== "delete",
+);
 
 /** `uno-work` tools (and `assistant_create`) that act outward, by category. */
 const OUTWARD_TOOLS: Readonly<Record<string, AsksFirstCategory>> = {
@@ -338,7 +339,7 @@ export const ASSISTANT_MODE_COPY: Readonly<
       "Starts and writes in chats; they run like your own.",
       "Can approve what those chats ask for.",
       "Sends email, publishes sites and deploys without asking.",
-      "Still asks, like any chat: showing an app on the internet, deleting apps or Sparks, edit links to files, or databases.",
+      "Still asks, like any chat: deleting a Spark, an app with its code, or taking a site down.",
     ],
   },
   "asks-first": {

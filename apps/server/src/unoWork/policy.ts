@@ -6,21 +6,26 @@
  *                 open in the panel, ask for a secret). Always runs.
  * - `change`    — changes this computer or starts work (start/stop an app,
  *                 write a manifest, start a chat, send a letter from the
- *                 agent's own mailbox, a view/comment share link or an Uno
- *                 Drive download link). Follows the chat's mode
+ *                 agent's own mailbox, a file or Uno Drive link, an app on the
+ *                 internet). Follows the chat's mode
  *                 like any other tool: in Ask mode ("approval-required") the
  *                 person allows it first; in the other modes it runs.
  * - `command`   — runs a command on the person's own computer. Like a shell
  *                 in the chat: only full access runs it; in Ask mode and in
  *                 "Edits run freely; commands ask" the person allows it first.
- * - `sensitive` — exposes something beyond a plain site, deletes, or creates
- *                 something billable (show an app on the internet, an edit
- *                 share link, remove a site's password, form answers to an outside
- *                 URL, unpublish a site, remove an app, create a database).
- *                 Always asks, whatever the mode.
+ * - `sensitive` — deletes for good: a site off the internet, a Spark, an app
+ *                 with its code; on the person's own computer the `always`
+ *                 tier (`myComputer/trust/`). Always asks, whatever the mode.
  *
- * Share links were `sensitive` until 02.11 (Misha: a weekly report asked for
- * its link every week, even in full access); now only an edit link is.
+ * Only that asks on its own (decision 22.12): what the person said in the chat
+ * is the answer, a second question per call isn't. How something is shared (a
+ * teammate, a company domain, a list of people, a password on or off) is
+ * `safe`; links, an app on the internet, a database, a form's address, a
+ * webhook, Telegram groups are a `change`. What else asks:
+ * - a chat holding a stranger's text (`outsideTextAsks`), always;
+ * - the kinds of calls the person switched on in Settings → AI → "Ask me
+ *   first" (`askBefore`, none by default);
+ * - a "Cautious" assistant.
  *
  * Creating a computer is `safe`, permanent ones too (Misha 19.12 and 22.12):
  * the plan and its cloud hours are the limit, not a question per machine.

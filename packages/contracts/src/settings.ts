@@ -1085,6 +1085,24 @@ export const AgentAutoUpdateSettings = Schema.Struct({
 });
 export type AgentAutoUpdateSettings = typeof AgentAutoUpdateSettings.Type;
 
+/**
+ * What an agent does outside its own work, by kind: what a "Cautious"
+ * assistant asks before, and what the person can switch on for every chat
+ * (`askBefore`). The tools of each kind: `asksFirstCategory` in
+ * `@t3tools/shared/assistantPreset`.
+ */
+export const AskBeforeCategory = Schema.Literals([
+  "email",
+  "sites",
+  "internet",
+  "share",
+  "delete",
+  "create",
+  "connected-apps",
+  "my-computer",
+]);
+export type AskBeforeCategory = typeof AskBeforeCategory.Type;
+
 export const ServerSettings = Schema.Struct({
   parallelChats: ParallelChatsMode.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
   enableAssistantStreaming: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -1148,6 +1166,10 @@ export const ServerSettings = Schema.Struct({
   // A chat stopped by the limit of the person's own AI plan goes on by itself
   // once the plan resets (Settings → AI → "Resume automatically").
   resumeAfterPlanLimit: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  // What the person wants to be asked before, in every chat of this computer
+  // (Settings → AI → "Ask me first"). Empty by default (22.12): only deleting
+  // for good and a chat with a stranger's text ask on their own.
+  askBefore: Schema.Array(AskBeforeCategory).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   // More than one Claude / ChatGPT account on this computer (Settings → AI →
   // "Use more than one account"). Off by default: a provider may limit an
   // account for it. Switching between them is always by a button.
@@ -1354,6 +1376,8 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   addProjectBaseDirectory: Schema.optionalKey(Schema.String),
   resumeAfterPlanLimit: Schema.optionalKey(Schema.Boolean),
+  // Replaced whole.
+  askBefore: Schema.optionalKey(Schema.Array(AskBeforeCategory)),
   multipleAccounts: Schema.optionalKey(Schema.Boolean),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   harnessUnoCredits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
