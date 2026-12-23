@@ -44,6 +44,12 @@ import { DEMO } from "../demo/demoFlag";
 import { isWorkProxyHost } from "../hooks/useDirectMachineAddress";
 import { isWebLite } from "../lite/flag";
 import { samplesOnly } from "../uno2/sampleData";
+import {
+  recordAccountIdentity,
+  registerAccountBridge,
+  resetAccountIdentity,
+  runAccountSignOutHooks,
+} from "./accountIdentity";
 
 export const UNO_WORK_URL = "https://app.uno4.work";
 
@@ -137,6 +143,18 @@ function errorFrom(status: number, body: unknown, retryAfterMs: number | null = 
 const AUTH_ME_REUSE_MS = 2_000;
 let authMeShared: { readonly at: number; readonly answer: Promise<unknown> } | null = null;
 
+function recordAuthMeIdentity(me: unknown): void {
+  if (!me || typeof me !== "object") return;
+  const id = (me as { readonly id?: unknown }).id;
+  if (typeof id !== "number" || !Number.isFinite(id)) return;
+  recordAccountIdentity(String(id));
+}
+
+async function runSignOutCleanup(): Promise<void> {
+  authMeShared = null;
+  await runAccountSignOutHooks();
+}
+
 /** Extra request headers the console reads (only `Idempotency-Key` today). */
 export interface AccountRequestOptions {
   readonly headers?: Readonly<Record<string, string>>;
@@ -152,11 +170,15 @@ export async function accountRequest(
   if (method === "GET" && path === "/auth/me" && body === undefined) {
     const now = Date.now();
     if (authMeShared === null || now - authMeShared.at > AUTH_ME_REUSE_MS) {
-      const answer = sendAccountRequest(method, path, body);
+      const answer = sendAccountRequest(method, path, body).then((me) => {
+        recordAuthMeIdentity(me);
+        return me;
+      });
       const entry = { at: now, answer };
       authMeShared = entry;
       // A refusal is never reused: the next caller asks again.
-      answer.catch(() => {
+      answer.catch((error) => {
+        if (error instanceof AccountSignInRequiredError) resetAccountIdentity();
         if (authMeShared === entry) authMeShared = null;
       });
     }
@@ -169,7 +191,13 @@ export async function accountRequest(
 /** Forget the shared /auth/me answer (sign-in changed, tests). */
 export function resetAccountAuthMeCache(): void {
   authMeShared = null;
+  resetAccountIdentity();
 }
+
+registerAccountBridge({
+  getTransport: accountTransport,
+  fetchMe: () => accountRequest("GET", "/auth/me"),
+});
 
 /** Query roots that hold answers from the Uno account (menus, Settings, Security, computers, Work 2.0). */
 const ACCOUNT_QUERY_ROOTS = [
@@ -190,7 +218,11 @@ export async function refreshAccountQueries(
   queryClient: QueryClient,
   change: "signed-in" | "signed-out",
 ): Promise<void> {
-  resetAccountAuthMeCache();
+  if (change === "signed-out") {
+    await runSignOutCleanup();
+  } else {
+    resetAccountAuthMeCache();
+  }
   await Promise.all(
     ACCOUNT_QUERY_ROOTS.map((queryKey) =>
       change === "signed-in"
@@ -198,6 +230,21 @@ export async function refreshAccountQueries(
         : queryClient.resetQueries({ queryKey }),
     ),
   );
+  if (change === "signed-in" && accountTransport() !== "none") {
+    void accountRequest("GET", "/auth/me").catch(() => undefined);
+  }
+}
+
+/** Browser sign-out: clear local account files first, then navigate to /logout. */
+export async function signOutWebAccount(logoutUrl = "/logout"): Promise<void> {
+  // Never let a stalled browser database block signing out.
+  await Promise.race([
+    runSignOutCleanup(),
+    new Promise<void>((resolve) => setTimeout(resolve, 1_500)),
+  ]);
+  if (typeof window !== "undefined") {
+    window.location.href = logoutUrl;
+  }
 }
 
 async function sendAccountRequest(

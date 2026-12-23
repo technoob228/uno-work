@@ -22,7 +22,7 @@ import type { ReactNode } from "react";
 
 import { CONSOLE_URL, consoleLinks } from "../../account/accountOverview";
 import { planTitle } from "../../account/billingModel";
-import { accountTransport, refreshAccountQueries } from "../../account/unoAccount";
+import { accountTransport, refreshAccountQueries, signOutWebAccount } from "../../account/unoAccount";
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useMachineRows } from "../../hooks/useMachineRows";
@@ -173,7 +173,7 @@ export function AccountSettings() {
                   variant="outline"
                   data-testid="settings-account-sign-out"
                   onClick={() => {
-                    window.location.href = "/logout";
+                    void signOutWebAccount("/logout");
                   }}
                 >
                   <LogOutIcon className="size-3.5" />
