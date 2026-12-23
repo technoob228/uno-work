@@ -3,8 +3,9 @@
  * Real-window check of the recording bar in the built desktop app (Uno Work
  * 2.0): Pause and Done must answer a REAL mouse click.
  *
- * The bar floats over the window's title bar, and there the system takes every
- * click as "drag the window" unless the bar opts out (`no-drag`). Clicks sent
+ * The bar has a window of its own over every app, as large as the bar, and the
+ * system takes every click on it as "drag the window" unless a button opts out
+ * (`no-drag`). Clicks sent
  * by Playwright skip that system step and pass even when a person's click is
  * lost, so this script moves the actual pointer: `xdotool` on Linux (X11),
  * CoreGraphics events on macOS. It also takes the opt-out away for one click
@@ -180,22 +181,22 @@ const app = await _electron.launch({
 
 const child = app.process();
 let page = null;
-const bar = () => page.getByTestId("recording-bar");
+/** The bar's own window (apps/desktop/src/recordingBarWindow.ts). */
+const barWindow = () =>
+  app.windows().find((win) => !win.isClosed() && win.url() === "about:blank") ?? null;
+const bar = () => (barWindow() ?? page).getByTestId("recording-bar");
 const phase = () => bar().getAttribute("data-phase", { timeout: 1_000 });
 
+async function barBounds() {
+  const own = barWindow();
+  assert.ok(own, "The recording bar has no window of its own");
+  const handle = await app.browserWindow(own);
+  return handle.evaluate((window) => window.getContentBounds());
+}
+
 async function clickOn(testId) {
-  // Shown first: the window must be in front, or the first click only activates it.
-  const win = await app.evaluate(({ BrowserWindow, app: electron }) => {
-    const window = BrowserWindow.getAllWindows().find(
-      (item) => !item.webContents.getURL().includes("/summon"),
-    );
-    electron.focus({ steal: true });
-    window.show();
-    window.focus();
-    return window.getContentBounds();
-  });
-  await sleep(250);
-  const box = await page.getByTestId(testId).boundingBox();
+  const win = await barBounds();
+  const box = await barWindow().getByTestId(testId).boundingBox();
   assert.ok(box, `${testId} is not on screen`);
   realClick({ x: win.x + box.x + box.width / 2, y: win.y + box.y + box.height / 2 });
 }
@@ -250,12 +251,19 @@ try {
   if (await later.count()) await later.first().click();
 
   await startRecording();
+  // A window larger than the bar is see-through and eats the clicks of the app below.
+  const [win, drawn] = [await barBounds(), await bar().boundingBox()];
+  assert.ok(
+    Math.abs(win.width - drawn.width) <= 2 && Math.abs(win.height - drawn.height) <= 2,
+    `The bar's window is ${win.width}x${win.height}, the bar ${drawn.width}x${drawn.height}`,
+  );
+  log("The window is as large as the bar");
   await clickOn("recording-pause");
   await until("Pause to answer a real click", async () => (await phase()) === "paused", 5_000);
   log("Pause answers a real click");
 
   // The bug itself: without the opt-out the same click must be lost.
-  const style = await page.addStyleTag({
+  const style = await barWindow().addStyleTag({
     content:
       '[data-testid="recording-bar"], [data-testid="recording-bar"] * { -webkit-app-region: drag !important; }',
   });

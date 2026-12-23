@@ -250,6 +250,7 @@ const SET_THEME_CHANNEL = "desktop:set-theme";
 const SET_BADGE_COUNT_CHANNEL = "desktop:set-badge-count";
 const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
 const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
+const RECORDING_BAR_FIT_CHANNEL = "desktop:recording-bar-fit";
 const FOCUS_WINDOW_CHANNEL = "desktop:focus-window";
 const MENU_ACTION_CHANNEL = "desktop:menu-action";
 const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state";
@@ -3507,6 +3508,11 @@ function registerIpcHandlers(): void {
     } catch {
       return false;
     }
+  });
+
+  ipcMain.removeHandler(RECORDING_BAR_FIT_CHANNEL);
+  handleTrustedIpc(RECORDING_BAR_FIT_CHANNEL, async (event, size: unknown) => {
+    recordingBars.fit(event.sender, size);
   });
 
   // The renderer asks for this when the daemon needs a human decision (a

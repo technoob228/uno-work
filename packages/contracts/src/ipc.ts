@@ -1241,6 +1241,11 @@ export interface DesktopBridge {
    * script in instead.
    */
   pageTools?: { readonly version: number };
+  /**
+   * The recording bar's own window takes the size of the bar drawn in it.
+   * Absent before 0.0.225: such a desktop has no window for the bar.
+   */
+  fitRecordingBar?: (size: { readonly width: number; readonly height: number }) => Promise<void>;
   /** Absent before 0.0.139. */
   unoDrive?: DesktopUnoDriveBridge;
   getAppBranding: () => DesktopAppBranding | null;

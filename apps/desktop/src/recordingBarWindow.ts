@@ -4,15 +4,16 @@
  * can always be ended where the person is.
  *
  * The page that records opens it with `window.open("about:blank", NAME)` and
- * draws the bar into it, so there is no second copy of the state and no IPC:
- * a click there is a click in the page. This module only allows that one
- * window, keeps it on top and places it.
+ * draws the bar into it, so there is no second copy of the state: a click
+ * there is a click in the page. This module only allows that one window, keeps
+ * it on top, places it, and gives it the size the page measured (`fit`).
  */
 import {
   type BrowserWindow,
   type BrowserWindowConstructorOptions,
   type HandlerDetails,
   type Rectangle,
+  type WebContents,
   screen,
 } from "electron";
 
@@ -75,10 +76,28 @@ export interface RecordingBarWindows {
   /** A bar is up: the page that records must not be slowed down behind other apps. */
   readonly isOpen: () => boolean;
   readonly adopt: (bar: BrowserWindow, page: BrowserWindow) => void;
+  /**
+   * The bar's own size, told by the page that opened it. Not `window.resizeTo`: that never
+   * goes under 100 px, twice the bar's height, and the see-through rest would eat clicks.
+   */
+  readonly fit: (page: WebContents, size: unknown) => void;
+}
+
+/** What the page measured, in the bar window's own pixels; null: not a size. */
+export function readRecordingBarSize(
+  value: unknown,
+  zoom: number,
+): { width: number; height: number } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { width, height } = value as { width?: unknown; height?: unknown };
+  if (typeof width !== "number" || typeof height !== "number") return null;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  return { width: Math.ceil(width * zoom), height: Math.ceil(height * zoom) };
 }
 
 export function createRecordingBarWindows(platform: NodeJS.Platform): RecordingBarWindows {
   const bars = new Set<BrowserWindow>();
+  const fitters = new Map<WebContents, (size: unknown) => void>();
 
   const adopt = (bar: BrowserWindow, page: BrowserWindow) => {
     bars.add(bar);
@@ -92,11 +111,14 @@ export function createRecordingBarWindows(platform: NodeJS.Platform): RecordingB
     let display = screen.getDisplayMatching(bar.getBounds());
     let draggedByPerson = false;
     const place = () => bar.setBounds(recordingBarBounds(display.workArea, size));
-    // The page says how big the bar is (window.resizeTo); where it goes is decided here.
-    contents.on("content-bounds-updated", (event, bounds) => {
-      event.preventDefault();
+    // Neither the size nor the place is the page's to set by itself.
+    contents.on("content-bounds-updated", (event) => event.preventDefault());
+    const pageContents = page.webContents;
+    fitters.set(pageContents, (measured) => {
       if (bar.isDestroyed()) return;
-      size = { width: bounds.width, height: bounds.height };
+      const next = readRecordingBarSize(measured, contents.getZoomFactor());
+      if (!next) return;
+      size = next;
       if (draggedByPerson) {
         const at = bar.getBounds();
         bar.setBounds({
@@ -158,6 +180,7 @@ export function createRecordingBarWindows(platform: NodeJS.Platform): RecordingB
 
     bar.once("closed", () => {
       bars.delete(bar);
+      fitters.delete(pageContents);
       clearInterval(timer);
       screen.off("display-removed", onDisplayChange);
       screen.off("display-metrics-changed", onDisplayChange);
@@ -169,5 +192,10 @@ export function createRecordingBarWindows(platform: NodeJS.Platform): RecordingB
     });
   };
 
-  return { isBar: (win) => bars.has(win), isOpen: () => bars.size > 0, adopt };
+  return {
+    isBar: (win) => bars.has(win),
+    isOpen: () => bars.size > 0,
+    adopt,
+    fit: (page, size) => fitters.get(page)?.(size),
+  };
 }

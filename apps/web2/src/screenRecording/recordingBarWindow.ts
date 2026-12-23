@@ -30,7 +30,7 @@ const BARE_PAGE =
   "html,body{background:transparent!important;margin:0!important;overflow:hidden!important;width:max-content!important;min-width:0!important;height:auto!important;min-height:0!important}";
 
 function openBarWindow(): Window | null {
-  if (!isElectron) return null;
+  if (!isElectron || !window.desktopBridge?.fitRecordingBar) return null;
   try {
     const bar = window.open("about:blank", RECORDING_BAR_FRAME_NAME, "popup,width=320,height=48");
     if (!bar) return null;
@@ -56,7 +56,7 @@ export function useRecordingBarWindow(wanted: boolean): Window | null {
     // The window takes the bar's size, whatever it shows (zoom, "Discard?").
     const fit = () => {
       const { width, height } = opened.document.body.getBoundingClientRect();
-      if (width > 0 && height > 0) opened.resizeTo(Math.ceil(width), Math.ceil(height));
+      if (width > 0 && height > 0) void window.desktopBridge?.fitRecordingBar?.({ width, height });
     };
     // Its own observer: one of the page's sleeps while the page is behind other apps.
     const observer = new (opened as Window & typeof globalThis).ResizeObserver(fit);
