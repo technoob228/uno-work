@@ -31,6 +31,7 @@ import { SUPPORT_TELEGRAM } from "@t3tools/shared/supportDraft";
 
 import { CONSOLE_URL } from "../account/accountOverview";
 import { planTitle } from "../account/billingModel";
+import { signOutWebAccount } from "../account/unoAccount";
 import { balanceQuery, subscriptionQuery } from "../components/myuno/myUnoQueries";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../components/ui/menu";
 import {
@@ -211,7 +212,7 @@ export function LiteAccountMenu() {
         <MenuSeparator />
         <MenuItem
           onClick={() => {
-            window.location.href = liteLinks.logout;
+            void signOutWebAccount(liteLinks.logout);
           }}
           data-testid="lite-sign-out"
         >

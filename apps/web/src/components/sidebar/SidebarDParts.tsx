@@ -39,7 +39,12 @@ import {
 import { memo, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { CONSOLE_URL, consoleLinks } from "../../account/accountOverview";
-import { UNO_WORK_URL, accountTransport, refreshAccountQueries } from "../../account/unoAccount";
+import {
+  UNO_WORK_URL,
+  accountTransport,
+  refreshAccountQueries,
+  signOutWebAccount,
+} from "../../account/unoAccount";
 import { useCommandPaletteStore } from "../../commandPaletteStore";
 import { isLoopbackHostname } from "../../environments/primary";
 import { useInboxNeedsYouCount } from "../../inbox/inboxStore";
@@ -281,7 +286,7 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
               <MenuSeparator />
               <MenuItem
                 onClick={() => {
-                  window.location.href = "/logout";
+                  void signOutWebAccount("/logout");
                 }}
                 data-testid="sidebar-sign-out"
               >

@@ -29,6 +29,7 @@ import {
   AccountSignInRequiredError,
   accountTransport,
   refreshAccountQueries,
+  signOutWebAccount,
 } from "../../account/unoAccount";
 import { isElectron } from "../../env";
 import { isLoopbackHostname } from "../../environments/primary";
@@ -290,7 +291,7 @@ export function AccountSettings() {
                     size="xs"
                     variant="outline"
                     onClick={() => {
-                      window.location.href = "/logout";
+                      void signOutWebAccount("/logout");
                     }}
                     data-testid="settings-account-logout"
                   >
