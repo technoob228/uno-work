@@ -105,6 +105,9 @@ vi.mock("../useCreateUnoBoxFlow", () => ({
     retryNow: vi.fn(),
   }),
 }));
+vi.mock("../settings/AskBeforeRow", () => ({
+  AskBeforeSection: () => <div data-testid="ask-before-stub" />,
+}));
 vi.mock("../harness/useHarnessSetup", () => ({ useHarnessSetup: () => ({}) }));
 vi.mock("../chat/ProviderSetupPane", () => ({
   ProviderSetupPane: (props: { kind: string }) => (
@@ -197,11 +200,12 @@ beforeEach(() => {
   useAccountAiPrefsStore.setState({ prefs: DEFAULT_ACCOUNT_AI_PREFS });
 });
 
-describe("Settings → AI: one screen, three parts", () => {
-  it("shows Your AI, How Uno uses them and a folded Usage — nothing else", () => {
+describe("Settings → AI: one screen, four parts", () => {
+  it("shows Your AI, How Uno uses them, Permissions and a folded Usage — nothing else", () => {
     const html = render(<UnifiedAiSettings />);
     expect(html).toContain('data-testid="your-ai-section"');
     expect(html).toContain('data-testid="ai-how-uno-uses"');
+    expect(html).toContain('data-testid="ask-before-stub"');
     expect(html).toMatch(/aria-expanded="false"[^>]*data-testid="settings-ai-usage-toggle"/);
     expect(html).toContain('data-testid="add-ai-plan-btn"');
     expect(html).not.toMatch(ROUTING_DUPLICATES);

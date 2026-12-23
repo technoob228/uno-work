@@ -40,13 +40,16 @@ describe("decideTrust", () => {
     expect(decision).toMatchObject({ verdict: "ask", grant: false, sensitive: true });
   });
 
-  it("a git push or an install: full access runs it, the other modes ask", () => {
-    const push = { tier: "always", askable: true, kind: "run" } as const;
+  it("a plain push or an install by name: full access runs it, the other modes ask", () => {
+    const push = { tier: "always", everyday: true, reason: "git push", kind: "run" } as const;
     expect(verdict({ ...push, runtimeMode: "full-access" })).toBe("run");
     expect(verdict({ ...push, runtimeMode: "auto-accept-edits" })).toBe("ask");
     expect(verdict({ ...push, runtimeMode: "approval-required" })).toBe("ask");
     expect(verdict({ ...push, runtimeMode: "full-access", cautious: true })).toBe("ask");
     expect(verdict({ ...push, runtimeMode: "full-access", outsideText: true })).toBe("ask");
+    expect(decideTrust(input({ ...push, runtimeMode: "approval-required" }))).toMatchObject({
+      note: "Asks every time: git push. A chat with full access runs it.",
+    });
   });
 
   it.each(modes)("blocked is refused in %s, with the reason", (runtimeMode) => {
