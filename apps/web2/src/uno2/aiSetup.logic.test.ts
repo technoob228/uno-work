@@ -483,6 +483,36 @@ describe("Model groups: where each model comes from", () => {
     ]);
   });
 
+  it("says which model is on its way while Claude Code updates itself", () => {
+    const models = [{ slug: "claude-opus-5-5", name: "Opus 5.5" }];
+    const [thread] = threadModelGroups([
+      {
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        signedIn: true,
+        email: null,
+        models,
+        updatingForModel: "Opus 5.6",
+      },
+    ]);
+    expect(thread!.note).toBe("Updating for Opus 5.6");
+
+    const notesFor = (updatingForModel: string | null, listed: typeof models) =>
+      modelGroupsForRole(
+        "work",
+        buildYourAi({
+          ...none,
+          signIns: [signIn({ driver: "claudeAgent", models: listed, updatingForModel })],
+        }).plans,
+      )[0]!.note;
+    expect(notesFor("Opus 5.6", models)).toBe("Updating for Opus 5.6");
+    expect(notesFor(null, models)).toBeUndefined();
+    expect(notesFor(null, [])).toBe("Updating models");
+  });
+
   it("prefers console GET /api/v1/ai/sources/{id}/models when available and falls back to sign-ins", () => {
     expect(
       sourceApiModels([

@@ -70,6 +70,7 @@ function signInsFrom(
           provider.enabled && provider.installed && provider.auth.status === "authenticated",
         email: provider.auth.email ?? null,
         accountLabel: provider.auth.label ?? null,
+        updatingForModel: provider.updatingForModel ?? null,
         models: provider.models.map((model) => ({
           slug: model.slug,
           name: model.name,

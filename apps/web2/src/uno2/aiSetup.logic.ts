@@ -217,6 +217,8 @@ export interface ComputerSignIn {
   /** The sign-in's own words: `Claude Max`, `ChatGPT Pro`. */
   readonly accountLabel: string | null;
   readonly models: readonly SnapshotModel[];
+  /** The newer model that arrives with the CLI update under way there. */
+  readonly updatingForModel?: string | null;
 }
 
 /** Home's "AI plan limits" for one account (pooled across computers). */
@@ -350,8 +352,8 @@ export interface YourAiPlan {
   readonly roomPercent: number | null;
   readonly windows: PlanNumbers["windows"];
   readonly models: readonly AiModelOption[];
-  /** No sign-in has listed this plan's models yet: `models` are the known ones. */
-  readonly modelsPending?: boolean;
+  /** `models` aren't the final list yet, in words (`Updating for Opus 5.6`). */
+  readonly modelsNote?: string;
 }
 
 export interface YourAiKey {
@@ -639,7 +641,7 @@ export function buildYourAi(input: {
         email,
         place: { kind: "computer", name: signIn.computerName, environmentId: signIn.environmentId },
         numbers: plan,
-        ...listedModels(family, signIn.models),
+        ...listedModels(family, signIn.models, signIn.updatingForModel),
         forBots,
       }),
     );
@@ -678,15 +680,22 @@ export function buildYourAi(input: {
   return { plans, keys };
 }
 
-/** A plan's models, and whether they are only the known ones for now. */
+/** What a picker says while a newer model is on its way with the CLI's own update. */
+const updatingFor = (model: string) => `Updating for ${model}`;
+
+/** A plan's models, and a note while the list isn't final. */
 function listedModels(
   family: AiFamily,
   listed: readonly SnapshotModel[] = [],
-): Pick<YourAiPlan, "models" | "modelsPending"> {
-  return {
-    models: familyModels(family, listed),
-    ...(listed.length === 0 && FAMILY_HARNESS[family] !== null ? { modelsPending: true } : {}),
-  };
+  updatingForModel?: string | null,
+): Pick<YourAiPlan, "models" | "modelsNote"> {
+  const modelsNote = updatingForModel
+    ? updatingFor(updatingForModel)
+    : // Nobody has listed them yet: these are only the known ones.
+      listed.length === 0 && FAMILY_HARNESS[family] !== null
+      ? "Updating models"
+      : null;
+  return { models: familyModels(family, listed), ...(modelsNote ? { modelsNote } : {}) };
 }
 
 /** The one plan of a family Home knows about, when nothing else tells them apart. */
@@ -729,7 +738,7 @@ function foundPlan(input: {
   readonly place: YourAiPlace;
   readonly numbers: PlanNumbers | null;
   readonly models: readonly AiModelOption[];
-  readonly modelsPending?: boolean;
+  readonly modelsNote?: string | undefined;
   /** Bots can work where it is signed in. */
   readonly forBots: boolean;
 }): YourAiPlan {
@@ -750,7 +759,7 @@ function foundPlan(input: {
     roomPercent: input.numbers?.roomPercent ?? null,
     windows: input.numbers?.windows ?? [],
     models: input.models,
-    ...(input.modelsPending ? { modelsPending: true } : {}),
+    ...(input.modelsNote ? { modelsNote: input.modelsNote } : {}),
   };
 }
 
@@ -1068,7 +1077,7 @@ export function modelGroupsForRole(
         shortLabel: plan.title,
         family: plan.family,
         unavailable: unavailableWords(plan),
-        ...(plan.modelsPending ? { note: "Updating models" } : {}),
+        ...(plan.modelsNote ? { note: plan.modelsNote } : {}),
         models: plan.models,
       }),
     );
@@ -1624,6 +1633,8 @@ export interface ThreadAgent {
   readonly signedIn: boolean;
   readonly email: string | null;
   readonly models: readonly SnapshotModel[];
+  /** The newer model that arrives with the CLI update under way there. */
+  readonly updatingForModel?: string | null;
 }
 
 /**
@@ -1657,6 +1668,7 @@ export function threadModelGroups(
               : agent.displayName,
         family: agent.driver === "uno" ? "uno" : (family ?? "uno"),
         unavailable: ready ? null : "Sign in needed",
+        ...(agent.updatingForModel ? { note: updatingFor(agent.updatingForModel) } : {}),
         models: agent.models
           .filter((model) => !SONNET.test(model.slug))
           .map((model) => ({ id: model.slug, label: modelLabel(model.slug, model.name) })),
