@@ -66,6 +66,7 @@ import {
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
 } from "../Errors.ts";
+import { endStartedTurn } from "../startedTurn.ts";
 import { acpPermissionResponse, mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { isUnoBillingFailureReply, normalizeUnoBillingErrorMessage } from "../unoBilling.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
@@ -1565,136 +1566,153 @@ export function makeHermesAdapter(
               turnId,
               payload: { model: displayModel },
             });
-            // set_model/set_mode нельзя слать во время чужого активного
-            // turn'а — поэтому конфигурация тоже под локом.
-            const resolvedModel = yield* applyHermesSessionConfiguration({
-              ctx: liveCtx,
-              model,
-            });
-            liveCtx.activeTurnId = turnId;
-            liveCtx.lastTurnId = turnId;
-            liveCtx.lastPlanFingerprint = undefined;
-            liveCtx.session = {
-              ...liveCtx.session,
-              activeTurnId: turnId,
-              updatedAt: yield* nowIso,
-            };
+            return yield* Effect.gen(function* () {
+              // set_model/set_mode нельзя слать во время чужого активного
+              // turn'а — поэтому конфигурация тоже под локом.
+              const resolvedModel = yield* applyHermesSessionConfiguration({
+                ctx: liveCtx,
+                model,
+              });
+              liveCtx.activeTurnId = turnId;
+              liveCtx.lastTurnId = turnId;
+              liveCtx.lastPlanFingerprint = undefined;
+              liveCtx.session = {
+                ...liveCtx.session,
+                activeTurnId: turnId,
+                updatedAt: yield* nowIso,
+              };
 
-            const inFlight: InFlightPrompt = {
-              turnId,
-              abort: yield* Deferred.make<void>(),
-              settled: yield* Deferred.make<void>(),
-            };
-            liveCtx.inFlightPrompt = inFlight;
-            const outcome = yield* liveCtx.acp
-              .prompt({
-                prompt: promptParts,
-              })
-              .pipe(
-                Effect.mapError((error) =>
-                  mapAcpToAdapterError(PROVIDER, input.threadId, "session/prompt", error),
-                ),
-                Effect.map((result) => ({ _tag: "completed" as const, result })),
-                // interruptTurn gave up on a graceful cancel: drop the prompt
-                // (interrupting it) so the prompt lock is released.
-                Effect.raceFirst(
-                  Deferred.await(inFlight.abort).pipe(Effect.as({ _tag: "aborted" as const })),
-                ),
-                // A failed or interrupted prompt ends the turn as well.
-                Effect.onError(() => endTurn(liveCtx, turnId)),
-                Effect.ensuring(
-                  Effect.gen(function* () {
-                    if (liveCtx.inFlightPrompt === inFlight) {
-                      liveCtx.inFlightPrompt = undefined;
-                    }
-                    yield* Deferred.succeed(inFlight.settled, undefined);
-                  }),
-                ),
-              );
-            if (outcome._tag === "aborted") {
-              // interruptTurn already emitted turn.completed(interrupted).
+              const inFlight: InFlightPrompt = {
+                turnId,
+                abort: yield* Deferred.make<void>(),
+                settled: yield* Deferred.make<void>(),
+              };
+              liveCtx.inFlightPrompt = inFlight;
+              const outcome = yield* liveCtx.acp
+                .prompt({
+                  prompt: promptParts,
+                })
+                .pipe(
+                  Effect.mapError((error) =>
+                    mapAcpToAdapterError(PROVIDER, input.threadId, "session/prompt", error),
+                  ),
+                  Effect.map((result) => ({ _tag: "completed" as const, result })),
+                  // interruptTurn gave up on a graceful cancel: drop the prompt
+                  // (interrupting it) so the prompt lock is released.
+                  Effect.raceFirst(
+                    Deferred.await(inFlight.abort).pipe(Effect.as({ _tag: "aborted" as const })),
+                  ),
+                  // A failed or interrupted prompt ends the turn as well.
+                  Effect.onError(() => endTurn(liveCtx, turnId)),
+                  Effect.ensuring(
+                    Effect.gen(function* () {
+                      if (liveCtx.inFlightPrompt === inFlight) {
+                        liveCtx.inFlightPrompt = undefined;
+                      }
+                      yield* Deferred.succeed(inFlight.settled, undefined);
+                    }),
+                  ),
+                );
+              if (outcome._tag === "aborted") {
+                // interruptTurn already emitted turn.completed(interrupted).
+                yield* endTurn(liveCtx, turnId);
+                liveCtx.completedTurnId = turnId;
+                return {
+                  threadId: input.threadId,
+                  turnId,
+                  resumeCursor: liveCtx.session.resumeCursor,
+                };
+              }
+              const result = outcome.result;
+
+              liveCtx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
+              liveCtx.session = {
+                ...liveCtx.session,
+                updatedAt: yield* nowIso,
+                model: resolvedModel,
+              };
               yield* endTurn(liveCtx, turnId);
+
+              // Synchronous read-and-mark: the notification fiber decides on the
+              // same fields whether a billing reply can still fail this turn.
+              const billingFailure =
+                liveCtx.billingFailure?.turnId === turnId ? liveCtx.billingFailure : undefined;
+              liveCtx.billingFailure = undefined;
               liveCtx.completedTurnId = turnId;
+              if (billingFailure !== undefined) {
+                // The human reply goes out (and is finalized) before the turn fails.
+                yield* Effect.promise(() => billingFailure.ready).pipe(
+                  Effect.timeoutOption(Duration.seconds(5)),
+                );
+              }
+
+              // `refusal` is what `hermes acp` answers a prompt for a session it
+              // does not know (lost on a restart before it was ever saved): it
+              // never reaches the model, so every next prompt fails the same
+              // way. End the turn as failed and close the session: the next
+              // turn recovers it through ProviderService, and a load Hermes
+              // cannot serve opens a new one (nullLoadMeansUnknownSession).
+              const sessionLost = billingFailure === undefined && result.stopReason === "refusal";
+              yield* offerRuntimeEvent({
+                type: "turn.completed",
+                ...(yield* makeEventStamp()),
+                provider: PROVIDER,
+                threadId: input.threadId,
+                turnId,
+                payload:
+                  billingFailure !== undefined
+                    ? {
+                        state: "failed",
+                        stopReason: result.stopReason ?? null,
+                        errorMessage: billingFailure.message,
+                      }
+                    : sessionLost
+                      ? {
+                          state: "failed",
+                          stopReason: result.stopReason ?? null,
+                          errorMessage: HERMES_SESSION_LOST_MESSAGE,
+                        }
+                      : {
+                          state: result.stopReason === "cancelled" ? "cancelled" : "completed",
+                          stopReason: result.stopReason ?? null,
+                        },
+              });
+              if (sessionLost) {
+                yield* Effect.logWarning("Hermes does not know the session; restarting it", {
+                  threadId: input.threadId,
+                  turnId,
+                });
+                yield* withThreadLock(
+                  input.threadId,
+                  Effect.suspend(() =>
+                    sessions.get(input.threadId) === liveCtx
+                      ? stopSessionInternal(liveCtx)
+                      : Effect.void,
+                  ),
+                );
+              }
+
               return {
                 threadId: input.threadId,
                 turnId,
                 resumeCursor: liveCtx.session.resumeCursor,
               };
-            }
-            const result = outcome.result;
-
-            liveCtx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
-            liveCtx.session = {
-              ...liveCtx.session,
-              updatedAt: yield* nowIso,
-              model: resolvedModel,
-            };
-            yield* endTurn(liveCtx, turnId);
-
-            // Synchronous read-and-mark: the notification fiber decides on the
-            // same fields whether a billing reply can still fail this turn.
-            const billingFailure =
-              liveCtx.billingFailure?.turnId === turnId ? liveCtx.billingFailure : undefined;
-            liveCtx.billingFailure = undefined;
-            liveCtx.completedTurnId = turnId;
-            if (billingFailure !== undefined) {
-              // The human reply goes out (and is finalized) before the turn fails.
-              yield* Effect.promise(() => billingFailure.ready).pipe(
-                Effect.timeoutOption(Duration.seconds(5)),
-              );
-            }
-
-            // `refusal` is what `hermes acp` answers a prompt for a session it
-            // does not know (lost on a restart before it was ever saved): it
-            // never reaches the model, so every next prompt fails the same
-            // way. End the turn as failed and close the session: the next
-            // turn recovers it through ProviderService, and a load Hermes
-            // cannot serve opens a new one (nullLoadMeansUnknownSession).
-            const sessionLost = billingFailure === undefined && result.stopReason === "refusal";
-            yield* offerRuntimeEvent({
-              type: "turn.completed",
-              ...(yield* makeEventStamp()),
-              provider: PROVIDER,
-              threadId: input.threadId,
-              turnId,
-              payload:
-                billingFailure !== undefined
-                  ? {
-                      state: "failed",
-                      stopReason: result.stopReason ?? null,
-                      errorMessage: billingFailure.message,
-                    }
-                  : sessionLost
-                    ? {
-                        state: "failed",
-                        stopReason: result.stopReason ?? null,
-                        errorMessage: HERMES_SESSION_LOST_MESSAGE,
-                      }
-                    : {
-                        state: result.stopReason === "cancelled" ? "cancelled" : "completed",
-                        stopReason: result.stopReason ?? null,
-                      },
-            });
-            if (sessionLost) {
-              yield* Effect.logWarning("Hermes does not know the session; restarting it", {
-                threadId: input.threadId,
-                turnId,
-              });
-              yield* withThreadLock(
-                input.threadId,
-                Effect.suspend(() =>
-                  sessions.get(input.threadId) === liveCtx
-                    ? stopSessionInternal(liveCtx)
-                    : Effect.void,
-                ),
-              );
-            }
-
-            return {
-              threadId: input.threadId,
-              turnId,
-              resumeCursor: liveCtx.session.resumeCursor,
-            };
+            }).pipe(
+              endStartedTurn((payload) =>
+                Effect.gen(function* () {
+                  yield* endTurn(liveCtx, turnId);
+                  liveCtx.completedTurnId = turnId;
+                  yield* offerRuntimeEvent({
+                    type: "turn.completed",
+                    ...(yield* makeEventStamp()),
+                    provider: PROVIDER,
+                    threadId: input.threadId,
+                    turnId,
+                    payload,
+                  });
+                }),
+              ),
+            );
           }),
         );
       });

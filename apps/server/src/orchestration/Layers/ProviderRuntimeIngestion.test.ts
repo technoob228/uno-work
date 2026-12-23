@@ -23,11 +23,12 @@ import {
   TurnId,
 } from "@t3tools/contracts";
 import { Effect, Exit, Layer, ManagedRuntime, PubSub, Scope, Stream } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
+import { PersistenceSqlError } from "../../persistence/Errors.ts";
 import {
   ProviderService,
   type ProviderServiceShape,
@@ -38,6 +39,7 @@ import { OrchestrationProjectionPipelineLive } from "./ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive } from "./ProjectionSnapshotQuery.ts";
 import { backgroundWorkOf, ProviderRuntimeIngestionLive } from "./ProviderRuntimeIngestion.ts";
 import { recordRuntimeEvent, resetSessionActivity } from "../../provider/sessionActivity.ts";
+import { FAILED_SEND_STOP_REASON } from "../../provider/startedTurn.ts";
 import { makeTurnAutoRetryLayer } from "./TurnAutoRetry.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
 import { ProviderRuntimeIngestionService } from "../Services/ProviderRuntimeIngestion.ts";
@@ -185,6 +187,9 @@ async function waitForThread(
 }
 
 describe("ProviderRuntimeIngestion", () => {
+  const UPSTREAM_TIMEOUT =
+    '{"message":"Uno AI didn\'t answer in time — try again.","type":"upstream_timeout","code":"upstream_timeout"}';
+
   let runtime: ManagedRuntime.ManagedRuntime<
     OrchestrationEngineService | ProviderRuntimeIngestionService | ProjectionSnapshotQuery,
     unknown
@@ -432,8 +437,6 @@ describe("ProviderRuntimeIngestion", () => {
   });
 
   describe("automatic continuation of a turn Uno AI didn't answer", () => {
-    const UPSTREAM_TIMEOUT =
-      '{"message":"Uno AI didn\'t answer in time — try again.","type":"upstream_timeout","code":"upstream_timeout"}';
     const isAutoRetryNote = (message: ProviderRuntimeTestMessage) =>
       message.role === "user" && message.text.startsWith("(Uno Work) Uno AI didn't answer");
 
@@ -587,6 +590,85 @@ describe("ProviderRuntimeIngestion", () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       const after = await waitForThread(harness.readModel, () => true);
       expect(after.messages.some(isAutoRetryNote)).toBe(false);
+    });
+  });
+
+  describe("a message the agent answered with an error", () => {
+    const base = {
+      provider: ProviderDriverKind.make("acp"),
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-1"),
+    };
+    const start = (harness: Awaited<ReturnType<typeof createHarness>>) =>
+      harness.emit({
+        ...base,
+        type: "turn.started",
+        eventId: asEventId("evt-send-started"),
+        createdAt: new Date().toISOString(),
+      });
+    const fail = (harness: Awaited<ReturnType<typeof createHarness>>, errorMessage: string) =>
+      harness.emit({
+        ...base,
+        type: "turn.completed",
+        eventId: asEventId("evt-send-failed"),
+        createdAt: new Date().toISOString(),
+        payload: { state: "failed", stopReason: FAILED_SEND_STOP_REASON, errorMessage },
+      });
+
+    it("reads failed at once: the person repeats it, not the daemon", async () => {
+      const harness = await createHarness();
+      start(harness);
+      fail(harness, UPSTREAM_TIMEOUT);
+      await harness.drain();
+      const thread = await waitForThread(
+        harness.readModel,
+        (entry) => entry.session?.status === "error",
+      );
+      expect(thread.session?.activeTurnId).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const after = await waitForThread(harness.readModel, () => true);
+      expect(after.messages).toHaveLength(0);
+    });
+
+    it("still reads failed when the agent's process went with it", async () => {
+      const harness = await createHarness();
+      start(harness);
+      fail(harness, "Failing stopped: out of memory");
+      const exit = (id: string, exitKind: "error" | "graceful") =>
+        harness.emit({
+          type: "session.exited",
+          eventId: asEventId(id),
+          provider: base.provider,
+          threadId: base.threadId,
+          createdAt: new Date().toISOString(),
+          payload: { exitKind },
+        });
+      exit("evt-exit-error", "error");
+      await harness.drain();
+      let thread = await waitForThread(harness.readModel, () => true);
+      expect(thread.session?.status).toBe("error");
+      expect(thread.session?.lastError).toBe("Failing stopped: out of memory");
+
+      exit("evt-exit-graceful", "graceful");
+      thread = await waitForThread(
+        harness.readModel,
+        (entry) => entry.session?.status === "stopped",
+      );
+    });
+
+    it("reads failed even if the database was busy for a moment", async () => {
+      const harness = await createHarness();
+      start(harness);
+      await waitForThread(harness.readModel, (entry) => entry.session?.status === "running");
+      const dispatch = vi
+        .spyOn(harness.engine, "dispatch")
+        .mockImplementationOnce(() =>
+          Effect.fail(new PersistenceSqlError({ operation: "test", detail: "database is locked" })),
+        );
+      fail(harness, "quota is over");
+      await waitForThread(harness.readModel, (entry) => entry.session?.status === "error");
+      expect(dispatch.mock.calls.length).toBeGreaterThan(1);
+      dispatch.mockRestore();
     });
   });
 

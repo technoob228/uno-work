@@ -22,6 +22,8 @@ const exitOnSetConfigOption = process.env.T3_ACP_EXIT_ON_SET_CONFIG_OPTION === "
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 /** Hermes asked to prompt a session it does not know: `refusal`, nothing streamed. */
 const promptRefusal = process.env.T3_ACP_PROMPT_REFUSAL === "1";
+/** Answer every prompt with an error. */
+const failPrompt = process.env.T3_ACP_FAIL_PROMPT === "1";
 /** Never answer session/prompt and ignore session/cancel (wedged agent). */
 const hangPrompt = process.env.T3_ACP_HANG_PROMPT === "1";
 /**
@@ -325,6 +327,10 @@ const program = Effect.gen(function* () {
 
       if (promptRefusal) {
         return { stopReason: "refusal" as const };
+      }
+
+      if (failPrompt) {
+        return yield* AcpError.AcpRequestError.internalError("Mock prompt failure");
       }
 
       if (emitInterleavedAssistantToolCalls) {

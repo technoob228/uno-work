@@ -68,6 +68,7 @@ import {
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
 } from "../Errors.ts";
+import { endStartedTurn } from "../startedTurn.ts";
 import { mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
@@ -1441,6 +1442,19 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                           }),
                         ),
                   ),
+                ),
+              ).pipe(
+                endStartedTurn((payload) =>
+                  Effect.gen(function* () {
+                    yield* offerRuntimeEvent({
+                      type: "turn.completed",
+                      ...(yield* makeEventStamp()),
+                      provider: PROVIDER,
+                      threadId: input.threadId,
+                      turnId,
+                      payload,
+                    });
+                  }),
                 ),
               ),
             ),

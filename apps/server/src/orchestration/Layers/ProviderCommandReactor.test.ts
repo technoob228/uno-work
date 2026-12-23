@@ -28,6 +28,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deriveServerPaths, ServerConfig } from "../../config.ts";
 import { TextGenerationError } from "@t3tools/contracts";
 import { ProviderAdapterProcessError, ProviderAdapterRequestError } from "../../provider/Errors.ts";
+import { endStartedTurn } from "../../provider/startedTurn.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
@@ -2307,6 +2308,34 @@ describe("ProviderCommandReactor", () => {
     });
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     await waitFor(async () => (await threadOf(harness))?.session?.lastError === null);
+  });
+
+  it("an error of the agent is noted, and the chat's state is left to the turn that ended itself", async () => {
+    const refused = Effect.fail(
+      new ProviderAdapterRequestError({
+        provider: "codex",
+        method: "session/prompt",
+        detail: "quota is over",
+      }),
+    );
+    const now = new Date().toISOString();
+
+    const before = await createHarness();
+    before.sendTurn.mockImplementationOnce(() => refused as never);
+    await sendInThread(before, { tag: "before-start", text: "hello", createdAt: now });
+    expect(await failedTurnDetail(before)).toBe("quota is over");
+    expect((await threadOf(before))?.session).toMatchObject({
+      status: "error",
+      lastError: "quota is over",
+    });
+
+    const after = await createHarness();
+    after.sendTurn.mockImplementationOnce(
+      () => refused.pipe(endStartedTurn(() => Effect.void)) as never,
+    );
+    await sendInThread(after, { tag: "after-start", text: "hello", createdAt: now });
+    expect(await failedTurnDetail(after)).toBe("quota is over");
+    expect((await threadOf(after))?.session).toMatchObject({ status: "ready", lastError: null });
   });
 
   it("moves a chat to another agent: fresh session, history in the prompt, a line in the feed", async () => {

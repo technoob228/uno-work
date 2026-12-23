@@ -35,6 +35,8 @@ import { makeSqlitePersistenceLive } from "../src/persistence/Layers/Sqlite.ts";
 import { ProjectionCheckpointRepository } from "../src/persistence/Services/ProjectionCheckpoints.ts";
 import { ProjectionPendingApprovalRepository } from "../src/persistence/Services/ProjectionPendingApprovals.ts";
 import { makeAdapterRegistryMock } from "../src/provider/testUtils/providerAdapterRegistryMock.ts";
+import type { ProviderAdapterError } from "../src/provider/Errors.ts";
+import type { ProviderAdapterShape } from "../src/provider/Services/ProviderAdapter.ts";
 import { ProviderAdapterRegistry } from "../src/provider/Services/ProviderAdapterRegistry.ts";
 import { ProviderSessionDirectoryLive } from "../src/provider/Layers/ProviderSessionDirectory.ts";
 import { ServerSettingsService } from "../src/serverSettings.ts";
@@ -223,6 +225,8 @@ export interface OrchestrationIntegrationHarness {
 interface MakeOrchestrationIntegrationHarnessOptions {
   readonly provider?: ProviderDriverKind;
   readonly realCodex?: boolean;
+  /** A ready adapter in place of the scripted one (`adapterHarness` is null then). */
+  readonly adapter?: ProviderAdapterShape<ProviderAdapterError>;
 }
 
 export const makeOrchestrationIntegrationHarness = (
@@ -234,15 +238,17 @@ export const makeOrchestrationIntegrationHarness = (
 
     const provider = options?.provider ?? ProviderDriverKind.make("codex");
     const useRealCodex = options?.realCodex === true;
-    const adapterHarness = useRealCodex
-      ? null
-      : yield* makeTestProviderAdapterHarness({
-          provider,
-        });
-    const fakeRegistry = adapterHarness
+    const adapterHarness =
+      useRealCodex || options?.adapter
+        ? null
+        : yield* makeTestProviderAdapterHarness({
+            provider,
+          });
+    const adapter = options?.adapter ?? adapterHarness?.adapter;
+    const fakeRegistry = adapter
       ? Layer.succeed(
           ProviderAdapterRegistry,
-          makeAdapterRegistryMock({ [adapterHarness.provider]: adapterHarness.adapter }),
+          makeAdapterRegistryMock({ [adapter.provider]: adapter }),
         )
       : null;
     const rootDir = yield* fileSystem.makeTempDirectoryScoped({

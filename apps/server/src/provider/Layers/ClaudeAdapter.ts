@@ -100,6 +100,7 @@ import {
   ProviderAdapterValidationError,
   type ProviderAdapterError,
 } from "../Errors.ts";
+import { endStartedTurn } from "../startedTurn.ts";
 import { type ClaudeAdapterShape } from "../Services/ClaudeAdapter.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 import { describeClaudeSystemMessage } from "./claudeSystemNotices.ts";
@@ -3562,16 +3563,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       providerRefs: {},
     });
 
-    const message = yield* buildUserMessageEffect(input, {
+    yield* buildUserMessageEffect(input, {
       fileSystem,
       attachmentsDir: serverConfig.attachmentsDir,
       boundInstanceId,
-    });
-
-    yield* Queue.offer(context.promptQueue, {
-      type: "message",
-      message,
-    }).pipe(Effect.mapError((cause) => toRequestError(input.threadId, "turn/start", cause)));
+    }).pipe(
+      Effect.flatMap((message) =>
+        Queue.offer(context.promptQueue, { type: "message", message }).pipe(
+          Effect.mapError((cause) => toRequestError(input.threadId, "turn/start", cause)),
+        ),
+      ),
+      endStartedTurn((payload) =>
+        Effect.gen(function* () {
+          const stamp = yield* makeEventStamp();
+          yield* offerRuntimeEvent({
+            type: "turn.completed",
+            eventId: stamp.eventId,
+            provider: PROVIDER,
+            createdAt: stamp.createdAt,
+            threadId: context.session.threadId,
+            turnId,
+            payload,
+            providerRefs: {},
+          });
+        }),
+      ),
+    );
 
     return {
       threadId: context.session.threadId,

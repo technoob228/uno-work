@@ -19,7 +19,7 @@ import {
   type ProviderRuntimeEvent,
   type ThreadBackgroundWork,
 } from "@t3tools/contracts";
-import { Cache, Cause, Duration, Effect, Layer, Option, Stream } from "effect";
+import { Cache, Cause, Duration, Effect, Layer, Option, Schedule, Stream } from "effect";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import {
   approvalRequestedSummary,
@@ -44,6 +44,7 @@ import {
 } from "../Services/ProviderRuntimeIngestion.ts";
 import { isDaemonStopping } from "../../daemonStopping.ts";
 import { getSessionActivity } from "../../provider/sessionActivity.ts";
+import { FAILED_SEND_STOP_REASON } from "../../provider/startedTurn.ts";
 import { systemCommandOrigin } from "../commandOrigin.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { redactSecretsInText } from "../../secretRedaction.ts";
@@ -1350,6 +1351,10 @@ const make = Effect.gen(function* () {
           : null;
       const autoRetryScheduled =
         failedTurnError !== null &&
+        // A message the agent answered with an error is the person's to repeat.
+        !(
+          event.type === "turn.completed" && event.payload.stopReason === FAILED_SEND_STOP_REASON
+        ) &&
         (yield* turnAutoRetry.onTurnFailed({ threadId: thread.id, error: failedTurnError })).retry;
       if (
         event.type === "turn.completed" &&
@@ -1392,7 +1397,11 @@ const make = Effect.gen(function* () {
             case "turn.started":
               return "running";
             case "session.exited":
-              return "stopped";
+              // The agent died in its turn, and the turn has already said so:
+              // the chat keeps reading "failed".
+              return event.payload.exitKind === "error" && thread.session?.status === "error"
+                ? "error"
+                : "stopped";
             case "turn.completed":
               return autoRetryScheduled
                 ? "running"
@@ -1441,25 +1450,34 @@ const make = Effect.gen(function* () {
             );
           }
 
-          yield* orchestrationEngine.dispatch({
-            type: "thread.session.set",
-            commandId: providerCommandId(event, "thread-session-set"),
-            threadId: thread.id,
-            session: {
+          yield* Effect.suspend(() =>
+            orchestrationEngine.dispatch({
+              type: "thread.session.set",
+              commandId: providerCommandId(event, "thread-session-set"),
               threadId: thread.id,
-              status,
-              providerName: event.provider,
-              ...(event.providerInstanceId !== undefined
-                ? { providerInstanceId: event.providerInstanceId }
-                : {}),
-              runtimeMode: thread.session?.runtimeMode ?? "full-access",
-              activeTurnId: nextActiveTurnId,
-              lastError,
-              lastErrorClass,
-              updatedAt: now,
-            },
-            createdAt: now,
-          });
+              session: {
+                threadId: thread.id,
+                status,
+                providerName: event.provider,
+                ...(event.providerInstanceId !== undefined
+                  ? { providerInstanceId: event.providerInstanceId }
+                  : {}),
+                runtimeMode: thread.session?.runtimeMode ?? "full-access",
+                activeTurnId: nextActiveTurnId,
+                lastError,
+                lastErrorClass,
+                updatedAt: now,
+              },
+              createdAt: now,
+            }),
+          ).pipe(
+            // A busy database for a moment must not leave the chat "working" for ever.
+            Effect.retry({
+              times: 4,
+              schedule: Schedule.exponential("250 millis"),
+              while: (error) => error._tag === "PersistenceSqlError",
+            }),
+          );
         }
       }
 

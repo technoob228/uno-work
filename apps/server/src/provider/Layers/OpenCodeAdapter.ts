@@ -46,6 +46,7 @@ import {
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
 } from "../Errors.ts";
+import { endStartedTurn } from "../startedTurn.ts";
 import { classifyProviderErrorDetail, normalizeUnoBillingErrorMessage } from "../unoBilling.ts";
 import { type OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import { projectMcpConfigOverlay } from "../opencodeMcpConfig.ts";
@@ -2760,10 +2761,21 @@ export function makeOpenCodeAdapter(
         }),
       ).pipe(
         Effect.mapError(toRequestError),
+        // First, before the next message is let in below: its start must not
+        // come before the end of this turn.
+        endStartedTurn((payload) =>
+          Effect.gen(function* () {
+            yield* emit({
+              ...(yield* buildEventBase({ threadId: input.threadId, turnId })),
+              type: "turn.completed",
+              payload,
+            });
+          }),
+        ),
         // On failure: clear active-turn state, flip the session back to ready
-        // with lastError set, emit turn.aborted, then let the typed error
-        // propagate. We don't need to rebuild the error here — `toRequestError`
-        // already produced the right shape.
+        // with lastError set, then let the typed error propagate. We don't
+        // need to rebuild the error here — `toRequestError` already produced
+        // the right shape.
         Effect.tapError((requestError) =>
           Effect.gen(function* () {
             context.activeTurnId = undefined;
@@ -2781,16 +2793,6 @@ export function makeOpenCodeAdapter(
               },
               { clearActiveTurnId: true },
             );
-            yield* emit({
-              ...(yield* buildEventBase({
-                threadId: input.threadId,
-                turnId,
-              })),
-              type: "turn.aborted",
-              payload: {
-                reason: normalizeUnoBillingErrorMessage(requestError.detail),
-              },
-            });
           }),
         ),
       );

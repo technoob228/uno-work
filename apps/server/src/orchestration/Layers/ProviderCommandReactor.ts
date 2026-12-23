@@ -90,6 +90,7 @@ import { increment, orchestrationEventsProcessedTotal } from "../../observabilit
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { classifyOrchestrationErrorDetail as classifyProviderErrorDetail } from "../../provider/unoBilling.ts";
 import type { ProviderServiceError } from "../../provider/Errors.ts";
+import { providerFailureDetail, turnEndedInEvents } from "../../provider/startedTurn.ts";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
 import { ProviderRegistry } from "../../provider/Services/ProviderRegistry.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
@@ -385,17 +386,6 @@ const make = Effect.gen(function* () {
       },
       createdAt: input.createdAt,
     });
-
-  const formatFailureDetail = (cause: Cause.Cause<unknown>): string => {
-    const failReason = cause.reasons.find(Cause.isFailReason);
-    const providerError = Schema.is(ProviderAdapterRequestError)(failReason?.error)
-      ? failReason.error
-      : undefined;
-    if (providerError) {
-      return providerError.detail;
-    }
-    return Cause.pretty(cause);
-  };
 
   const setThreadSession = (input: {
     readonly threadId: ThreadId;
@@ -1176,8 +1166,14 @@ const make = Effect.gen(function* () {
     // The next daemon picks the message up (selfUpdateTurns.ts).
     if (isDaemonStopping()) return Effect.void;
     const { threadId, createdAt } = event.payload;
-    const detail = formatFailureDetail(cause);
-    return setThreadSessionErrorOnTurnStartFailure({ threadId, detail, createdAt }).pipe(
+    const detail = providerFailureDetail(cause);
+    // A turn that had begun closed itself, in its own events: written from
+    // here as well, the error would overtake the turn's start still on its way
+    // (the chat then read "Working" for ever) or land on the next message.
+    const showOnChat = turnEndedInEvents(cause)
+      ? Effect.void
+      : setThreadSessionErrorOnTurnStartFailure({ threadId, detail, createdAt });
+    return showOnChat.pipe(
       Effect.andThen(
         appendProviderFailureActivity({
           threadId,
