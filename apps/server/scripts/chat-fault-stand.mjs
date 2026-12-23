@@ -976,6 +976,31 @@ const scenarios = {
         chats.filter(({ pid }) => pid !== undefined && fs.existsSync(`/proc/${pid}`)).length;
       for (let n = 0; n < 60 && alive() > 0; n += 1) await sleep(250);
       check(`${agent}: no old agent is left running`, alive() === 0, `${alive()}`);
+
+      // An update stops the server in the middle of it: the message is not lost.
+      const threadId = await c.create(agent, `replace ${agent} update`);
+      await answers(threadId, "hold stubborn BEFORE", "BEFORE");
+      await c.dispatch({
+        type: "thread.runtime-mode.set",
+        threadId,
+        runtimeMode: "approval-required",
+      });
+      const id = await c.say(threadId, "say AFTER", "approval-required");
+      await sleep(700);
+      await c.stop("SIGTERM");
+      c.killAgents();
+      await c.start();
+      const [entry] = await settle(
+        c,
+        [{ threadId, id, answer: "AFTER" }],
+        30,
+        ({ answered }) => answered,
+      );
+      check(
+        `${agent}: an update in the middle of it: the message is answered, once`,
+        entry.answered && entry.got === 1,
+        show([entry]),
+      );
     }
   },
 
