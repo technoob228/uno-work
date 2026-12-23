@@ -354,3 +354,22 @@ it.live("chats started before the update: one still running comes back, the rest
     expect(notices()).toHaveLength(1);
   }),
 );
+
+for (const marked of [true, false]) {
+  it.live(
+    marked
+      ? "the result of a chat that read someone's letter brings its mark into the chat it tells"
+      : "the result of a chat without the mark leaves the chat it tells without one",
+    () =>
+      run(
+        Effect.gen(function* () {
+          if (marked) world.letters.add(childId);
+          const asked = iso();
+          yield* ask(childId, byParent, asked);
+          yield* turn("turn-1", asked, "completed");
+          expect(yield* heard(1)).toBe(true);
+          expect(world.letters.has(parentId)).toBe(marked);
+        }),
+      ),
+  );
+}

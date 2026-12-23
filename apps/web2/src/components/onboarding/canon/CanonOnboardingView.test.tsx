@@ -7,6 +7,7 @@ import { UNO_AI_STATE_LINE } from "../../../uno2/onboarding/canon/canonFlow";
 import { botReason, extensionReason } from "../../../uno2/onboarding/teamDesign";
 import { CanonBotDetails, CanonExtensionDetails } from "./CanonBotDetails";
 import { CanonComputersStep } from "./CanonComputersStep";
+import { CanonSetupStep } from "./CanonSetupStep";
 import { CANON_FIXTURE_SCREENS, canonFixture } from "./canonFixtures";
 import { CanonOnboardingView } from "./CanonOnboardingView";
 import { CanonTeamStep } from "./CanonTeamStep";
@@ -203,6 +204,20 @@ describe("canonical setup screens", () => {
     expect(html).toContain('data-testid="canon-retry"');
     expect(html).toContain("Continue without it");
     expect(html).not.toMatch(/Nothing to bring over|starting fresh/);
+  });
+
+  it("nobody signed in to Uno: the way on is to sign in, not Try again", () => {
+    const { setup } = canonFixture("setup-error", { desktop: true, advanced: null });
+    const html = render(
+      <CanonSetupStep {...setup} signIn={{ onSignIn: () => undefined, busy: false }} />,
+    );
+    expect(html).toContain('data-testid="canon-sign-in"');
+    expect(html).toContain("Your bots live in your Uno account.");
+    expect(html).not.toContain('data-testid="canon-retry"');
+    const waiting = render(
+      <CanonSetupStep {...setup} signIn={{ onSignIn: () => undefined, busy: true }} />,
+    );
+    expect(waiting).toContain("Waiting for the browser…");
   });
 
   it("while the space is set up: calm first, then questions from the person's own work", () => {

@@ -370,6 +370,20 @@ export const managerMcpRouteLayer = HttpRouter.add(
           ? {
               outsideText: outsideThreads.has(callerHeader),
               carryLetters: (to: string) => carryLetters(outsideThreads, callerHeader, to),
+              takeLetters: (from: string) => carryLetters(outsideThreads, from, callerHeader),
+            }
+          : {}),
+        // A call that names no conversation (an engine without the header, a
+        // client with a token from Settings): any chat here holding the mark counts.
+        ...(outsideThreads
+          ? {
+              letters:
+                callerHeader !== undefined && callerHeader.length > 0
+                  ? { held: outsideThreads.hasLetters(callerHeader), unknownCaller: false }
+                  : {
+                      held: outsideThreads.anyLetters ?? Effect.succeed(false),
+                      unknownCaller: true,
+                    },
             }
           : {}),
       },

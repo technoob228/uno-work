@@ -698,6 +698,19 @@ export const makeUnoWorkToolDeps = (input: {
             letters: {
               held: outsideThreads.hasLetters(input.threadId),
               mark: outsideThreads.markLetters(input.threadId),
+              // Not a chat of this computer, or one that can't be looked up now.
+              elsewhere: (threadId: string) =>
+                projections.getThreadShellById(ThreadId.make(threadId)).pipe(
+                  Effect.map(Option.isNone),
+                  Effect.orElseSucceed(() => true),
+                ),
+              // As `automations.chatTools` decides who runs an automation.
+              assistantRuns: callerAssistant.pipe(
+                Effect.map(
+                  (owner) =>
+                    owner !== null && thread !== null && isAssistantConversationThread(thread),
+                ),
+              ),
             },
           }
         : {}),

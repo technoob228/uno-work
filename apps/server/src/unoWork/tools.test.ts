@@ -910,6 +910,60 @@ describe("approval gate", () => {
       expect(letterAsksConnector("github_create_issue", "change")).toBe(true);
     });
 
+    it("chat_message into a chat on another computer asks; into a chat here it doesn't", async () => {
+      const chat = await reading();
+      const deps: UnoWorkToolDeps = {
+        ...chat.deps,
+        letters: {
+          ...chat.deps.letters!,
+          elsewhere: (threadId) => Effect.succeed(threadId === "thread-there"),
+        },
+      };
+      const say = (threadId: string) => run("chat_message", deps, { threadId, text: "One more" });
+      // Before any letter: no question anywhere.
+      expect((await say("thread-there"))._tag).toBe("Success");
+      expect(chat.recorded.approvals).toEqual([]);
+
+      await run("mail_read", deps, { id: "m1" });
+      expect((await say("thread-here"))._tag).toBe("Success");
+      expect(chat.recorded.approvals).toEqual([]);
+      expect((await say("thread-there"))._tag).toBe("Failure");
+      expect(chat.recorded.approvals).toHaveLength(1);
+      expect(chat.recorded.approvals[0]!.detail).toContain("read a letter someone sent");
+    });
+
+    it("automation_create in an assistant's own conversation asks; in a chat that runs it itself it doesn't", async () => {
+      const chat = await reading();
+      await run("mail_read", chat.deps, { id: "m1" });
+      const args = { instruction: "Answer new mail", trigger: { kind: "schedule" } };
+      const inChat: UnoWorkToolDeps = {
+        ...chat.deps,
+        letters: { ...chat.deps.letters!, assistantRuns: Effect.succeed(false) },
+      };
+      await run("automation_create", inChat, args);
+      expect(chat.recorded.approvals).toEqual([]);
+      const inAssistant: UnoWorkToolDeps = {
+        ...chat.deps,
+        letters: { ...chat.deps.letters!, assistantRuns: Effect.succeed(true) },
+      };
+      await run("automation_create", inAssistant, args);
+      expect(chat.recorded.approvals).toHaveLength(1);
+      expect(chat.recorded.approvals[0]!.detail).toContain("read a letter someone sent");
+    });
+
+    it("an assistant's conversation without the mark sets up automations without a question", async () => {
+      const chat = await reading();
+      const deps: UnoWorkToolDeps = {
+        ...chat.deps,
+        letters: { ...chat.deps.letters!, assistantRuns: Effect.succeed(true) },
+      };
+      await run("automation_create", deps, {
+        instruction: "Answer new mail",
+        trigger: { kind: "schedule" },
+      });
+      expect(chat.recorded.approvals).toEqual([]);
+    });
+
     it("a letter read through connected Gmail counts the same", async () => {
       const chat = await reading();
       const connector = (name: string) =>

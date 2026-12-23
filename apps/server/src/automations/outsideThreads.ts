@@ -43,6 +43,8 @@ export interface OutsideThreadsShape {
   /** The chat has read someone's letter: what goes out of it asks first. */
   readonly hasLetters: (threadId: string) => Effect.Effect<boolean>;
   readonly markLetters: (threadId: string) => Effect.Effect<void>;
+  /** Some chat here has read someone's letter. Absent: none is known to. */
+  readonly anyLetters?: Effect.Effect<boolean>;
   /**
    * The person trusts the chat again. Same write as `mark`; a write that
    * fails keeps the mark. Nothing changes while the file can't be read.
@@ -111,6 +113,7 @@ export const makeOutsideThreads = (file: string, keep = OUTSIDE_THREADS_KEEP) =>
       markMembers: (threadId) => add([membersMark(threadId), threadId]),
       hasLetters: (threadId) => Effect.sync(() => unreadable || set.has(lettersMark(threadId))),
       markLetters: (threadId) => add([lettersMark(threadId)]),
+      anyLetters: Effect.sync(() => unreadable || ids.some((id) => id.startsWith(lettersMark("")))),
       unmark: (threadId) =>
         lock.withPermits(1)(
           Effect.gen(function* () {

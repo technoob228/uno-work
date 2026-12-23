@@ -9,7 +9,6 @@
 import { CheckCircle2Icon, ExternalLinkIcon, KeyRoundIcon, LogInIcon, PlusIcon } from "lucide-react";
 
 import { consoleLinks } from "../../../account/accountOverview";
-import { UNO_WORK_URL } from "../../../account/unoAccount";
 import { openInNewTab } from "../../../navigation/useOpenApp";
 import {
   CANON_AI_FAMILIES,
@@ -43,7 +42,11 @@ function StillChecking(props: { readonly text: string | undefined }) {
   );
 }
 
-function UnoAiMark(props: { readonly state: UnoAiState; readonly onRecheck: () => void }) {
+function UnoAiMark(props: {
+  readonly state: UnoAiState;
+  readonly onRecheck: () => void;
+  readonly onSignIn: () => void;
+}) {
   if (props.state === "ready") return <ReadyMark />;
   if (props.state === "checking") {
     // The same grey as the rows below: the whole list settles in one look.
@@ -64,7 +67,7 @@ function UnoAiMark(props: { readonly state: UnoAiState; readonly onRecheck: () =
   }
   if (props.state === "no-account") {
     return (
-      <QuietButton onClick={() => openInNewTab(UNO_WORK_URL)} data-testid="canon-ai-uno-sign-in">
+      <QuietButton onClick={props.onSignIn} data-testid="canon-ai-uno-sign-in">
         Sign in to Uno
         <ExternalLinkIcon />
       </QuietButton>
@@ -81,6 +84,7 @@ export function CanonAiStep(props: {
   readonly unoAi: { readonly state: UnoAiState; readonly line: string };
   /** Asks the account about the plan once more. */
   readonly onRecheck: () => void;
+  readonly onSignIn: () => void;
   readonly sources: readonly CanonAiSourceRow[];
   /** Rows not settled yet: neither "Connect" nor "Ready" is known. */
   readonly waits?: AiRowWaits;
@@ -105,7 +109,13 @@ export function CanonAiStep(props: {
           leading={<ProviderLogo family="uno" />}
           title="Uno AI"
           description={props.unoAi.line}
-          trailing={<UnoAiMark state={props.unoAi.state} onRecheck={props.onRecheck} />}
+          trailing={
+            <UnoAiMark
+              state={props.unoAi.state}
+              onRecheck={props.onRecheck}
+              onSignIn={props.onSignIn}
+            />
+          }
         />
         {CANON_AI_FAMILIES.flatMap((spec) => {
           const mine = props.sources.filter((s) => s.family === spec.family);

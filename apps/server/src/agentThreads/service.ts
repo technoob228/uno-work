@@ -185,9 +185,10 @@ export interface AgentThreadsDeps {
    */
   readonly remote?: AgentThreadsRemoteDeps;
   /**
-   * Before a chat here gets another one's text: a caller that read someone's
-   * letter passes its mark on (`carryLetters`, `automations/outsideThreads.ts`).
-   * Absent: no such marks here.
+   * Before a chat here gets another one's text: a chat that read someone's
+   * letter passes its mark on (`carryLetters`, `automations/outsideThreads.ts`),
+   * from the caller to the chat it writes to, and from a chat whose messages
+   * the caller reads to the caller. Absent: no such marks here.
    */
   readonly carryLetters?: (from: string, to: string) => Effect.Effect<void>;
   /**
@@ -990,11 +991,14 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
         const threads = yield* Effect.forEach(
           selected,
           (child) =>
-            (canRead(child)
-              ? deps.projections.getThreadDetailById(child.id)
-              : Effect.succeed(Option.none<OrchestrationThread>())
-            ).pipe(
-              Effect.map((detail) => ({
+            Effect.gen(function* () {
+              const detail = canRead(child)
+                ? yield* deps.projections.getThreadDetailById(child.id)
+                : Option.none<OrchestrationThread>();
+              const shown = Option.isSome(detail) ? lastAssistantText(detail.value.messages) : null;
+              // Its text is handed over: so is its letters mark.
+              if (shown !== null) yield* passLettersOn(child.id, caller.id);
+              return {
                 id: child.id,
                 title: child.title,
                 projectId: child.projectId,
@@ -1006,11 +1010,9 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
                 controller: threadController(child),
                 agentsClosed: isClosedToAgents(child),
                 updatedAt: child.updatedAt,
-                lastAssistantText: Option.isSome(detail)
-                  ? lastAssistantText(detail.value.messages)
-                  : null,
-              })),
-            ),
+                lastAssistantText: shown,
+              };
+            }),
           { concurrency: 4 },
         );
         return { status: 200, body: { threads } } satisfies AgentThreadsReply;
@@ -1075,6 +1077,8 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
         const allMessages = Option.isSome(detail) ? detail.value.messages : [];
         const end = Math.max(0, allMessages.length - before);
         const messages = allMessages.slice(Math.max(0, end - limit), end);
+        // Its text is handed over: so is its letters mark.
+        if (messages.length > 0) yield* passLettersOn(shell.id, caller.id);
         if (deps.noteRead !== undefined && seen !== null) {
           yield* deps.noteRead({ threadId: shell.id, conversationThreadId: caller.id, seen });
         }

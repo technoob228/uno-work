@@ -171,6 +171,8 @@ export interface CanonSetupStepProps {
   readonly designError: string | null;
   readonly onAnswer: (id: CanonQuestionId, value: string) => void;
   readonly onRetry: () => void;
+  /** Nobody is signed in to Uno: trying again won't help, signing in will. */
+  readonly signIn?: { readonly onSignIn: () => void; readonly busy: boolean } | null;
   /** null when there is nothing to go on without: only Try again helps. */
   readonly onContinueWithout: (() => void) | null;
 }
@@ -181,6 +183,21 @@ export function CanonSetupStep(props: CanonSetupStepProps) {
     case "question":
       return <CanonQuestionScreen question={screen.question} onAnswer={props.onAnswer} />;
     case "problem":
+      if (props.signIn) {
+        return (
+          <CanonScreen testId="canon-setup-sign-in">
+            <CanonTitle title="Sign in to Uno." lead="Your bots live in your Uno account." />
+            <PrimaryButton
+              onClick={props.signIn.onSignIn}
+              disabled={props.signIn.busy}
+              className="mx-auto h-11 min-w-60 rounded-xl text-[0.9375rem]"
+              data-testid="canon-sign-in"
+            >
+              {props.signIn.busy ? "Waiting for the browser…" : "Sign in"}
+            </PrimaryButton>
+          </CanonScreen>
+        );
+      }
       return (
         <CanonScreen testId="canon-setup-error">
           <CanonTitle

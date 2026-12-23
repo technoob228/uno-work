@@ -24,6 +24,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as nodePath from "node:path";
 
+import { OutsideThreads } from "../automations/outsideThreads.ts";
 import { ServerConfig } from "../config.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -102,6 +103,8 @@ interface World {
   /** Times a read found it not awake: it is up from then on, as the console does it. */
   wakes: number;
   ledger: OutgoingRemoteChat[];
+  /** Chats whose agent read someone's letter (`OutsideThreads.hasLetters`). */
+  letters: Set<string>;
   dir: string;
   now: () => number;
 }
@@ -250,6 +253,14 @@ export const run = <A, E>(
           self: Effect.succeed({ name: "MacBook", boxId: null }),
         }),
         ServerSettingsService.layerTest({}),
+        Layer.succeed(OutsideThreads, {
+          has: () => Effect.succeed(false),
+          mark: () => Effect.void,
+          markMembers: () => Effect.void,
+          hasLetters: (id) => Effect.sync(() => world.letters.has(id)),
+          markLetters: (id) => Effect.sync(() => void world.letters.add(id)),
+          unmark: () => Effect.void,
+        }),
         ServerConfig.layerTest(process.cwd(), nodePath.join(world.dir, "home")),
       ),
     ),
@@ -386,6 +397,7 @@ export const resetWorld = () => {
     paired: false,
     wakes: 0,
     ledger: [],
+    letters: new Set(),
     dir: fs.mkdtempSync(nodePath.join(os.tmpdir(), "uno-chat-push-")),
     now: virtualNow,
   } satisfies World);

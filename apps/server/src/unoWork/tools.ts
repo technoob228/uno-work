@@ -380,6 +380,16 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
   readonly letters?: {
     readonly held: Effect.Effect<boolean>;
     readonly mark: Effect.Effect<void>;
+    /**
+     * The chat isn't one of this computer: `chat_message` there can't take the
+     * mark along, so it asks. Absent: every chat counts as this computer's.
+     */
+    readonly elsewhere?: (threadId: string) => Effect.Effect<boolean>;
+    /**
+     * The calling chat is an assistant's own conversation: the automations it
+     * sets up run as the assistant, not in this chat, so they ask. Absent: no.
+     */
+    readonly assistantRuns?: Effect.Effect<boolean>;
   };
   /**
    * The calling chat was started on this computer at a cloud chat's request
@@ -5830,6 +5840,28 @@ export const GUARDED_CHAT_TOOLS: ReadonlySet<string> = new Set([
 export const guardedChatRefusal = (tool: string) =>
   `${tool} isn't available in this chat: it was started at a cloud chat's request, so it keeps to its own folder here. Say what is needed in your answer and stop; the person or the cloud chat can do it.`;
 
+/**
+ * Whether a call from a chat that read someone's letter waits for the person:
+ * what `letterAsks` names, a message into a chat of another computer, an
+ * automation an assistant's own conversation hands to the assistant.
+ */
+const lettersAsk = (
+  letters: NonNullable<UnoWorkToolDeps["letters"]>,
+  tool: string,
+  args: Readonly<Record<string, unknown>>,
+) =>
+  Effect.gen(function* () {
+    if (letterAsks(tool, args)) return yield* letters.held;
+    const target = args["threadId"];
+    if (tool === "chat_message" && typeof target === "string" && letters.elsewhere) {
+      return (yield* letters.held) && (yield* letters.elsewhere(target));
+    }
+    if (tool === "automation_create" && letters.assistantRuns) {
+      return (yield* letters.held) && (yield* letters.assistantRuns);
+    }
+    return false;
+  });
+
 export function runUnoWorkTool(
   tool: UnoWorkTool,
   deps: UnoWorkToolDeps,
@@ -5934,7 +5966,7 @@ export function runUnoWorkTool(
       }
       return yield* tool.run(judged, args);
     }
-    const letter = letterAsks(tool.name, args) && deps.letters ? yield* deps.letters.held : false;
+    const letter = deps.letters ? yield* lettersAsk(deps.letters, tool.name, args) : false;
     let asked = false;
     if (
       decideUnoWorkGate(

@@ -88,6 +88,20 @@ describe("chats holding a stranger's text", () => {
     expect(await Effect.runPromise(broken.hasLetters("any"))).toBe(true);
   });
 
+  it("knows whether any chat here holds a letter's mark", async () => {
+    const at = file();
+    const marks = await Effect.runPromise(makeOutsideThreads(at));
+    await Effect.runPromise(marks.mark("form"));
+    expect(await Effect.runPromise(marks.anyLetters ?? Effect.succeed(false))).toBe(false);
+    await Effect.runPromise(marks.markLetters("t1"));
+    expect(await Effect.runPromise(marks.anyLetters ?? Effect.succeed(false))).toBe(true);
+    await Effect.runPromise(marks.unmark("t1"));
+    expect(await Effect.runPromise(marks.anyLetters ?? Effect.succeed(false))).toBe(false);
+    writeFileSync(at, "{ not json");
+    const broken = await Effect.runPromise(makeOutsideThreads(at));
+    expect(await Effect.runPromise(broken.anyLetters ?? Effect.succeed(false))).toBe(true);
+  });
+
   it("fails closed: a file it can't read gates every chat and stays for repair", async () => {
     const at = file();
     writeFileSync(at, "{ not json");
