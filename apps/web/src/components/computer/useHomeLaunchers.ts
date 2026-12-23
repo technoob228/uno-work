@@ -106,7 +106,8 @@ export function useHomeLaunchers(environmentId: EnvironmentId | null) {
 
   /**
    * A new chat in `folder` (the home folder when absent) with `prompt` typed
-   * into its composer. Returns the draft it opened, when it opened one.
+   * into its composer. Never a draft that holds something already (`ownWords`).
+   * Returns the draft it opened, when it opened one.
    */
   const openChatWithPrompt = useCallback(
     async (
@@ -117,14 +118,23 @@ export function useHomeLaunchers(environmentId: EnvironmentId | null) {
     ): Promise<DraftId | null> => {
       if (environmentId === null) return null;
       if (assistant) {
-        await newThreadContext.handleNewThread(assistant, { envMode: "local" });
+        await newThreadContext.handleNewThread(assistant, { envMode: "local", ownWords: true });
       } else if (onEnvironmentId && onEnvironmentId !== environmentId) {
         // Home's "on [computer ▾]": another connected computer.
-        await chatOnComputer.chatIn(onEnvironmentId, folder ?? null);
+        await chatOnComputer.chatIn(onEnvironmentId, folder ?? null, { ownWords: true });
       } else {
         const target = folder || (await resolveHomeFolder(environmentId));
-        if (target) await chatInFolder(target, folder ? undefined : HOME_FOLDER_TITLE);
-        else await startNewLocalThreadFromContext(context());
+        if (target) {
+          await folderChats.chatInFolder(target, folder ? undefined : HOME_FOLDER_TITLE, {
+            ownWords: true,
+          });
+        } else {
+          await startNewLocalThreadFromContext({
+            ...context(),
+            handleNewThread: (projectRef, options) =>
+              newThreadContext.handleNewThread(projectRef, { ...options, ownWords: true }),
+          });
+        }
       }
       const params = router.state.matches[router.state.matches.length - 1]?.params ?? {};
       const route = resolveThreadRouteTarget(params);
@@ -136,7 +146,7 @@ export function useHomeLaunchers(environmentId: EnvironmentId | null) {
       if (route?.kind === "server") store.setPrompt(route.threadRef, prompt);
       return null;
     },
-    [chatInFolder, chatOnComputer, context, environmentId, newThreadContext, router],
+    [chatOnComputer, context, environmentId, folderChats, newThreadContext, router],
   );
 
   /**

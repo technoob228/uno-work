@@ -349,6 +349,7 @@ interface ComposerDraftStoreState {
   getDraftThreadByLogicalProjectKey: (logicalProjectKey: string) => ProjectDraftSession | null;
   getDraftSessionByLogicalProjectKey: (logicalProjectKey: string) => ProjectDraftSession | null;
   getDraftThreadByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
+  /** Of several drafts in the project, the one its new chat opens on. */
   getDraftSessionByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
   /** Reads mutable draft-session metadata by `DraftId`. */
   getDraftSession: (draftId: DraftId) => DraftSessionState | null;
@@ -371,6 +372,8 @@ interface ComposerDraftStoreState {
       envMode?: DraftThreadEnvMode;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
+      /** The project's draft until now stays, with all it holds; else it is deleted. */
+      keepPrevious?: boolean;
     },
   ) => void;
   /** Creates or updates the draft session tracked for a concrete project ref. */
@@ -2154,18 +2157,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           return get().getDraftSessionByProjectRef(projectRef);
         },
         getDraftSessionByProjectRef: (projectRef) => {
-          for (const [draftId, draftThread] of Object.entries(get().draftThreadsByThreadKey)) {
-            if (isDraftThreadPromoting(draftThread)) {
-              continue;
-            }
-            if (
+          const current = get().logicalProjectDraftThreadKeyByLogicalProjectKey;
+          const ofProject = Object.entries(get().draftThreadsByThreadKey).filter(
+            ([, draftThread]) =>
+              !isDraftThreadPromoting(draftThread) &&
               draftThread.projectId === projectRef.projectId &&
-              draftThread.environmentId === projectRef.environmentId
-            ) {
-              return toProjectDraftSession(DraftId.make(draftId), draftThread);
-            }
-          }
-          return null;
+              draftThread.environmentId === projectRef.environmentId,
+          );
+          const found =
+            ofProject.find(([draftId]) => isComposerThreadKeyInUse(current, draftId)) ??
+            ofProject[0];
+          return found ? toProjectDraftSession(DraftId.make(found[0]), found[1]) : null;
         },
         getDraftSession: (draftId) => get().draftThreadsByThreadKey[draftId] ?? null,
         getDraftSessionByRef: (threadRef) => {
@@ -2231,6 +2233,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
             if (
               previousThreadKeyForLogicalProject &&
+              options?.keepPrevious !== true &&
               previousThreadKeyForLogicalProject !== draftId &&
               !isComposerThreadKeyInUse(
                 nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
@@ -2341,15 +2344,19 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         },
         clearProjectDraftThreadId: (projectRef) => {
           set((state) => {
-            const matchingThreadEntry = Object.entries(state.draftThreadsByThreadKey).find(
+            const ofProject = Object.entries(state.draftThreadsByThreadKey).filter(
               ([, draftThread]) =>
                 draftThread.projectId === projectRef.projectId &&
                 draftThread.environmentId === projectRef.environmentId,
             );
-            if (!matchingThreadEntry) {
+            if (ofProject.length === 0) {
               return state;
             }
-            return removeDraftThreadReferences(state, matchingThreadEntry[0]);
+            let left: Parameters<typeof removeDraftThreadReferences>[0] = state;
+            for (const [threadKey] of ofProject) {
+              left = removeDraftThreadReferences(left, threadKey);
+            }
+            return left;
           });
         },
         clearProjectDraftThreadById: (projectRef, threadRef) => {

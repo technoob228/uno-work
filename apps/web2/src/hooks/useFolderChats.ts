@@ -196,6 +196,13 @@ function applyDraftCarry(
   }
 }
 
+interface NewChatOptions {
+  /** Back doesn't return here (a link's landing route). */
+  readonly replaceRoute?: boolean;
+  /** The caller puts its own words in the box (see `useNewThreadHandler`). */
+  readonly ownWords?: boolean;
+}
+
 export function useFolderChats(environmentId: EnvironmentId | null) {
   const { handleNewThread } = useNewThreadHandler();
   const router = useRouter();
@@ -219,12 +226,13 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
     async (
       folder: string,
       title?: string,
-      options?: { readonly createFolder?: boolean; readonly replaceRoute?: boolean },
+      options?: { readonly createFolder?: boolean } & NewChatOptions,
     ): Promise<ScopedProjectRef> => {
       const projectRef = await ensureFolderProject(folder, title, options);
       await handleNewThread(projectRef, {
         envMode: "local",
         ...(options?.replaceRoute ? { replaceRoute: true } : {}),
+        ...(options?.ownWords ? { ownWords: true } : {}),
       });
       return projectRef;
     },
@@ -236,7 +244,7 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
    * resolved (machine unreachable) — the caller falls back to its old path.
    */
   const chatInHomeFolder = useCallback(
-    async (options?: { readonly replaceRoute?: boolean }): Promise<ScopedProjectRef | null> => {
+    async (options?: NewChatOptions): Promise<ScopedProjectRef | null> => {
       if (environmentId === null) return null;
       const home = await resolveHomeFolder(environmentId);
       if (!home) return null;
@@ -283,7 +291,11 @@ export function useChatOnComputer() {
   const router = useRouter();
 
   const chatIn = useCallback(
-    async (environmentId: EnvironmentId, folder: string | null): Promise<ScopedProjectRef> => {
+    async (
+      environmentId: EnvironmentId,
+      folder: string | null,
+      options?: Pick<NewChatOptions, "ownWords">,
+    ): Promise<ScopedProjectRef> => {
       const target = folder ?? (await resolveHomeFolder(environmentId));
       if (!target) throw new Error("Couldn't reach that computer.");
       const projectRef = await ensureFolderProjectOn(
@@ -291,7 +303,10 @@ export function useChatOnComputer() {
         target,
         folder ? undefined : HOME_FOLDER_TITLE,
       );
-      await handleNewThread(projectRef, { envMode: "local" });
+      await handleNewThread(projectRef, {
+        envMode: "local",
+        ...(options?.ownWords ? { ownWords: true } : {}),
+      });
       return projectRef;
     },
     [handleNewThread],
@@ -338,7 +353,7 @@ export function useChatOnComputer() {
       environmentId: EnvironmentId,
       start: { readonly prompt: string; readonly modelSelection?: ModelSelection | null },
     ): Promise<void> => {
-      await chatIn(environmentId, null);
+      await chatIn(environmentId, null, { ownWords: true });
       const params = router.state.matches[router.state.matches.length - 1]?.params ?? {};
       const route = resolveThreadRouteTarget(params);
       if (route?.kind !== "draft") return;

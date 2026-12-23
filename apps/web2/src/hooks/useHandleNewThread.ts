@@ -11,7 +11,9 @@ import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { useParams, useRouter } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { draftHolds } from "../components/chat/waitingInBox";
 import {
+  type DraftId,
   type DraftThreadEnvMode,
   type DraftThreadState,
   useComposerDraftStore,
@@ -88,6 +90,13 @@ function useNewThreadState() {
         runtimeMode?: RuntimeMode;
         /** Back doesn't return here (a link's landing route). */
         replaceRoute?: boolean;
+        /**
+         * The caller puts its own words in the box. A kept draft that holds
+         * anything (words, pictures, files, a recording) stays as it is, in
+         * Drafts, and the chat opens on a new one: what waits there must not
+         * go out with this message, nor its words be written over.
+         */
+        ownWords?: boolean;
       },
     ): Promise<void> => {
       const {
@@ -124,7 +133,9 @@ function useNewThreadState() {
       const hasBranchOption = options?.branch !== undefined;
       const hasWorktreePathOption = options?.worktreePath !== undefined;
       const hasEnvModeOption = options?.envMode !== undefined;
-      const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+      const keptDraft = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+      const isTaken = (draftId: DraftId) => options?.ownWords === true && draftHolds(draftId);
+      const storedDraftThread = keptDraft && !isTaken(keptDraft.draftId) ? keptDraft : null;
       const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget
         ? currentRouteTarget.kind === "server"
           ? getDraftThread(currentRouteTarget.threadRef)
@@ -187,7 +198,8 @@ function useNewThreadState() {
         latestActiveDraftThread &&
         currentRouteTarget?.kind === "draft" &&
         latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
-        latestActiveDraftThread.promotedTo == null
+        latestActiveDraftThread.promotedTo == null &&
+        !isTaken(currentRouteTarget.draftId)
       ) {
         if (hasBranchOption || hasWorktreePathOption || hasEnvModeOption) {
           setDraftThreadContext(currentRouteTarget.draftId, {
@@ -220,6 +232,7 @@ function useNewThreadState() {
           worktreePath: options?.worktreePath ?? null,
           envMode: options?.envMode ?? defaults.envMode,
           runtimeMode: startMode,
+          keepPrevious: keptDraft !== null,
         });
         applyStickyState(draftId);
         if (startOn) setModelSelection(draftId, startOn);
