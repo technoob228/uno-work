@@ -8,6 +8,14 @@
 
 ---
 
+## v0.0.232 — 2026-12-23
+
+- **Lighter on your computer.** A very long chat opens with its newest part instead of its whole history: one with 61 000 records sent 126 MB to the window, now about 12 MB. Pages, questions and approvals stay, however old they are; the transcript and assistant reports still read everything.
+- **A bot that can't connect no longer keeps the processor busy.** While every Telegram bot was waiting for its next try, Uno Work went round in circles.
+- **Two programs on one Telegram bot.** Uno Work says so in plain words and tries again less and less often, at most five minutes apart.
+- **Fewer background checks.** Apps, computer load and project sync are asked often only on the screen that shows them. The classic view no longer asks computers that can't be reached.
+- **Old technical logs are cleaned up.** Agent logs in `logs/provider` keep to 500 MB and 14 days. Chats and files are not touched.
+
 ## v0.0.230 — 2026-12-23
 
 - **Waiting messages survive a restart.** You write while the agent is busy, and Uno Work restarts or updates: the message is still there and goes once. If nobody can tell whether the agent got it, the chat marks it as not sent, with Send again.
