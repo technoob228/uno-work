@@ -9,6 +9,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
+import { ownStorage } from "./uno2/ownStorage";
 
 export const CLIENT_SETTINGS_STORAGE_KEY = "t3code:client-settings:v1";
 export const SAVED_ENVIRONMENT_REGISTRY_STORAGE_KEY = "t3code:saved-environment-registry:v1";
@@ -83,7 +84,7 @@ export function readBrowserClientSettings(): ClientSettings | null {
 
 function readStoredClientSettings(): Record<string, unknown> | null {
   try {
-    const raw = window.localStorage.getItem(CLIENT_SETTINGS_STORAGE_KEY);
+    const raw = ownStorage()?.getItem(CLIENT_SETTINGS_STORAGE_KEY) ?? null;
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
@@ -101,7 +102,7 @@ export function writeBrowserClientSettings(settings: ClientSettings): void {
   // Keys this version does not know (saved by a newer one, or by a newer tab)
   // stay: a tab left open across an update must not erase them.
   const encoded = Schema.encodeSync(ClientSettingsSchema)(settings);
-  window.localStorage.setItem(
+  ownStorage()?.setItem(
     CLIENT_SETTINGS_STORAGE_KEY,
     JSON.stringify({ ...readStoredClientSettings(), ...encoded }),
   );

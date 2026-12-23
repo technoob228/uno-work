@@ -160,8 +160,9 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).toContain("Connect computer");
     expect(html).not.toContain("hand_protocol_v1");
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
-    expect(html).toContain("MacBook Pro");
-    expect(html).toContain("contabo-eu");
+    expect(html).toContain("No computers yet");
+    expect(html).not.toContain("MacBook Pro");
+    expect(html).not.toContain("contabo-eu");
     expect(html).not.toMatch(
       /this (machine|computer|mac|device)('s)?|selected (computer|machine)/i,
     );
@@ -239,12 +240,31 @@ describe("Uno Work 2.0 screens", () => {
 });
 
 describe("sample computers", () => {
-  it("never mix with real computers or a signed-in account", () => {
-    expect(shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: false })).toBe(true);
-    expect(shouldShowSampleComputers({ liveComputerCount: 1, accountConnected: false })).toBe(
+  it("never show without ?demo=1 and never mix with real computers or a signed-in account", () => {
+    expect(shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: false })).toBe(
       false,
     );
-    expect(shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: true })).toBe(false);
+    expect(
+      shouldShowSampleComputers({
+        liveComputerCount: 0,
+        accountConnected: false,
+        samplesOnly: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowSampleComputers({
+        liveComputerCount: 1,
+        accountConnected: false,
+        samplesOnly: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowSampleComputers({
+        liveComputerCount: 0,
+        accountConnected: true,
+        samplesOnly: true,
+      }),
+    ).toBe(false);
   });
 });
 

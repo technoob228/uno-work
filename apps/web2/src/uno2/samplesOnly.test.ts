@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
 const accountSpy = vi.fn(async () => ({ status: 200, body: {} }));
 const streamSpy = vi.fn(async () => ({ streamId: "s1" }));
+const desktopSetClientSettingsSpy = vi.fn(async () => {});
+const desktopSetThemeSpy = vi.fn(async () => {});
 
 function memoryStorage(data: Map<string, string>) {
   return {
@@ -43,9 +45,21 @@ async function openPage(input: {
     location,
     localStorage: memoryStorage(local),
     sessionStorage: memoryStorage(session),
+    dispatchEvent: () => true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    matchMedia: () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }),
     ...(input.desktop
       ? {
           desktopBridge: {
+            getLocalEnvironmentBootstrap: () => null,
+            getClientSettings: async () => null,
+            setClientSettings: desktopSetClientSettingsSpy,
+            setTheme: desktopSetThemeSpy,
             unoAccount: {
               request: accountSpy,
               streamStart: streamSpy,
@@ -247,5 +261,60 @@ describe("?demo=1 with a live service and an account", () => {
     expect(client.getBaseUrl()).toBe(page.bots.DESKTOP_ACCOUNT_BOTS_BASE_URL);
     await client.deleteBot("uno");
     expect(accountSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("shell stores, settings, theme and dev mode stay out of real browser storage in ?demo=1", async () => {
+    const own: Array<[string, string]> = [
+      ["uno-work:inbox-seen-at", "1000"],
+      ["uno:sidebar-d-collapsed", "false"],
+      ["t3code:client-settings:v1", JSON.stringify({ onboardingCompleted: true })],
+      ["t3code:theme", "light"],
+      ["uno:sidebar-mode", "chats"],
+      ["uno:nav-layout", "sidebar"],
+      ["ui_dev_mode", "0"],
+    ];
+    const local = new Map(own);
+    const page = await openPage({ search: "?demo=1", local, desktop: true });
+    const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+    const Schema = await import("effect/Schema");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const React = await import("react");
+
+    const inbox = await import("../inbox/inboxBellStore");
+    const sidebarD = await import("../components/sidebar/sidebarDState");
+    const persistence = await import("../clientPersistenceStorage");
+    const localApi = await import("../localApi");
+    const useLocalStorage = await import("../hooks/useLocalStorage");
+    const themeMod = await import("../hooks/useTheme");
+    const nav = await import("../navigation/navStore");
+    const devMode = await import("../devMode");
+
+    inbox.useInboxBellStore.getState().setOpen(true);
+    sidebarD.useSidebarDStore.getState().setCollapsedChoice(true);
+    persistence.writeBrowserClientSettings({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompleted: false,
+    });
+    await localApi.createLocalApi(undefined as never).persistence.setClientSettings({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompleted: false,
+    });
+    useLocalStorage.setLocalStorageItem("uno:sidebar-width", 320, Schema.Finite);
+    nav.useNavStore.getState().setSidebarMode("files");
+    nav.useNavStore.getState().setLayout("rail");
+    devMode.setDevMode(true);
+
+    let setThemeFn: ((next: "light" | "dark" | "system") => void) | null = null;
+    function ThemeProbe() {
+      setThemeFn = themeMod.useTheme().setTheme;
+      return null;
+    }
+    renderToStaticMarkup(React.createElement(ThemeProbe));
+    setThemeFn!("dark");
+
+    expect([...local]).toEqual(own);
+    expect([...page.session]).toEqual([]);
+    expect(desktopSetClientSettingsSpy).not.toHaveBeenCalled();
+    expect(desktopSetThemeSpy).not.toHaveBeenCalled();
   });
 });

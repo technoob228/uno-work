@@ -85,6 +85,7 @@ import {
 } from "./quickBarUnsent";
 import { takeQuickBarVoice } from "./quickBarVoice";
 import { readCameraSummary, readScreenSummary, type ScreenPicture } from "./summonScreenSummary";
+import { samplesOnly } from "../../uno2/sampleData";
 import { visualToChatBlock } from "./summonVisualStore";
 import { turnLooksAtScreen } from "./useSummonEyes";
 
@@ -518,7 +519,7 @@ export function useSummonTurn(deps: {
         ...(options.cardId ? { cardId: options.cardId } : {}),
         ...(options.activePanel ? { activePanel: options.activePanel } : {}),
       });
-      const describe = readLocalApi()?.server.describeScreen;
+      const describe = samplesOnly() ? undefined : readLocalApi()?.server.describeScreen;
       const screenSummaryPromise = Promise.all([
         readScreenSummary({
           text: typed,

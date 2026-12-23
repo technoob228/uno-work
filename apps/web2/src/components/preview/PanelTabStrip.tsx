@@ -31,6 +31,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 
 import { useDemoSwitch } from "../../demo/demoFlag";
 import { cn } from "../../lib/utils";
+import { ownStorage } from "../../uno2/ownStorage";
 import { previewFileHasCodeEditor } from "../codeEditor/codeEditorPolicy";
 import {
   Menu,
@@ -80,7 +81,7 @@ const COLLAPSED_KEY = "uno:panel-collapsed-tab-groups";
 
 function readCollapsed(): ReadonlyArray<PreviewTabScope> {
   try {
-    const value = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as unknown;
+    const value = JSON.parse(ownStorage()?.getItem(COLLAPSED_KEY) ?? "[]") as unknown;
     return Array.isArray(value)
       ? GROUP_ORDER.filter((scope) => (value as unknown[]).includes(scope))
       : [];
@@ -183,7 +184,7 @@ export function PanelTabStrip({
       : [...collapsed, scope];
     setCollapsed(next);
     try {
-      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
+      ownStorage()?.setItem(COLLAPSED_KEY, JSON.stringify(next));
     } catch {
       // private mode: collapsed for this session only
     }

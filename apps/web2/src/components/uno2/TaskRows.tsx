@@ -5,16 +5,28 @@
  *
  * @module components/uno2/TaskRows
  */
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  EllipsisIcon,
+  PanelRightIcon,
+  PauseIcon,
+  PlayIcon,
+  RotateCwIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { formatRelativeTime } from "../../uno2/botSchedules.logic";
+import { formatRelativeTime, scheduleSubtitle } from "../../uno2/botSchedules.logic";
 import { plainHumanTaskLine } from "../../uno2/humanTasksApi";
 import { groupLabel, outcomeTone, shortTitle, type TaskAppGroup } from "../../uno2/taskApp.logic";
+import { useBotScheduleMutations } from "../../uno2/useUno2Data";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { toastManager } from "../ui/toast";
 import { FeedbackBox } from "./FeedbackBox";
 import { BotMonogram, QuietButton, StatusDot, TextAction } from "./uno2Layout";
-import { type LaterEntry, useLaterEntryActions } from "./useTaskApp";
+import { attempt, type LaterEntry, type ScheduleEntry, useLaterEntryActions } from "./useTaskApp";
 
 const ROW_CLASS =
   "flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60";
@@ -128,6 +140,116 @@ export function LaterWordsRow(props: { readonly entry: LaterEntry; readonly hide
           />
         </div>
       ) : null}
+    </li>
+  );
+}
+
+/** One upcoming reminder or recurring bot schedule, styled like a TaskRow. */
+export function ScheduledTaskRow(props: {
+  readonly entry: ScheduleEntry;
+  readonly hideBot?: boolean;
+  readonly onOpen: () => void;
+}) {
+  const { bot, schedule } = props.entry;
+  const { update, remove, runNow } = useBotScheduleMutations(bot.id);
+  const [deleted, setDeleted] = useState(false);
+  if (deleted) return null;
+
+  const busy = update.isPending || remove.isPending || runNow.isPending;
+  const detail = scheduleSubtitle(schedule);
+
+  const toggle = async () => {
+    if (busy) return;
+    await attempt(schedule.enabled ? "Couldn't pause" : "Couldn't resume", () =>
+      update.mutateAsync({
+        botId: bot.id,
+        scheduleId: schedule.id,
+        patch: { enabled: !schedule.enabled },
+      }),
+    );
+  };
+
+  const runSchedule = async () => {
+    if (busy) return;
+    const ok = await attempt("Couldn't run now", () =>
+      runNow.mutateAsync({ botId: bot.id, scheduleId: schedule.id }),
+    );
+    if (ok) toastManager.add({ type: "success", title: `Running "${schedule.name}" now` });
+  };
+
+  const removeSchedule = async () => {
+    if (busy) return;
+    setDeleted(true);
+    const ok = await attempt("Couldn't delete", () =>
+      remove.mutateAsync({ botId: bot.id, scheduleId: schedule.id }),
+    );
+    if (!ok) setDeleted(false);
+  };
+
+  return (
+    <li className="min-w-0" data-testid={`schedule-task-row-${schedule.id}`}>
+      <div className="flex min-w-0 items-start gap-1">
+        <button
+          type="button"
+          onClick={props.onOpen}
+          // ui-primitives-ok: a list row
+          className={ROW_CLASS}
+        >
+          {props.hideBot ? null : <BotMonogram name={bot.name} bot={bot} className="mt-px" />}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[0.8125rem] leading-snug font-medium text-foreground">
+              {schedule.name}
+            </span>
+            {detail ? (
+              <span className="mt-0.5 flex min-w-0 items-start gap-1.5 text-xs leading-snug text-muted-foreground">
+                <span className="mt-[5px] inline-flex shrink-0">
+                  <StatusDot tone={schedule.enabled ? "ok" : "off"} />
+                </span>
+                <span className="min-w-0 flex-1 break-words">{detail}</span>
+              </span>
+            ) : null}
+          </span>
+        </button>
+        <Menu>
+          <MenuTrigger
+            aria-label={`Actions for ${schedule.name}`}
+            disabled={busy}
+            data-testid={`schedule-task-menu-${schedule.id}`}
+            className="mt-1.5 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 outline-hidden transition-colors hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted data-[popup-open]:opacity-100"
+          >
+            <EllipsisIcon className="size-3.5" />
+          </MenuTrigger>
+          <MenuPopup align="end" className="w-40">
+            <MenuItem onClick={props.onOpen} data-testid={`schedule-task-open-${schedule.id}`}>
+              <PanelRightIcon />
+              Open
+            </MenuItem>
+            <MenuItem
+              onClick={() => void runSchedule()}
+              data-testid={`schedule-task-run-${schedule.id}`}
+            >
+              <RotateCwIcon />
+              Run now
+            </MenuItem>
+            <MenuItem
+              onClick={() => void toggle()}
+              data-testid={`schedule-task-toggle-${schedule.id}`}
+            >
+              {schedule.enabled ? <PauseIcon /> : <PlayIcon />}
+              {schedule.enabled ? "Pause" : "Resume"}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              variant="destructive"
+              onClick={() => void removeSchedule()}
+              data-testid={`schedule-task-delete-${schedule.id}`}
+            >
+              <Trash2Icon />
+              Delete
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </div>
     </li>
   );
 }

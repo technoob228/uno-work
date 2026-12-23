@@ -214,7 +214,8 @@ async function makeStore() {
           providerName: "codex",
           runtimeMode: "full-access",
           activeTurnId: null,
-          lastError: status === "error" ? "Provider session did not survive a server restart." : null,
+          lastError:
+            status === "error" ? "Provider session did not survive a server restart." : null,
           updatedAt: now(),
         },
         createdAt: now(),

@@ -10,6 +10,7 @@ import { useMemo } from "react";
 
 import type { AnswerSent } from "../../uno2/answerDraft";
 import { botErrorText } from "../../uno2/botErrorText";
+import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
 import { useHumanTaskActions } from "../../uno2/humanTasksApi";
 import { useLater, useLaterActions } from "../../uno2/laterApi";
 import { addLater, type LaterItem, laterMessage } from "../../uno2/laterList.logic";
@@ -21,13 +22,23 @@ import {
   type TaskAppSections,
   taskSections,
 } from "../../uno2/taskApp.logic";
-import type { BotProfile, BotTask } from "../../uno2/types";
-import { useAllBotTasksMap, useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
+import type { BotProfile, BotSchedule, BotTask } from "../../uno2/types";
+import {
+  useAllBotSchedules,
+  useAllBotTasksMap,
+  useBotMutations,
+  useFluidBots,
+} from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
 
 export interface LaterEntry {
   readonly bot: BotProfile;
   readonly item: LaterItem;
+}
+
+export interface ScheduleEntry {
+  readonly bot: Pick<BotProfile, "id" | "name" | "emoji">;
+  readonly schedule: BotSchedule;
 }
 
 export interface TaskAppData {
@@ -40,6 +51,8 @@ export interface TaskAppData {
   readonly parked: ReadonlySet<string>;
   /** Words waiting in Later (tasks put aside are in `sections.later`). */
   readonly later: readonly LaterEntry[];
+  /** Upcoming reminders and recurring bot schedules. */
+  readonly schedules?: readonly ScheduleEntry[] | undefined;
   readonly loading: boolean;
   readonly failed: boolean;
   /** Nobody is signed in to Uno here, so there is nobody's tasks to show. */
@@ -54,22 +67,32 @@ export function useTaskApp(enabled = true): TaskAppData {
   const bots = enabled ? (botsQuery.data ?? NO_BOTS) : NO_BOTS;
   const tasks = useAllBotTasksMap(bots);
   const laterQuery = useLater(bots);
+  const schedulesQuery = useAllBotSchedules(bots);
   const groups = useMemo(() => groupTasks(bots, tasks.data), [bots, tasks.data]);
   const byBot = laterQuery.data?.byBot;
+  const scheduleGroups = schedulesQuery.data;
   return useMemo(() => {
+    const now = Date.now();
     const open = bots.flatMap((bot) =>
       (byBot?.[bot.id] ?? []).filter((item) => !item.done).map((item) => ({ bot, item })),
     );
     const parked = new Set(open.flatMap(({ item }) => item.taskId ?? []));
+    const schedules = sortSchedulesForTasks(
+      (scheduleGroups ?? []).flatMap((group) =>
+        group.schedules.map((schedule) => ({ bot: group.bot, schedule })),
+      ),
+      now,
+    );
     return {
       bots,
       groups,
       tasksByBot: tasks.data,
-      sections: taskSections(groups, { now: Date.now(), parked }),
+      sections: taskSections(groups, { now, parked }),
       parked,
       later: open
         .filter(({ item }) => !item.taskId)
         .toSorted((a, b) => b.item.at.localeCompare(a.item.at)),
+      schedules,
       loading: tasks.isLoading || botsQuery.isLoading,
       failed: tasks.isError || botsQuery.isError,
       signInNeeded: botsQuery.signInNeeded && bots.length === 0,
@@ -84,6 +107,7 @@ export function useTaskApp(enabled = true): TaskAppData {
     groups,
     laterQuery.data?.failed,
     laterQuery.isError,
+    scheduleGroups,
     tasks.data,
     tasks.isError,
     tasks.isLoading,
@@ -103,6 +127,9 @@ export function tasksOfBot(data: TaskAppData, botId: string | null): TaskAppData
       done: own(data.sections.done),
     },
     later: data.later.filter(({ bot }) => bot.id === botId),
+    ...(data.schedules !== undefined
+      ? { schedules: data.schedules.filter(({ bot }) => bot.id === botId) }
+      : {}),
   };
 }
 

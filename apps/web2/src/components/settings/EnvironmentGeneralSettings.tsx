@@ -34,6 +34,7 @@ import { ensureLocalApi } from "~/localApi";
 import { getCustomModelOptionsByInstance, resolveAppModelSelectionState } from "~/modelSelection";
 import { deriveProviderInstanceEntries, sortProviderInstanceEntries } from "~/providerInstances";
 import { useServerAvailableEditors } from "~/rpc/serverState";
+import { samplesOnly } from "~/uno2/sampleData";
 
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -190,7 +191,7 @@ export function EnvironmentGeneralSettings({
       ) : null}
 
       <SettingsSection title="Uno account">
-        {unoApiKey.length > 0 ? (
+        {unoApiKey.length > 0 && !samplesOnly() ? (
           <SettingsRow
             title="Balance"
             description={

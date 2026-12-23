@@ -18,6 +18,7 @@ import { useMyComputersHostId } from "../computersLifecycle/useComputers";
 import { useHiddenCloudSessionEnvironmentIds } from "./cloudSessionSignIns";
 import { isInvisibleBaseHost } from "./baseHost.logic";
 import { HAND_PROTOCOL_V1, normalizeComputerHandStatus } from "./handProtocol";
+import { samplesOnly } from "./sampleData";
 import type { ConnectedComputer } from "./types";
 
 // ── Thin-connected hands registry (client-side preview + real daemon merge) ──
@@ -70,14 +71,16 @@ const SAMPLE_COMPUTERS: readonly ConnectedComputer[] = [
 ];
 
 /**
- * Sample computers appear only in a local preview with no Uno account and no
- * real machines — never next to someone's real computers.
+ * Sample computers appear only in a `?demo=1` tab with no Uno account and no
+ * real machines — never without `?demo=1` and never next to real computers.
  */
 export function shouldShowSampleComputers(input: {
   readonly liveComputerCount: number;
   readonly accountConnected: boolean;
+  readonly samplesOnly?: boolean;
 }): boolean {
-  return input.liveComputerCount === 0 && !input.accountConnected;
+  const inSamples = input.samplesOnly ?? samplesOnly();
+  return inSamples && input.liveComputerCount === 0 && !input.accountConnected;
 }
 
 export const useThinHandsStore = create<ThinHandsState>((set) => ({
@@ -361,6 +364,7 @@ export function useConnectedComputersSummary(): ConnectedComputersSummary {
       shouldShowSampleComputers({
         liveComputerCount: out.length,
         accountConnected: accountTransport() !== "none",
+        samplesOnly: samplesOnly(),
       })
     ) {
       return { computers: [...SAMPLE_COMPUTERS], ephemeralRunningCount, archivedCount };

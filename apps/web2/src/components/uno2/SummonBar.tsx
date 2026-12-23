@@ -63,7 +63,10 @@ import {
 } from "../../uno2/useUno2Data";
 import { DictationRetryChip } from "../chat/DictationRetry";
 import { choiceAnswer } from "./BotCards";
-import { DESKTOP_ACCOUNT_STATUS_QUERY_KEY } from "./DesktopSignInGate";
+import {
+  DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
+  shouldUseDesktopStageSignInGate,
+} from "./DesktopSignInGate";
 import { useBotNeedsYouItems } from "./HomeBotSections";
 import {
   buildSharedBoardOrchestratorSummary,
@@ -139,7 +142,11 @@ export function SummonBar() {
   const summonBridge = typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
   const queryClient = useQueryClient();
   const stageChannel = useIsStageChannel();
-  const gateDesktopSignIn = isElectron && stageChannel && Boolean(window.desktopBridge?.unoAccount);
+  const gateDesktopSignIn = shouldUseDesktopStageSignInGate({
+    isElectron,
+    stageChannel,
+    hasDesktopAccount: Boolean(window.desktopBridge?.unoAccount),
+  });
   const desktopAccountQuery = useQuery({
     queryKey: DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
     queryFn: () => window.desktopBridge!.unoAccount!.status(),

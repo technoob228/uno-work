@@ -5,11 +5,13 @@
  */
 import { create } from "zustand";
 
+import { ownStorage } from "../uno2/ownStorage";
+
 const SEEN_KEY = "uno-work:inbox-seen-at";
 
 function readSeenAt(): number {
   try {
-    const at = Number(globalThis.localStorage?.getItem(SEEN_KEY));
+    const at = Number(ownStorage()?.getItem(SEEN_KEY));
     return Number.isFinite(at) ? at : 0;
   } catch {
     return 0;
@@ -29,7 +31,7 @@ export const useInboxBellStore = create<InboxBellState>((set) => ({
   setOpen: (open) => {
     const seenAtMs = Date.now();
     try {
-      globalThis.localStorage?.setItem(SEEN_KEY, String(seenAtMs));
+      ownStorage()?.setItem(SEEN_KEY, String(seenAtMs));
     } catch {
       // Private window: the dot comes back after a reload, nothing else.
     }

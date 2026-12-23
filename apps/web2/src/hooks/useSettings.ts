@@ -26,6 +26,8 @@ import {
 import { ensureLocalApi } from "~/localApi";
 import { CLIENT_SETTINGS_STORAGE_KEY, readBrowserClientSettings } from "~/clientPersistenceStorage";
 import { isViewStateKey, readViewValue, reconcileViewState } from "~/viewStatePersistence";
+import { ownStorage } from "~/uno2/ownStorage";
+import { samplesOnly } from "~/uno2/sampleData";
 import { dispatchLocalStorageChange, LOCAL_STORAGE_CHANGE_EVENT } from "./useLocalStorage";
 import { Struct } from "effect";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -134,10 +136,11 @@ async function hydrateClientSettings(): Promise<void> {
 
 /** Puts saved filters and folds back into storage and tells the sidebar. */
 function restoreViewState(saved: ClientSettings["sidebarViewState"]) {
-  if (typeof window === "undefined" || !window.localStorage) {
+  const storage = ownStorage();
+  if (!storage) {
     return { next: saved, changed: false };
   }
-  const view = reconcileViewState(saved, window.localStorage, pendingViewKeys);
+  const view = reconcileViewState(saved, storage, pendingViewKeys);
   pendingViewKeys.clear();
   for (const key of view.restored) dispatchLocalStorageChange(key);
   return view;
@@ -163,7 +166,9 @@ function mirrorViewValue(event: Event): void {
     void hydrateClientSettings();
     return;
   }
-  const value = readViewValue(window.localStorage, key);
+  const storage = ownStorage();
+  if (!storage) return;
+  const value = readViewValue(storage, key);
   const saved = getClientSettingsSnapshot().sidebarViewState;
   if (saved[key] === value) return;
   persistClientPatch({ sidebarViewState: { ...saved, [key]: value } });
@@ -174,6 +179,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   // Another tab saved settings: take them, or this tab's next change would put
   // its older copy back over theirs.
   window.addEventListener("storage", (event) => {
+    if (samplesOnly()) return;
     if (event.key !== CLIENT_SETTINGS_STORAGE_KEY || !clientSettingsHydrated) return;
     if (window.desktopBridge) return;
     const stored = readBrowserClientSettings();

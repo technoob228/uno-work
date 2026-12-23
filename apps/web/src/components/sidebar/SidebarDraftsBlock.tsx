@@ -7,7 +7,7 @@ import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t3tools/
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArchiveIcon, SquarePenIcon, XIcon } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import {
   DraftId,
@@ -21,7 +21,7 @@ import {
   useComposerStashStore,
 } from "../../composerStashStore";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../../threadRoutes";
-import { useChatBoxFiles } from "../chat/chatBoxFiles";
+import { hydrateChatBoxFiles, useChatBoxFiles } from "../chat/chatBoxFiles";
 import { goneFilesText } from "../chat/GoneFilesNote";
 import { discardBox, useWaitingBesideWords } from "../chat/waitingInBox";
 import { Button } from "../ui/button";
@@ -120,6 +120,9 @@ function DraftRow(props: {
 }
 
 export function SidebarDraftsBlock() {
+  useEffect(() => {
+    void hydrateChatBoxFiles();
+  }, []);
   const navigate = useNavigate();
   const route = useParams({ strict: false, select: (params) => resolveThreadRouteTarget(params) });
   const onScreenKey = route

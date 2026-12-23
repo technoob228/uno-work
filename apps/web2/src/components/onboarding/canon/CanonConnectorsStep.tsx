@@ -16,9 +16,9 @@ import {
 } from "lucide-react";
 
 import type { CanonConnectorId, CanonConnectorRow } from "../../../uno2/onboarding/canon/canonFlow";
-import { QuietButton, TextAction, Uno2IconTile, Uno2Row, Uno2Section } from "../../uno2/uno2Layout";
+import { QuietButton, TextAction, Uno2IconTile, Uno2Row } from "../../uno2/uno2Layout";
 import { ReadyMark } from "./CanonAiStep";
-import { CanonStepTitle } from "./CanonShell";
+import { CanonList, CanonScreen, CanonTitle } from "./CanonShell";
 
 const ICON: Readonly<Record<CanonConnectorId, LucideIcon>> = {
   gmail: MailIcon,
@@ -33,8 +33,8 @@ export function CanonConnectorsStep(props: {
   readonly busy: CanonConnectorId | null;
   readonly onConnect: (id: CanonConnectorId) => void;
 }) {
-  const connected = props.rows.filter((r) => r.connected);
-  const missing = props.rows.filter((r) => !r.connected);
+  // What they have first; the rest is an offer.
+  const rows = props.rows.toSorted((a, b) => Number(b.connected) - Number(a.connected));
   const row = (r: CanonConnectorRow) => {
     const Icon = ICON[r.id];
     return (
@@ -77,28 +77,12 @@ export function CanonConnectorsStep(props: {
   };
 
   return (
-    <div className="flex flex-col gap-7" data-testid="canon-step-connectors">
-      <CanonStepTitle
-        title="Connect your apps"
-        lead="Bots read and act in the apps you connect. What your account already has is here. Skip any, bots ask when they need one."
+    <CanonScreen testId="canon-step-connectors">
+      <CanonTitle
+        title="The apps you live in."
+        lead="Bots read and act in the ones you connect. Skip any: a bot asks when it needs one."
       />
-      {connected.length > 0 ? (
-        <Uno2Section
-          label="Already connected"
-          aside={`${connected.length}`}
-          testId="canon-connectors-connected"
-        >
-          {connected.map(row)}
-        </Uno2Section>
-      ) : null}
-      {missing.length > 0 ? (
-        <Uno2Section label="Add in one click" testId="canon-connectors-missing">
-          {missing.map(row)}
-        </Uno2Section>
-      ) : null}
-      <p className="px-1 text-xs text-muted-foreground">
-        Telegram and Slack connect to a bot after launch, in its settings.
-      </p>
-    </div>
+      <CanonList testId="canon-connectors">{rows.map(row)}</CanonList>
+    </CanonScreen>
   );
 }

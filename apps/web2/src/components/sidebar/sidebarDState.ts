@@ -9,13 +9,14 @@ import { create } from "zustand";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useIsMobile, useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNavLayout } from "../../navigation/useNavLayout";
+import { ownStorage } from "../../uno2/ownStorage";
 import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import { HoverPanelController } from "./sidebarD.hover";
 import { SIDEBAR_D_COLLAPSED_KEY, SIDEBAR_D_NARROW_PX, sidebarDRailShown } from "./sidebarD.logic";
 
 function readCollapsed(): boolean {
   try {
-    return window.localStorage.getItem(SIDEBAR_D_COLLAPSED_KEY) === "true";
+    return ownStorage()?.getItem(SIDEBAR_D_COLLAPSED_KEY) === "true";
   } catch {
     return false;
   }
@@ -23,7 +24,7 @@ function readCollapsed(): boolean {
 
 function writeCollapsed(value: boolean): void {
   try {
-    window.localStorage.setItem(SIDEBAR_D_COLLAPSED_KEY, String(value));
+    ownStorage()?.setItem(SIDEBAR_D_COLLAPSED_KEY, String(value));
   } catch {
     // private mode: the choice lasts for the session
   }

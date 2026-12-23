@@ -1,12 +1,32 @@
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, TurnId } from "@t3tools/contracts";
+import {
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TurnId,
+  type OrchestrationCommand,
+  type OrchestrationCommandOrigin,
+} from "@t3tools/contracts";
+import { Effect, Layer, Option } from "effect";
 
 import { ORPHANED_PROVIDER_SESSION_ERROR } from "../orchestration/orphanedSession.ts";
+import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
+import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import {
+  ReactorReadiness,
+  ReactorReadinessLive,
+} from "../orchestration/Services/ReactorReadiness.ts";
+import {
+  ManagerConnectorPendingReplyRepository,
+  type ConnectorPendingReply,
+} from "../persistence/Services/ManagerConnectorPendingReplies.ts";
+import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurns.ts";
 import {
   decidePendingReply,
   failedText,
   isThreadBusyForNewTurn,
   LOST_TURN_MS,
+  makeConnectorReplies,
   NO_TEXT_GRACE_MS,
   EMPTY_TURN_REASON,
   readableFailure,
@@ -483,5 +503,230 @@ describe("isThreadBusyForNewTurn", () => {
   it("still waits for a turn sent after an older failure", () => {
     const failed = { kind: "provider.turn.start.failed", createdAt: at(-5) };
     expect(isThreadBusyForNewTurn({ ...input, activities: [failed] }).busy).toBe(true);
+  });
+});
+
+describe("makeConnectorReplies startup reactor readiness", () => {
+  const makeRow = (overrides: Partial<ConnectorPendingReply> = {}): ConnectorPendingReply => ({
+    kind: "telegram",
+    connectorProjectId: ProjectId.make("assistant-home"),
+    replyKey: "update-1",
+    chatId: "chat-1",
+    replyTo: "10",
+    replyThread: null,
+    threadId: ThreadId.make("thread-1"),
+    userMessageId: MessageId.make("msg-1"),
+    turnId: TurnId.make("turn-old"),
+    requestedAt: at(0),
+    language: "en",
+    meta: {
+      dispatch: {
+        text: "hello",
+        attachments: [],
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
+    },
+    status: "waiting",
+    progressNotes: 0,
+    resumeAttempts: 0,
+    deliveredParts: 0,
+    error: null,
+    createdAt: at(0),
+    updatedAt: at(0),
+    ...overrides,
+  });
+
+  const makeHarness = (initialRows: ReadonlyArray<ConnectorPendingReply>) => {
+    const rows = new Map<string, ConnectorPendingReply>(
+      initialRows.map((row) => [`${row.kind}:${row.connectorProjectId}:${row.replyKey}`, row]),
+    );
+    const dispatches: Array<{
+      readonly command: OrchestrationCommand;
+      readonly origin: OrchestrationCommandOrigin | undefined;
+    }> = [];
+    const sent: Array<string> = [];
+    let session = {
+      status: "error",
+      activeTurnId: null as string | null,
+      updatedAt: at(5),
+      lastError: ORPHANED_PROVIDER_SESSION_ERROR as string | null,
+    };
+    const messages: Array<ReplyProbeMessage> = [userMessage("msg-1", 0)];
+    const turns: Array<ReturnType<typeof turn>> = [turn("turn-old", "msg-1", "running", 0)];
+
+    const repoLayer = Layer.mock(ManagerConnectorPendingReplyRepository)({
+      insertIfAbsent: (row) =>
+        Effect.sync(() => {
+          const key = `${row.kind}:${row.connectorProjectId}:${row.replyKey}`;
+          if (rows.has(key)) return false;
+          rows.set(key, row);
+          return true;
+        }),
+      save: (row) =>
+        Effect.sync(() => {
+          rows.set(`${row.kind}:${row.connectorProjectId}:${row.replyKey}`, row);
+        }),
+      get: (key) =>
+        Effect.sync(() =>
+          Option.fromNullishOr(rows.get(`${key.kind}:${key.connectorProjectId}:${key.replyKey}`)),
+        ),
+      listOpen: (kind) =>
+        Effect.sync(() =>
+          [...rows.values()].filter(
+            (row) => row.kind === kind && (row.status === "queued" || row.status === "waiting"),
+          ),
+        ),
+      listByThread: ({ threadId }) =>
+        Effect.sync(() => [...rows.values()].filter((row) => row.threadId === threadId)),
+      prune: () => Effect.void,
+    });
+
+    const engineLayer = Layer.mock(OrchestrationEngineService)({
+      dispatch: (command, options) =>
+        Effect.sync(() => {
+          dispatches.push({ command, origin: options?.origin });
+          if (command.type === "thread.turn.start") {
+            const turnId = `turn-live-${dispatches.length}`;
+            const nowIso = new Date().toISOString();
+            messages.push({
+              id: command.message.messageId,
+              role: "user",
+              text: command.message.text,
+              streaming: false,
+              turnId: null,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            });
+            turns.push({
+              turnId: TurnId.make(turnId),
+              pendingMessageId: command.message.messageId,
+              state: "running",
+              requestedAt: nowIso,
+              completedAt: null,
+            });
+            session = {
+              status: "running",
+              activeTurnId: turnId,
+              updatedAt: nowIso,
+              lastError: null,
+            };
+          }
+          return { sequence: dispatches.length };
+        }),
+    });
+
+    const projectionLayer = Layer.mock(ProjectionSnapshotQuery)({
+      getThreadDetailById: () =>
+        Effect.sync(() =>
+          Option.some({
+            id: ThreadId.make("thread-1"),
+            projectId: ProjectId.make("proj-1"),
+            messages,
+            activities: [],
+            session,
+          } as never),
+        ),
+    });
+
+    const turnLayer = Layer.mock(ProjectionTurnRepository)({
+      listByThreadId: () => Effect.sync(() => [...turns] as never),
+    });
+
+    const layer = Layer.mergeAll(
+      repoLayer,
+      engineLayer,
+      projectionLayer,
+      turnLayer,
+      ReactorReadinessLive,
+    );
+
+    const transport = {
+      kind: "telegram" as const,
+      limit: 4000,
+      fileLimitBytes: 10 * 1024 * 1024,
+      typing: () => Effect.void,
+      sendText: (_row: ConnectorPendingReply, text: string) =>
+        Effect.sync(() => {
+          sent.push(text);
+          return "ok" as const;
+        }),
+      sendFile: () => Effect.succeed("ok" as const),
+      onSettled: () => Effect.void,
+      logPrefix: "telegram",
+    };
+
+    return { layer, transport, rows, dispatches, sent };
+  };
+
+  it("does not resume a cut-off turn before reactors start, then resumes once immediately after", async () => {
+    const harness = makeHarness([makeRow()]);
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const readiness = yield* ReactorReadiness;
+          yield* makeConnectorReplies(harness.transport);
+
+          // Give the watcher fiber time to tick if it were not gated on reactors.
+          yield* Effect.sleep("50 millis");
+          expect(harness.dispatches).toHaveLength(0);
+          expect(harness.rows.get("telegram:assistant-home:update-1")?.resumeAttempts).toBe(0);
+
+          // Reactors finish starting: resume must dispatch once right away with connector identity.
+          yield* readiness.markReady;
+          for (let attempt = 0; attempt < 50 && harness.dispatches.length === 0; attempt += 1) {
+            yield* Effect.sleep("10 millis");
+          }
+          expect(harness.dispatches).toHaveLength(1);
+          const first = harness.dispatches[0]!;
+          expect(first.command.type).toBe("thread.turn.start");
+          expect(first.command.commandId.startsWith("telegram:")).toBe(true);
+          expect(first.origin).toMatchObject({ kind: "connector", connector: "telegram" });
+          expect(harness.rows.get("telegram:assistant-home:update-1")?.resumeAttempts).toBe(1);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    );
+  });
+
+  it("holds newly enqueued connector messages until reactors start, then dispatches once", async () => {
+    const harness = makeHarness([]);
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const readiness = yield* ReactorReadiness;
+          const replies = yield* makeConnectorReplies(harness.transport);
+
+          const outcome = yield* replies.enqueue({
+            connectorProjectId: ProjectId.make("assistant-home"),
+            replyKey: "update-2",
+            chatId: "chat-1",
+            replyTo: "11",
+            replyThread: null,
+            threadId: ThreadId.make("thread-1"),
+            language: "en",
+            dispatch: {
+              text: "fresh message",
+              attachments: [],
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            },
+          });
+          expect(outcome).toBe("queued");
+          yield* Effect.sleep("50 millis");
+          expect(harness.dispatches).toHaveLength(0);
+
+          yield* readiness.markReady;
+          for (let attempt = 0; attempt < 50 && harness.dispatches.length === 0; attempt += 1) {
+            yield* Effect.sleep("10 millis");
+          }
+          expect(harness.dispatches).toHaveLength(1);
+          expect(harness.dispatches[0]!.command.commandId.startsWith("telegram:")).toBe(true);
+          expect(harness.dispatches[0]!.origin).toMatchObject({
+            kind: "connector",
+            connector: "telegram",
+          });
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    );
   });
 });

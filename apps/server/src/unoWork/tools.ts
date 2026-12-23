@@ -143,6 +143,7 @@ import {
   type ContentFile,
 } from "./connectorContentFile.ts";
 import { mailTools, type MailOwner } from "./mailTools.ts";
+import { isMailSendTool, recordTurnToolOutcome } from "./turnToolOutcomes.ts";
 import { automationChatTools } from "../automations/chatTools.ts";
 import type { AutomationChatTools } from "../automations/AutomationsService.ts";
 import type { MyComputerShape } from "../myComputer/MyComputerService.ts";
@@ -5836,6 +5837,18 @@ export function runUnoWorkTool(
 ): Effect.Effect<unknown, UnoWorkToolError> {
   return Effect.gen(function* () {
     const args = (rawArgs ?? {}) as Record<string, unknown>;
+    const toolLabel = () => tool.approvalTitle?.(args) ?? tool.name;
+    const failMail = (message: string) => {
+      if (isMailSendTool(tool.name)) {
+        recordTurnToolOutcome(deps.caller.threadId, {
+          tool: tool.name,
+          title: toolLabel(),
+          kind: "error",
+          detail: message,
+        });
+      }
+      return toolError(message);
+    };
     if (
       deps.guardedChat &&
       // A notify with a link or a copy to the messenger reaches past this computer.
@@ -5843,7 +5856,7 @@ export function runUnoWorkTool(
         (tool.name === "notify" && outsideTextAsks(tool.name, args))) &&
       (yield* deps.guardedChat)
     ) {
-      return yield* toolError(guardedChatRefusal(tool.name));
+      return yield* failMail(guardedChatRefusal(tool.name));
     }
     const problem =
       tool.lenientArgs === true
@@ -5852,18 +5865,29 @@ export function runUnoWorkTool(
           : "arguments must be an object."
         : validateArgs(tool.inputSchema, args);
     if (problem !== null) {
-      return yield* toolError(`Invalid arguments for ${tool.name}: ${problem}`);
+      return yield* failMail(`Invalid arguments for ${tool.name}: ${problem}`);
     }
     const level = toolLevel(tool, args);
     if (level !== "safe" && deps.presetRefusal) {
       const refusal = yield* deps.presetRefusal;
-      if (refusal !== null) return yield* toolError(refusal);
+      if (refusal !== null) return yield* failMail(refusal);
     }
     if (deps.orchestratorOnly && isWorkerTool(tool.name, args)) {
       const owner = yield* deps.orchestratorOnly;
-      if (owner !== null) return yield* toolError(orchestratorRefusal(owner.name, tool.name));
+      if (owner !== null) return yield* failMail(orchestratorRefusal(owner.name, tool.name));
     }
-    if (tool.prepare) yield* tool.prepare(deps, args);
+    const recordMailError = (error: UnoWorkToolError) => {
+      if (isMailSendTool(tool.name)) {
+        recordTurnToolOutcome(deps.caller.threadId, {
+          tool: tool.name,
+          title: toolLabel(),
+          kind: "error",
+          detail: error.message,
+        });
+      }
+      return Effect.fail(error);
+    };
+    if (tool.prepare) yield* tool.prepare(deps, args).pipe(Effect.catch(recordMailError));
     const outward = asksFirstCategory(tool.name, args);
     const asking = outward !== null && deps.asksFirst ? yield* deps.asksFirst : null;
     const kind = outward ?? (WORKSPACE_CHANGES.has(tool.name) ? "my-computer" : null);
@@ -5898,7 +5922,12 @@ export function runUnoWorkTool(
           title,
           detail,
           args,
-          later: lateRun(deps, title, approved.pipe(Effect.andThen(tool.run(judged, args)))),
+          later: lateRun(
+            deps,
+            tool.name,
+            title,
+            approved.pipe(Effect.andThen(tool.run(judged, args))),
+          ),
         });
         if (outcome !== "approved") return outcome;
         yield* approved;
@@ -5906,6 +5935,7 @@ export function runUnoWorkTool(
       return yield* tool.run(judged, args);
     }
     const letter = letterAsks(tool.name, args) && deps.letters ? yield* deps.letters.held : false;
+    let asked = false;
     if (
       decideUnoWorkGate(
         level,
@@ -5939,6 +5969,7 @@ export function runUnoWorkTool(
           .filter(Boolean)
           .join(" · ") || undefined;
       const clientAction = tool.approvalClientAction?.(args);
+      asked = true;
       const outcome = yield* askPerson(deps, {
         tool: tool.name,
         level,
@@ -5946,11 +5977,19 @@ export function runUnoWorkTool(
         detail,
         args,
         ...(clientAction ? { clientAction } : {}),
-        later: lateRun(deps, title, tool.run(deps, args)),
+        later: lateRun(deps, tool.name, title, tool.run(deps, args)),
       });
       if (outcome !== "approved") return outcome;
     }
-    return yield* tool.run(deps, args);
+    const result = yield* tool.run(deps, args).pipe(Effect.catch(recordMailError));
+    if (asked || isMailSendTool(tool.name)) {
+      recordTurnToolOutcome(deps.caller.threadId, {
+        tool: tool.name,
+        title: toolLabel(),
+        kind: "ok",
+      });
+    }
+    return result;
   });
 }
 
@@ -5977,26 +6016,43 @@ export function lateResultText(result: unknown): string {
  */
 function lateRun(
   deps: UnoWorkToolDeps,
+  tool: string,
   title: string,
   run: Effect.Effect<unknown, UnoWorkToolError>,
 ): ((outcome: LateApprovalResult) => Effect.Effect<void>) | undefined {
   const tell = deps.tellChat;
   if (tell === undefined) return undefined;
-  return (outcome) =>
-    outcome !== "approved"
-      ? tell(lateApprovalNote(title, outcome, null))
-      : run.pipe(
-          Effect.catchDefect((defect) =>
-            defect instanceof UnoWorkToolError ? Effect.fail(defect) : Effect.die(defect),
-          ),
-          Effect.map((result) => lateApprovalNote(title, "approved", lateResultText(result))),
-          Effect.catch((error) =>
-            Effect.succeed(
-              `${lateApprovalNote(title, "approved", null)} But it failed: ${error.message}`,
-            ),
-          ),
-          Effect.flatMap(tell),
+  return (outcome) => {
+    if (outcome !== "approved") {
+      recordTurnToolOutcome(deps.caller.threadId, {
+        tool,
+        title,
+        kind: outcome === "denied" ? "denied" : outcome === "timeout" ? "timeout" : "error",
+      });
+      return tell(lateApprovalNote(title, outcome, null));
+    }
+    return run.pipe(
+      Effect.catchDefect((defect) =>
+        defect instanceof UnoWorkToolError ? Effect.fail(defect) : Effect.die(defect),
+      ),
+      Effect.tap(() =>
+        Effect.sync(() => recordTurnToolOutcome(deps.caller.threadId, { tool, title, kind: "ok" })),
+      ),
+      Effect.map((result) => lateApprovalNote(title, "approved", lateResultText(result))),
+      Effect.catch((error) => {
+        recordTurnToolOutcome(deps.caller.threadId, {
+          tool,
+          title,
+          kind: "error",
+          detail: error.message,
+        });
+        return Effect.succeed(
+          `${lateApprovalNote(title, "approved", null)} But it failed: ${error.message}`,
         );
+      }),
+      Effect.flatMap(tell),
+    );
+  };
 }
 
 /**
@@ -6127,8 +6183,18 @@ function askPerson(
     });
     if (outcome === "approved") return outcome;
     if (outcome === "queued") {
+      recordTurnToolOutcome(deps.caller.threadId, {
+        tool: input.tool,
+        title: input.title,
+        kind: "waiting_approval",
+      });
       return { ok: false, waiting: true, message: queuedApprovalMessage(input.title, place) };
     }
+    recordTurnToolOutcome(deps.caller.threadId, {
+      tool: input.tool,
+      title: input.title,
+      kind: outcome,
+    });
     return yield* toolError(refusalMessage(outcome, input.title));
   });
 }
@@ -6289,11 +6355,19 @@ export function connectorMcpTool(
           : null;
         if (access !== null && access.decision !== "allow") {
           const who = access.assistant ?? "This assistant";
-          return yield* toolError(
+          const refusal =
             access.decision === "none"
               ? `${who} isn't allowed to open ${tool.providerName}. The person can change that on ${who}'s page in Uno Work (Apps it can open). Tell them; don't retry or work around it.`
-              : `${who} may only read ${tool.providerName}; ${tool.name} would change something. The person can allow changes on ${who}'s page in Uno Work. Tell them; don't retry.`,
-          );
+              : `${who} may only read ${tool.providerName}; ${tool.name} would change something. The person can allow changes on ${who}'s page in Uno Work. Tell them; don't retry.`;
+          if (isMailSendTool(tool.name)) {
+            recordTurnToolOutcome(deps.caller.threadId, {
+              tool: tool.name,
+              title: `${tool.providerName}: ${tool.name}`,
+              kind: "error",
+              detail: refusal,
+            });
+          }
+          return yield* toolError(refusal);
         }
         // An "Cautious" assistant asks before any change in a connected app.
         const asking = level !== "safe" && deps.asksFirst ? yield* deps.asksFirst : null;
@@ -6306,6 +6380,8 @@ export function connectorMcpTool(
         const { args, file } = takesContent(tool.inputSchema)
           ? yield* connectorArgsWithFile(deps, tool.inputSchema, given)
           : { args: given, file: null };
+        const title = `${tool.providerName}: ${tool.name}`;
+        let asked = false;
         // The console validates the arguments against its own schema.
         const call = Effect.gen(function* () {
           const result = yield* connectors.call({
@@ -6316,7 +6392,30 @@ export function connectorMcpTool(
           if (result.isError) return yield* toolError(connectorErrorText(result));
           if (readsLetters(tool.name, level)) yield* noteLetterRead(deps);
           return new McpContent(result.content);
-        });
+        }).pipe(
+          Effect.tap(() =>
+            asked || isMailSendTool(tool.name)
+              ? Effect.sync(() =>
+                  recordTurnToolOutcome(deps.caller.threadId, {
+                    tool: tool.name,
+                    title,
+                    kind: "ok",
+                  }),
+                )
+              : Effect.void,
+          ),
+          Effect.catch((error) => {
+            if (isMailSendTool(tool.name)) {
+              recordTurnToolOutcome(deps.caller.threadId, {
+                tool: tool.name,
+                title,
+                kind: "error",
+                detail: error.message,
+              });
+            }
+            return Effect.fail(error);
+          }),
+        );
         if (
           decideUnoWorkGate(
             level,
@@ -6325,7 +6424,7 @@ export function connectorMcpTool(
           ) === "ask"
         ) {
           const described = describeConnectorArgs(args, file ?? undefined);
-          const title = `${tool.providerName}: ${tool.name}`;
+          asked = true;
           const outcome = yield* askPerson(deps, {
             tool: tool.name,
             level,
@@ -6341,7 +6440,7 @@ export function connectorMcpTool(
                 .filter(Boolean)
                 .join(" · ") || undefined,
             args: given,
-            later: lateRun(deps, title, call),
+            later: lateRun(deps, tool.name, title, call),
           });
           if (outcome !== "approved") return outcome;
         }

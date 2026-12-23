@@ -17,7 +17,11 @@ import {
   rollupBotTasksAndBursts,
   taskQueuePosition,
 } from "./botBursts.logic";
-import { describeCron, formatRelativeTime } from "./botSchedules.logic";
+import {
+  formatRelativeTime,
+  isVisibleScheduledItem,
+  scheduleWhen,
+} from "./botSchedules.logic";
 import {
   buildFluidBotsAuthHeaders,
   getSharedFluidBotsClient,
@@ -346,48 +350,53 @@ export function synthesizeHumanTasks(input: {
   const recurring: HumanTaskItem[] = (input.scheduleGroups ?? [])
     .filter((group) => !input.botId || group.bot.id === input.botId)
     .flatMap((group) =>
-      group.schedules.map((schedule): HumanTaskItem => {
-        const cadence = schedule.label?.trim() || describeCron(schedule.cron);
-        const lastRun = schedule.last_run_at ? formatRelativeTime(schedule.last_run_at) : null;
-        const statusParts = [cadence];
-        if (lastRun) statusParts.push(`Last ${lastRun}`);
-        if (!schedule.enabled) statusParts.push("Paused");
-        return {
-          id: `sched:${schedule.id}`,
-          kind: "schedule",
-          group: "recurring",
-          wish: schedule.name,
-          bot: { id: group.bot.id, name: group.bot.name, emoji: group.bot.emoji },
-          status: schedule.enabled ? "active" : "paused",
-          status_text: statusParts.join(" · "),
-          ...(schedule.last_summary ? { result_line: schedule.last_summary } : {}),
-          how_it_worked: {
-            bot_id: group.bot.id,
-            schedule_id: schedule.id,
-            ...(schedule.last_task_id ? { task_id: schedule.last_task_id } : {}),
-          },
-          schedule: {
-            id: schedule.id,
-            cron: schedule.cron,
-            ...(schedule.label ? { label: schedule.label } : {}),
-            ...(schedule.timezone ? { timezone: schedule.timezone } : {}),
-            enabled: schedule.enabled,
-            ...(schedule.quiet_when_empty !== undefined
-              ? { quiet_when_empty: schedule.quiet_when_empty }
-              : {}),
-            ...(schedule.last_run_at ? { last_run_at: schedule.last_run_at } : {}),
-            ...(schedule.last_outcome ? { last_outcome: schedule.last_outcome } : {}),
-            ...(schedule.next_run_at ? { next_run_at: schedule.next_run_at } : {}),
-            ...(schedule.consecutive_failures !== undefined
-              ? { consecutive_failures: schedule.consecutive_failures }
-              : {}),
-          },
-          ...(schedule.project ? { project: schedule.project } : {}),
-          actions: actionsForSchedule(schedule),
-          created_at: schedule.created_at,
-          updated_at: schedule.updated_at,
-        };
-      }),
+      group.schedules
+        .filter((schedule) => isVisibleScheduledItem(schedule, now))
+        .map((schedule): HumanTaskItem => {
+          const cadence = scheduleWhen(schedule, { nowMs: now });
+          const lastRun = schedule.last_run_at ? formatRelativeTime(schedule.last_run_at, now) : null;
+          const statusParts = [cadence].filter(Boolean);
+          if (lastRun) statusParts.push(`Last ${lastRun}`);
+          if (!schedule.enabled) statusParts.push("Paused");
+          return {
+            id: `sched:${schedule.id}`,
+            kind: "schedule",
+            group: "recurring",
+            wish: schedule.name,
+            bot: { id: group.bot.id, name: group.bot.name, emoji: group.bot.emoji },
+            status: schedule.enabled ? "active" : "paused",
+            status_text: statusParts.join(" · "),
+            ...(schedule.last_summary ? { result_line: schedule.last_summary } : {}),
+            how_it_worked: {
+              bot_id: group.bot.id,
+              schedule_id: schedule.id,
+              ...(schedule.last_task_id ? { task_id: schedule.last_task_id } : {}),
+            },
+            schedule: {
+              id: schedule.id,
+              cron: schedule.cron,
+              ...(schedule.rhythm !== undefined ? { rhythm: schedule.rhythm } : {}),
+              ...(schedule.once !== undefined ? { once: schedule.once } : {}),
+              ...(schedule.one_shot !== undefined ? { one_shot: schedule.one_shot } : {}),
+              ...(schedule.label ? { label: schedule.label } : {}),
+              ...(schedule.timezone ? { timezone: schedule.timezone } : {}),
+              enabled: schedule.enabled,
+              ...(schedule.quiet_when_empty !== undefined
+                ? { quiet_when_empty: schedule.quiet_when_empty }
+                : {}),
+              ...(schedule.last_run_at ? { last_run_at: schedule.last_run_at } : {}),
+              ...(schedule.last_outcome ? { last_outcome: schedule.last_outcome } : {}),
+              ...(schedule.next_run_at ? { next_run_at: schedule.next_run_at } : {}),
+              ...(schedule.consecutive_failures !== undefined
+                ? { consecutive_failures: schedule.consecutive_failures }
+                : {}),
+            },
+            ...(schedule.project ? { project: schedule.project } : {}),
+            actions: actionsForSchedule(schedule),
+            created_at: schedule.created_at,
+            updated_at: schedule.updated_at,
+          };
+        }),
     )
     .toSorted(
       (a, b) =>

@@ -23,7 +23,11 @@ import { detectFileKind, makeAppFile, usePreviewPane } from "./PreviewPaneContex
 import { openInNewTab } from "../../navigation/useOpenApp";
 import { automationScopeKeys, type PreviewTabScope } from "./previewTabScopes";
 import { addSecretRequest, removeSecretRequest } from "../../secretRequestStore";
-import { addToolApproval, removeToolApproval } from "../../toolApprovalStore";
+import {
+  addToolApproval,
+  markEnvironmentToolApprovalsExpired,
+  removeToolApproval,
+} from "../../toolApprovalStore";
 import { dirname } from "../files/fileTypes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -159,7 +163,9 @@ export function BrowserBridgeListener() {
       const api = readEnvironmentApi(connection.environmentId);
       if (!api) return undefined;
       const environmentId = connection.environmentId;
-      return api.browser.subscribeBridge(
+      const seenApprovalsOnConnection = new Set<string>();
+      let expireTimer: ReturnType<typeof setTimeout> | null = null;
+      const unsubscribe = api.browser.subscribeBridge(
         (event) => {
           noteBridgeEventSeen(environmentId, event);
           // Секретные события не привязаны к вкладке предпросмотра — им не нужен
@@ -173,6 +179,7 @@ export function BrowserBridgeListener() {
             return;
           }
           if (event.type === "toolApprovalRequest") {
+            seenApprovalsOnConnection.add(event.requestId);
             addToolApproval({ event, environmentId: connection.environmentId });
             return;
           }
@@ -404,8 +411,23 @@ export function BrowserBridgeListener() {
           })();
         },
         // Reconnects get the events published while the socket was down.
-        { resumeFrom: () => readBridgeResumeCursor(environmentId) },
+        {
+          resumeFrom: () => readBridgeResumeCursor(environmentId),
+          onResubscribe: () => {
+            seenApprovalsOnConnection.clear();
+            if (expireTimer !== null) clearTimeout(expireTimer);
+            // Any approval the server does not replay after reconnect did not survive a restart.
+            expireTimer = setTimeout(() => {
+              expireTimer = null;
+              markEnvironmentToolApprovalsExpired(environmentId, seenApprovalsOnConnection);
+            }, 1_500);
+          },
+        },
       );
+      return () => {
+        if (expireTimer !== null) clearTimeout(expireTimer);
+        unsubscribe();
+      };
     });
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe?.();

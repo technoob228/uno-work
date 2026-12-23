@@ -14,31 +14,31 @@ import {
   ClockIcon,
   EllipsisIcon,
   LogInIcon,
-  MessageSquareIcon,
   PanelRightIcon,
-  PauseIcon,
-  PlayIcon,
   PlusIcon,
   RotateCwIcon,
   SquareIcon,
-  Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
-import { botErrorText } from "../../uno2/botErrorText";
-import { describeCron, formatRelativeTime } from "../../uno2/botSchedules.logic";
-import { synthesizeHumanTasks, useHumanTaskActions, useHumanTasks } from "../../uno2/humanTasksApi";
+import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
+import { synthesizeHumanTasks, useHumanTasks } from "../../uno2/humanTasksApi";
 import { requestNewTaskHint } from "../../uno2/newTaskHint";
 import type { TaskAppGroup } from "../../uno2/taskApp.logic";
 import type { BotProfile, BotSchedule, BotTask, HumanTaskItem } from "../../uno2/types";
 import type { BotSchedulesGroup } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-import { toastManager } from "../ui/toast";
 import { ChoiceOptions, choiceAnswer, pressedAmong } from "./BotCards";
-import { LaterWordsRow, TaskRow, TaskSection } from "./TaskRows";
-import { BotMonogram, TextAction } from "./uno2Layout";
-import { tasksOfBot, useParkTask, useTaskApp, useTaskPageActions } from "./useTaskApp";
+import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "./TaskRows";
+import { TextAction } from "./uno2Layout";
+import {
+  type ScheduleEntry,
+  tasksOfBot,
+  useParkTask,
+  useTaskApp,
+  useTaskPageActions,
+} from "./useTaskApp";
 
 export interface HomeTaskRow {
   readonly bot: BotProfile;
@@ -231,10 +231,6 @@ function GroupHeading(props: { readonly children: string; readonly count?: numbe
   );
 }
 
-function errorMessage(error: unknown): string {
-  return botErrorText(error);
-}
-
 /** The same choices as on the task's page, one click away. */
 function TaskRowMenu(props: { readonly group: TaskAppGroup; readonly onOpen: () => void }) {
   const { group } = props;
@@ -324,171 +320,35 @@ function CurrentTaskRow(props: {
   );
 }
 
-function RecurringItemRow(props: {
-  readonly item: HumanTaskItem;
-  readonly botProfile?: BotProfile | undefined;
-  readonly showBot: boolean;
-  readonly onOpenConversation: (botId: string) => void;
-}) {
-  const { item } = props;
-  const actions = useHumanTaskActions();
-  const [deletedLocally, setDeletedLocally] = useState(false);
-
-  if (deletedLocally) return null;
-
+function scheduleEntryFromHumanItem(
+  item: HumanTaskItem,
+  botById: ReadonlyMap<string, BotProfile>,
+): ScheduleEntry {
   const botId = item.how_it_worked.bot_id || item.bot.id;
-  const schedule = item.schedule;
-  const scheduleId =
-    schedule?.id ?? item.how_it_worked.schedule_id ?? item.id.replace(/^sched:/, "");
-  const enabled = schedule ? schedule.enabled : item.status !== "paused";
-  const cadence =
-    schedule?.label?.trim() || (schedule?.cron ? describeCron(schedule.cron) : item.status_text);
-  const lastRun = schedule?.last_run_at ? formatRelativeTime(schedule.last_run_at) : null;
-  const detailParts = [
-    props.showBot ? item.bot.name : null,
-    cadence,
-    lastRun ? `Last ${lastRun}` : null,
-  ].filter(Boolean);
-  const fullTooltip = [
-    cadence,
-    schedule?.timezone ? schedule.timezone : null,
-    item.result_line || null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  const busy =
-    actions.pauseSchedule.isPending ||
-    actions.resumeSchedule.isPending ||
-    actions.runScheduleNow.isPending ||
-    actions.deleteSchedule.isPending;
-
-  const handleToggle = async () => {
-    if (busy) return;
-    try {
-      if (enabled) {
-        await actions.pauseSchedule.mutateAsync({ botId, scheduleId });
-      } else {
-        await actions.resumeSchedule.mutateAsync({ botId, scheduleId });
-      }
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: enabled ? "Couldn't pause" : "Couldn't resume",
-        description: errorMessage(error),
-      });
-    }
+  const bot = botById.get(botId) ?? {
+    id: botId,
+    name: item.bot.name,
+    emoji: item.bot.emoji,
   };
-
-  const handleRunNow = async () => {
-    if (busy) return;
-    try {
-      await actions.runScheduleNow.mutateAsync({ botId, scheduleId });
-      toastManager.add({ type: "success", title: `Running "${item.wish}" now` });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn't run now",
-        description: errorMessage(error),
-      });
-    }
+  const meta = item.schedule;
+  const schedule: BotSchedule = {
+    id: meta?.id ?? item.how_it_worked.schedule_id ?? item.id.replace(/^sched:/, ""),
+    bot_id: botId,
+    name: item.wish,
+    cron: meta?.cron ?? "",
+    ...(meta?.rhythm !== undefined ? { rhythm: meta.rhythm } : {}),
+    ...(meta?.once !== undefined ? { once: meta.once } : {}),
+    ...(meta?.one_shot !== undefined ? { one_shot: meta.one_shot } : {}),
+    ...(meta?.timezone ? { timezone: meta.timezone } : {}),
+    ...(meta?.label ? { label: meta.label } : {}),
+    prompt: item.result_line ?? "",
+    enabled: meta ? meta.enabled : item.status !== "paused",
+    ...(meta?.next_run_at ? { next_run_at: meta.next_run_at } : {}),
+    ...(meta?.last_run_at ? { last_run_at: meta.last_run_at } : {}),
+    created_at: item.created_at,
+    updated_at: item.updated_at,
   };
-
-  const handleDelete = async () => {
-    if (busy) return;
-    setDeletedLocally(true);
-    try {
-      await actions.deleteSchedule.mutateAsync({ botId, scheduleId });
-    } catch (error) {
-      setDeletedLocally(false);
-      toastManager.add({
-        type: "error",
-        title: "Couldn't delete",
-        description: errorMessage(error),
-      });
-    }
-  };
-
-  const monogramBot = props.botProfile ?? { id: item.bot.id, emoji: item.bot.emoji };
-
-  return (
-    <li className="group/row py-2" data-testid={`home-schedule-${scheduleId}`}>
-      <div className="flex items-start gap-2.5">
-        {props.showBot ? (
-          <span className="mt-0.5 shrink-0">
-            <BotMonogram name={item.bot.name} bot={monogramBot} />
-          </span>
-        ) : null}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <TextAction
-              onClick={() => props.onOpenConversation(botId)}
-              className="line-clamp-2 min-w-0 shrink text-left text-sm font-medium break-words text-foreground hover:text-foreground/80"
-            >
-              {item.wish}
-            </TextAction>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {!enabled ? <span className="text-xs text-muted-foreground">Paused</span> : null}
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-label={`Actions for ${item.wish}`}
-                      data-testid={`home-schedule-menu-${scheduleId}`}
-                      className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 outline-hidden transition-colors hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted data-[popup-open]:opacity-100"
-                    />
-                  }
-                >
-                  <EllipsisIcon className="size-3.5" />
-                </MenuTrigger>
-                <MenuPopup align="end" className="w-44">
-                  <MenuItem
-                    onClick={() => void handleRunNow()}
-                    data-testid={`home-schedule-run-${scheduleId}`}
-                  >
-                    <RotateCwIcon />
-                    Run now
-                  </MenuItem>
-                  <MenuItem
-                    onClick={() => void handleToggle()}
-                    data-testid={`home-schedule-toggle-${scheduleId}`}
-                  >
-                    {enabled ? <PauseIcon /> : <PlayIcon />}
-                    {enabled ? "Pause" : "Resume"}
-                  </MenuItem>
-                  <MenuItem
-                    onClick={() => props.onOpenConversation(botId)}
-                    data-testid={`home-schedule-how-${scheduleId}`}
-                  >
-                    <MessageSquareIcon />
-                    How it was done
-                  </MenuItem>
-                  <MenuSeparator />
-                  <MenuItem
-                    variant="destructive"
-                    onClick={() => void handleDelete()}
-                    data-testid={`home-schedule-delete-${scheduleId}`}
-                  >
-                    <Trash2Icon />
-                    Delete
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            </div>
-          </div>
-
-          <p
-            className="mt-0.5 truncate text-xs text-muted-foreground"
-            title={fullTooltip || undefined}
-          >
-            {detailParts.join(" · ")}
-          </p>
-        </div>
-      </div>
-    </li>
-  );
+  return { bot, schedule };
 }
 
 /** Enough to see what is going on; the rest is one click away. */
@@ -504,12 +364,19 @@ export function HumanTasksList(props: {
   const navigate = useNavigate();
   const { data: human, bots } = useHumanTasks({ botId: props.botId });
   const all = useTaskApp();
-  const { sections, later, loading, failed, signInNeeded } = tasksOfBot(all, props.botId ?? null);
+  const { sections, later, schedules, loading, failed, signInNeeded } = tasksOfBot(
+    all,
+    props.botId ?? null,
+  );
   const [showAll, setShowAll] = useState(false);
 
   const botById = new Map(bots.map((bot) => [bot.id, bot] as const));
   const showBot = props.showBot ?? !props.botId;
-  const recurring = human.groups.recurring;
+  const scheduled = sortSchedulesForTasks(
+    schedules !== undefined
+      ? schedules
+      : human.groups.recurring.map((item) => scheduleEntryFromHumanItem(item, botById)),
+  );
   const needsYou = sections.now.filter((group) => group.outcome.state !== "working");
   const working = sections.now.filter((group) => group.outcome.state === "working");
   const laterCount = sections.later.length + later.length;
@@ -521,6 +388,12 @@ export function HumanTasksList(props: {
       params: { botId },
       ...(taskId ? { search: { task: taskId } } : {}),
     });
+  const openSchedule = (botId: string) =>
+    void navigate({
+      to: "/bots/$botId/settings",
+      params: { botId },
+      search: { tab: "schedules" },
+    });
   const openTask = (group: TaskAppGroup) => () => openBot(group.bot.id, group.task.id);
   const key = (group: TaskAppGroup) => `${group.bot.id}:${group.task.id}`;
   const current = (groups: readonly TaskAppGroup[]) =>
@@ -528,7 +401,7 @@ export function HumanTasksList(props: {
       <CurrentTaskRow key={key(group)} group={group} hideBot={!showBot} onOpen={openTask(group)} />
     ));
 
-  if (sections.now.length + recurring.length + laterCount + sections.done.length === 0) {
+  if (sections.now.length + scheduled.length + laterCount + sections.done.length === 0) {
     if (signInNeeded) {
       return (
         <TextAction
@@ -575,17 +448,16 @@ export function HumanTasksList(props: {
         </div>
       ) : null}
 
-      {recurring.length > 0 ? (
-        <div data-testid="home-tasks-group-recurring">
-          <GroupHeading count={recurring.length}>Recurring</GroupHeading>
-          <ul className="divide-y divide-border/50">
-            {recurring.map((item) => (
-              <RecurringItemRow
-                key={`${item.bot.id}:${item.id}`}
-                item={item}
-                botProfile={botById.get(item.bot.id)}
-                showBot={showBot}
-                onOpenConversation={openBot}
+      {scheduled.length > 0 ? (
+        <div data-testid="home-tasks-group-scheduled">
+          <GroupHeading count={scheduled.length}>Scheduled</GroupHeading>
+          <ul className="-mx-2 flex flex-col">
+            {scheduled.map((entry) => (
+              <ScheduledTaskRow
+                key={`${entry.bot.id}:${entry.schedule.id}`}
+                entry={entry}
+                hideBot={!showBot}
+                onOpen={() => openSchedule(entry.bot.id)}
               />
             ))}
           </ul>

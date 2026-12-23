@@ -30,6 +30,7 @@ import { systemCommandOrigin } from "./orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { OrchestrationReactor } from "./orchestration/Services/OrchestrationReactor.ts";
+import { ReactorReadiness } from "./orchestration/Services/ReactorReadiness.ts";
 import { ServerLifecycleEvents } from "./serverLifecycleEvents.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
 import { ServerEnvironment } from "./environment/Services/ServerEnvironment.ts";
@@ -473,6 +474,7 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment;
   const unoBoxIdentity = yield* UnoBoxIdentity;
   const worktreeCleanup = Option.getOrUndefined(yield* Effect.serviceOption(WorktreeCleanup));
+  const reactorReadiness = Option.getOrUndefined(yield* Effect.serviceOption(ReactorReadiness));
 
   const commandGate = yield* makeCommandGate;
   const httpListening = yield* Deferred.make<void>();
@@ -578,6 +580,11 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
     );
 
     yield* runStartupPhase("provider-sessions.reconcile", reconcileProviderSessions);
+    // Reactors are subscribed and orphaned sessions are settled: connector reply
+    // watchers can now resume cut-off turns without losing the first retry.
+    if (reactorReadiness !== undefined) {
+      yield* reactorReadiness.markReady;
+    }
     // An update of Uno Work cut agents off: each gets one continuation, once
     // the updater is happy with this daemon (selfUpdateTurns.ts). Then the
     // watcher holds "Update when they finish" and, while an update is on its

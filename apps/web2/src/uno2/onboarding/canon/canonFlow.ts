@@ -1,11 +1,12 @@
 /**
  * Pure logic of the canonical Work 2.0 first-run setup
- * (UNO_WORK_2_CANONICAL_SCENARIO.md §2): AI → Computers → Apps → Auto-setup →
- * Bots → What happens now.
+ * (UNO_WORK_2_CANONICAL_SCENARIO.md §2): Hello → AI → Computers → Apps →
+ * Setup → Bots → Start.
  *
  * Nothing here talks to the network or React: rows, gates, honest read
- * states, this week's project and how it lands in the setup. No step asks a
- * question (founder, 21.12: "no dumb questions, let it all be automatic").
+ * states, this week's project and how it lands in the setup. While the setup
+ * runs, the person gets a few questions made from their own work
+ * (`canonQuestions`); every one can be skipped.
  *
  * @module uno2/onboarding/canon/canonFlow
  */
@@ -15,6 +16,7 @@ import type { SetupAgentId, SetupScanV1 } from "../magic/setupScanTypes";
 import {
   aggregateProviderUsage,
   MISSING_SUBSCRIPTION_THRESHOLD_30D,
+  type MorningBriefTimeOption,
   type OnboardingProposalV1,
   type OnboardingQuizAnswers,
   type OnboardingScanManifestV1,
@@ -32,9 +34,10 @@ import {
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
-export type CanonStepId = "ai" | "computers" | "connectors" | "setup" | "review" | "start";
+export type CanonStepId = "hello" | "ai" | "computers" | "connectors" | "setup" | "review" | "start";
 
 export const CANON_STEPS: readonly { readonly id: CanonStepId; readonly label: string }[] = [
+  { id: "hello", label: "Hello" },
   { id: "ai", label: "AI" },
   { id: "computers", label: "Computers" },
   { id: "connectors", label: "Apps" },
@@ -477,9 +480,10 @@ const AGENT_FAMILY: Readonly<Record<SetupAgentId, CanonAiFamily>> = {
 
 export interface SubscriptionNudge {
   readonly family: CanonAiFamily;
+  /** The subscription's own name: "ChatGPT". */
+  readonly title: string;
   readonly agentName: string;
   readonly sessions30d: number;
-  readonly text: string;
 }
 
 /**
@@ -499,9 +503,9 @@ export function subscriptionNudges(input: {
     const title = CANON_AI_FAMILIES.find((f) => f.family === family)?.title ?? family;
     out.set(family, {
       family,
+      title,
       agentName: u.name,
       sessions30d: u.sessions30d,
-      text: `You ran ${u.name} ${u.sessions30d} times this month. Connect ${title} so your bots can use it too.`,
     });
   }
   return [...out.values()];
@@ -580,14 +584,15 @@ export function plansSettling(input: {
  */
 export function canShowBotsByItself(input: {
   readonly proposalReady: boolean;
-  readonly nudges: number;
+  /** A question or a sign-in is still open: the person finishes it or presses the button. */
+  readonly asking: boolean;
   readonly reads: readonly CanonComputerRead[];
   readonly designing: boolean;
   readonly designError: string | null;
 }): boolean {
   return (
     input.proposalReady &&
-    input.nudges === 0 &&
+    !input.asking &&
     readsSettled(input.reads) &&
     failedReads(input.reads).length === 0 &&
     !input.designing &&
@@ -713,14 +718,18 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
   ];
 }
 
-// ── This week's project ──────────────────────────────────────────────────────
+// ── What the person answered while the setup ran ─────────────────────────────
 
-/**
- * What goes first. Not a question: the busiest project is already picked, and
- * the last screen shows it with what it changes. undefined = not touched.
- */
+/** Every answer is optional: undefined = not asked or skipped, the default stands. */
 export interface CanonAnswers {
+  /** This week's project (slug). Without an answer it is the busiest one. */
   readonly focus?: string | undefined;
+  /** The chat to pick up first in it. */
+  readonly first?: string | undefined;
+  /** In their own words, when no project was found. */
+  readonly goal?: string | undefined;
+  readonly morning?: MorningBriefTimeOption | undefined;
+  readonly replies?: "brief" | "detailed" | undefined;
 }
 
 type FocusProject = Pick<OnboardingScannedProject, "slug" | "name">;
@@ -733,15 +742,28 @@ export function focusProject(
   return projects.find((p) => p.slug === answers.focus) ?? projects[0] ?? null;
 }
 
-/** The setup's defaults with this week's project, in the shape the service and apply read. */
+/** This week's goal in one line: their words, the chat to pick up, or the project. */
+function weeklyGoal(focus: FocusProject | null, answers: CanonAnswers): string | null {
+  if (answers.goal) return answers.goal;
+  if (focus && answers.first) return `${focus.name}: ${answers.first}`;
+  return focus?.name ?? null;
+}
+
+/** The setup's defaults with what the person answered, in the shape the service and apply read. */
 export function canonQuizAnswers(
   base: OnboardingQuizAnswers,
   focus: FocusProject | null,
   languageCode: string | undefined,
+  answers: CanonAnswers = {},
 ): OnboardingQuizAnswers {
+  const { morning, replies } = answers;
   return {
     ...base,
-    weekly_goal: focus?.name ?? base.weekly_goal ?? "",
+    ...(morning ? { morning_brief_time: morning, enable_morning_brief: morning !== "off" } : {}),
+    ...(replies
+      ? { communication_style: replies === "detailed" ? "detailed" : "direct_brief" }
+      : {}),
+    weekly_goal: weeklyGoal(focus, answers) ?? base.weekly_goal ?? "",
     lang: languageCode === "ru" ? "ru" : "en",
   };
 }
@@ -750,11 +772,14 @@ export function canonQuizAnswers(
 export function canonWorkingStyle(
   focus: FocusProject | null,
   languageName: string,
+  answers: CanonAnswers = {},
 ): WorkingStyle {
+  const goal = weeklyGoal(focus, answers);
   return {
-    ...(focus ? { focusProject: focus.name } : {}),
+    ...(goal ? { focusProject: goal } : {}),
     reach: "here",
     freedom: "forks",
+    ...(answers.replies ? { replies: answers.replies } : {}),
     languageName,
   };
 }
@@ -815,18 +840,4 @@ export function focusBot(input: {
     input.existingBots.find((bot) => bot !== main && has(bot)) ??
     (main && has(main) ? main : undefined);
   return owner ? { kind: "existing", botId: owner.id, name: owner.name } : null;
-}
-
-// ── Step 4: small view models ────────────────────────────────────────────────
-
-export type CanonReadChipState = "reading" | "read" | "skipped" | "failed";
-
-/**
- * One chip under the progress rail: still reading, read, really failed, or
- * skipped (its service can't read the setup yet; shown calm, no warning).
- */
-export function readChipState(read: CanonComputerRead): CanonReadChipState {
-  if (read.setup === "reading" || read.projects === "reading") return "reading";
-  if (isReadFailure(read.setup) || isReadFailure(read.projects)) return "failed";
-  return read.setup === "ok" || read.projects === "ok" ? "read" : "skipped";
 }

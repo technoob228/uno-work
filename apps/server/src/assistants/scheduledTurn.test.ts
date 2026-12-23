@@ -1,13 +1,20 @@
 import { ManagerTokenId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { parseUnoWorkNote } from "@t3tools/shared/secretRequestCopy";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Fiber, Layer, Option } from "effect";
 import { describe, expect, it } from "vitest";
 
+import { resultOfChatTurn, resultOfTurn } from "../automations/eventLoop.ts";
 import { ConnectorNotifyService } from "../manager/Services/ConnectorNotify.ts";
 import type { ManagerCaller } from "../manager/Services/ManagerToolService.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurns.ts";
+import {
+  connectorMcpTool,
+  runUnoWorkTool,
+  UNO_WORK_TOOLS,
+  type UnoWorkToolDeps,
+} from "../unoWork/tools.ts";
 import {
   AssistantScheduledTurns,
   SCHEDULED_THREAD_TITLE,
@@ -423,5 +430,202 @@ describe("scheduled assistant turn", () => {
     const result = await runTurn(world, { mainChat: true, projectId: "assistant-home" }, "ci-bot");
     expect(result).toMatchObject({ _tag: "Failure", failure: { status: 403 } });
     expect(world.dispatched).toEqual([]);
+  });
+
+  describe("automation run with unsent email", () => {
+    const mailSendTool = UNO_WORK_TOOLS.find((tool) => tool.name === "mail_send")!;
+
+    const mailDeps = (options: {
+      readonly threadId: string;
+      readonly runtimeMode?: "approval-required" | "full-access";
+      readonly approval?: "approved" | "denied" | "timeout" | "queued";
+      readonly consoleReply?: { readonly status: number; readonly body: unknown };
+    }): UnoWorkToolDeps =>
+      ({
+        caller: {
+          threadId: options.threadId,
+          threadTitle: "Automation chat",
+          runtimeMode: options.runtimeMode ?? "approval-required",
+          cwd: "/tmp",
+        },
+        home: "/tmp",
+        manifestDir: "/tmp",
+        pluginsDir: "/tmp",
+        requestApproval: () => Effect.succeed(options.approval ?? "queued"),
+        console: {
+          request: () =>
+            Effect.succeed(options.consoleReply ?? { status: 200, body: { id: "m-1" } }),
+        },
+      }) as unknown as UnoWorkToolDeps;
+
+    const runChatWithTools = async (
+      reply: string,
+      onTurnStart: (threadId: string) => Effect.Effect<void>,
+    ) => {
+      const world = freshWorld(reply);
+      const baseLayer = makeLayer(world, {
+        mainChat: true,
+        projectId: "assistant-home",
+        chatProjectId: "p-work",
+      });
+      const turn = await Effect.runPromise(
+        Effect.gen(function* () {
+          const turns = yield* AssistantScheduledTurns;
+          const running = yield* turns.runInChat!({
+            target: { kind: "chat", threadId: MAIN },
+            prompt: "[Automation …]",
+            timeoutSec: 30,
+            reason: "automation 7",
+          }).pipe(Effect.forkChild);
+          // Let the turn dispatch, then run the tool call as the agent would during the turn.
+          for (
+            let i = 0;
+            i < 50 && !world.dispatched.some((c) => c.type === "thread.turn.start");
+            i += 1
+          ) {
+            yield* Effect.sleep("1 millis");
+          }
+          yield* onTurnStart(MAIN);
+          return yield* Fiber.join(running);
+        }).pipe(Effect.provide(baseLayer)),
+      );
+      return resultOfChatTurn({ ok: true, result: turn });
+    };
+
+    it("reports failed (not done) when mail_send is waiting for Allow", async () => {
+      const report = await runChatWithTools("Waiting for your Allow to send the email.", (id) =>
+        runUnoWorkTool(mailSendTool, mailDeps({ threadId: id, approval: "queued" }), {
+          to: ["user@example.com"],
+          subject: "Digest",
+          text: "Hello",
+        }).pipe(Effect.ignore),
+      );
+      expect(report.state).toBe("failed");
+      expect(report.reason).toMatch(/allow/i);
+      expect(report.reason).toContain("user@example.com");
+    });
+
+    it("reports failed (not done) when mail_send is declined", async () => {
+      const report = await runChatWithTools("You declined sending the email.", (id) =>
+        runUnoWorkTool(mailSendTool, mailDeps({ threadId: id, approval: "denied" }), {
+          to: ["user@example.com"],
+          subject: "Digest",
+          text: "Hello",
+        }).pipe(Effect.ignore),
+      );
+      expect(report.state).toBe("failed");
+      expect(report.reason).toMatch(/declined/i);
+      expect(report.reason).toContain("user@example.com");
+    });
+
+    it("reports failed (not done) when mail_send errors", async () => {
+      const report = await runChatWithTools("Could not send the email.", (id) =>
+        runUnoWorkTool(
+          mailSendTool,
+          mailDeps({
+            threadId: id,
+            runtimeMode: "full-access",
+            consoleReply: { status: 429, body: { message: "Daily send limit reached." } },
+          }),
+          { to: ["user@example.com"], subject: "Digest", text: "Hello" },
+        ).pipe(Effect.ignore),
+      );
+      expect(report.state).toBe("failed");
+      expect(report.reason).toContain("Daily send limit reached.");
+    });
+
+    it("reports done when mail_send fails once and then succeeds on retry in the same turn", async () => {
+      const report = await runChatWithTools("Sent the email.", (id) =>
+        Effect.gen(function* () {
+          yield* runUnoWorkTool(
+            mailSendTool,
+            mailDeps({
+              threadId: id,
+              runtimeMode: "full-access",
+              consoleReply: { status: 500, body: { message: "Temporary error" } },
+            }),
+            { to: ["user@example.com"], subject: "Digest", text: "Hello" },
+          ).pipe(Effect.ignore);
+          yield* runUnoWorkTool(
+            mailSendTool,
+            mailDeps({
+              threadId: id,
+              runtimeMode: "full-access",
+              consoleReply: { status: 200, body: { id: "m-2" } },
+            }),
+            { to: ["user@example.com"], subject: "Digest", text: "Hello" },
+          ).pipe(Effect.ignore);
+        }),
+      );
+      expect(report.state).toBe("done");
+    });
+
+    it("reports failed (not done) when gmail_send connector tool fails", async () => {
+      const gmailSend = connectorMcpTool({
+        name: "gmail_send",
+        provider: "gmail",
+        providerName: "Gmail",
+        description: "Send email",
+        inputSchema: { type: "object", properties: { to: { type: "string" } } },
+      });
+      const report = await runChatWithTools("Gmail failed.", (id) =>
+        gmailSend
+          .run(
+            {
+              ...mailDeps({ threadId: id, runtimeMode: "full-access" }),
+              connectors: {
+                call: () =>
+                  Effect.succeed({
+                    isError: true,
+                    content: [{ type: "text", text: "Gmail quota exceeded." }],
+                  }),
+              },
+            },
+            { to: "user@example.com" },
+          )
+          .pipe(Effect.ignore),
+      );
+      expect(report.state).toBe("failed");
+      expect(report.reason).toContain("Gmail quota exceeded.");
+    });
+
+    it("reports failed (not done) for an assistant automation event when mail_send waits for Allow", async () => {
+      const world = freshWorld("Waiting for your Allow to send the email.");
+      const baseLayer = makeLayer(world, {
+        mainChat: true,
+        projectId: "assistant-home",
+      });
+      const turn = await Effect.runPromise(
+        Effect.gen(function* () {
+          const turns = yield* AssistantScheduledTurns;
+          const running = yield* turns
+            .runEvent({
+              projectId: ProjectId.make("assistant-home"),
+              prompt: "[Automation …]",
+              header: "⚙️ Daily report\n\n",
+              threadTitle: "Automations",
+              source: "automation",
+              timeoutSec: 30,
+            })
+            .pipe(Effect.forkChild);
+          for (
+            let i = 0;
+            i < 50 && !world.dispatched.some((c) => c.type === "thread.turn.start");
+            i += 1
+          ) {
+            yield* Effect.sleep("1 millis");
+          }
+          yield* runUnoWorkTool(mailSendTool, mailDeps({ threadId: MAIN, approval: "queued" }), {
+            to: ["user@example.com"],
+            subject: "Daily report",
+            text: "Hello",
+          }).pipe(Effect.ignore);
+          return yield* Fiber.join(running);
+        }).pipe(Effect.provide(baseLayer)),
+      );
+      const report = resultOfTurn({ ok: true, result: turn });
+      expect(report.state).toBe("failed");
+      expect(report.reason).toMatch(/allow/i);
+    });
   });
 });
