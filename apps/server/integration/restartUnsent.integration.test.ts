@@ -256,7 +256,11 @@ it.live("a message from Telegram is left to the connector, which runs it again i
       yield* Effect.sleep("2 seconds");
       assert.deepEqual(got(notes, "second"), []);
       const thread = yield* after.waitForThread(chat, () => true);
-      assert.equal(notSentIn(thread).size, 0);
+      // Only the one before it, which its agent was killed over.
+      assert.deepEqual(
+        [...notSentIn(thread)].map(([id, { cutOff }]) => [id, cutOff]),
+        [["msg-chat-1", true]],
+      );
     }),
   ),
 );
