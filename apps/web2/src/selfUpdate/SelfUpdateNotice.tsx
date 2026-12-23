@@ -38,7 +38,6 @@ import {
   type SelfUpdateStatus,
   type SelfUpdateView,
   type SelfUpdateWhen,
-  workingAgentsOf,
 } from "./selfUpdate";
 import { UpdateEverythingDialog } from "../updateEverything/UpdateEverythingDialog";
 
@@ -164,7 +163,9 @@ export function useSelfUpdate(
     startError,
     askToUpdate: () => setDialogOpen(true),
     updateNow: () => mutation.mutate("now"),
-    start: () => mutation.mutate(workingAgentsOf(query.data) > 0 ? "after-agents" : "now"),
+    // Whether anyone works is for the computer to say at this moment: the count
+    // here is up to half an hour old, and "now" cuts whoever started since.
+    start: () => mutation.mutate("after-agents"),
     cancelWaiting: () => cancelMutation.mutate(),
     dismiss,
     reload,

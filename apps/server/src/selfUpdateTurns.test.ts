@@ -19,6 +19,7 @@ import {
   readTurnsSnapshot,
   shouldKeepSnapshot,
   threadsToContinue,
+  updateWaitsForAgents,
   workingTurnsOf,
   writeContinuedThreads,
   writeDeferredUpdate,
@@ -103,6 +104,24 @@ describe("Update when they finish", () => {
         now: T0,
       }),
     ).toBe("start");
+  });
+});
+
+describe("does an update wait for the agents", () => {
+  const working = [{ threadId: "t1", turnId: "turn1" }];
+
+  it("waits for the ones at work, starts at once when nobody is", () => {
+    expect(updateWaitsForAgents("after-agents", working)).toBe(true);
+    expect(updateWaitsForAgents("after-agents", [])).toBe(false);
+  });
+
+  it("agents that couldn't be counted are not zero agents", () => {
+    expect(updateWaitsForAgents("after-agents", null)).toBe(true);
+  });
+
+  it('"Update now" is the person\'s own choice', () => {
+    expect(updateWaitsForAgents(undefined, working)).toBe(false);
+    expect(updateWaitsForAgents(undefined, null)).toBe(false);
   });
 });
 

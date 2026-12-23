@@ -170,6 +170,39 @@ describe("Update (24.11)", () => {
     await screen.unmount();
   });
 
+  // The count of agents is as old as this window: one that started a minute ago
+  // is not in it. The computer itself knows, so it is asked to let them finish.
+  it("Update never cuts agents this window doesn't know about", async () => {
+    const asked: string[] = [];
+    fixture = {
+      ...fixture,
+      rows: rowsAfter,
+      runDeps: {
+        ...fixture.runDeps,
+        updateWork: async (_environmentId, when) => {
+          asked.push(when);
+          return when === "after-agents" ? "waiting" : "updated";
+        },
+      },
+    };
+    const screen = await render(
+      <UpdateEverythingDialog
+        open
+        onOpenChange={() => {}}
+        focusEnvironmentId={"env-uno-work" as never}
+      />,
+    );
+    await userEvent.click(page.getByTestId("self-update-confirm"));
+    await expect.poll(() => asked).toEqual(["after-agents"]);
+    await expect.element(page.getByText("1 will update when their agents finish")).toBeVisible();
+    await userEvent.click(page.getByText("Close", { exact: true }));
+    await screen.unmount();
+    fixture = {
+      ...fixture,
+      runDeps: { ...fixture.runDeps, updateWork: async () => "updated" },
+    };
+  });
+
   it("Update everything: only Work computers, sleeping ones unticked", async () => {
     await page.viewport(900, 900);
     fixture = { ...fixture, rows: rowsAfter };

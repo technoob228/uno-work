@@ -411,7 +411,12 @@ export function UpdateEverythingDialog(props: {
                   </Button>
                 </>
               ) : count > 0 ? (
-                <Button data-testid="self-update-confirm" onClick={() => void start("now")}>
+                // Nobody works as far as this window knows. An agent may have
+                // started since: the computer updates at once if it has none.
+                <Button
+                  data-testid="self-update-confirm"
+                  onClick={() => void start("after-agents")}
+                >
                   {scope === "this" ? UPDATE_COPY.updateThis : UPDATE_COPY.update(count)}
                 </Button>
               ) : null}
