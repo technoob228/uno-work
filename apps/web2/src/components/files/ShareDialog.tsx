@@ -12,6 +12,7 @@ import type {
   FilesShare,
   FilesShareAccess,
 } from "@t3tools/contracts";
+import { linkOpensFor } from "@t3tools/shared/sharedCopy";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
@@ -28,6 +29,7 @@ import { useEffect, useState } from "react";
 import { cn } from "../../lib/utils";
 import { FileShareForm } from "../preview/FileSharePopover";
 import { ShareAudienceToggle, type ShareAudience } from "../share/SharePeopleField";
+import { FileLinksList, linkFacts, useFileLinks, useOnReturn } from "../share/FileLinks";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -89,15 +91,6 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 async function copy(text: string) {
   try {
     await navigator.clipboard.writeText(text);
@@ -110,14 +103,15 @@ async function copy(text: string) {
 function ShareRow({
   share,
   base,
-  showName,
+  name,
   onRevoke,
   revoking,
   onOpenItem,
 }: {
   share: FilesShare;
   base: ShareBase;
-  showName: boolean;
+  /** Shown above the link; absent when the window is about this very file. */
+  name?: string;
   onRevoke: () => void;
   revoking: boolean;
   onOpenItem?: () => void;
@@ -126,25 +120,24 @@ function ShareRow({
   const [copied, setCopied] = useState(false);
   const kind = share.kind === "folder" ? "folder" : fileKindOf(share.name);
   const Icon = FILE_KIND_ICON[kind];
-  const meta = [
-    ACCESS_META[share.access],
-    `Made ${formatDate(share.createdAt)}`,
-    share.expiresAt ? `Expires ${formatDate(share.expiresAt)}` : "No expiry",
-    share.hasPassword ? "Password" : null,
-    share.accessCount > 0
-      ? `Opened ${share.accessCount} ${share.accessCount === 1 ? "time" : "times"}`
-      : "Not opened yet",
-  ].filter(Boolean);
+  const facts = linkFacts({
+    opensFor: linkOpensFor({ hasPassword: share.hasPassword }),
+    can: ACCESS_META[share.access],
+    createdAt: share.createdAt,
+    expiresAt: share.expiresAt,
+    opened: share.accessCount,
+  });
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3">
-      {showName ? (
+      {name ? (
         <button
           type="button"
           onClick={onOpenItem}
-          className="flex min-w-0 items-center gap-2 text-left text-sm font-medium hover:underline"
+          disabled={!onOpenItem}
+          className="flex min-w-0 items-center gap-2 text-left text-sm font-medium enabled:hover:underline"
         >
           <Icon className={cn("size-4 shrink-0", FILE_KIND_TINT[kind])} />
-          <span className="truncate">{share.name}</span>
+          <span className="truncate">{name}</span>
         </button>
       ) : null}
       <div className="flex items-center gap-2">
@@ -182,7 +175,7 @@ function ShareRow({
         ) : null}
       </div>
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">{meta.join(" · ")}</span>
+        <span className="min-w-0 flex-1 text-xs text-muted-foreground">{facts}</span>
         <Button size="xs" variant="destructive-outline" disabled={revoking} onClick={onRevoke}>
           {revoking ? <Loader2Icon className="animate-spin" /> : null}
           Stop sharing
@@ -356,9 +349,11 @@ export function ShareDialog({
     }
   }, [open]);
 
-  const shares = useQuery({
-    ...filesSharesQueryOptions(environmentId, entry?.path ?? null),
-    enabled: open && entry !== null && environmentId !== null,
+  const links = useFileLinks({
+    environmentId,
+    path: entry?.path ?? null,
+    isFolder: entry?.kind === "directory",
+    open,
   });
   const editable = entry !== null && entry.kind !== "directory" && canShareForEditing(entry.name);
   const commentable = entry !== null && editable && canShareForCommenting(entry.name);
@@ -390,7 +385,7 @@ export function ShareDialog({
   const Icon = FILE_KIND_ICON[kind];
   const canPublish = isFolder || kind === "html";
   const passwordTooShort = withPassword && password.length < 4;
-  const liveShares = shares.data?.shares ?? [];
+  const ownLinks = [...links.computer, ...links.around];
   const forPeople = !isFolder && audience === "people";
 
   return (
@@ -413,25 +408,22 @@ export function ShareDialog({
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-4">
           {forPeople ? null : <AddressNote base={base} />}
-          {liveShares.length > 0 ? (
-            <section className="flex flex-col gap-2">
-              <div className="text-xs font-medium text-muted-foreground">
-                {liveShares.length === 1
-                  ? "Link that works now"
-                  : `${liveShares.length} links that work now`}
-              </div>
-              {liveShares.map((share) => (
-                <ShareRow
-                  key={share.id}
-                  share={share}
-                  base={base}
-                  showName={false}
-                  revoking={revoke.isPending && revoke.variables === share.id}
-                  onRevoke={() => revoke.mutate(share.id)}
-                />
-              ))}
-            </section>
-          ) : null}
+          <FileLinksList
+            key={entry.path}
+            environmentId={environmentId}
+            path={entry.path}
+            links={links}
+            computerRows={ownLinks.map((share) => (
+              <ShareRow
+                key={share.id}
+                share={share}
+                base={base}
+                {...(share.path === entry.path ? {} : { name: `The whole folder “${share.name}”` })}
+                revoking={revoke.isPending && revoke.variables === share.id}
+                onRevoke={() => revoke.mutate(share.id)}
+              />
+            ))}
+          />
 
           {justCreated ? (
             <section
@@ -469,7 +461,7 @@ export function ShareDialog({
           ) : (
             <section className="flex flex-col gap-3 rounded-xl border border-border p-3">
               <div className="text-sm font-medium">
-                {liveShares.length > 0 ? "Create another link" : "Create a link"}
+                {ownLinks.length + links.copies.length > 0 ? "Create another link" : "Create a link"}
               </div>
               {editable ? (
                 <div className="flex flex-col gap-1.5">
@@ -586,6 +578,7 @@ export function SharedLinksDialog({
 }) {
   const base = useShareBaseUrl(environmentId);
   const shares = useQuery({ ...filesSharesQueryOptions(environmentId, null), enabled: open });
+  useOnReturn(open, () => void shares.refetch({ cancelRefetch: false }));
   const revoke = useRevokeShare(environmentId);
   const list = shares.data?.shares ?? [];
   return (
@@ -615,7 +608,7 @@ export function SharedLinksDialog({
                 key={share.id}
                 share={share}
                 base={base}
-                showName
+                name={share.name}
                 revoking={revoke.isPending && revoke.variables === share.id}
                 onRevoke={() => revoke.mutate(share.id)}
                 onOpenItem={() => {

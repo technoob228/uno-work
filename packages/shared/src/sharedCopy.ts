@@ -29,24 +29,35 @@ const COPY_KEY = new RegExp(`^(?:${COPY_FOLDERS})/(?:${OWN_FOLDER}/)?([^/]+)$`);
 const OWN_COPY_KEY = new RegExp(`^${SHARED_COPIES_FOLDER}/${OWN_FOLDER}/[^/]+$`);
 const OWN_FOLDER_IN_KEY = new RegExp(`^(${COPY_FOLDERS})/${OWN_FOLDER}/`);
 
-/** Eight hex digits that say which file name a copy's folder was made for (FNV-1a). */
-function nameMark(name: string): string {
+/** Eight hex digits that say what a copy's folder was made for (FNV-1a). */
+function markOf(text: string): string {
   let hash = 0x811c9dc5;
-  for (const byte of new TextEncoder().encode(name.normalize("NFC"))) {
+  for (const byte of new TextEncoder().encode(text.normalize("NFC"))) {
     hash = Math.imul(hash ^ byte, 0x01000193);
   }
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+/** Marks one file: the same path on another computer is another file. */
+function fileMark(path: string, computer: string): string {
+  return markOf(`${computer}\n${path.replace(/[\\/]+$/, "")}`);
+}
+
 /**
  * A folder for one link to a copy of `path`, no slash at the end:
- * `Shared/<96 random bits><mark of the file's name>`. The mark is how the copy
- * is told later from a file the person has put into that folder.
+ * `Shared/<64 random bits><mark of the file><mark of its name>`. The first mark
+ * tells later which file the copy is of; without `computer` (its environment
+ * id) nobody can say, and random bits stand there. The second tells the copy
+ * from a file the person has put into that folder.
  */
-export function newCopyFolder(path: string, parent: string = SHARED_COPIES_FOLDER): string {
+export function newCopyFolder(
+  path: string,
+  { parent = SHARED_COPIES_FOLDER, computer }: { parent?: string; computer?: string | null } = {},
+): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const random = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${parent}/${random}${nameMark(fileNameOf(path))}`;
+  const file = computer ? fileMark(path, computer) : random.slice(16);
+  return `${parent}/${random.slice(0, 16)}${file}${markOf(fileNameOf(path))}`;
 }
 
 /** The name a copy gets: the file's name on disk (the upload uses the basename). */
@@ -86,10 +97,12 @@ export interface SharedCopyApi {
 export async function uploadSharedCopy(
   api: SharedCopyApi,
   path: string,
-  linkKey?: string,
+  { computer, linkKey }: { readonly computer?: string | null; readonly linkKey?: string } = {},
 ): Promise<string> {
   const folder =
-    linkKey === undefined ? newCopyFolder(path) : linkKey.slice(0, linkKey.lastIndexOf("/"));
+    linkKey === undefined
+      ? newCopyFolder(path, { computer: computer ?? null })
+      : linkKey.slice(0, linkKey.lastIndexOf("/"));
   const key = copyKeyIn(folder, path);
   if (linkKey !== undefined && key !== linkKey) {
     throw new Error("This link is to another file. Make a new link.");
@@ -187,7 +200,34 @@ export function olderLinksForOthers(
 }
 
 /** The console lists no more live links than this: a list this long may miss some. */
-const LISTED_LINKS_MAX = 200;
+export const LISTED_LINKS_MAX = 200;
+
+/**
+ * Live Uno Drive links to one file of a computer. `sure`: the copy is marked
+ * with this very file. `maybe`: only the name is the same - a copy made before
+ * copies were marked, from another folder or computer, or a file the person
+ * put in the Drive. Never drop a `maybe`: it can be this file, open to anyone.
+ */
+export function driveLinksToFile(
+  shares: ReadonlyArray<FilesDriveShare>,
+  file: { readonly path: string; readonly computer: string },
+): { readonly sure: FilesDriveShare[]; readonly maybe: FilesDriveShare[] } {
+  const name = fileNameOf(file.path).normalize("NFC");
+  const marks = `${fileMark(file.path, file.computer)}${markOf(name)}/`;
+  const sure: FilesDriveShare[] = [];
+  const maybe: FilesDriveShare[] = [];
+  for (const share of shares) {
+    const at = share.key.lastIndexOf("/") + 1;
+    const own = OWN_FOLDER_IN_KEY.test(share.key);
+    const keyName = share.key.slice(at).normalize("NFC");
+    if (own && keyName === name && share.key.slice(0, at).endsWith(marks)) sure.push(share);
+    // "report (2).pdf" beside "report.pdf": a second copy, before copies had their own folders.
+    else if (keyName === name || (!own && copyNameOf(share.key)?.normalize("NFC") === name)) {
+      maybe.push(share);
+    }
+  }
+  return { sure, maybe };
+}
 
 /** The copy a turned off link leaves in Uno Drive, when the person may delete it. */
 export interface CopyLeft {
@@ -238,7 +278,7 @@ function loneCopyIn(
   if (!listing.listingSupported || listing.truncated) return null;
   const { key, size, modifiedAt } = object;
   const name = key.slice(folder.length);
-  if (!OWN_COPY_KEY.test(key) || !folder.endsWith(`${nameMark(name)}/`)) return null;
+  if (!OWN_COPY_KEY.test(key) || !folder.endsWith(`${markOf(name)}/`)) return null;
   const age = modifiedAt === null ? Number.NaN : now - Date.parse(modifiedAt);
   return age >= LINK_IS_MADE_WITHIN_MS ? { key, size, modifiedAt } : null;
 }

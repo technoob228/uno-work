@@ -3124,7 +3124,14 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         }
         const key =
           driveKey ??
-          (yield* asToolError(copyForLink(deps.files, deps.home, resolveUserPath(file!, deps))));
+          (yield* asToolError(
+            copyForLink(
+              deps.files,
+              deps.home,
+              resolveUserPath(file!, deps),
+              deps.environmentId?.() ?? null,
+            ),
+          ));
         const share = yield* asToolError(
           deps.files.driveShareCreate({
             key,

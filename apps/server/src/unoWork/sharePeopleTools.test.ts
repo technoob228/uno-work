@@ -3,13 +3,13 @@
  * `site_set_access`, and what the agent reads. The console is a fake: the
  * contract is fishcode `feat/share-people-1218`.
  */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import type { FilesPublishSiteResult } from "@t3tools/contracts";
+import type { FilesDriveShare, FilesPublishSiteResult } from "@t3tools/contracts";
 import { asksFirstCategory } from "@t3tools/shared/assistantPreset";
-import { newCopyFolder } from "@t3tools/shared/sharedCopy";
+import { driveLinksToFile, newCopyFolder } from "@t3tools/shared/sharedCopy";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -839,6 +839,7 @@ describe("drive_share_link with people", () => {
       driveShareList:
         shares === null ? Effect.fail({ message: "down" }) : Effect.succeed({ shares }),
     });
+    Object.assign(made.deps, { environmentId: () => "env-here" });
     return { ...made, copies };
   }
   const older = (over: Record<string, unknown>) => ({
@@ -868,6 +869,9 @@ describe("drive_share_link with people", () => {
       // The folder is marked with the name: "Delete copy" is offered for this file only.
       expect(key.slice(-17, -9)).toBe(newCopyFolder("plan.pdf").slice(-8));
       expect(key).toBe(`${copies[index]!.prefix}plan.pdf`);
+      const here = { path: path.join(realpathSync(home), "plan.pdf"), computer: "env-here" };
+      const share = { key } as FilesDriveShare;
+      expect(driveLinksToFile([share], here).sure).toEqual([share]);
     }
   });
 

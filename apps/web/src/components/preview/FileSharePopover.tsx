@@ -18,7 +18,7 @@
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { fileNameOf, SHARED_COPIES_FOLDER, uploadSharedCopy } from "@t3tools/shared/sharedCopy";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
   CloudUploadIcon,
@@ -30,6 +30,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { driveQueryKeys } from "../drive/driveApi";
 import { filesApi } from "../files/filesApi";
 import { PasswordGenerateControls } from "../files/PasswordGenerateControls";
 import { canShareForEditing } from "../files/ShareDialog";
@@ -127,6 +128,7 @@ export function FileSharePopover({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh popover each time it opens
   }, [open, path]);
 
+  const queryClient = useQueryClient();
   const create = useMutation({
     mutationFn: async ({
       password: linkPassword,
@@ -147,6 +149,7 @@ export function FileSharePopover({
         if (viaDesktop) {
           const result = await viaDesktop({
             path,
+            computer: environmentId,
             expiresInHours: hours,
             ...(linkPassword ? { password: linkPassword } : {}),
             ...listed,
@@ -165,7 +168,7 @@ export function FileSharePopover({
             computerShareId: null,
           };
         }
-        const key = await uploadSharedCopy(api, path);
+        const key = await uploadSharedCopy(api, path, { computer: environmentId });
         setPhase("linking");
         const share = await api.driveShareCreate({
           key,
@@ -191,7 +194,12 @@ export function FileSharePopover({
       if (!url) throw new Error("This computer's public address isn't known yet.");
       return { url, people: null, id: null, key: null, computerShareId: share.id };
     },
-    onSettled: () => setPhase("idle"),
+    onSettled: () => {
+      setPhase("idle");
+      // The Share window around it lists the new link too.
+      void queryClient.invalidateQueries({ queryKey: driveQueryKeys.shares(environmentId) });
+      void queryClient.invalidateQueries({ queryKey: ["files", "shares"] });
+    },
   });
 
   const update = useMutation({
@@ -199,7 +207,7 @@ export function FileSharePopover({
       if (!environmentId) throw new Error("This computer isn't connected.");
       const key = create.data?.key;
       if (!key) throw new Error("Make a link first.");
-      await uploadSharedCopy(filesApi(environmentId), path, key);
+      await uploadSharedCopy(filesApi(environmentId), path, { linkKey: key });
     },
   });
 

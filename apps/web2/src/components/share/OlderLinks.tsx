@@ -65,11 +65,14 @@ export function OlderLinks({
   environmentId,
   made,
   path,
+  listedAbove = false,
 }: {
   environmentId: EnvironmentId | null;
   made: NewLink;
   /** The file on the computer, to look for the computer's own links to it; null: not needed here. */
   path: string | null;
+  /** In Files' Share window, which lists every link itself: only point there. */
+  listedAbove?: boolean;
 }) {
   const queryClient = useQueryClient();
   const drive = useQuery({
@@ -110,6 +113,16 @@ export function OlderLinks({
   const rows = rowsWithTurnedOff(links, off, idOf);
   const working = rows.filter((row) => row.off === null).length;
   if (rows.length === 0 && !unknown) return null;
+  if (listedAbove) {
+    return working === 0 ? null : (
+      <p
+        className="w-full rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-foreground"
+        data-testid="older-links"
+      >
+        Links made before still work for others. Turn them off in the list above.
+      </p>
+    );
+  }
 
   return (
     <div

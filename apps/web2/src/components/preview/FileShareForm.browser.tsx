@@ -30,6 +30,10 @@ vi.mock("../computer/computerQueries", () => ({
 
 vi.mock("../files/filesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../files/filesApi")>()),
+  filesSharesQueryOptions: () => ({
+    queryKey: ["files", "shares"],
+    queryFn: async () => ({ shares: [] }),
+  }),
   filesApi: () => ({
     driveState: async () => ({ available: true, bucketId: 7, message: null }),
     cloudCopyToCloud: async (input: { prefix: string }) => {
@@ -96,7 +100,6 @@ async function shareWithAna() {
     >
       <div className="w-96 p-4">
         <FileShareForm
-          peopleOnly
           environmentId={EnvironmentId.make("env-1")}
           path="/home/me/private/report.pdf"
           name="report.pdf"
@@ -106,6 +109,7 @@ async function shareWithAna() {
       </div>
     </QueryClientProvider>,
   );
+  await page.getByTestId("share-audience-people").click();
   await userEvent.type(page.getByRole("textbox").first(), "ana@acme.test");
   await page.getByTestId("file-share-create").click();
   await expect.element(page.getByTestId("share-people-done")).toHaveTextContent(/ana@acme\.test/);

@@ -44,6 +44,8 @@ export const copyForLink = (
   files: DriveCopyDeps,
   home: string,
   path: string,
+  /** This computer's environment id: Share finds the link by it. */
+  computer: string | null,
 ): Effect.Effect<string, Failure> =>
   Effect.gen(function* () {
     if (!files.driveState || !files.cloudCopyToCloud) {
@@ -70,7 +72,7 @@ export const copyForLink = (
     if (!state.available || state.bucketId === null) {
       return yield* fail(state.message ?? "Uno Drive isn't available.");
     }
-    const folder = newCopyFolder(target.real);
+    const folder = newCopyFolder(target.real, { computer });
     const copied = yield* files.cloudCopyToCloud({
       paths: [target.real],
       bucketId: state.bucketId,
