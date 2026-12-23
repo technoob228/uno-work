@@ -701,6 +701,28 @@ export function canonWorkingStyle(
   };
 }
 
+/**
+ * Will a bot of this setup work on the person's own computer? Asked of the bots
+ * the person sees, so the last screen never promises what no bot was given.
+ */
+export function botsUseOwnComputer(input: {
+  readonly proposal: OnboardingProposalV1;
+  readonly selections: OnboardingReviewSelections;
+  readonly existingBots: readonly ExistingBotRef[];
+}): boolean {
+  const shown = newBotsIn(
+    input.proposal.bots,
+    input.existingBots.map((bot) => bot.name),
+  );
+  return shown.some((bot) => {
+    const kept = input.selections.bots[bot.temp_id];
+    if (!bot.is_main && kept?.included === false) return false;
+    return (kept?.allowed_computers ?? bot.allowed_computers).some((hand) =>
+      hand.startsWith("computer:"),
+    );
+  });
+}
+
 /** Who has this week's project once setup is done. */
 export type FocusBot =
   | { readonly kind: "new"; readonly tempId: string; readonly name: string }

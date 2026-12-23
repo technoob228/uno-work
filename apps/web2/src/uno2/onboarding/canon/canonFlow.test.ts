@@ -10,6 +10,7 @@ import {
 } from "../onboardingContract";
 import {
   agentUsage,
+  botsUseOwnComputer,
   buildCanonPhases,
   buildComputerRows,
   buildConnectorRows,
@@ -440,6 +441,46 @@ describe("this week’s project", () => {
     // Taken away on the bots screen: nobody has it.
     expect(ask("shop-api", { ...selections, extensions: { shop: [] } })).toBeNull();
     expect(ask("nowhere")).toBeNull();
+  });
+
+  it("promises work on the person's computer only when a bot on screen got it", () => {
+    // The bot that leads already exists, so its card is not shown and does not count.
+    const existingBots = [{ id: "main", name: "Uno", projects: ["home"] }];
+    const proposalOn = (computer: string) =>
+      buildFallbackOnboardingProposal({
+        manifests: [manifest({ home_dir: "/home/me", projects: [project("atlas", 30)] })],
+        quiz: createDefaultQuizAnswers(),
+        connected_ai_sources: [],
+        connected_environments: [
+          { id: computer, label: "MacBook Pro", kind: "mac", bot_hand_id: "computer:mac" },
+        ],
+        connected_connectors: [],
+        existing_bot_ids: ["main"],
+        existing_bots: existingBots,
+      });
+    const there = proposalOn("mac-1");
+    const selections = buildInitialReviewSelections(there);
+    expect(botsUseOwnComputer({ proposal: there, selections, existingBots })).toBe(true);
+    // Switched off, or taken away from the bot: no promise.
+    const id = there.bots.find((bot) => bot.projects.includes("atlas") && !bot.is_main)!.temp_id;
+    const edited = (patch: object) => ({
+      ...selections,
+      bots: { ...selections.bots, [id]: { ...selections.bots[id]!, ...patch } },
+    });
+    for (const patch of [{ included: false }, { allowed_computers: ["ephemeral"] }]) {
+      expect(
+        botsUseOwnComputer({ proposal: there, selections: edited(patch), existingBots }),
+      ).toBe(false);
+    }
+    // The project lives elsewhere: this computer is not given to its bot.
+    const away = proposalOn("other-mac");
+    expect(
+      botsUseOwnComputer({
+        proposal: away,
+        selections: buildInitialReviewSelections(away),
+        existingBots,
+      }),
+    ).toBe(false);
   });
 });
 

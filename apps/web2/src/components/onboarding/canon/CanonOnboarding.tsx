@@ -39,6 +39,7 @@ import {
   buildConnectorRows,
   type CanonAiFamily,
   type CanonAiSourceRow,
+  botsUseOwnComputer,
   canonAiReady,
   type CanonComputeHours,
   type CanonConnectorId,
@@ -737,7 +738,9 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   }, [answers.focus, draft, edits, step]);
 
   const later = useCallback(async () => {
-    if (!rerun) await updateSettings({ onboardingCompleted: true, machineOnboarded: true });
+    // Also when it was opened from Settings: on a device that never finished a
+    // first setup, Close would otherwise lead straight back here.
+    await updateSettings({ onboardingCompleted: true, machineOnboarded: true });
     void navigate({ to: "/", replace: true });
     if (step !== "ai" && !launchInFlight) {
       toastManager.add({
@@ -746,7 +749,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         description: "Go on from here any time: Settings, App, Workspace setup.",
       });
     }
-  }, [navigate, rerun, step, updateSettings]);
+  }, [navigate, step, updateSettings]);
 
   const shownProposal = useRef<unknown>(null);
 
@@ -878,11 +881,11 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                 manifests: snap.manifests,
                 computerLabels,
                 unavailableSyncProjects,
-                // Said only when a bot really may work there, not because a computer exists.
-                hasComputer: Object.values(setup.selections.bots).some(
-                  (bot) =>
-                    bot.included && bot.allowed_computers.some((hand) => hand.startsWith("computer:")),
-                ),
+                hasComputer: botsUseOwnComputer({
+                  proposal: snap.proposal,
+                  selections: setup.selections,
+                  existingBots: botsBefore,
+                }),
                 focus: {
                   options: focusOptions,
                   picked: focusNow?.slug ?? null,
