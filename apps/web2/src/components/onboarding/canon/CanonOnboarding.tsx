@@ -129,8 +129,10 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const aiAccount = useAccountAiSetup({ nowMs });
   const yourAi = aiAccount.yourAi;
   const reachable = accountReachable();
-  const subscription = useQuery({ ...subscriptionQuery(), enabled: reachable }).data ?? null;
-  const balance = useQuery({ ...balanceQuery(), enabled: reachable }).data ?? null;
+  const subscriptionRead = useQuery({ ...subscriptionQuery(), enabled: reachable });
+  const balanceRead = useQuery({ ...balanceQuery(), enabled: reachable });
+  const subscription = subscriptionRead.data ?? null;
+  const balance = balanceRead.data ?? null;
   const hours = aiHoursSummary({ subscription, balance });
   // Not reachable (a local build without an account): never lock the person out.
   const unoAiReady = Boolean(
@@ -647,8 +649,10 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           unoAi: {
             ready: unoAiReady,
             line: formatUnoAiStatusLine({ hours, balance, subscription }),
+            loading: subscriptionRead.isLoading || balanceRead.isLoading,
           },
           sources: aiSources,
+          loading: yourAi.isLoading,
           onConnect: setAiDialog,
         }}
         computers={{

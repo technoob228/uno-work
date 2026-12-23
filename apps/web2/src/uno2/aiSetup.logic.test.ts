@@ -142,7 +142,56 @@ describe("Your AI: everything the person has, each account once", () => {
     expect(
       modelGroupsForRole("work", plans).find((group) => group.source === plans[0]!.key)
         ?.unavailable,
-    ).toBe("Not added for bots");
+    ).toBe("Only on MacBook");
+  });
+
+  it("a plan saved from the person's Mac is that Mac's, not one the bots can use anywhere", () => {
+    const { plans } = buildYourAi({
+      ...none,
+      sources: [
+        source({
+          id: "agy",
+          label: "Antigravity · Personal",
+          provider: "gemini",
+          account_tag: "personal",
+          computer_id: "env-mac",
+          harness_host_label: "Mac",
+        }),
+      ],
+      computers: [
+        cloudComputer,
+        { id: "env-mac", name: "MacBook Air", kind: "mac", environmentId: "env-mac" },
+      ],
+    });
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({
+      state: "local",
+      sourceId: "agy",
+      place: { kind: "computer", name: "MacBook Air" },
+    });
+    expect(autoSetup(plans, DEFAULT_ACCOUNT_AI_PREFS).work.source).toBe("uno");
+  });
+
+  it("the same account on the Mac and in the cloud is one plan the bots can use", () => {
+    const signIns = [
+      signIn({
+        driver: "antigravity",
+        email: "me@example.com",
+        environmentId: "env-mac",
+        computerName: "MacBook",
+      }),
+      signIn({ driver: "antigravity", email: "me@example.com" }),
+    ];
+    const { plans } = buildYourAi({
+      ...none,
+      computers: [
+        cloudComputer,
+        { id: "env-mac", name: "MacBook", kind: "mac", environmentId: "env-mac" },
+      ],
+      signIns,
+    });
+    expect(plans.map((plan) => [plan.title, plan.state])).toEqual([["Antigravity", "ready"]]);
+    expect(plans[0]!.place).toMatchObject({ kind: "computer", name: "uno-work" });
   });
 
   it("lists a plan Home's limits know about even when the computer's agents are not read yet", () => {
