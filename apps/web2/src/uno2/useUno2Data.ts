@@ -222,10 +222,24 @@ export function useAllBotTasksMap(bots: readonly BotProfile[]) {
   });
 }
 
-/** Poll faster while waiting for a queued reply / live interim (2s) or while tasks run (5s). */
-function streamRefetchMs(data: BotStreamResponse | undefined, fastPoll: boolean): number {
+/** The bot looks at finished work and may add a word of its own: the talk stays live this long after its last line. */
+const JUST_SAID_MS = 2 * 60_000;
+
+/**
+ * Poll faster while waiting for a queued reply / live interim (2s), while tasks run and right
+ * after the last line (5s).
+ */
+export function streamRefetchMs(
+  data: BotStreamResponse | undefined,
+  fastPoll: boolean,
+  now = Date.now(),
+): number {
   if (fastPoll || data?.live_interim) return 2_000;
-  return data && (data.active_tasks.length > 0 || (data.bursts?.length ?? 0) > 0) ? 5_000 : 30_000;
+  if (!data) return 30_000;
+  const said = Date.parse(data.messages.at(-1)?.created_at ?? "");
+  const live =
+    data.active_tasks.length > 0 || (data.bursts?.length ?? 0) > 0 || now - said < JUST_SAID_MS;
+  return live ? 5_000 : 30_000;
 }
 
 export function useBotStream(botId: string | null, options?: { readonly fastPoll?: boolean }) {

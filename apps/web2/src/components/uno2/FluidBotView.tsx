@@ -265,17 +265,31 @@ export function BotThinkingIndicator(props: { readonly startedAt: string }) {
 
 // ── Messages ─────────────────────────────────────────────────────────────────
 
+/** The newest attempt at this task: itself, or the one that was started again after it. */
+export function latestAttempt(taskId: string, taskById: ReadonlyMap<string, BotTask>): string {
+  for (const task of taskById.values()) {
+    if (task.retry_of === taskId && task.id !== taskId) {
+      // Each step is a later task, so the walk ends.
+      return latestAttempt(task.id, taskById);
+    }
+  }
+  return taskId;
+}
+
 function TaskLinks(props: {
   readonly message: BotMessage;
   readonly taskById: ReadonlyMap<string, BotTask>;
   readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
   readonly onOpenTask: (taskId: string) => void;
 }) {
-  const taskIds = (props.message.task_ids ?? []).filter(
-    (taskId) =>
-      !props.latestTaskMessageByTaskId ||
-      props.latestTaskMessageByTaskId.get(taskId) === props.message.id,
-  );
+  const shownIn = props.latestTaskMessageByTaskId;
+  const taskIds = (props.message.task_ids ?? [])
+    .filter((taskId) => !shownIn || shownIn.get(taskId) === props.message.id)
+    .flatMap((taskId) => {
+      // Started again, the work goes on in a new task: a failure it got over is not news.
+      const now = latestAttempt(taskId, props.taskById);
+      return now !== taskId && shownIn?.has(now) ? [] : [now];
+    });
   if (taskIds.length === 0) return null;
   return (
     <div className="mt-3 flex flex-wrap gap-2">
