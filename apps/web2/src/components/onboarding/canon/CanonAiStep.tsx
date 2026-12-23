@@ -20,8 +20,8 @@ import {
 import type { AiRowWaits } from "../../../uno2/aiRowWaits";
 import { Skeleton } from "../../ui/skeleton";
 import { ProviderLogo } from "../../uno2/AISourcesView";
-import { QuietButton, StatusDot, TextAction, Uno2Row, Uno2Section } from "../../uno2/uno2Layout";
-import { CanonStepTitle } from "./CanonShell";
+import { QuietButton, StatusDot, TextAction, Uno2Row } from "../../uno2/uno2Layout";
+import { CanonList, CanonScreen, CanonTitle } from "./CanonShell";
 
 export type CanonConnectChoice = CanonAiFamily | "api";
 
@@ -89,33 +89,24 @@ export function CanonAiStep(props: {
 }) {
   const keys = props.sources.filter((s) => s.family === "key");
   return (
-    <div className="flex flex-col gap-7" data-testid="canon-step-ai">
-      <CanonStepTitle
-        title="Connect your AI"
+    <CanonScreen testId="canon-step-ai">
+      <CanonTitle
+        title="What your bots think with."
         lead={
           props.unoAi.state === "none"
-            ? "Your bots think with it. Add the subscription you already pay for, or an API key."
-            : "Your bots think with it. Uno AI comes with your plan. Add the subscription you already pay for, and bots use it for code and hard tasks."
+            ? "Add the subscription you already pay for, or an API key."
+            : "Uno AI comes with your plan. Add a subscription you already pay for, and bots use it for code and hard tasks."
         }
       />
 
-      <Uno2Section
-        label={props.unoAi.state === "ready" ? "Included in your plan" : "Your Uno account"}
-        testId="canon-ai-uno"
-      >
+      <CanonList testId="canon-ai-list">
         <Uno2Row
+          testId="canon-ai-uno"
           leading={<ProviderLogo family="uno" />}
           title="Uno AI"
           description={props.unoAi.line}
           trailing={<UnoAiMark state={props.unoAi.state} onRecheck={props.onRecheck} />}
         />
-      </Uno2Section>
-
-      <Uno2Section
-        label="Your subscriptions"
-        aside="Sign in right here"
-        testId="canon-ai-subscriptions"
-      >
         {CANON_AI_FAMILIES.flatMap((spec) => {
           const mine = props.sources.filter((s) => s.family === spec.family);
           const wait = props.waits?.[spec.family];
@@ -202,28 +193,25 @@ export function CanonAiStep(props: {
             />
           ));
         })}
-      </Uno2Section>
+        {keys.map((k) => (
+          <Uno2Row
+            key={k.key}
+            testId="canon-ai-key"
+            leading={<ProviderLogo family="key" />}
+            title={k.title}
+            description={k.line}
+            trailing={k.state === "ready" ? <ReadyMark /> : <StatusDot tone="off" />}
+          />
+        ))}
+      </CanonList>
 
-      {keys.length > 0 ? (
-        <Uno2Section label="API keys" testId="canon-ai-keys">
-          {keys.map((k) => (
-            <Uno2Row
-              key={k.key}
-              leading={<ProviderLogo family="key" />}
-              title={k.title}
-              description={k.line}
-              trailing={k.state === "ready" ? <ReadyMark /> : <StatusDot tone="off" />}
-            />
-          ))}
-        </Uno2Section>
-      ) : null}
-
-      <div className="px-1">
-        <TextAction onClick={() => props.onConnect("api")} data-testid="canon-ai-connect-api">
+      <div className="flex justify-center">
+        <TextAction
+          className="text-[0.8125rem]" onClick={() => props.onConnect("api")} data-testid="canon-ai-connect-api">
           <KeyRoundIcon />
           Use an API key instead
         </TextAction>
       </div>
-    </div>
+    </CanonScreen>
   );
 }

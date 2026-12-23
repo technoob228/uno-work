@@ -30,12 +30,15 @@ describe("where the person stopped", () => {
   it("comes back with the step and the choices, and goes away when setup is done", () => {
     const store = memory();
     const edits = { ...NO_EDITS, extensions: { uno: ["shop"] } };
-    saveCanonDraft({ account: "7", step: "start", focus: "shop", edits }, store, 1_000);
+    const answers = { focus: "shop", morning: "09:00", replies: "brief" } as const;
+    const asked = ["focus", "morning", "replies"];
+    saveCanonDraft({ account: "7", step: "start", answers, asked, edits }, store, 1_000);
     expect(readCanonDraft("7", store, 2_000)).toEqual({
       at: 1_000,
       account: "7",
       step: "start",
-      focus: "shop",
+      answers,
+      asked,
       edits,
     });
     // A Start that was cut short is remembered too.
@@ -43,6 +46,22 @@ describe("where the person stopped", () => {
     expect(readCanonDraft("7", store, 2_000)?.startTried).toBe(true);
     clearCanonDraft(store);
     expect(readCanonDraft("7", store, 2_000)).toBeNull();
+  });
+
+  it("keeps the project an older build saved, and drops answers it doesn't know", () => {
+    const store = memory();
+    const key = "uno2.setup-draft.v1";
+    const old = { at: 1_000, account: "7", step: "review", edits: NO_EDITS };
+    store.setItem(key, JSON.stringify({ ...old, focus: "shop" }));
+    expect(readCanonDraft("7", store, 2_000)).toMatchObject({
+      answers: { focus: "shop" },
+      asked: [],
+    });
+    store.setItem(
+      key,
+      JSON.stringify({ ...old, answers: { morning: "03:00", replies: 5, goal: "Ship it" } }),
+    );
+    expect(readCanonDraft("7", store, 2_000)?.answers).toEqual({ goal: "Ship it" });
   });
 
   it("is forgotten after a week, and a broken one is no draft", () => {

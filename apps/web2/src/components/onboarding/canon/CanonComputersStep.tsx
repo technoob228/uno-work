@@ -8,7 +8,14 @@
  *
  * @module components/onboarding/canon/CanonComputersStep
  */
-import { CloudIcon, LaptopIcon, Loader2Icon, PlusIcon, ServerIcon } from "lucide-react";
+import {
+  CloudIcon,
+  LaptopIcon,
+  Loader2Icon,
+  PlusIcon,
+  ServerIcon,
+  TimerIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../../lib/utils";
@@ -24,15 +31,13 @@ import {
 } from "../../localComputer/AddComputerPanel";
 import {
   PrimaryButton,
-  QuietButton,
   StatusDot,
   TextAction,
   Uno2IconTile,
   Uno2Row,
-  Uno2Section,
 } from "../../uno2/uno2Layout";
 import { ReadyMark } from "./CanonAiStep";
-import { CanonStepTitle } from "./CanonShell";
+import { CanonList, CanonScreen, CanonTitle } from "./CanonShell";
 
 export type ThisMacOffer = "hidden" | "ask" | "authorizing";
 
@@ -66,29 +71,6 @@ function stateLabel(row: CanonComputerRow): string {
   return "Offline";
 }
 
-function ComputeHoursBar(props: { readonly hours: CanonComputeHours }) {
-  const total = Math.max(1, props.hours.monthlyHours);
-  const reserved = Math.min(100, (props.hours.reservedHours / total) * 100);
-  const used = Math.min(100 - reserved, (props.hours.usedHours / total) * 100);
-  return (
-    <div className="mt-3 flex flex-col gap-1.5" data-testid="canon-compute-bar">
-      <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
-        {reserved > 0 ? (
-          <div className="h-full bg-foreground/25" style={{ width: `${reserved}%` }} />
-        ) : null}
-        {used > 0 ? <div className="h-full bg-primary" style={{ width: `${used}%` }} /> : null}
-      </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-2xs text-muted-foreground tabular-nums">
-        <span>{Math.round(props.hours.monthlyHours)} h a month</span>
-        {props.hours.reservedHours > 0 ? (
-          <span>{Math.round(props.hours.reservedHours)} h kept for always-on computers</span>
-        ) : null}
-        <span>{Math.round(props.hours.usedHours)} h used</span>
-      </div>
-    </div>
-  );
-}
-
 export function CanonComputersStep(props: {
   readonly computers: readonly CanonComputerRow[];
   readonly thisMac: ThisMacOffer;
@@ -103,24 +85,13 @@ export function CanonComputersStep(props: {
   const adding = props.addComputer.open;
   const another = props.thisMac !== "hidden" || props.computers.some((row) => row.kind === "mac");
   return (
-    <div className="flex flex-col gap-7" data-testid="canon-step-computers">
-      <CanonStepTitle
-        title="Where your bots work"
-        lead="Your computers and the Uno cloud. Bots pick the right place for each task and work there in the background."
+    <CanonScreen testId="canon-step-computers">
+      <CanonTitle
+        title="Where your bots work."
+        lead="They pick the right computer for each task and work there in the background."
       />
 
-      <Uno2Section
-        label="Your computers"
-        aside={
-          adding ? null : (
-            <TextAction onClick={props.onAddComputer} data-testid="canon-add-computer">
-              <PlusIcon />
-              Add a computer
-            </TextAction>
-          )
-        }
-        testId="canon-computers"
-      >
+      <CanonList testId="canon-computers">
         {props.thisMac !== "hidden" ? (
           <Uno2Row
             testId="canon-this-mac"
@@ -131,7 +102,7 @@ export function CanonComputersStep(props: {
             }
             /* this-computer-ok: desktop only — the row shows only in the desktop app */
             title="This Mac"
-            description="Let bots use your files and apps here. No terminal needed."
+            description="Let bots use your files and apps here."
             trailing={
               <PrimaryButton
                 disabled={props.thisMac === "authorizing"}
@@ -191,33 +162,35 @@ export function CanonComputersStep(props: {
               </Uno2IconTile>
             }
             title="No computers yet"
-            description="Bots use temporary cloud computers. Add your Mac or a server any time."
-            trailing={
-              <QuietButton onClick={props.onAddComputer}>
-                <PlusIcon />
-                Add a computer
-              </QuietButton>
-            }
+            description="Add your Mac or a server any time."
           />
         ) : null}
-      </Uno2Section>
+        <Uno2Row
+          testId="canon-ephemeral"
+          leading={
+            <Uno2IconTile>
+              <TimerIcon />
+            </Uno2IconTile>
+          }
+          title="Temporary cloud computers"
+          description={computeHoursLine(props.hours)}
+          trailing={<ReadyMark label="On" />}
+        />
+      </CanonList>
 
-      <Uno2Section
-        label="Temporary cloud computers"
-        aside={<ReadyMark label="On" />}
-        testId="canon-ephemeral"
-      >
-        <div className="px-5 py-4">
-          <div className="text-sm font-medium text-foreground">{computeHoursLine(props.hours)}</div>
-          <p className="mt-1 text-[0.8125rem] leading-snug text-muted-foreground">
-            A clean computer for each build, test or long task, turned off when done. Nothing to set
-            up.
-          </p>
-          {props.hours ? <ComputeHoursBar hours={props.hours} /> : null}
-        </div>
-      </Uno2Section>
-
-      {props.advanced}
-    </div>
+      <div className="flex flex-col gap-5">
+        {adding ? null : (
+          <TextAction
+            onClick={props.onAddComputer}
+            className="mx-auto text-[0.8125rem]"
+            data-testid="canon-add-computer"
+          >
+            <PlusIcon />
+            Add a computer
+          </TextAction>
+        )}
+        {props.advanced}
+      </div>
+    </CanonScreen>
   );
 }

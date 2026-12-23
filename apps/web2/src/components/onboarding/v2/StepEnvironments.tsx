@@ -295,7 +295,7 @@ export function StepEnvironments(props: {
  * Collapsed "Advanced: your own SSH servers": the Uno public key + IP form,
  * and on the desktop app hosts from the Mac's SSH config. Shared by both setups.
  */
-export function AdvancedSshServers() {
+export function AdvancedSshServers(props: { readonly centered?: boolean }) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [sshTab, setSshTab] = useState<"direct" | "via_mac">("direct");
   const [viaMacModalOpen, setViaMacModalOpen] = useState(false);
@@ -361,7 +361,7 @@ export function AdvancedSshServers() {
           aria-expanded={advancedOpen}
           onClick={() => setAdvancedOpen((prev) => !prev)}
           data-testid="onboarding-advanced-ssh-toggle"
-          className="w-fit px-1"
+          className={cn("w-fit px-1", props.centered && "mx-auto text-[0.8125rem]")}
         >
           <ChevronRightIcon className={cn("transition-transform", advancedOpen && "rotate-90")} />
           <span>Advanced: your own SSH servers</span>

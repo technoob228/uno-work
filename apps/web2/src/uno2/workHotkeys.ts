@@ -135,3 +135,10 @@ export function isWorkDictationSignalFor(
     now - signal.ts <= WORK_DICTATION_SIGNAL_TTL_MS
   );
 }
+
+/**
+ * The setup's key lesson is on the screen and answers the keys itself: a bot's
+ * key lights the bot up there instead of opening its chat.
+ */
+export type WorkKeyLesson = (command: DesktopWorkDictationCommand) => void;
+export const workKeyLessonStore = createStore<WorkKeyLesson | null>(null);
