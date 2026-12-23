@@ -83,9 +83,11 @@ const keep = (page, note) =>
     localStorage.setItem("uno:e2e:note", words);
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open("uno-work-stash", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("stash", { keyPath: "id" });
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.addEventListener("upgradeneeded", () =>
+        request.result.createObjectStore("stash", { keyPath: "id" }),
+      );
+      request.addEventListener("success", () => resolve(request.result));
+      request.addEventListener("error", () => reject(request.error));
     });
     await new Promise((resolve, reject) => {
       const transaction = db.transaction("stash", "readwrite");
@@ -97,8 +99,8 @@ const keep = (page, note) =>
           new File([new Uint8Array([0, 255, 10, 13]), words], "photo.png", { type: "image/png" }),
         ],
       });
-      transaction.oncomplete = resolve;
-      transaction.onerror = () => reject(transaction.error);
+      transaction.addEventListener("complete", resolve);
+      transaction.addEventListener("error", () => reject(transaction.error));
     });
     db.close();
   }, note);
@@ -109,13 +111,13 @@ const kept = (page) =>
     if (!names.includes("uno-work-stash")) return { note, message: null };
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open("uno-work-stash");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.addEventListener("success", () => resolve(request.result));
+      request.addEventListener("error", () => reject(request.error));
     });
     const entry = await new Promise((resolve, reject) => {
       const request = db.transaction("stash").objectStore("stash").get("e2e");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.addEventListener("success", () => resolve(request.result));
+      request.addEventListener("error", () => reject(request.error));
     });
     db.close();
     if (!entry) return { note, message: null };
@@ -125,7 +127,7 @@ const kept = (page) =>
       note,
       message: entry.text,
       date: entry.savedAt instanceof Date,
-      file: `${file.name} ${file.type} ${[...bytes.slice(0, 4)].join(",")} ${new TextDecoder().decode(bytes.slice(4))}`,
+      file: `${file.name} ${file.type} ${bytes.slice(0, 4).join(",")} ${new TextDecoder().decode(bytes.slice(4))}`,
     };
   });
 function assertKept(found, words) {

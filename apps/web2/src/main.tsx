@@ -14,6 +14,7 @@ import { getRouter } from "./router";
 import { APP_DISPLAY_NAME } from "./branding";
 import { handleUncaughtRenderError } from "./fatalRecovery";
 import { installPreloadErrorReload } from "./staleBundle";
+import { isWindowFirst } from "./windowFirst/hands";
 import { installServerFetch } from "./windowFirst/serverFetch";
 import { syncDocumentWindowControlsOverlayClass } from "./lib/windowControlsOverlay";
 import { syncDocumentFullscreenClass } from "./lib/windowFullscreen";
@@ -46,6 +47,9 @@ if (DEMO) {
 installPreloadErrorReload();
 // "Window first": the desktop window may open before the computer's server.
 installServerFetch();
+// Whatever the shell was copying here, the person's own words come next
+// (UNFINISHED_KEY in apps/desktop/src/windowFirst/pageStorage.ts).
+if (isWindowFirst()) localStorage.removeItem("uno:window-first:carrying");
 
 // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
 // The demo's route is in the hash too; its page query is the demo's world.

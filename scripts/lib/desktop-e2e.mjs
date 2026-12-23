@@ -331,12 +331,14 @@ export async function mainPage(run, timeoutMs = 60_000) {
   return waitFor(
     "the main window",
     () =>
-      run.app
-        .windows()
-        .find(
-          (page) =>
-            !page.isClosed() && page.url() !== "about:blank" && !page.url().includes("/summon"),
-        ),
+      run.app.windows().find(
+        (page) =>
+          !page.isClosed() &&
+          page.url().startsWith("http") &&
+          !page.url().includes("/summon") &&
+          // Not the hidden page that carries drafts to another port.
+          new URL(page.url()).pathname === "/",
+      ),
     timeoutMs,
     25,
   );

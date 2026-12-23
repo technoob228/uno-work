@@ -224,8 +224,11 @@ import {
   UNO2_SET_ENABLED_CHANNEL,
   WINDOW_FIRST_PAGE_ARG,
 } from "./uno2Channels.ts";
+import { DEFAULT_DESKTOP_BACKEND_PORT, resolveDesktopBackendPort } from "./backendPort.ts";
+import { carryWindowStorage } from "./windowFirst/carryStorage.ts";
 import { HANDS_REASON } from "./windowFirst/hands.ts";
 import { openWindowFirst, type WindowFirst } from "./windowFirst/index.ts";
+import { withStoragePlaces } from "./windowFirst/storagePlaces.ts";
 
 syncShellEnvironment();
 
@@ -691,6 +694,41 @@ function openClassicForSession(): void {
  * default): the window waits for the server, as ever.
  */
 let windowFirst: WindowFirst | null = null;
+let carryingDrafts = false;
+
+/** The browser keeps drafts per port: another port, and they would seem gone. */
+async function carryDraftsToPort(port: number, mayStay: boolean): Promise<number> {
+  carryingDrafts = true;
+  try {
+    return await withStoragePlaces(session.defaultSession, (places) =>
+      carryWindowStorage({
+        places,
+        recordPath: Path.join(STATE_DIR, "window-storage.json"),
+        port,
+        usualPort: DEFAULT_DESKTOP_BACKEND_PORT,
+        canUse: async (candidate) =>
+          mayStay &&
+          (await resolveDesktopBackendPort({
+            host: DESKTOP_LOOPBACK_HOST,
+            requiredHosts: DESKTOP_REQUIRED_PORT_PROBE_HOSTS,
+            startPort: candidate,
+            maxPort: candidate,
+          }).then(
+            () => true,
+            () => false,
+          )),
+        log: uiLog,
+      }),
+    );
+  } catch (error) {
+    uiLog("[window-storage] not carried", { port, error: String(error) });
+    return port;
+  } finally {
+    // The hidden pages are gone and the window is not there yet: not a quit.
+    setImmediate(() => (carryingDrafts = false));
+  }
+}
+
 async function startWindowFirst(): Promise<void> {
   if (isDevelopment || !desktopSettings.windowFirst) return;
   const builtinDir = resolveDesktopStaticDirs(resolveAppRoot()).uno2;
@@ -4421,6 +4459,9 @@ async function bootstrap(): Promise<void> {
       host: DESKTOP_LOOPBACK_HOST,
       requiredHosts: DESKTOP_REQUIRED_PORT_PROBE_HOSTS,
     }));
+  if (desktopSettings.windowFirst && uno2Switch.running && !isDevelopment) {
+    backendPort = await carryDraftsToPort(backendPort, configuredBackendPort === undefined);
+  }
   writeDesktopLogHeader(
     configuredBackendPort === undefined
       ? `selected available backend port=${backendPort}`
@@ -4657,6 +4698,7 @@ app
   });
 
 app.on("window-all-closed", () => {
+  if (carryingDrafts) return;
   if (process.platform !== "darwin" && !isQuitting && !modeRestart.closing()) {
     app.quit();
   }
