@@ -863,7 +863,11 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                 manifests: snap.manifests,
                 computerLabels,
                 unavailableSyncProjects,
-                hasComputer: targets.length > 0,
+                // Said only when a bot really may work there, not because a computer exists.
+                hasComputer: Object.values(setup.selections.bots).some(
+                  (bot) =>
+                    bot.included && bot.allowed_computers.some((hand) => hand.startsWith("computer:")),
+                ),
                 focus: {
                   options: focusOptions,
                   picked: focusNow?.slug ?? null,

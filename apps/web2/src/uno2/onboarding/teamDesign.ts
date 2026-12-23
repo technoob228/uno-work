@@ -227,13 +227,15 @@ export function designTeam(input: {
   /** The bot that has a neighbour of this project, or is called like it. */
   const ownerOf = (project: OnboardingScannedProject): ExistingBotRef | null => {
     const product = productOf(project.slug);
-    const names = [project.name, project.slug, ...(product ? [product] : [])].map(botNameKey);
+    const names = new Set(
+      [project.name, project.slug, ...(product ? [product] : [])].map(botNameKey),
+    );
     return (
-      helpers.find((bot) => names.includes(botNameKey(bot.name))) ??
+      helpers.find((bot) => names.has(botNameKey(bot.name))) ??
       (product
         ? helpers.find((bot) => bot.projects.some((slug) => productOf(slug) === product))
         : undefined) ??
-      (main && names.includes(botNameKey(main.name)) ? main : null)
+      (main && names.has(botNameKey(main.name)) ? main : null)
     );
   };
 
@@ -391,7 +393,8 @@ export function teamLead(
   const read =
     total > 0 ? `Uno found ${chats(total)} in ${projects}.` : `Uno found ${projects}.`;
   if (!team || team.extended === 0) {
-    return `${read} ${total > 0 ? "These bots take that work over." : "These bots take them over."}`;
+    const them = team?.newBots === 1 ? "This bot takes" : "These bots take";
+    return `${read} ${them} ${total > 0 ? "that work" : "them"} over.`;
   }
   const more = `${team.extended} of your bots ${team.extended === 1 ? "gets" : "get"} more projects`;
   return team.newBots > 0
@@ -408,7 +411,7 @@ export function howBotsLive(hasComputer: boolean): readonly string[] {
     "Bots are always on, day and night.",
     hasComputer
       ? "They work on your computer while it’s on."
-      : "They work in the cloud, so nothing runs on your computer.",
+      : "They work in the cloud, so your computer can be off.",
     "When a task needs more, they start a temporary cloud computer.",
   ];
 }

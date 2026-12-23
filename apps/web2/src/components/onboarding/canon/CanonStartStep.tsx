@@ -50,6 +50,7 @@ export interface CanonStartStepProps {
   readonly computerLabels: Readonly<Record<string, string>>;
   /** Projects on a computer that isn't connected now: they can't move to the cloud yet. */
   readonly unavailableSyncProjects: readonly string[];
+  /** At least one bot may work on the person's own computer. */
   readonly hasComputer: boolean;
   readonly focus: {
     readonly options: readonly { readonly slug: string; readonly name: string }[];
@@ -117,7 +118,13 @@ export function CanonStartStep(props: CanonStartStepProps) {
 
   return (
     <div className="flex flex-col gap-6" data-testid="canon-step-start">
-      <CanonStepTitle title="What happens now" lead="Nothing has changed yet. Look once, then start." />
+      <CanonStepTitle title="What happens now" 
+        lead={
+          props.launching
+            ? "Starting. This takes a few seconds."
+            : "Nothing has changed yet. Look once, then start."
+        }
+ />
 
       <Uno2Section label="After you press Start" testId="start-facts">
         {cloud.length > 0 ? (
@@ -133,7 +140,9 @@ export function CanonStartStep(props: CanonStartStepProps) {
             <p>
               {going === 0
                 ? "Pick the ones your bots may work on while your computer is off."
-                : "They stay in sync, so bots can work on them while your computer is off."}
+                : going === 1
+                  ? "It stays in sync, so bots can work on it while your computer is off."
+                  : "They stay in sync, so bots can work on them while your computer is off."}
             </p>
             <div className="flex flex-wrap gap-1.5">{cloud}</div>
           </Fact>

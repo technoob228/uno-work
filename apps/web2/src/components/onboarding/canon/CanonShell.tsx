@@ -124,7 +124,7 @@ export function CanonShell(props: {
           </span>
           {props.rerun ? (
             <span className="truncate text-xs text-muted-foreground max-md:sr-only">
-              · your bots stay as they are
+              · adds to what you have
             </span>
           ) : null}
         </div>

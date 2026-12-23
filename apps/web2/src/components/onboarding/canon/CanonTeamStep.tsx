@@ -50,7 +50,7 @@ import { CanonStepTitle } from "./CanonShell";
 function CardRow(props: { readonly label: string; readonly children: ReactNode }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="w-14 shrink-0 pt-1.5 text-xs text-muted-foreground">{props.label}</span>
+      <span className="w-16 shrink-0 pt-1.5 text-xs text-muted-foreground">{props.label}</span>
       <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {props.children}
       </div>
@@ -141,7 +141,7 @@ function BotCard(props: {
               ))}
             </CardRow>
           ) : null}
-          {connectors.length + ownComputers.length + schedules.length > 0 ? (
+          {connectors.length + ownComputers.length > 0 ? (
             <CardRow label="Can use">
               {connectors.map((connector) => (
                 <AccessChip
@@ -177,6 +177,10 @@ function BotCard(props: {
                   }
                 />
               ))}
+            </CardRow>
+          ) : null}
+          {schedules.length > 0 ? (
+            <CardRow label="Will do">
               {schedules.map((schedule) => (
                 <AccessChip
                   key={schedule.name}

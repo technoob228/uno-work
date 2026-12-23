@@ -215,7 +215,7 @@ describe("why, in plain words", () => {
   it("promises the person's own computer only when there is one", () => {
     expect(howBotsLive(true)).toHaveLength(3);
     expect(howBotsLive(true).join(" ")).toMatch(/your computer while it’s on/);
-    expect(howBotsLive(false).join(" ")).toMatch(/nothing runs on your computer/);
+    expect(howBotsLive(false).join(" ")).toMatch(/your computer can be off/);
   });
 
   it("small helpers", () => {
