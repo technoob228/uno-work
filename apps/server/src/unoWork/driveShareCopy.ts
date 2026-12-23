@@ -70,7 +70,7 @@ export const copyForLink = (
     if (!state.available || state.bucketId === null) {
       return yield* fail(state.message ?? "Uno Drive isn't available.");
     }
-    const folder = newCopyFolder();
+    const folder = newCopyFolder(target.real);
     const copied = yield* files.cloudCopyToCloud({
       paths: [target.real],
       bucketId: state.bucketId,

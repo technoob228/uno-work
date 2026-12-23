@@ -18,10 +18,12 @@ const OWN = "0123456789abcdef0123456789abcdef";
 
 describe("a copy made to share", () => {
   it("gets a folder of its own that can't be guessed, and keeps the file's name", () => {
-    const folders = new Set(Array.from({ length: 50 }, () => newCopyFolder()));
+    const folders = new Set(Array.from({ length: 50 }, () => newCopyFolder("/me/report.pdf")));
     expect(folders.size).toBe(50);
     for (const folder of folders) expect(folder).toMatch(/^Shared\/[0-9a-f]{32}$/);
-    expect(newCopyFolder("sent-from-chats")).toMatch(/^sent-from-chats\/[0-9a-f]{32}$/);
+    expect(newCopyFolder("/me/video.zip", "sent-from-chats")).toMatch(
+      /^sent-from-chats\/[0-9a-f]{32}$/,
+    );
     expect(copyKeyIn("Shared/x", "/Users/me/site/pricing.md")).toBe("Shared/x/pricing.md");
     expect(copyKeyIn("Shared/x", "C:\\work\\report.pdf")).toBe("Shared/x/report.pdf");
   });
@@ -228,11 +230,14 @@ describe("a link turned off and its copy", () => {
 });
 
 describe("copies no link opens anymore", () => {
-  const folder = (digit: string) => `Shared/${digit.repeat(32)}`;
-  function drive(keys: string[], linked: string[]) {
+  const NOW = Date.parse("2026-12-23T08:00:00Z");
+  const OLD = "2026-12-23T07:07:00Z";
+  function drive(keys: string[], linked: string[], modified: Record<string, string | null> = {}) {
     const asked: string[] = [];
+    const listing = { truncated: false, listingSupported: true };
     return {
       asked,
+      listing,
       api: {
         driveShareRevoke: async () => ({ ok: true }),
         driveShareList: async () => {
@@ -255,42 +260,74 @@ describe("copies no link opens anymore", () => {
                 key,
                 name: key.slice(prefix.length),
                 size: 48,
-                modifiedAt: "2026-12-23T07:07:00Z",
+                modifiedAt: key in modified ? modified[key]! : OLD,
               })),
-            truncated: false,
-            listingSupported: true,
+            ...listing,
           };
         },
         cloudDelete: async () => ({ deleted: 1 }),
       },
     };
   }
+  const copyOf = (name: string) => `${newCopyFolder(name)}/${name}`;
+  const offered = async (...given: Parameters<typeof drive>) =>
+    (await copiesWithoutLink(drive(...given).api, NOW)).copies.map(({ key }) => key);
 
   it("finds them in the Drive itself, so a reload or another computer changes nothing", async () => {
-    const off = `${folder("a")}/report.pdf`;
-    const live = `${folder("b")}/report.pdf`;
+    const off = copyOf("report.pdf");
+    const live = copyOf("report.pdf");
     const { api, asked } = drive([off, live, "Shared/old.pdf", "Shared/mine/plan.pdf"], [live]);
-    expect(await copiesWithoutLink(api)).toEqual({
-      copies: [{ key: off, size: 48, modifiedAt: "2026-12-23T07:07:00Z" }],
+    expect(await copiesWithoutLink(api, NOW)).toEqual({
+      copies: [{ key: off, size: 48, modifiedAt: OLD }],
       more: 0,
     });
     // The links are read after the folders: a link made in between keeps its copy off this list.
-    expect(asked).toEqual(["Shared/", "links", `${folder("a")}/`]);
+    expect(asked).toEqual(["Shared/", "links", off.slice(0, off.lastIndexOf("/") + 1)]);
+  });
+
+  it("passes over a folder with anything else in it: that may be the person's own", async () => {
+    const copy = copyOf("offer.pdf");
+    const folder = copy.slice(0, copy.lastIndexOf("/"));
+    expect(await offered([copy], [])).toEqual([copy]);
+    expect(await offered([copy, `${folder}/signed contract.pdf`], [])).toEqual([]);
+    expect(await offered([copy, `${folder}/mine/notes.txt`], [])).toEqual([]);
+  });
+
+  it("passes over a file that isn't the one the folder was made for", async () => {
+    // The person deleted the copy, or renamed it, and keeps a file of their own there.
+    expect(await offered([`${newCopyFolder("offer.pdf")}/signed contract.pdf`], [])).toEqual([]);
+    // A folder from before folders were marked: nobody can say what lay there.
+    expect(await offered([`Shared/${"a".repeat(32)}/offer.pdf`], [])).toEqual([]);
+    // One name in the two ways computers write its letters is one name.
+    const name = "Й отчёт.pdf";
+    const other = `${newCopyFolder(name.normalize("NFD"))}/${name.normalize("NFC")}`;
+    expect(await offered([other], [])).toEqual([other]);
+  });
+
+  it("passes over a copy younger than ten minutes: its link may still be on the way", async () => {
+    const copy = copyOf("offer.pdf");
+    expect(await offered([copy], [], { [copy]: "2026-12-23T07:50:01Z" })).toEqual([]);
+    expect(await offered([copy], [], { [copy]: "2026-12-23T07:50:00Z" })).toEqual([copy]);
+    expect(await offered([copy], [], { [copy]: null })).toEqual([]);
+    expect(await offered([copy], [], { [copy]: "2026-12-23T09:00:00Z" })).toEqual([]);
+  });
+
+  it("passes over a folder the Drive didn't list in full", async () => {
+    const { api, listing } = drive([copyOf("offer.pdf")], []);
+    listing.truncated = true;
+    expect((await copiesWithoutLink(api, NOW)).copies).toEqual([]);
   });
 
   it("says nothing when the list of links may be incomplete", async () => {
     const links = Array.from({ length: 200 }, (_, n) => `Reports/${n}.pdf`);
-    const { api } = drive([`${folder("a")}/report.pdf`], links);
-    expect(await copiesWithoutLink(api)).toEqual({ copies: [], more: 0 });
+    const { api } = drive([copyOf("report.pdf")], links);
+    expect(await copiesWithoutLink(api, NOW)).toEqual({ copies: [], more: 0 });
   });
 
   it("reads twenty of them at most and counts the rest", async () => {
-    const keys = Array.from(
-      { length: 23 },
-      (_, n) => `Shared/${n.toString(16).padStart(32, "0")}/report.pdf`,
-    );
+    const keys = Array.from({ length: 23 }, () => copyOf("report.pdf"));
     const { api, asked } = drive(keys, []);
-    const found = await copiesWithoutLink(api);
+    const found = await copiesWithoutLink(api, NOW);
     expect(found.copies).toHaveLength(20);
     expect(found.more).toBe(3);
     expect(asked).toHaveLength(22);

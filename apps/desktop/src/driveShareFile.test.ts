@@ -1,5 +1,6 @@
 import * as Path from "node:path";
 
+import { newCopyFolder } from "@t3tools/shared/sharedCopy";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -112,6 +113,9 @@ describe("shareLocalFileViaDrive", () => {
         body: { key: "Shared/report.pdf", expires_in_hours: 24 },
       },
     ]);
+    // The folder is marked with the name: "Delete copy" is offered for this file only.
+    const { folder } = calls[0]!.body as { folder: string };
+    expect(folder.slice(-8)).toBe(newCopyFolder("report.pdf").slice(-8));
     expect(uploads).toEqual([
       expect.objectContaining({
         url: `${UPLOAD}?name=report.pdf`,
