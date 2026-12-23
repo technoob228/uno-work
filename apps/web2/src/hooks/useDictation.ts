@@ -22,6 +22,7 @@ import {
 import { joinHeardPhrases } from "@t3tools/shared/heardPhrases";
 
 import { readLocalApi } from "../localApi";
+import { holdCapturing } from "../screenRecording/capturing";
 import { rememberDictationLanguage, resolveDictationLanguageHint } from "./dictationLanguage";
 import { retryWithoutLanguageHint } from "./dictationRetry";
 import { stripPhantomLines } from "./dictationPhantoms";
@@ -233,6 +234,9 @@ export function useDictation(callbacks: {
   const [canRetry, setCanRetry] = useState(false);
   const busyRef = useRef(false);
   const retryRef = useRef<() => void>(() => undefined);
+  // The voice is only in this page until its words are in the box: no reload meanwhile.
+  const holdsVoice = state !== "idle" || canRetry;
+  useEffect(() => (holdsVoice ? holdCapturing() : undefined), [holdsVoice]);
 
   const keepFailed = useCallback((clip: FailedClip | null) => {
     failedRef.current = clip;
