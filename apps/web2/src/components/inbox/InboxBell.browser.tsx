@@ -90,7 +90,7 @@ it("a dot for news opens the list, and goes out once the list was seen", async (
   await expect.element(list).toBeVisible();
   await expect.element(list.getByText("Release notes are ready")).toBeVisible();
   await expect.element(list.getByText("×12")).toBeVisible();
-  await page.screenshot({ path: "/private/tmp/inbox-news.png" });
+  await page.screenshot({ path: "/tmp/inbox-news.png" });
   await expect.element(bell).toHaveAttribute("aria-label", "Inbox");
 });
 
@@ -105,7 +105,7 @@ it("a request that waits is counted, on top of the list and answered in place", 
   await expect.element(rows.first()).toHaveTextContent(/stand-50/);
   await expect.element(rows.first().getByRole("button", { name: "Allow" })).toBeVisible();
   await expect.element(rows.first().getByRole("button", { name: "Decline" })).toBeVisible();
-  await page.screenshot({ path: "/private/tmp/inbox-waiting.png" });
+  await page.screenshot({ path: "/tmp/inbox-waiting.png" });
 });
 
 it("on the collapsed rail the list opens and stays open", async () => {
