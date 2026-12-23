@@ -75,6 +75,7 @@ import {
 } from "../../keybindings";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { Spinner } from "../ui/spinner";
 import { TooltipProvider } from "../ui/tooltip";
 import { Explain } from "../Explain";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -605,6 +606,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const selectedInstanceEntry =
     selectedInstanceId === "favorites" ? null : (entryByInstanceId.get(selectedInstanceId) ?? null);
+  // The CLI of this rail item is being updated for a model it can't run yet.
+  const updatingForModel = selectedInstanceEntry?.snapshot.updatingForModel ?? null;
   const selectedPaneKind = selectedInstanceEntry
     ? (paneKindByInstanceId.get(selectedInstanceEntry.instanceId) ?? null)
     : null;
@@ -1412,6 +1415,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   data-testid="model-picker-note"
                 >
                   {props.note}
+                </p>
+              ) : null}
+              {updatingForModel ? (
+                <p
+                  className="flex items-center gap-1.5 pt-2 text-2xs leading-snug text-muted-foreground"
+                  data-testid="model-picker-updating"
+                >
+                  <Spinner className="size-3 shrink-0" />
+                  Updating. {updatingForModel} shows up here by itself.
                 </p>
               ) : null}
               {showUnoFilters ? (
