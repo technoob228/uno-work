@@ -20,6 +20,7 @@ export const FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL = "uno:flush-unsaved-drafts-ack";
 export const UNO2_RUNTIME_IPC_HANDLE_CHANNELS = [
   "desktop:uno-account-stream-start",
   "desktop:recording-bar-fit",
+  "desktop:recording-keep-window",
   "desktop:summon-get-state",
   "desktop:summon-set-shortcuts",
   "desktop:summon-open",

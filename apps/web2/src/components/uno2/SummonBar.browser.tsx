@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import { dictationErrorMessage, MIC_DENIED_MESSAGE } from "../../hooks/dictationDraft";
+import type { BotAttachment } from "./useBotAttachments";
 
 /**
  * The Quick Bar's eyes in a real page: when a turn takes the window, and that the camera is
@@ -35,6 +36,32 @@ vi.mock("../../hooks/useDictation", () => ({
 }));
 const turn = vi.hoisted(() => vi.fn(async (_input: Record<string, unknown>) => true));
 vi.mock("./useSummonTurn", () => ({ useSummonTurn: () => ({ runJarvisTurn: turn }) }));
+
+// A pasted file is on the computer at once: saving it is useBotAttachments' own work.
+vi.mock("./useBotAttachments", async (original) => {
+  const actual = await original<typeof import("./useBotAttachments")>();
+  return {
+    ...actual,
+    useBotAttachments: () => {
+      const [items, setItems] = useState<readonly BotAttachment[]>([]);
+      const add = (files: readonly File[]) => {
+        const added = files.map(({ name }) => ({
+          id: name,
+          name,
+          saved: Promise.resolve({
+            name,
+            localPath: `/home/me/${name}`,
+            driveKey: null,
+            shareUrl: null,
+          }),
+        }));
+        setItems((prev) => [...prev, ...added]);
+        return true;
+      };
+      return { items, setItems, add, addChat() {}, remove() {} };
+    },
+  };
+});
 
 const { SummonBar } = await import("./SummonBar");
 
@@ -208,5 +235,119 @@ describe("the camera goes off when the take came to nothing", () => {
     mic.callbacks.onTranscript("Что это за кабель?", null);
     await vi.waitFor(() => expect(turn).toHaveBeenCalledTimes(1));
     expect(turn.mock.calls[0]![0]).toMatchObject({ pointed: true, screen: { sourceTitle: "Mail" } });
+  });
+});
+
+describe("a screenshot pasted into the bar goes with the words", () => {
+  const thumbnail = () => document.querySelector("[data-testid=summon-attachments]");
+  const paste = async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(["x"], "broken-page.png", { type: "image/png" }));
+    window.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+    await vi.waitFor(() => expect(thumbnail()).not.toBeNull());
+  };
+  const recording = async () => {
+    mic.setState("recording");
+    await vi.waitFor(() => expect(setListening).toHaveBeenCalledWith(true));
+  };
+  const sent = async () => {
+    await vi.waitFor(() => expect(turn).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(thumbnail()).toBeNull());
+    return turn.mock.calls[0]![0];
+  };
+  const withFile = {
+    text: expect.stringMatching(/^Fix this page[^]*broken-page\.png/),
+    forceBotDirect: true,
+  };
+
+  it("typed", async () => {
+    await openBar();
+    open(false);
+    await paste();
+    await say("Fix this page");
+    expect(await sent()).toMatchObject({ ...withFile, screen: null });
+  });
+
+  it("typed while the bar looks at the screen: the window goes too", async () => {
+    await openBar();
+    open(true);
+    await paste();
+    await say("Fix this page");
+    expect(await sent()).toMatchObject({
+      ...withFile,
+      pointed: true,
+      screen: { sourceTitle: "Mail" },
+    });
+  });
+
+  it("said while holding the shortcut", async () => {
+    await openBar();
+    open(false);
+    await paste();
+    await recording();
+    emit({ type: "ptt-release" });
+    mic.setState("idle");
+    mic.callbacks.onTranscript("Fix this page", null);
+    expect(await sent()).toMatchObject({ ...withFile, screen: null });
+  });
+
+  it("said, then Enter", async () => {
+    await openBar();
+    open(false);
+    await paste();
+    await recording();
+    document.querySelector("textarea")!.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(mic.stop).toHaveBeenCalled();
+    mic.setState("idle");
+    mic.callbacks.onTranscript("Fix this page", null);
+    expect(await sent()).toMatchObject(withFile);
+  });
+
+  it("said with the screen shortcut: the window goes too", async () => {
+    await openBar();
+    open(true);
+    await paste();
+    await recording();
+    emit({ type: "ptt-release" });
+    mic.setState("idle");
+    mic.callbacks.onTranscript("Fix this page", null);
+    expect(await sent()).toMatchObject({
+      ...withFile,
+      pointed: true,
+      screen: { sourceTitle: "Mail" },
+    });
+  });
+
+  it("heard only on Retry", async () => {
+    await openBar();
+    open(true);
+    await paste();
+    await recording();
+    emit({ type: "ptt-release" });
+    mic.callbacks.onError("The speech service didn't answer.", () => {});
+    mic.setState("idle");
+    await vi.waitFor(() => expect(camerasOn()).toBe(0));
+    expect(thumbnail()).not.toBeNull();
+    mic.callbacks.onTranscript("Fix this page", null);
+    expect(await sent()).toMatchObject({
+      ...withFile,
+      pointed: true,
+      screen: { sourceTitle: "Mail" },
+    });
+  });
+
+  it("not sent: the words are in the box and the screenshot is back", async () => {
+    turn.mockResolvedValueOnce(false);
+    await openBar();
+    open(false);
+    await paste();
+    await recording();
+    emit({ type: "ptt-release" });
+    mic.setState("idle");
+    mic.callbacks.onTranscript("Fix this page", null);
+    await vi.waitFor(() => expect(turn).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(document.querySelector("textarea")!.value).toBe("Fix this page"));
+    await vi.waitFor(() => expect(thumbnail()).not.toBeNull());
   });
 });

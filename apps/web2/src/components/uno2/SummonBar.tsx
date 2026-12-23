@@ -618,9 +618,13 @@ export function SummonBar() {
     [activeBotId, bots, capturedScreen, grabScreenForTurn, runJarvisTurn, summonBridge],
   );
 
-  const files = useSummonFiles(sendToBot);
-  const sendToBotRef = useRef(sendToBot);
-  sendToBotRef.current = sendToBot;
+  const files = useSummonFiles<TakePictures>(sendToBot);
+  /** Said words go the way typed ones do: with the files that wait in the bar. */
+  const sendSaidRef = useRef(files.sendWithFiles);
+  sendSaidRef.current = files.sendWithFiles;
+
+  const sendTyped = () =>
+    void files.sendWithFiles(draft, { eyesOpen: eyesRef.current?.isOpen() === true });
 
   // A take that failed while auto-sending is sent as soon as Retry hears it.
   const retrySendRef = useRef(false);
@@ -632,8 +636,7 @@ export function SummonBar() {
   }, []);
   const dictation = useDictation({
     micPermissionStatus: summonState?.permissions.microphone,
-    onRecordedClip: (clip) =>
-      keepQuickBarVoice(clip, primaryEnvironmentId, activeBotProjectRoot),
+    onRecordedClip: (clip) => keepQuickBarVoice(clip, primaryEnvironmentId, activeBotProjectRoot),
     onLiveStart: () => {
       dropQuickBarVoice();
       retryPicturesRef.current = null;
@@ -657,14 +660,19 @@ export function SummonBar() {
       retrySendRef.current = false;
       retryPicturesRef.current = null;
       if (autoSend) {
-        const combined = draft.trim() ? `${draft.trim()} ${text}` : text;
-        void sendToBotRef.current(combined, { pictures });
+        const typed = draft.trim();
+        const combined = typed ? `${typed} ${text}` : text;
+        const eyesOpen = eyesRef.current?.isOpen() === true;
+        void sendSaidRef.current(combined, { pictures, eyesOpen }).then((sent) => {
+          // The bar was busy with the message before: nothing said is lost.
+          if (!sent) setDraft((prev) => (prev.trim() === typed ? combined : prev));
+        });
       } else {
         setDraft((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
         textareaRef.current?.focus();
       }
     },
-    onError: (message, retry) => {
+    onError: (message, retry, heard) => {
       setPartialTranscript("");
       // Never guess words: a failed take waits for Retry (and is then sent).
       retrySendRef.current = autoSendNextTranscriptRef.current && retry !== null;
@@ -687,7 +695,10 @@ export function SummonBar() {
             "Microphone access is off for Uno Work. Allow it in System Settings → Privacy & Security → Microphone.",
         });
       } else {
-        setStatusError(retry ? "Couldn't hear that — tap Retry." : message);
+        const missed = heard
+          ? "Only part of it was heard. Tap Retry."
+          : "Couldn't hear that — tap Retry.";
+        setStatusError(retry ? missed : message);
       }
     },
   });
@@ -1301,13 +1312,13 @@ export function SummonBar() {
         dictation.stop();
         return;
       }
-      void files.sendWithFiles(draft);
+      sendTyped();
     }
   };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    void files.sendWithFiles(draft);
+    sendTyped();
   };
 
   const handleChooseCardOption = useCallback(

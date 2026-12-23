@@ -237,6 +237,10 @@ export function isMicDenied(message: string): boolean {
   return message === MIC_DENIED_MESSAGE;
 }
 
+/** The live words stopped halfway and the recording couldn't be heard whole: some are missing. */
+export const PART_HEARD_MESSAGE =
+  "Only part of it was heard. Recording kept, click Retry to hear it whole";
+
 /**
  * The dictation error a person can act on (the gateway's own words otherwise).
  * `kept`: the recording is kept for Retry — the message says so (08.12: a 502

@@ -59,6 +59,8 @@ import { reloadLosesWork } from "../reloadHold";
 import { getServerConfig } from "../rpc/serverState";
 import { getRouter } from "../router";
 import { deriveLogicalProjectKeyFromSettings } from "../logicalProject";
+import type { RecordingItem } from "../screenRecording/pipeline";
+import { useScreenRecordingStore } from "../screenRecording/recordingStore";
 import { selectBootstrapCompleteForActiveEnvironment, useStore } from "../store";
 import { useTerminalStateStore } from "../terminalStateStore";
 import { useUiStateStore } from "../uiStateStore";
@@ -3305,6 +3307,85 @@ describe("ChatView timeline estimator parity (full app)", () => {
       });
     } finally {
       listSettling.on = false;
+      await mounted.cleanup();
+    }
+  });
+
+  it("a recording made while the agent works goes by itself when it is done", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-recording-waits" as MessageId,
+        targetText: "earlier message",
+        sessionStatus: "running",
+      }),
+      resolveRpc: (body) =>
+        body._tag === ORCHESTRATION_WS_METHODS.dispatchCommand
+          ? { sequence: fixture.snapshot.snapshotSequence + 1 }
+          : undefined,
+    });
+    const recordings = () => useScreenRecordingStore.getState().items;
+    const turns = () =>
+      wsRequests.filter(
+        (request) =>
+          request._tag === ORCHESTRATION_WS_METHODS.dispatchCommand &&
+          request.type === "thread.turn.start",
+      );
+    try {
+      await waitForComposerEditor();
+      const recording = {
+        id: "rec-1",
+        threadKey: THREAD_ID,
+        environmentId: LOCAL_ENVIRONMENT_ID,
+        projectCwd: null,
+        mode: "screen",
+        name: "Screen recording.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: 1,
+        durationMs: 12_000,
+        blob: new Blob(["x"]),
+        previewUrl: "",
+        createdAt: NOW_ISO,
+        prefilled: false,
+        sendWhenReady: true,
+        save: { status: "done", error: null, localPath: "/home/me/r.mp4", driveKey: null },
+        watch: {
+          status: "done",
+          error: null,
+          speech: "Rename the button",
+          visual: "",
+          timeline: [],
+          frames: [{ t: 1000, reason: "click", blob: new Blob([new Uint8Array(8)]) }],
+        },
+      } as unknown as RecordingItem;
+      useScreenRecordingStore.setState({ items: { [THREAD_ID]: recording } });
+      await expect
+        .element(page.getByText("Watched. It goes when the agent is done"))
+        .toBeInTheDocument();
+      expect(turns()).toHaveLength(0);
+      expect(recordings()[THREAD_ID]?.sendWhenReady).toBe(true);
+
+      fixture.snapshot = updateThreadSessionInSnapshot(fixture.snapshot, THREAD_ID, {
+        threadId: THREAD_ID,
+        status: "ready",
+        providerName: "codex",
+        runtimeMode: "full-access",
+        activeTurnId: null,
+        lastError: null,
+        updatedAt: NOW_ISO,
+      });
+      sendShellThreadUpsert(THREAD_ID);
+      await vi.waitFor(() => expect(turns()).toHaveLength(1), { timeout: 8_000, interval: 16 });
+      const { message } = turns()[0] as unknown as {
+        message: { text: string; attachments: ReadonlyArray<{ name: string }> };
+      };
+      expect(message.text).toContain("Rename the button");
+      expect(message.attachments.map((picture) => picture.name)).toEqual([
+        "recording-frame 0m1.0s click.jpg",
+      ]);
+      expect(recordings()).toEqual({});
+    } finally {
+      useScreenRecordingStore.setState({ items: {} });
       await mounted.cleanup();
     }
   });

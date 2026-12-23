@@ -28,6 +28,7 @@ import { retryWithoutLanguageHint } from "./dictationRetry";
 import { stripPhantomLines } from "./dictationPhantoms";
 import {
   MIC_DENIED_MESSAGE,
+  PART_HEARD_MESSAGE,
   type DictationDraft,
   dictationErrorMessage,
   isNothingHeard,
@@ -120,8 +121,6 @@ interface ActiveLiveTake {
   readonly capturedAtStart: DictationDraft | null;
   streamReady: boolean;
   fallbackToBatch: boolean;
-  /** The live words stopped halfway: the recording is heard whole, they are only a reserve. */
-  hearWhole: boolean;
   stopping: boolean;
   /** The words are known and wait a moment for the sound. */
   finishing: boolean;
@@ -167,8 +166,11 @@ async function buildWavClipFromPcm(
 export function useDictation(callbacks: {
   /** `captured`: the box as it was when the recording started/stopped (see `resolveDictationInsert`). */
   readonly onTranscript: (text: string, captured: DictationDraft | null) => void;
-  /** `retry`: the recording is kept and can be sent again (null: nothing to resend). */
-  readonly onError: (message: string, retry: (() => void) | null) => void;
+  /**
+   * `retry`: the recording is kept and can be sent again (null: nothing to resend).
+   * `heard`: the live words before they stopped halfway, when only those are known.
+   */
+  readonly onError: (message: string, retry: (() => void) | null, heard?: string) => void;
   /** The box right now — read when recording starts/stops. */
   readonly captureDraft?: () => DictationDraft | null;
   /** Called right when live recording begins so the composer can anchor the provisional range. */
@@ -288,19 +290,18 @@ export function useDictation(callbacks: {
         keepFailed(null);
         callbacksRef.current.onTranscript(text, clip.captured);
       } catch (error) {
-        const words = stripPhantomLines(heardLive).trim();
-        if (words.length > 0) {
-          keepFailed(null);
-          callbacksRef.current.onTranscript(words, clip.captured);
-          return;
-        }
+        // Words without their end are not a transcript: nothing sends itself on them.
+        const heard = stripPhantomLines(heardLive).trim();
         const raw = error instanceof Error ? error.message : String(error);
         // A silent clip is not worth sending again.
-        const kept = !isNothingHeard(raw);
+        const kept = heard.length > 0 || !isNothingHeard(raw);
         keepFailed(kept ? clip : null);
         callbacksRef.current.onError(
-          dictationErrorMessage(raw, { kept, sound: heardSoundRef.current }),
+          heard.length > 0
+            ? PART_HEARD_MESSAGE
+            : dictationErrorMessage(raw, { kept, sound: heardSoundRef.current }),
           kept ? () => retryRef.current() : null,
+          heard,
         );
       } finally {
         busyRef.current = false;
@@ -368,13 +369,15 @@ export function useDictation(callbacks: {
 
       if (take.cancelled || take.settled || take.finishing) return;
 
+      // No "done" came: the end of the phrase may be missing. The recording is heard whole,
+      // the live words are only a reserve.
       const accumulated = joinHeardPhrases(take.committed, take.partial);
-      if (accumulated.length > 0 && (!take.hearWhole || capture.pcmChunks.length === 0)) {
+      if (accumulated.length > 0 && capture.pcmChunks.length === 0) {
         void finishLiveTake(take, accumulated, capture);
         return;
       }
 
-      if (!take.fallbackToBatch && take.fatalError !== null) {
+      if (accumulated.length === 0 && !take.fallbackToBatch && take.fatalError !== null) {
         take.settled = true;
         if (liveTakeRef.current === take) liveTakeRef.current = null;
         busyRef.current = false;
@@ -562,7 +565,6 @@ export function useDictation(callbacks: {
         capturedAtStart,
         streamReady: false,
         fallbackToBatch: false,
-        hearWhole: false,
         stopping: false,
         finishing: false,
         cancelled: false,
@@ -628,7 +630,6 @@ export function useDictation(callbacks: {
           case "error": {
             if (event.fallbackToBatch) {
               take.fallbackToBatch = true;
-              take.hearWhole = true;
               take.pendingChunks.length = 0;
               return;
             }

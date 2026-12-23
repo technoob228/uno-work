@@ -303,6 +303,25 @@ describe("recording", () => {
     expect(await recorder.stop()).toBe(result);
   });
 
+  it("a recorder that never says it stopped doesn't hold what was recorded", async () => {
+    vi.useFakeTimers();
+    try {
+      const recorder = await ScreenRecorder.start(options, makeEnv());
+      const [main, agent] = FakeRecorder.instances;
+      main!.emit(1000);
+      agent!.stop = () => undefined;
+      let result: Awaited<ReturnType<typeof recorder.stop>> | null = null;
+      void recorder.stop().then((done) => (result = done));
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(result).toBeNull();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(result!.blob.size).toBe(1010);
+      expect(tickerStopped).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the agent copy is cut into 5-minute parts, each its own file; pauses don't count", async () => {
     const recorder = await ScreenRecorder.start(options, makeEnv());
     // [0] main, [1] agent part 1, [2] standalone raw camera track.

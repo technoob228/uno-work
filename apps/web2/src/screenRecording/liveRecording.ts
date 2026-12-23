@@ -77,6 +77,7 @@ class LiveTrack {
   private file: GrowingFile | null = null;
   private dest: Promise<RawMediaLocalResult | null> | null = null;
   private dropped = false;
+  private sizeOnDisk: PipelineDeps["fileSize"];
 
   push(chunk: Blob): void {
     if (this.dropped) return;
@@ -94,6 +95,7 @@ class LiveTrack {
       this.early = [];
       return;
     }
+    this.sizeOnDisk = fileSize;
     this.dest = prepareRawMediaLocal(deps, input).then(
       async (dest) => {
         // On another disk the video is saved the usual way, whole, after Done.
@@ -120,6 +122,15 @@ class LiveTrack {
     const dest = await this.dest;
     if (!dest || !this.file) return null;
     return (await this.file.finish(expectedBytes)) ? dest : null;
+  }
+
+  /** Writes what is left; the path when something is there, whole or not. */
+  async keep(): Promise<string | null> {
+    const dest = await this.dest;
+    if (!dest || !this.file || !this.sizeOnDisk) return null;
+    await this.file.finish(Number.NaN);
+    const size = await this.sizeOnDisk(dest.localPath).catch(() => null);
+    return size ? dest.localPath : null;
   }
 
   /** Stops writing; the path of what was written so far (to delete), if any. */
@@ -177,6 +188,12 @@ export class LiveRecording implements StreamedRecording {
   readonly savedMain = (expectedBytes: number) => this.main.finish(expectedBytes);
   readonly savedCamera = (expectedBytes: number) => this.camera.finish(expectedBytes);
   readonly watchedPart = async (startMs: number) => (await this.parts.get(startMs)) ?? null;
+
+  /** The recorder failed at Done: what was sent while recording stays; where, if anything did. */
+  keep(): Promise<string | null> {
+    this.stopWatching();
+    return this.main.keep();
+  }
 
   /** Nothing more is sent to be watched, and the part on its way is stopped. */
   stopWatching(): void {

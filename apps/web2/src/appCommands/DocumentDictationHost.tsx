@@ -276,8 +276,13 @@ export function DocumentDictationHost() {
       plannerRef.current = null;
       finishStats();
     },
-    onError: (message) => {
+    onError: (error, _retry, heard) => {
       clearPauseTimer();
+      // What was heard is already on its way into the document, and there is no Retry here:
+      // a second hearing would write it twice.
+      if (heard && plannerRef.current) run(plannerRef.current.finish(heard), now());
+      if (heard) dictationRef.current.discardRetry();
+      const message = heard ? "only part of it was heard, say the end again" : error;
       plannerRef.current = null;
       finishStats();
       // Silence is not an error while dictating: listen again (a few times).

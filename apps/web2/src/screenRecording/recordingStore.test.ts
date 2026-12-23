@@ -13,6 +13,7 @@ const engine = vi.hoisted(() => ({
   hasVoice: true,
   ticks: 0,
   result: null as RecordingResult | null,
+  stopError: null as Error | null,
 }));
 
 vi.mock("./recorder", async () => {
@@ -47,6 +48,7 @@ vi.mock("./recorder", async () => {
     }
     async stop() {
       engine.stopped += 1;
+      if (engine.stopError) throw engine.stopError;
       return engine.result!;
     }
     cancel() {
@@ -111,6 +113,7 @@ beforeEach(() => {
     cancelled: 0,
     hasVoice: true,
     ticks: 0,
+    stopError: null,
   });
   engine.result = {
     blob: new Blob([new Uint8Array(2048)], { type: "video/mp4" }),
@@ -253,6 +256,26 @@ describe("a session", () => {
     expect(engine.cancelled).toBe(1);
     expect(store().session.phase).toBe("idle");
     expect(store().items["t1"]).toBeUndefined();
+  });
+
+  it("the recorder fails at Done: the bar goes, the person is told, the next recording starts", async () => {
+    await store().start({ threadKey: "t1", environmentId: "e1" });
+    engine.stopError = new Error("The encoder died");
+    await store().stop();
+    expect(store().session.phase).toBe("idle");
+    // The screen, the camera and the microphone are let go of.
+    expect(engine.cancelled).toBe(1);
+    expect(notices).toEqual([
+      {
+        kind: "error",
+        title: "Couldn't finish the recording",
+        description: "The encoder died. Nothing of it was kept.",
+      },
+    ]);
+    engine.stopError = null;
+    expect(await store().start({ threadKey: "t1", environmentId: "e1" })).toBe(true);
+    await store().stop();
+    expect(store().items["t1"]).toBeDefined();
   });
 
   it("an empty recording is an error, not a card", async () => {

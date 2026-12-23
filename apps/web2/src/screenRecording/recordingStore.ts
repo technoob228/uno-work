@@ -86,8 +86,8 @@ interface StoreState {
   keepForPerson: (threadKey: string) => void;
   /** For the message: the agent's block; removes the card (the file stays in Drive). */
   take: (threadKey: string) => { forAgent: RecordingForAgent; item: RecordingItem } | null;
-  /** The send failed: the card comes back. */
-  restore: (item: RecordingItem) => void;
+  /** The send failed: the card comes back; `sendAgain` = the link dropped, it still goes by itself. */
+  restore: (item: RecordingItem, options?: { readonly sendAgain?: boolean }) => void;
   /**
    * The card goes to another chat (Home's recording → the new chat it starts).
    * Only a card that isn't saving or watching moves; a card already there is
@@ -325,9 +325,23 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       let result;
       try {
         result = await current.stop();
-      } finally {
+      } catch (error) {
         recorder = null;
+        // The screen, the camera and the microphone are let go of, and the bar with them.
+        current.cancel();
+        set({ session: IDLE });
+        const kept = (await streamed?.keep().catch(() => null)) ?? null;
+        const reason = (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");
+        notify({
+          kind: "error",
+          title: "Couldn't finish the recording",
+          description: kept
+            ? `${reason} What was saved while recording is in ${kept}`
+            : `${reason} Nothing of it was kept.`,
+        });
+        return;
       }
+      recorder = null;
       set({ session: IDLE });
       if (by === "limit") {
         notify({
@@ -512,10 +526,10 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       return { forAgent: recording, item };
     },
 
-    restore: (item) => {
+    restore: (item, options) => {
       sentRecordingUrls.delete(item.name);
       // It was sent and didn't arrive: the next Send is the person's.
-      const waiting = { ...item, sendWhenReady: false };
+      const waiting = { ...item, sendWhenReady: options?.sendAgain === true };
       set((state) => ({ items: { ...state.items, [item.threadKey]: waiting } }));
     },
 

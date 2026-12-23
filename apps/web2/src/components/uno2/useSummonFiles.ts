@@ -13,11 +13,14 @@ import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
 const carriesFiles = (data: DataTransfer | null) => data?.types.includes("Files") === true;
 
-export function useSummonFiles(
-  send: (
-    text: string,
-    options?: { readonly forceBotDirect: boolean; readonly includeScreen: boolean },
-  ) => Promise<boolean>,
+interface SendOptions<Pictures> {
+  readonly forceBotDirect?: boolean;
+  readonly includeScreen?: boolean;
+  readonly pictures?: Pictures | null;
+}
+
+export function useSummonFiles<Pictures>(
+  send: (text: string, options?: SendOptions<Pictures>) => Promise<boolean>,
 ) {
   const { items, setItems, add, remove } = useBotAttachments({
     box: "quick-bar",
@@ -64,18 +67,28 @@ export function useSummonFiles(
   // One press is one message, also while the files are still being saved.
   const busyRef = useRef(false);
   const sendWithFiles = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (
+      text: string,
+      take?: {
+        /** What a failed take had seen. */
+        readonly pictures?: Pictures | null;
+        /** The person asked to look at the screen: with a file they get both. */
+        readonly eyesOpen?: boolean;
+      },
+    ): Promise<boolean> => {
       if (busyRef.current) return false;
-      if (items.length === 0) return send(text);
+      const pictures = take?.pictures ? { pictures: take.pictures } : {};
+      if (items.length === 0) return send(text, pictures);
       busyRef.current = true;
       try {
         const saved = await savedAttachments(items);
-        if (saved.length === 0) return text.trim() ? await send(text) : false;
+        if (saved.length === 0) return text.trim() ? await send(text, pictures) : false;
         setItems([]);
         // The bot opens the files itself: straight to it, not to the quick bar's own brain.
         const sent = await send(appendImagesToMessage(text, saved), {
           forceBotDirect: true,
-          includeScreen: false,
+          includeScreen: take?.eyesOpen === true,
+          ...pictures,
         });
         if (!sent) setItems((prev) => (prev.length === 0 ? items : prev));
         return sent;

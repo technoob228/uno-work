@@ -72,7 +72,7 @@ import { useRecordingBox } from "../../screenRecording/RecordingAutoSend";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { appendRecordingToPrompt } from "../../screenRecording/recordingLogic";
-import { recordingFrameAttachments } from "../../screenRecording/frameAttachments";
+import { recordingFrameAttachments, withFramesSent } from "../../screenRecording/frameAttachments";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import type { BotProfile } from "../../uno2/types";
 import { useWorkHotkeyDictation } from "../../uno2/useWorkHotkeyDictation";
@@ -556,11 +556,12 @@ export function BotComposer(props: {
     const compose = (
       savedImages: readonly SavedBotImage[],
       savedVoice: Parameters<typeof appendVoiceRecordingsToPrompt>[1],
+      forAgent = takenRecording?.forAgent ?? null,
     ) =>
       appendVoiceRecordingsToPrompt(
         appendRecordingToPrompt(
           appendQuotesToPrompt(appendImagesToMessage(text, savedImages), quotes),
-          takenRecording?.forAgent ?? null,
+          forAgent,
         ),
         savedVoice,
       );
@@ -588,7 +589,12 @@ export function BotComposer(props: {
         );
       }
       // Only pictures, and none could be saved (each said so in a toast): nothing to send.
-      const ready = compose(savedImages, voice.taken?.forAgent ?? []).trim() || null;
+      const ready =
+        compose(
+          savedImages,
+          voice.taken?.forAgent ?? [],
+          takenRecording ? withFramesSent(takenRecording.forAgent, savedImages) : null,
+        ).trim() || null;
       if (ready === null && voice.taken && voice.taken.items.length > 0) {
         // A clip alone that couldn't be saved goes back to the box of the bot's chat.
         voiceStore.restore(recordingKey, voice.taken.items);
