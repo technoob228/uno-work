@@ -358,7 +358,7 @@ async function codexAgent(args) {
   };
   for await (const line of lines()) {
     const { id, method, params = {}, result } = JSON.parse(line);
-    if (method === undefined) asked.get(id)?.(/^accept/.test(result?.decision ?? ""));
+    if (method === undefined) asked.get(id)?.((result?.decision ?? "").startsWith("accept"));
     else if (method === "initialize") {
       await startFault();
       write({
@@ -480,8 +480,17 @@ class Computer {
     this.process = spawn(
       process.execPath,
       [
-        ...[BIN, "serve", "--mode", mode, "--host", "127.0.0.1", "--port", `${this.port}`],
-        ...[...this.base, "--no-browser", this.project],
+        BIN,
+        "serve",
+        "--mode",
+        mode,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        `${this.port}`,
+        ...this.base,
+        "--no-browser",
+        this.project,
       ],
       { env: this.env, cwd: this.project, stdio: ["ignore", log, log], detached: true },
     );
@@ -941,7 +950,7 @@ const scenarios = {
     );
     const entries = await settle(c, sent, 120, (e) => e.answered && !e.busy);
     const got = c.journal().filter((entry) => sent.some(({ id }) => id === entry.got));
-    const waits = got.map((entry) => entry.at - startedAt).sort((a, b) => a - b);
+    const waits = got.map((entry) => entry.at - startedAt).toSorted((a, b) => a - b);
     check(
       `${COUNT} chats at once: each is answered once`,
       entries.every((entry) => entry.answered && entry.got === 1),

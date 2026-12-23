@@ -139,10 +139,7 @@ export const endSessionWithAgent = (input: {
     Effect.raceFirst(Effect.as(Deferred.await(input.sessionEnded), undefined)),
     Effect.flatMap((error) => {
       if (error === undefined) return Effect.void;
-      const reason = withStderr(
-        `${input.agent} stopped: ${error.message}`,
-        input.stderr?.() ?? "",
-      );
+      const reason = withStderr(`${input.agent} stopped: ${error.message}`, input.stderr?.() ?? "");
       return Effect.logWarning("acp agent ended by itself").pipe(
         Effect.annotateLogs({ agent: input.agent, threadId: input.threadId, reason }),
         Effect.andThen(input.end(reason)),

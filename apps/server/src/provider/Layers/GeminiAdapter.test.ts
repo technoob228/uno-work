@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect";
+import { Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
 
 import {
   GeminiSettings,

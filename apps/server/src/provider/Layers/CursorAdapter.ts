@@ -1013,47 +1013,47 @@ export function makeCursorAdapter(
           resumeCursor: ctx.session.resumeCursor,
         });
         const run = Effect.gen(function* () {
-        const pendingInstructions = ctx.pendingHarnessInstructions;
-        const result = yield* ctx.acp
-          .prompt({
-            prompt: pendingInstructions
-              ? [
-                  {
-                    type: "text",
-                    text: `<uno-work-instructions>\n${pendingInstructions}\n</uno-work-instructions>`,
-                  },
-                  ...promptParts,
-                ]
-              : promptParts,
-          })
-          .pipe(
-            Effect.mapError((error) =>
-              mapAcpToAdapterError(PROVIDER, input.threadId, "session/prompt", error),
-            ),
-          );
+          const pendingInstructions = ctx.pendingHarnessInstructions;
+          const result = yield* ctx.acp
+            .prompt({
+              prompt: pendingInstructions
+                ? [
+                    {
+                      type: "text",
+                      text: `<uno-work-instructions>\n${pendingInstructions}\n</uno-work-instructions>`,
+                    },
+                    ...promptParts,
+                  ]
+                : promptParts,
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                mapAcpToAdapterError(PROVIDER, input.threadId, "session/prompt", error),
+              ),
+            );
 
-        ctx.pendingHarnessInstructions = undefined;
-        ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
-        ctx.session = {
-          ...ctx.session,
-          activeTurnId: turnId,
-          updatedAt: yield* nowIso,
-          model: resolvedModel,
-        };
+          ctx.pendingHarnessInstructions = undefined;
+          ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
+          ctx.session = {
+            ...ctx.session,
+            activeTurnId: turnId,
+            updatedAt: yield* nowIso,
+            model: resolvedModel,
+          };
 
-        yield* offerRuntimeEvent({
-          type: "turn.completed",
-          ...(yield* makeEventStamp()),
-          provider: PROVIDER,
-          threadId: input.threadId,
-          turnId,
-          payload: {
-            state: result.stopReason === "cancelled" ? "cancelled" : "completed",
-            stopReason: result.stopReason ?? null,
-          },
-        });
+          yield* offerRuntimeEvent({
+            type: "turn.completed",
+            ...(yield* makeEventStamp()),
+            provider: PROVIDER,
+            threadId: input.threadId,
+            turnId,
+            payload: {
+              state: result.stopReason === "cancelled" ? "cancelled" : "completed",
+              stopReason: result.stopReason ?? null,
+            },
+          });
 
-        return turnResult();
+          return turnResult();
         });
         return yield* runStartedTurn({
           run,

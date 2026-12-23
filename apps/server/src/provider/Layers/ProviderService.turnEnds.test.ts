@@ -132,7 +132,9 @@ const withService = <A, E>(
   Effect.suspend(() => {
     const agent = makeAgent();
     const directory = ProviderSessionDirectoryLive.pipe(
-      Layer.provide(ProviderSessionRuntimeRepositoryLive.pipe(Layer.provide(SqlitePersistenceMemory))),
+      Layer.provide(
+        ProviderSessionRuntimeRepositoryLive.pipe(Layer.provide(SqlitePersistenceMemory)),
+      ),
     );
     const layer = makeProviderServiceLive({ stopGraceMs: 500 }).pipe(
       Layer.provide(
@@ -303,14 +305,16 @@ describe("ProviderService: turns end, messages arrive, Stop stops", () => {
     withService(({ provider, agent }) =>
       Effect.gen(function* () {
         agent.script.sends.push(() =>
-          provider.stopSession({ threadId: chat, callOffMessages: true }).pipe(
-            Effect.orDie,
-            Effect.andThen(
-              Effect.fail(
-                new ProviderAdapterSessionClosedError({ provider: CODEX, threadId: chat }),
+          provider
+            .stopSession({ threadId: chat, callOffMessages: true })
+            .pipe(
+              Effect.orDie,
+              Effect.andThen(
+                Effect.fail(
+                  new ProviderAdapterSessionClosedError({ provider: CODEX, threadId: chat }),
+                ),
               ),
             ),
-          ),
         );
         const error = yield* provider.sendTurn(message).pipe(Effect.flip);
         expect(error).not.toBeInstanceOf(ProviderAdapterRequestError);
