@@ -17,7 +17,11 @@ import { CalendarClockIcon, CheckIcon, ExternalLinkIcon, KeyRoundIcon, PanelRigh
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { describeCron } from "../../uno2/botSchedules.logic";
+import {
+  formatScheduleTimezone,
+  sanitizeScheduleLabel,
+  scheduleWhen,
+} from "../../uno2/botSchedules.logic";
 import { answerLabel, isAnswer } from "../../uno2/questionNumber";
 import type {
   BotCard,
@@ -172,10 +176,20 @@ function ScheduleConfirmSummary(props: {
   readonly schedule: NonNullable<NonNullable<BotChoiceCard["meta"]>["schedule"]>;
 }) {
   const { schedule } = props;
-  const cadence = schedule.label?.trim() || (schedule.cron ? describeCron(schedule.cron) : "");
+  const cadence = schedule.cron
+    ? scheduleWhen({
+        cron: schedule.cron,
+        ...(schedule.label ? { label: schedule.label } : {}),
+        ...(schedule.rhythm !== undefined ? { rhythm: schedule.rhythm } : {}),
+      })
+    : sanitizeScheduleLabel(schedule.label);
+  const remoteZone = formatScheduleTimezone(schedule.timezone);
+  const includeZone = Boolean(
+    remoteZone && !cadence.toLowerCase().includes(remoteZone.toLowerCase()),
+  );
   const metaParts = [
-    cadence,
-    schedule.timezone?.trim() || null,
+    cadence || null,
+    includeZone ? remoteZone : null,
     schedule.quiet_when_empty !== false ? "Quiet if nothing new" : null,
   ].filter(Boolean);
   if (metaParts.length === 0) return null;

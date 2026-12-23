@@ -746,7 +746,7 @@ function AutomationDialogBody(props: Parameters<typeof AutomationDialog>[0]) {
                 )}
               </div>
               <p className="text-[11px] text-muted-foreground" data-testid="automation-timezone">
-                Your time · {timezone} · its computer wakes for it
+                Your time · its computer wakes for it
               </p>
             </div>
           ) : (

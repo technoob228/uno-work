@@ -660,7 +660,10 @@ describe("FluidBotView", () => {
     );
     expect(html).toContain('data-testid="schedule-confirm-details"');
     expect(html).toContain("Daily at 09:00");
-    expect(html).toContain("Europe/Moscow");
+    expect(html).not.toContain("Europe/Moscow");
+    if (new Date().getTimezoneOffset() !== -180) {
+      expect(html).toContain("Moscow time");
+    }
     expect(html).toContain('data-testid="onboarding-draft-preview"');
     expect(html).toContain("never send external emails");
     expect(html).toContain('data-testid="grant-secrets-details"');
