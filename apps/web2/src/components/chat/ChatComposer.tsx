@@ -219,6 +219,7 @@ import { useRecordingBox } from "../../screenRecording/RecordingAutoSend";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import { useTeammateOfThread } from "../assistants/useAssistantTeam";
 import type { ProjectUploadFile } from "../../projectUpload";
+import { holdReloadUntil, useReloadHold } from "../../reloadHold";
 import { dataTransferHasFolderOrZip, readDroppedUploadFiles } from "../../projectUploadPickers";
 
 const ANSWER_IS_THE_FILES = "See the attached files.";
@@ -866,6 +867,7 @@ export const ChatComposer = memo(
     const [composerFiles, setComposerFiles] = useState<ComposerFileAttachment[]>([]);
     // Files for the agent's open question; the message draft stays as it is.
     const [answerFiles, setAnswerFiles] = useState<ComposerFileAttachment[]>([]);
+    useReloadHold(composerVideos.length + composerFiles.length + answerFiles.length > 0);
     const answerFilesRef = useRef(answerFiles);
     answerFilesRef.current = answerFiles;
     const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
@@ -3174,7 +3176,7 @@ export const ChatComposer = memo(
       );
       for (const chat of others) {
         try {
-          attachToThisChat([await chatTranscriptFile(chat)]);
+          attachToThisChat([await holdReloadUntil(chatTranscriptFile(chat))]);
         } catch (error) {
           toastManager.add({
             type: "error",
@@ -3188,7 +3190,9 @@ export const ChatComposer = memo(
     const acceptDrop = (drop: ComposerDrop) => {
       if (drop.files.length > 0) addComposerFiles([...drop.files]);
       if (drop.chats.length > 0) void attachChats(drop.chats);
-      if (drop.computerFiles) void filesForChat(drop.computerFiles).then(attachToThisChat);
+      if (drop.computerFiles) {
+        void holdReloadUntil(filesForChat(drop.computerFiles)).then(attachToThisChat);
+      }
     };
 
     const acceptTransfer = (dataTransfer: DataTransfer) => {

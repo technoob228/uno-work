@@ -21,6 +21,7 @@ import {
 import { joinHeardPhrases } from "@t3tools/shared/heardPhrases";
 
 import { readLocalApi } from "../localApi";
+import { useReloadHold } from "../reloadHold";
 import {
   type DictationDraft,
   dictationErrorMessage,
@@ -129,6 +130,8 @@ export function useDictation(callbacks: {
   // A failed clip is kept (08.12: a gateway 502 used to lose the dictation).
   const failedRef = useRef<FailedClip | null>(null);
   const [canRetry, setCanRetry] = useState(false);
+  // The voice is only in this page until its words are in the box.
+  useReloadHold(state !== "idle" || canRetry);
   const busyRef = useRef(false);
   const retryRef = useRef<() => void>(() => undefined);
 

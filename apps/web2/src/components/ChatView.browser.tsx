@@ -55,6 +55,7 @@ import {
 import { isMacPlatform } from "../lib/utils";
 import { __resetLocalApiForTests } from "../localApi";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { reloadLosesWork } from "../reloadHold";
 import { getServerConfig } from "../rpc/serverState";
 import { getRouter } from "../router";
 import { deriveLogicalProjectKeyFromSettings } from "../logicalProject";
@@ -1907,6 +1908,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
       await vi.waitFor(() => expect(document.body.innerText).toContain("salaries.txt"), {
         timeout: 8_000,
       });
+      // It is only in this page: no reload by itself after an update.
+      expect(reloadLosesWork()).toBe(true);
     } finally {
       await mounted.cleanup();
     }

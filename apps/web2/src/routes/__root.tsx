@@ -63,6 +63,7 @@ import {
 } from "../components/ui/toast";
 import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { readLocalApi } from "../localApi";
+import "../reloadGuards";
 import {
   ensureClientSettingsHydrated,
   getClientSettings,

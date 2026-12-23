@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { holdReload } from "../../reloadHold";
 import type { SelfUpdateStatus } from "../../selfUpdate/selfUpdate";
 import {
   buildUpdatePlan,
@@ -136,10 +137,8 @@ const hook = () => ({
 
 vi.mock("../../updateEverything/useUpdateEverything", () => ({ useUpdateEverything: hook }));
 // No page reload after "this computer" updated: it would end the test.
-vi.mock("../../env", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  isElectron: true,
-}));
+const reloads = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../../reloadPage", () => ({ reloadPage: () => void (reloads.count += 1) }));
 
 const { UpdateEverythingDialog } = await import("../../updateEverything/UpdateEverythingDialog");
 
@@ -201,6 +200,32 @@ describe("Update (24.11)", () => {
       ...fixture,
       runDeps: { ...fixture.runDeps, updateWork: async () => "updated" },
     };
+  });
+
+  it("the page loads again by itself only when nothing would be lost", async () => {
+    fixture = { ...fixture, rows: rowsAfter };
+    await sleep(1_600); // the ones the tests above asked for
+    const updateIt = async () => {
+      reloads.count = 0;
+      const screen = await render(
+        <UpdateEverythingDialog
+          open
+          onOpenChange={() => {}}
+          focusEnvironmentId={"env-uno-work" as never}
+        />,
+      );
+      await userEvent.click(page.getByTestId("self-update-confirm"));
+      await expect.element(page.getByText("Updated · Uno Work 0.0.192")).toBeVisible();
+      await sleep(2_000);
+      await userEvent.click(page.getByText("Close", { exact: true }));
+      await screen.unmount();
+      return reloads.count;
+    };
+    // A recording, a dictation, a file attached but not sent.
+    const sent = holdReload();
+    expect(await updateIt()).toBe(0);
+    sent();
+    expect(await updateIt()).toBe(1);
   });
 
   it("Update everything: only Work computers, sleeping ones unticked", async () => {

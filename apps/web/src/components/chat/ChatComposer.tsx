@@ -217,6 +217,7 @@ import { prefilledInstruction } from "../../screenRecording/recordingLogic";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import { useTeammateOfThread } from "../assistants/useAssistantTeam";
 import type { ProjectUploadFile } from "../../projectUpload";
+import { holdReloadUntil, useReloadHold } from "../../reloadHold";
 import { dataTransferHasFolderOrZip, readDroppedUploadFiles } from "../../projectUploadPickers";
 
 const ANSWER_IS_THE_FILES = "See the attached files.";
@@ -864,6 +865,7 @@ export const ChatComposer = memo(
     const [composerFiles, setComposerFiles] = useState<ComposerFileAttachment[]>([]);
     // Files for the agent's open question; the message draft stays as it is.
     const [answerFiles, setAnswerFiles] = useState<ComposerFileAttachment[]>([]);
+    useReloadHold(composerVideos.length + composerFiles.length + answerFiles.length > 0);
     const answerFilesRef = useRef(answerFiles);
     answerFilesRef.current = answerFiles;
     const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
@@ -3181,7 +3183,7 @@ export const ChatComposer = memo(
       );
       for (const chat of others) {
         try {
-          addComposerPlainFilesRef.current([await chatTranscriptFile(chat)]);
+          addComposerPlainFilesRef.current([await holdReloadUntil(chatTranscriptFile(chat))]);
         } catch (error) {
           toastManager.add({
             type: "error",

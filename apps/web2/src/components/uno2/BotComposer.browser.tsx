@@ -10,7 +10,9 @@ import {
   useVoiceRecordingStore,
   type VoiceRecordingDraft,
 } from "../../mediaCapture/voiceRecordingStore";
+import { reloadLosesWork } from "../../reloadHold";
 import type { OutgoingBotMessage } from "../../uno2/outgoingBotMessage";
+import "../../reloadGuards";
 import { botComposerDropKey, useComposerDropStore } from "../chat/chatDrop";
 import type { SavedBotImage } from "./botComposerImages";
 
@@ -106,6 +108,23 @@ describe("a screenshot dropped on the chat", () => {
 
     saves[0]!(SAVED);
     expect(await message.text).toContain("`/home/me/Recordings/shot.png`");
+  });
+});
+
+describe("the page after an update", () => {
+  it("doesn't load again by itself over a file in the box or on its way out", async () => {
+    const screen = await render(<Chat onSend={() => undefined} />);
+    expect(reloadLosesWork()).toBe(false);
+    screen.getByTestId("empty-chat").element().dispatchEvent(dragEvent("drop"));
+    await expect.element(screen.getByAltText("shot.png")).toBeVisible();
+    expect(reloadLosesWork()).toBe(true);
+
+    await userEvent.type(screen.getByTestId("bot-message-input"), "look{Enter}");
+    await expect.element(screen.getByAltText("shot.png")).not.toBeInTheDocument();
+    expect(reloadLosesWork()).toBe(true);
+
+    saves[0]!(SAVED);
+    await expect.poll(() => reloadLosesWork()).toBe(false);
   });
 });
 

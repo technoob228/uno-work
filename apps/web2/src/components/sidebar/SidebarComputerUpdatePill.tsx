@@ -132,10 +132,16 @@ export function SidebarComputerUpdatePill() {
       return (
         <Pill
           icon={<CircleCheckIcon />}
-          label={view.needsReload ? "Updated. Reload" : "Updated"}
-          hint={COPY.doneTitle(view.version)}
+          label={
+            update.reloadHeld
+              ? "Updated. Reload when ready"
+              : update.needsReload
+                ? "Updated. Reload"
+                : "Updated"
+          }
+          hint={update.reloadHeld ? COPY.doneReloadHeld : COPY.doneTitle(view.version)}
           calm
-          onPress={view.needsReload ? update.reload : undefined}
+          onPress={update.needsReload ? update.reload : undefined}
           close={{ label: "Hide", onPress: update.dismiss }}
         />
       );

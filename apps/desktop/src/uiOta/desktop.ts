@@ -274,6 +274,52 @@ export const UI_MOUNTED_PROBE = `(() => {
 /** Tells the page a new interface is live ("Updated · Reload", apps/web2 UiUpdatedNotice). */
 export const UI_UPDATED_EVENT_SCRIPT = `window.dispatchEvent(new CustomEvent("uno-ui-updated")); true`;
 
+/**
+ * Would loading the page again lose something unsent (a recording, a dictation,
+ * an attached file)? Answered by `reloadGuards.ts` of both interfaces.
+ */
+const UI_RELOAD_LOSES_WORK_PROBE = `(() => {
+  const ask = window.__unoReloadLosesWork;
+  return typeof ask === "function" ? ask() : null;
+})()`;
+
+interface ReloadableWindow {
+  readonly isDestroyed: () => boolean;
+  readonly webContents: {
+    readonly executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
+    readonly reload: () => void;
+  };
+}
+
+/** Only a clear "no" counts: a page that doesn't know or can't answer is left alone. */
+async function reloadLosesNothing(window: ReloadableWindow): Promise<boolean> {
+  try {
+    return (await window.webContents.executeJavaScript(UI_RELOAD_LOSES_WORK_PROBE, true)) === false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Loads the waiting interface in a window nobody uses; true when it did.
+ * "Nobody" is a guess: a person recording their screen is in another app
+ * (23.12), so the page is asked first. "Updated · Reload" stays in it anyway.
+ */
+export async function reloadIdleWindow(input: {
+  readonly window: ReloadableWindow;
+  readonly saveDrafts: () => Promise<unknown>;
+  /** A new interface still waits to be shown. */
+  readonly stillWaiting: () => boolean;
+}): Promise<boolean> {
+  const { window } = input;
+  if (!(await reloadLosesNothing(window))) return false;
+  await input.saveDrafts().catch(() => undefined);
+  if (window.isDestroyed() || !(await reloadLosesNothing(window))) return false;
+  if (window.isDestroyed() || !input.stillWaiting()) return false;
+  window.webContents.reload();
+  return true;
+}
+
 /** Switch the live UI to `choice` (right before a main-window load). */
 export function activateUiChoice(root: string, choice: UiRootChoice): void {
   pointUiCurrent(root, uiPointerTarget(choice));

@@ -15,6 +15,7 @@ import {
   checkForUiUpdate,
   consumeUiSafeModeRequest,
   readCappedBody,
+  reloadIdleWindow,
   requestUiSafeModeOnNextLaunch,
 } from "./desktop.ts";
 import { uiPublicKeysConfigured } from "./keys.ts";
@@ -171,5 +172,48 @@ describe("checkForUiUpdate", () => {
     });
     await expect(checkForUiUpdate({ ...base(root), fetch })).resolves.toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reloadIdleWindow", () => {
+  /** A window whose page answers `answer` to "would a reload lose something?". */
+  function idleWindow(answer: () => Promise<unknown>) {
+    const reload = vi.fn<() => void>();
+    const window = {
+      isDestroyed: () => false,
+      webContents: { reload, executeJavaScript: answer },
+    };
+    return { window, reload };
+  }
+  const nothingElse = { saveDrafts: async () => undefined, stillWaiting: () => true };
+
+  it("shows the new interface when the page has nothing to lose", async () => {
+    const { window, reload } = idleWindow(async () => false);
+    expect(await reloadIdleWindow({ window, ...nothingElse })).toBe(true);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  // The person records their screen in another app: this window looks idle.
+  it.each<[string, () => Promise<unknown>]>([
+    ["a recording, a dictation or an unsent file is in it", async () => true],
+    ["the page doesn't know the question", async () => undefined],
+    ["the page can't answer", () => Promise.reject(new Error("gone"))],
+  ])("leaves the page alone when %s", async (_what, answer) => {
+    const { window, reload } = idleWindow(answer);
+    expect(await reloadIdleWindow({ window, ...nothingElse })).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("asks again after the drafts are saved: a recording may have started", async () => {
+    let recording = false;
+    const { window, reload } = idleWindow(async () => recording);
+    await reloadIdleWindow({
+      window,
+      stillWaiting: () => true,
+      saveDrafts: async () => {
+        recording = true;
+      },
+    });
+    expect(reload).not.toHaveBeenCalled();
   });
 });

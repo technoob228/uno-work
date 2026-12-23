@@ -37,6 +37,7 @@ import {
 import { Spinner } from "../components/ui/spinner";
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
+import { reloadPageByItself } from "../reloadHold";
 import { SELF_UPDATE_COPY, type SelfUpdateWhen } from "../selfUpdate/selfUpdate";
 import {
   isSelectedByDefault,
@@ -228,7 +229,7 @@ export function UpdateEverythingDialog(props: {
       const pageUpdated = plan.some(
         (row) => row.isPrimary && row.work !== null && !notUpdated.has(row.key),
       );
-      if (pageUpdated && !isElectron) setTimeout(() => window.location.reload(), 1_500);
+      if (pageUpdated && !isElectron) setTimeout(reloadPageByItself, 1_500);
     },
     [app, chosen, runDeps, updateApp],
   );

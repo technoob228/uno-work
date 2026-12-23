@@ -24,6 +24,7 @@ import { ShareDialog } from "../files/ShareDialog";
 import { filesApi, filesQueryKeys, filesStatQueryOptions } from "../files/filesApi";
 import { readEnvironmentApi } from "../../environmentApi";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { useReloadHold } from "../../reloadHold";
 import { useStore } from "../../store";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
@@ -638,6 +639,7 @@ export function OfficeView({
               ? saveState
               : { kind: "idle" };
 
+  useReloadHold(dirty);
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {

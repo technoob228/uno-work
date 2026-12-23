@@ -56,6 +56,7 @@ import {
   ensureVoiceRecordingRuntime,
   useVoiceRecordingStore,
 } from "../../mediaCapture/voiceRecordingStore";
+import { holdReloadUntil } from "../../reloadHold";
 import { botErrorText } from "../../uno2/botErrorText";
 import {
   createSendQueue,
@@ -617,6 +618,8 @@ export function BotComposer(props: {
     boxTakenRef.current = true;
     setAttachments([]);
     setImages([]);
+    // Out of the box, and its pictures are still being saved: only then is it written down whole.
+    if (typeof message !== "string") void holdReloadUntil(message.text);
     const sent = await props.onSend(message);
     if (!sent) {
       setAttachments((prev) => (prev.length === 0 ? sentAttachments : prev));
@@ -752,7 +755,9 @@ export function BotComposer(props: {
     if (drop.files.length > 0) void attachFiles(drop.files);
     if (drop.chats.length > 0) void attachChats(drop.chats);
     if (drop.computerFiles) {
-      void filesForChat(drop.computerFiles).then((files) => attachFilesRef.current(files));
+      void holdReloadUntil(filesForChat(drop.computerFiles)).then((files) =>
+        attachFilesRef.current(files),
+      );
     }
   };
   const attachFilesRef = useRef(attachFiles);

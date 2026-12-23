@@ -13,6 +13,7 @@ import {
   PROJECT_UPLOAD_SIZE_LIMIT_LABEL,
   type ProjectUploadFile,
 } from "../../projectUpload";
+import { useReloadHold } from "../../reloadHold";
 import { Button } from "../ui/button";
 import { formatFileSize } from "./fileTypes";
 import { filesQueryKeys, uploadIntoFolder } from "./filesApi";
@@ -56,6 +57,7 @@ let nextBatchId = 1;
 export function useFilesUploads(environmentId: EnvironmentId | null) {
   const queryClient = useQueryClient();
   const [batches, setBatches] = useState<UploadBatch[]>([]);
+  useReloadHold(batches.some((batch) => batch.status === "uploading"));
   const chain = useRef<Promise<unknown>>(Promise.resolve());
 
   const update = useCallback((id: number, patch: Partial<UploadBatch>) => {

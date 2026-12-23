@@ -132,6 +132,7 @@ import {
   useNameAmongComputers,
   useSwitcherMachines,
 } from "../../computerSwitcher/useComputerSwitcher";
+import { useReloadHold } from "../../../reloadHold";
 import { useSpacesOn } from "../../../spaces";
 import { useStore } from "../../../store";
 import { HomePlanRoomLine } from "../../chat/PlanRoomNotice";
@@ -368,6 +369,7 @@ export function HomeComposer({
   const [dragging, setDragging] = useState(false);
   const [images, setImages] = useState<ComposerImageAttachment[]>([]);
   const [files, setFiles] = useState<ComposerFileAttachment[]>([]);
+  useReloadHold(images.length > 0 || files.length > 0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Loom Work: Home's own recording (one per computer), shown as the chat shows it.
   const [recordingSupported] = useState(screenRecordingAvailable);

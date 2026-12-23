@@ -9,12 +9,13 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useComposerDraftStore } from "../../../composerDraftStore";
 import { useComposerStashStore } from "../../../composerStashStore";
 import { isMacPlatform } from "../../../lib/utils";
+import { reloadLosesWork } from "../../../reloadHold";
 
 /**
  * Cap walkthrough 28.10, P2 (Misha): "after signing in to our Claude, Home
@@ -285,6 +286,25 @@ describe("Home's first screen: the pills under the box", () => {
     providers.list = [uno];
     const screen = await mountFirstScreen();
     await expect.element(screen.getByTestId("home-move-projects")).not.toBeInTheDocument();
+  });
+});
+
+describe("the page after an update", () => {
+  it("doesn't load again by itself while a file waits in the box", async () => {
+    providers.list = [uno];
+    const { box } = await mountHome();
+    expect(reloadLosesWork()).toBe(false);
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(["%PDF"], "contract.pdf", { type: "application/pdf" }));
+    box
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    await expect.element(page.getByText("contract.pdf")).toBeVisible();
+    expect(reloadLosesWork()).toBe(true);
+    await page.getByRole("button", { name: "Remove contract.pdf" }).click();
+    await expect.poll(() => reloadLosesWork()).toBe(false);
   });
 });
 

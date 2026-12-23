@@ -5,6 +5,7 @@ import { page } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { holdReload } from "../../reloadHold";
 import type { SelfUpdateStatus } from "../../selfUpdate/selfUpdate";
 
 /**
@@ -19,6 +20,8 @@ const computer = vi.hoisted(() => ({
   asked: [] as Array<{ path: string; when: unknown }>,
   offline: false,
 }));
+const reloads = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../../reloadPage", () => ({ reloadPage: () => void (reloads.count += 1) }));
 
 vi.mock("../../environments/http/target", async (original) => ({
   ...(await original<object>()),
@@ -89,11 +92,10 @@ const mountPill = () =>
     </QueryClientProvider>,
   );
 
-const pill = () => page.getByTestId("computer-update-pill");
-
 beforeEach(() => {
   computer.asked.length = 0;
   computer.offline = false;
+  reloads.count = 0;
   localStorage.clear();
 });
 
@@ -146,5 +148,45 @@ describe("Update available", () => {
     await page.getByText("Update available").click();
     await expect.element(page.getByText("Updating…")).toBeVisible();
     expect(computer.asked).toHaveLength(1);
+  });
+});
+
+describe("the page after the update", () => {
+  const updateIt = async () => {
+    computer.status = available(0);
+    await mountPill();
+    await page.getByText("Update available").click();
+    await expect.element(page.getByText("Updating…")).toBeVisible();
+    computer.status = {
+      ...available(0),
+      available: false,
+      currentVersion: "0.0.226",
+      state: "done",
+      toVersion: "0.0.226",
+      finishedAt: new Date().toISOString(),
+    };
+  };
+
+  it("comes back in the new version by itself when nothing would be lost", async () => {
+    await updateIt();
+    await expect.poll(() => reloads.count, { timeout: 8_000 }).toBe(1);
+  });
+
+  it("doesn't load again by itself in the middle of a recording or with an unsent file", async () => {
+    const sent = holdReload();
+    await updateIt();
+    await expect
+      .element(page.getByText("Updated. Reload when ready"), { timeout: 8_000 })
+      .toBeVisible();
+    expect(reloads.count).toBe(0);
+    await page.getByText("Updated. Reload when ready").hover();
+    await expect.element(page.getByText(/haven't sent yet/)).toBeVisible();
+
+    // Sent: still no surprise, the person presses it.
+    sent();
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(reloads.count).toBe(0);
+    await page.getByText("Updated. Reload when ready").click();
+    expect(reloads.count).toBe(1);
   });
 });

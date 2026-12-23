@@ -136,6 +136,7 @@ describe("resolveStaleBundleNotice", () => {
 describe("handlePreloadError", () => {
   function deps(now: number, last: number) {
     return {
+      losesWork: () => false,
       now: () => now,
       readLastReloadAt: () => last,
       writeLastReloadAt: vi.fn<(at: number) => void>(),
@@ -154,6 +155,14 @@ describe("handlePreloadError", () => {
     const d = deps(1_000_000, 1_000_000 - PRELOAD_RELOAD_WINDOW_MS + 1);
     expect(handlePreloadError(d)).toBe("skip");
     expect(d.reload).not.toHaveBeenCalled();
+  });
+
+  it("keeps the page while something unsent is only in it", () => {
+    const d = { ...deps(1_000_000, 0), losesWork: () => true };
+    expect(handlePreloadError(d)).toBe("skip");
+    expect(d.reload).not.toHaveBeenCalled();
+    // Sent since: the next missing chunk reloads at once.
+    expect(d.writeLastReloadAt).not.toHaveBeenCalled();
   });
 
   it("reloads again after the window", () => {

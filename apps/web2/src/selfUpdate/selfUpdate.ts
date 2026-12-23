@@ -346,6 +346,8 @@ export const SELF_UPDATE_COPY = {
     `${step}. About two minutes — this page comes back by itself. Your chats and files are safe.`,
   doneTitle: (version: string) => `Uno Work is updated to ${version}`,
   doneReload: "Reload this page to see the new version.",
+  doneReloadHeld:
+    "There's something here you haven't sent yet: a recording, a dictation or a file. A reload would lose it, so reload when you're ready.",
   reload: "Reload",
   failedTitle: "Uno Work wasn't updated",
   tryAgain: "Try again",
