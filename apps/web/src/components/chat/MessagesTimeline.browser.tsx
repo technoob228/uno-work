@@ -1,6 +1,7 @@
 import "../../index.css";
 
 import { EnvironmentId, EventId, MessageId } from "@t3tools/contracts";
+import type { UnsentMark } from "@t3tools/shared/unsentMessage";
 import { createRef, type ReactNode } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { page } from "vitest/browser";
@@ -105,7 +106,7 @@ describe("MessagesTimeline", () => {
     });
     const pressed: Array<[string, string]> = [];
     let done = () => {};
-    const timeline = (notSent: ReadonlyMap<MessageId, EventId>) =>
+    const timeline = (notSent: ReadonlyMap<MessageId, UnsentMark>) =>
       inPanel(
         <MessagesTimeline
           {...buildProps()}
@@ -119,7 +120,7 @@ describe("MessagesTimeline", () => {
           timelineEntries={[words(lost, "book the hall"), words("message-other", "and the food")]}
         />,
       );
-    const screen = await render(timeline(new Map([[lost, mark]])));
+    const screen = await render(timeline(new Map([[lost, { id: mark, cutOff: false }]])));
 
     try {
       const line = page.getByTestId("message-not-sent");
@@ -131,6 +132,10 @@ describe("MessagesTimeline", () => {
       expect(pressed).toEqual([[lost, mark]]);
       done();
       await expect.element(button).toBeEnabled();
+
+      await screen.rerender(timeline(new Map([[lost, { id: mark, cutOff: true }]])));
+      await expect.element(line).toHaveTextContent("Cut off: the agent restarted");
+      await expect.element(button).toBeVisible();
 
       await screen.rerender(timeline(new Map()));
       await expect.element(line).not.toBeInTheDocument();

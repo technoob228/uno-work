@@ -17,6 +17,7 @@ import {
   CommandId,
   EventId,
   type MessageId,
+  OrchestrationCommandOriginConnectorKind,
   type OrchestrationEvent,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -25,7 +26,7 @@ import { Cause, Effect, Option, Stream } from "effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlClientTag from "effect/unstable/sql/SqlClient";
 
-import { ManagerConnectorPendingReplyRepository } from "../persistence/Services/ManagerConnectorPendingReplies.ts";
+import { SELF_UPDATE_CONTINUE_COMMAND_PREFIX } from "../selfUpdateTurns.ts";
 import { OrchestrationEngineService } from "./Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./Services/ProjectionSnapshotQuery.ts";
 
@@ -71,11 +72,11 @@ export const trackUnsentMessages = (
 
 /** The next step gives the message to the agent. `sequence`: of its `thread.turn-start-requested`. */
 export const markHanding = (sql: Sql, sequence: number) =>
-  sql`UPDATE unsent_messages SET state = 'handing' WHERE sequence = ${sequence}`;
+  Effect.asVoid(sql`UPDATE unsent_messages SET state = 'handing' WHERE sequence = ${sequence}`);
 
 /** The agent has the message, or the chat says why not. */
 export const forgetUnsent = (sql: Sql, sequence: number) =>
-  sql`DELETE FROM unsent_messages WHERE sequence = ${sequence}`;
+  Effect.asVoid(sql`DELETE FROM unsent_messages WHERE sequence = ${sequence}`);
 
 export interface UnsentMessage {
   readonly messageId: MessageId;
@@ -89,6 +90,8 @@ export interface UnsentMessage {
 
 export interface MessagesLeftUnsent {
   readonly messages: ReadonlyArray<UnsentMessage>;
+  /** The chats whose agent was in the middle of a turn. */
+  readonly working: ReadonlySet<string>;
   /** When the last daemon was last seen working. */
   readonly downSince: number;
 }
@@ -119,8 +122,12 @@ export const readMessagesLeftUnsent = Effect.gen(function* () {
   const [last] = yield* sql<{ readonly at: string }>`
     SELECT occurred_at AS at FROM orchestration_events ORDER BY sequence DESC LIMIT 1
   `;
+  const working = yield* sql<{ readonly threadId: string }>`
+    SELECT thread_id AS "threadId" FROM projection_thread_sessions WHERE active_turn_id IS NOT NULL
+  `;
   return {
     messages,
+    working: new Set(working.map(({ threadId }) => threadId)),
     downSince: last === undefined ? 0 : Date.parse(last.at),
   } satisfies MessagesLeftUnsent;
 });
@@ -135,21 +142,29 @@ export const mayResend = (
   message.resends < RESEND_MAX_ATTEMPTS &&
   downForMs <= RESEND_MAX_DOWN_MS;
 
-const markNotSent = (message: UnsentMessage) =>
+/** The message says so in the chat, and the person can send it again. Once per `id`. */
+export const markMessage = (mark: {
+  readonly id: string;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  /** The agent had it, and was restarted before it finished. */
+  readonly cutOff: boolean;
+}) =>
   Effect.gen(function* () {
     const engine = yield* OrchestrationEngineService;
     const createdAt = new Date().toISOString();
-    const id = `not-sent:${message.sequence}`;
     yield* engine.dispatch({
       type: "thread.activity.append",
-      commandId: CommandId.make(id),
-      threadId: message.threadId,
+      commandId: CommandId.make(mark.id),
+      threadId: mark.threadId,
       activity: {
-        id: EventId.make(id),
+        id: EventId.make(mark.id),
         tone: "error",
         kind: MESSAGE_NOT_SENT_ACTIVITY_KIND,
-        summary: "Message not sent: Uno Work restarted",
-        payload: { messageId: message.messageId },
+        summary: mark.cutOff
+          ? "Message cut off: the agent restarted"
+          : "Message not sent: Uno Work restarted",
+        payload: { messageId: mark.messageId, ...(mark.cutOff ? { cutOff: true } : {}) },
         turnId: null,
         createdAt,
       },
@@ -157,14 +172,65 @@ const markNotSent = (message: UnsentMessage) =>
     });
   });
 
-/** The same request again: the chat gets no second copy of the message. */
-const resend = (message: UnsentMessage) =>
+const markNotSent = ({ sequence, threadId, messageId }: UnsentMessage) =>
+  markMessage({ id: `not-sent:${sequence}`, threadId, messageId, cutOff: false });
+
+/** What asked for the turn, as it was accepted. */
+const requestAt = (sequence: number) =>
   Effect.gen(function* () {
     const engine = yield* OrchestrationEngineService;
-    const request = Option.getOrUndefined(
-      yield* Stream.runHead(engine.readEvents(message.sequence - 1)),
-    );
-    if (request?.type !== "thread.turn-start-requested") return yield* markNotSent(message);
+    const event = Option.getOrUndefined(yield* Stream.runHead(engine.readEvents(sequence - 1)));
+    return event?.type === "thread.turn-start-requested" ? event : undefined;
+  });
+
+type TurnRequest = NonNullable<Effect.Success<ReturnType<typeof requestAt>>>;
+
+/**
+ * Telegram and Slack watch over their messages themselves, and run a lost one
+ * again (connectorReplies.ts). By its command, not by its row there: once it
+ * ran again the row is about the new one.
+ */
+export const connectorWatches = ({ commandId }: Pick<OrchestrationEvent, "commandId">) =>
+  OrchestrationCommandOriginConnectorKind.literals.some((kind) =>
+    commandId?.startsWith(`${kind}:`),
+  );
+
+/**
+ * The turn that ran when the daemon was killed: nobody tells its agent to go
+ * on (after a clean stop selfUpdateTurnsRuntime.ts does), and the messages that
+ * waited behind it take the chat further, over its "Stopped by a restart".
+ */
+const markCutOff = (left: MessagesLeftUnsent, waiting: UnsentMessage) =>
+  Effect.gen(function* () {
+    const { threadId } = waiting;
+    if (left.messages.find((message) => message.threadId === threadId) !== waiting) return;
+    const sql = yield* SqlClientTag.SqlClient;
+    const [cut] = yield* sql<{ readonly sequence: number }>`
+      SELECT sequence FROM orchestration_events
+      WHERE aggregate_kind = 'thread'
+        AND stream_id = ${threadId}
+        AND event_type = 'thread.turn-start-requested'
+        AND sequence < ${waiting.sequence}
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_events AS later
+          WHERE later.aggregate_kind = 'thread'
+            AND later.stream_id = ${threadId}
+            AND later.sequence > ${waiting.sequence}
+            AND later.command_id LIKE ${`${SELF_UPDATE_CONTINUE_COMMAND_PREFIX}%`}
+        )
+      ORDER BY sequence DESC
+      LIMIT 1
+    `;
+    const request = cut === undefined ? undefined : yield* requestAt(cut.sequence);
+    if (request === undefined || connectorWatches(request)) return;
+    const id = `cut-off:${request.sequence}`;
+    yield* markMessage({ id, threadId, messageId: request.payload.messageId, cutOff: true });
+  });
+
+/** The same request again: the chat gets no second copy of the message. */
+const resend = (message: UnsentMessage, request: TurnRequest) =>
+  Effect.gen(function* () {
+    const engine = yield* OrchestrationEngineService;
     const { modelSelection, titleSeed, sourceProposedPlan, runtimeMode, interactionMode } =
       request.payload;
     yield* engine.dispatch(
@@ -183,18 +249,6 @@ const resend = (message: UnsentMessage) =>
         createdAt: new Date().toISOString(),
       },
       request.metadata.origin === undefined ? undefined : { origin: request.metadata.origin },
-    );
-  });
-
-/** Telegram and Slack run a message of theirs again by themselves (connectorReplies.ts). */
-const connectorResends = (message: UnsentMessage) =>
-  Effect.gen(function* () {
-    const repository = yield* ManagerConnectorPendingReplyRepository;
-    const rows = yield* repository.listByThread({ threadId: message.threadId, limit: 50 });
-    return rows.some(
-      (row) =>
-        row.userMessageId === message.messageId &&
-        (row.status === "queued" || row.status === "waiting"),
     );
   });
 
@@ -217,9 +271,17 @@ export const sendMessagesLeftUnsent = (left: MessagesLeftUnsent) =>
         `;
         if (kept.length === 0) return;
         const thread = Option.getOrUndefined(yield* query.getThreadShellById(message.threadId));
-        if (thread === undefined || (yield* connectorResends(message))) return yield* forget;
-        if (thread.archivedAt === null && mayResend(message, Date.now() - left.downSince)) {
-          const sent = yield* Effect.exit(resend(message));
+        const request = yield* requestAt(message.sequence);
+        if (thread === undefined || (request !== undefined && connectorWatches(request))) {
+          return yield* forget;
+        }
+        if (
+          request !== undefined &&
+          thread.archivedAt === null &&
+          mayResend(message, Date.now() - left.downSince)
+        ) {
+          if (left.working.has(message.threadId)) yield* Effect.ignore(markCutOff(left, message));
+          const sent = yield* Effect.exit(resend(message, request));
           if (sent._tag === "Success") return;
           if (Cause.hasInterruptsOnly(sent.cause)) return yield* Effect.failCause(sent.cause);
         }

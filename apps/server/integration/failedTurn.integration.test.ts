@@ -5,6 +5,7 @@
  * agent's events, and the turn's start, still in that queue, came after it.
  */
 import { assert, it } from "@effect/vitest";
+import { messagesNotSent } from "@t3tools/shared/unsentMessage";
 import { Effect, Stream } from "effect";
 import {
   CommandId,
@@ -204,6 +205,10 @@ const startedWith = (harness: OrchestrationIntegrationHarness, kind: Kind, text:
 const replies = (thread: OrchestrationThread) =>
   thread.messages.flatMap((message) => (message.role === "assistant" ? [message.text] : []));
 
+/** The messages that say they were cut off. */
+const cutOffIn = (thread: OrchestrationThread) =>
+  [...messagesNotSent(thread.activities)].flatMap(([id, { cutOff }]) => (cutOff ? [id] : []));
+
 const errorsShown = (harness: OrchestrationIntegrationHarness, chat: ThreadId) =>
   Effect.map(sessionsOf(harness, chat), (states) =>
     states.flatMap((state) => (state.status === "error" ? [state.lastError] : [])),
@@ -395,6 +400,7 @@ it.live("hermes: messages that waited when its projects changed are answered, on
           ),
           ["The agent was restarted before it finished this message."],
         );
+        assert.deepEqual(cutOffIn(thread), [`msg-${chat}-1`]);
         assert.deepEqual(yield* errorsShown(harness, chat), []);
         const [first, ...rest] = notes("prompts").map((line) => line.split(" ")[0]);
         assert.equal(rest.length, 3);
@@ -512,6 +518,7 @@ for (const kind of KINDS) {
             ),
             ["The agent was restarted before it finished this message."],
           );
+          assert.deepEqual(cutOffIn(thread), [`msg-${chat}-1`]);
         }),
       { kind },
     ),

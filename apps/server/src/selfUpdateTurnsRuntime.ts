@@ -33,6 +33,7 @@ import {
 import { selfUpdateController } from "./selfUpdateController.ts";
 import { noteSelfUpdateIntent } from "./selfUpdateJournal.ts";
 import {
+  SELF_UPDATE_CONTINUE_COMMAND_PREFIX,
   clearDeferredUpdate,
   clearTurnsSnapshot,
   decideDeferredUpdate,
@@ -58,8 +59,6 @@ import {
 /** When this daemon process started: tells "the update that restarted us" from "the one ahead". */
 export const PROCESS_STARTED_AT = Date.now() - process.uptime() * 1_000;
 
-/** Command ids of the continuations sent after an update restart. */
-export const SELF_UPDATE_CONTINUE_COMMAND_PREFIX = "self-update-continue:";
 export const SELF_UPDATE_CONTINUE_ORIGIN_COMPONENT = "self-update-continue";
 
 const WATCH_TICK = Duration.seconds(5);
