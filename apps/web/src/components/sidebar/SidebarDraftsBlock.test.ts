@@ -34,6 +34,25 @@ describe("unsentDrafts", () => {
     ).toBe("2 pictures");
   });
 
+  it("names a box with only a file, in a draft and in a chat", () => {
+    const session = (threadId: string) => ({ environmentId: "env", threadId }) as never;
+    const rows = unsentDrafts({
+      drafts: { d1: draft(""), d2: draft("read this") },
+      sessions: { d1: session("t1"), d2: session("t2") },
+      attached: {
+        "env:t1": "passport.pdf",
+        "env:t2": "notes.pdf",
+        "env:t3": "clip.mp4 and 1 more",
+      },
+      onScreenKey: null,
+    });
+    expect(rows.map((row) => [row.key, row.preview, row.open.kind])).toEqual([
+      ["d1", "passport.pdf", "draft"],
+      ["d2", "read this", "draft"],
+      ["env:t3", "clip.mp4 and 1 more", "chat"],
+    ]);
+  });
+
   it("skips the box on screen and a draft on its way", () => {
     expect(
       unsentDrafts({
