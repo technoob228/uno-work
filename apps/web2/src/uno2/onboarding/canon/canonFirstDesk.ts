@@ -18,7 +18,7 @@ import {
 export const STARTER_DOC_TITLE = "Weekly plan";
 const WEEK_WIDGET_TITLE = "This week";
 const WELCOME_TEXT =
-  "Your workspace is ready, and your weekly plan is open on the right. Pick a quick step below or tell me where to start.";
+  "Your workspace is ready, and your weekly plan is below. Pick a quick step or tell me where to start.";
 
 export function withFirstDesk(
   proposal: OnboardingProposalV1,

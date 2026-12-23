@@ -292,7 +292,15 @@ export function CanonSetupStep(props: {
           </p>
         </div>
 
-        <div className="flex flex-col gap-4">
+        {/* The question comes first where the columns stack: the setup waits for it.
+            Offers show up later, so they go under it and never move an option away. */}
+        <div className="flex flex-col gap-4 max-lg:order-first">
+          <Uno2Section
+            label={props.quiz.question ? "While you wait" : "This week"}
+            testId="canon-quiz"
+          >
+            <QuizCard quiz={props.quiz} onAnswer={props.onAnswer} onChange={props.onChangeAnswer} />
+          </Uno2Section>
           {props.nudges.map((nudge) => (
             <NudgeCard
               key={nudge.family}
@@ -301,12 +309,6 @@ export function CanonSetupStep(props: {
               onDismiss={props.onDismissNudge}
             />
           ))}
-          <Uno2Section
-            label={props.quiz.question ? "While you wait" : "This week"}
-            testId="canon-quiz"
-          >
-            <QuizCard quiz={props.quiz} onAnswer={props.onAnswer} onChange={props.onChangeAnswer} />
-          </Uno2Section>
         </div>
       </div>
     </div>

@@ -30,7 +30,6 @@ import {
   ArrowRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  Columns3Icon,
   CopyIcon,
   DownloadIcon,
   EllipsisIcon,
@@ -39,9 +38,7 @@ import {
   FolderInputIcon,
   FolderOpenIcon,
   FolderPlusIcon,
-  LayoutGridIcon,
   LinkIcon,
-  ListIcon,
   MenuIcon,
   PanelLeftIcon,
   PanelRightIcon,
@@ -122,6 +119,7 @@ import {
   useStoredWidth,
   writeStoredJson,
   type ResizeCssVarTarget,
+  FinderViewSwitch,
 } from "./FinderChrome";
 import type { CloudProject } from "../../uno2/projectStoreClient";
 import { CloudFileViewer } from "./CloudFileViewer";
@@ -445,7 +443,9 @@ export function Uno2FilesView() {
   const trimmedQuery = query.trim();
   const [debouncedQuery] = useDebouncedValue(trimmedQuery, { wait: FILES2_SEARCH_DEBOUNCE_MS });
   const flat = location.place === "recents" || location.place === "shared" || trimmedQuery !== "";
-  const effectiveMode: FinderViewMode = flat && viewMode === "columns" ? "list" : viewMode;
+  // Columns need width: on a phone one column took half the screen and left the rest blank.
+  const effectiveMode: FinderViewMode =
+    (flat || narrow) && viewMode === "columns" ? "list" : viewMode;
 
   // ── The open folder's listing (Icons, List) ──
   const listingInput = useMemo(
@@ -1241,41 +1241,6 @@ export function Uno2FilesView() {
       </ul>
     ) : null;
 
-  const viewSwitch = (
-    <div
-      className="flex shrink-0 items-center rounded-lg bg-muted/60 p-0.5"
-      role="radiogroup"
-      aria-label="View"
-    >
-      {(
-        [
-          ["icons", LayoutGridIcon, "Icons"],
-          ["list", ListIcon, "List"],
-          ["columns", Columns3Icon, "Columns"],
-        ] as const
-      ).map(([mode, Icon, label]) => (
-        <button
-          key={mode}
-          type="button"
-          role="radio"
-          aria-checked={viewMode === mode}
-          aria-label={label}
-          title={label}
-          data-testid={`files2-view-${mode}`}
-          onClick={() => setViewMode(mode)}
-          className={cn(
-            "inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-md transition-colors [&_svg]:size-3.5",
-            viewMode === mode
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Icon />
-        </button>
-      ))}
-    </div>
-  );
-
   const newMenu = canWrite ? (
     <Menu>
       <MenuTrigger
@@ -1431,7 +1396,7 @@ export function Uno2FilesView() {
         >
           <ArrowLeftIcon />
         </Button>
-        {fileBeside && history.index >= history.entries.length - 1 ? null : (
+        {narrow || (fileBeside && history.index >= history.entries.length - 1) ? null : (
           <Button
             size="icon-sm"
             variant="ghost"
@@ -1554,7 +1519,13 @@ export function Uno2FilesView() {
             compact={width < 900}
           />
         ) : null}
-        {hasOpenPreview ? null : viewSwitch}
+        {hasOpenPreview ? null : (
+          <FinderViewSwitch
+            mode={narrow ? effectiveMode : viewMode}
+            withColumns={!narrow}
+            onChange={setViewMode}
+          />
+        )}
         <div className={cn("relative", hasOpenPreview && "hidden")}>
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -1568,7 +1539,7 @@ export function Uno2FilesView() {
             }}
             placeholder="Search"
             aria-label="Search"
-            className={cn("ps-6", width < 900 ? "w-28" : "w-44")}
+            className={cn("ps-6", narrow ? "w-24" : width < 900 ? "w-28" : "w-44")}
             data-testid="files2-search"
           />
         </div>

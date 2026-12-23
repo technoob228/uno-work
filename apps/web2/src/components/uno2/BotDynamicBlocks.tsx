@@ -72,6 +72,15 @@ export function clampHtmlBlockHeight(height: number | undefined): number {
 const QUIET_ACTION =
   "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&_svg]:size-3.5";
 
+/** "Open" on a phone: the panel covers the screen there, and the full words left no room for the title. */
+function OpenInPanelLabel() {
+  return (
+    <span>
+      Open<span className="max-sm:hidden"> in panel</span>
+    </span>
+  );
+}
+
 // ── html ─────────────────────────────────────────────────────────────────────
 
 /** Wrap raw bot HTML with Uno Work's sandbox bootstrap so theme CSS vars, dark mode, auto-height and `uno.send` work. */
@@ -133,7 +142,7 @@ function HtmlBlockView(props: {
             onClick={() => props.onOpenDoc?.(panelDocId)}
           >
             <PanelRightIcon />
-            Open in panel
+            <OpenInPanelLabel />
           </button>
         ) : null}
         <button
@@ -603,7 +612,7 @@ function ArtifactBlockView(props: {
           data-testid="bot-artifact-open"
         >
           <PanelRightIcon />
-          Open in panel
+          <OpenInPanelLabel />
         </button>
       ) : null}
       {props.botId ? <ArtifactPinButton botId={props.botId} block={block} /> : null}

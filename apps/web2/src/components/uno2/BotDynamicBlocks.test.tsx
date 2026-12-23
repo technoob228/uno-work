@@ -159,7 +159,7 @@ describe("BotDynamicBlocks", () => {
       expect(out).toContain(`data-testid="${testId}"`);
     }
     expect(out).toContain('aria-label="Expand"');
-    expect(out).toContain("Open in panel");
+    expect(out).toContain("Open<span class=\"max-sm:hidden\"> in panel</span>");
     expect(out).toContain('data-testid="bot-artifact-open"');
     expect(out).toContain("Document · v2 · Updated");
     expect(out).toContain("Waits for you");

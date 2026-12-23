@@ -195,6 +195,25 @@ describe("connectors", () => {
   });
 });
 
+describe("apps the account can't connect yet", () => {
+  it("are left out instead of offering a sign-in that fails", () => {
+    const rows = buildConnectorRows([
+      { provider: "google-drive", connected: false, available: false, account: null },
+      { provider: "gmail", connected: false, available: true, account: null },
+    ]);
+    expect(rows.map((r) => r.id)).toEqual(["gmail", "notion", "github"]);
+  });
+
+  it("stay while one is connected, and nothing is hidden when the list didn't load", () => {
+    expect(
+      buildConnectorRows([
+        { provider: "github", connected: true, available: false, account: "alex" },
+      ])[0]!.id,
+    ).toBe("github");
+    expect(buildConnectorRows([])).toHaveLength(4);
+  });
+});
+
 describe("reading the setup honestly", () => {
   const read = (patch: Partial<CanonComputerRead>): CanonComputerRead => ({
     computerId: "mac",

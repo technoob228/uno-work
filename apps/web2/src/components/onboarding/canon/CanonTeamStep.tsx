@@ -81,7 +81,9 @@ function CardRow(props: { readonly label: string; readonly children: ReactNode }
   return (
     <div className="flex items-start gap-3">
       <span className="w-14 shrink-0 pt-1.5 text-xs text-muted-foreground">{props.label}</span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{props.children}</div>
+      <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        {props.children}
+      </div>
     </div>
   );
 }

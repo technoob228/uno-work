@@ -1,3 +1,5 @@
+import { HTML_RENDER_DEFAULT_FONTS, htmlRenderTheme } from "@t3tools/shared/htmlRender";
+import { UNO_DARK_THEME_COLORS } from "@t3tools/shared/themePalettes";
 import { describe, expect, it } from "vitest";
 
 import { buildInitialReviewSelections } from "../onboardingApply";
@@ -123,5 +125,23 @@ describe("withFirstDesk", () => {
       quiz,
     ).first_dialog.welcome_message.html_block;
     expect(html.match(/onclick="[^"]*"/g)?.join("")).not.toContain("x(");
+  });
+
+  // The first card used names no page theme has: dark theme showed black on black.
+  it("the first pages use only the colors the page theme provides", () => {
+    const { first_dialog: dialog, workspace_ui: ui } = withFirstDesk(
+      proposal,
+      buildInitialReviewSelections(proposal),
+      { ...quiz, weekly_goal: "storefront" },
+    );
+    const { variables } = htmlRenderTheme(UNO_DARK_THEME_COLORS, "dark", HTML_RENDER_DEFAULT_FONTS);
+    const html = [
+      dialog.welcome_message.html_block.html,
+      ...ui.starter_widgets.map((w) => w.html_doc?.html ?? ""),
+    ].join("");
+    const used = [...html.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]!);
+    expect(used.length).toBeGreaterThan(0);
+    expect(used.filter((name) => !(name in variables))).toEqual([]);
+    expect(html).not.toMatch(/#[0-9a-f]{3,8}\b/i);
   });
 });

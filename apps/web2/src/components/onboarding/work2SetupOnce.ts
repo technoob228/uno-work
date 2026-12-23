@@ -67,3 +67,27 @@ export function work2SetupSeenPatch(featureFlags: FeatureFlags | undefined): {
 } {
   return { featureFlags: { ...featureFlags, [WORK2_SETUP_SEEN_MARKER]: true } };
 }
+
+export type DeviceSetupDecision =
+  /** The machine hasn't answered yet: hold the splash, not the first step. */
+  | "wait"
+  /** This computer is set up already: go where the person was going. */
+  | "enter"
+  | "setup";
+
+/**
+ * `onboardingCompleted` lives in the browser, `machineOnboarded` on the
+ * computer. A phone or a second browser opening a computer that is already set
+ * up goes straight in - otherwise every new device asked for the whole setup
+ * again and could launch the same bots twice.
+ */
+export function decideDeviceSetup(input: {
+  /** null until the computer has sent its settings. */
+  readonly machineOnboarded: boolean | null;
+  /** The computer took too long to answer. */
+  readonly gaveUp: boolean;
+}): DeviceSetupDecision {
+  if (input.machineOnboarded === true) return "enter";
+  if (input.machineOnboarded === false || input.gaveUp) return "setup";
+  return "wait";
+}

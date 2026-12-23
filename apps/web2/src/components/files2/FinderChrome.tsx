@@ -9,11 +9,14 @@ import { deriveMachineMonogram } from "@t3tools/contracts";
 import {
   ClockIcon,
   CloudIcon,
+  Columns3Icon,
   FileTextIcon,
   FolderKanbanIcon,
   HardDriveIcon,
   LaptopIcon,
+  LayoutGridIcon,
   Link2Icon,
+  ListIcon,
   NotebookTextIcon,
 } from "lucide-react";
 import {
@@ -36,7 +39,7 @@ import { cn } from "../../lib/utils";
 import { FILE_KIND_ICON, FILE_KIND_TINT } from "../files/fileTypes";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BotMonogram } from "../uno2/uno2Layout";
-import type { PlaceEntry } from "./finderModel";
+import type { FinderViewMode, PlaceEntry } from "./finderModel";
 import type { FinderItem, FinderProject } from "./useFinderData";
 
 // ── Remembered values ────────────────────────────────────────────────────────
@@ -473,5 +476,51 @@ export function PlacesSidebar(props: {
       </div>
       {props.footer}
     </nav>
+  );
+}
+
+// ── Icons / List / Columns ───────────────────────────────────────────────────
+
+const VIEW_MODES = [
+  ["icons", LayoutGridIcon, "Icons"],
+  ["list", ListIcon, "List"],
+  ["columns", Columns3Icon, "Columns"],
+] as const;
+
+/** The view switch of the header. A phone has no Columns: there is no room for a second one. */
+export function FinderViewSwitch(props: {
+  readonly mode: FinderViewMode;
+  readonly withColumns: boolean;
+  readonly onChange: (mode: FinderViewMode) => void;
+}) {
+  return (
+    <div
+      className="flex shrink-0 items-center rounded-lg bg-muted/60 p-0.5"
+      role="radiogroup"
+      aria-label="View"
+    >
+      {VIEW_MODES.filter(([mode]) => props.withColumns || mode !== "columns").map(
+        ([mode, Icon, label]) => (
+          <button
+            key={mode}
+            type="button"
+            role="radio"
+            aria-checked={props.mode === mode}
+            aria-label={label}
+            title={label}
+            data-testid={`files2-view-${mode}`}
+            onClick={() => props.onChange(mode)}
+            className={cn(
+              "inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-md transition-colors [&_svg]:size-3.5",
+              props.mode === mode
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Icon />
+          </button>
+        ),
+      )}
+    </div>
   );
 }

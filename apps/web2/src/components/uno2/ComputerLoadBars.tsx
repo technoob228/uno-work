@@ -63,7 +63,7 @@ function LabeledReading(props: { readonly label: string; readonly pct: number })
       data-testid={`load-reading-${props.label}`}
       data-pct={props.pct}
     >
-      <span className="w-10 text-right">{props.label}</span>
+      <span className="w-11 text-right">{props.label}</span>
       <Meter value={props.pct} className={cn("h-1.5 w-9", TRACK_CLASS)} />
       <span className="w-8 text-right text-foreground/80">{props.pct}%</span>
     </span>

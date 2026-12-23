@@ -22,6 +22,7 @@ import { isElectron } from "../../../env";
 import { usePrimaryEnvironmentId } from "../../../environments/primary";
 import { readEnvironmentApi } from "../../../environmentApi";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
+import { useIsMobile } from "../../../hooks/useMediaQuery";
 import { useUpdateSettings } from "../../../hooks/useSettings";
 import { connectGithubAccount, openAuthWindow, startConnector } from "../../../lib/setupApi";
 import { newCommandId, newProjectId } from "../../../lib/utils";
@@ -122,6 +123,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const queryClient = useQueryClient();
   const { updateSettings } = useUpdateSettings();
   const proactivityEnabled = useFeatureFlag("proactivity");
+  const phone = useIsMobile();
   const [step, setStep] = useState<CanonStepId>("ai");
 
   // ── Step 1: AI ─────────────────────────────────────────────────────────────
@@ -553,7 +555,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
       void navigate({
         to: "/bots/$botId",
         params: { botId: apply.mainBotId },
-        ...(apply.starterDocId ? { search: { doc: apply.starterDocId } } : {}),
+        // On a phone the panel covers the chat: the plan waits as a card in the greeting.
+        ...(apply.starterDocId && !phone ? { search: { doc: apply.starterDocId } } : {}),
         replace: true,
       });
     } catch (error) {
@@ -575,6 +578,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     launching,
     mergedScan,
     navigate,
+    phone,
     proactivityEnabled,
     projects,
     queryClient,
