@@ -206,7 +206,7 @@ it.effect("refuses to start without a sign-in, instead of waiting on Grok foreve
   }),
 );
 
-it.effect("a refused API key comes back as a failed turn with xAI's own words", () =>
+it.live("a refused API key comes back as a failed turn with xAI's own words", () =>
   Effect.gen(function* () {
     const machine = yield* makeMachine({ signedIn: false });
     yield* withAdapter({ ...machine.env, XAI_API_KEY: "bad-key" }, (adapter) =>

@@ -27,7 +27,7 @@ import type {
 import { Context } from "effect";
 import type { Effect, Stream } from "effect";
 
-import type { ProviderServiceError } from "../Errors.ts";
+import type { ProviderAdapterRequestError, ProviderServiceError } from "../Errors.ts";
 import type { ProviderAdapterCapabilities } from "./ProviderAdapter.ts";
 import type { ProviderInstanceRoutingInfo } from "./ProviderAdapterRegistry.ts";
 
@@ -44,10 +44,12 @@ export interface ProviderServiceShape {
   ) => Effect.Effect<ProviderSession, ProviderServiceError>;
 
   /**
-   * Send a provider turn.
+   * Send a provider turn. `handOver` runs right before the agent gets the
+   * message; it fails when the message must not go any more.
    */
   readonly sendTurn: (
     input: ProviderSendTurnInput,
+    handOver?: Effect.Effect<void, ProviderAdapterRequestError>,
   ) => Effect.Effect<ProviderTurnStartResult, ProviderServiceError>;
 
   /**
@@ -70,6 +72,12 @@ export interface ProviderServiceShape {
   readonly respondToUserInput: (
     input: ProviderRespondToUserInputInput,
   ) => Effect.Effect<void, ProviderServiceError>;
+
+  /**
+   * Bring up the chat's session if its agent is gone. Waits for one that is
+   * already on its way.
+   */
+  readonly reviveSession: (threadId: ThreadId) => Effect.Effect<void, ProviderServiceError>;
 
   /**
    * Stop a provider session.

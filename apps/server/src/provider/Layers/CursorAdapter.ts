@@ -20,6 +20,7 @@ import {
   RuntimeRequestId,
   type RuntimeMode,
   type ThreadId,
+  type TurnCompletedPayload,
   TurnId,
 } from "@t3tools/contracts";
 import {
@@ -138,6 +139,12 @@ interface PendingUserInput {
   readonly answers: Deferred.Deferred<ProviderUserInputAnswers>;
 }
 
+/** A turn of the chat. Its end goes out once: the agent's own, or a newer message took over. */
+interface CursorTurn {
+  readonly id: TurnId;
+  ended: boolean;
+}
+
 interface CursorSessionContext {
   readonly threadId: ThreadId;
   session: ProviderSession;
@@ -150,10 +157,14 @@ interface CursorSessionContext {
   lastPlanFingerprint: string | undefined;
   activeTurnId: TurnId | undefined;
   stopped: boolean;
+  /** Stopped to make way for a new session of the same chat. */
+  replaced: boolean;
   /** The agent's process ended by itself: the next message starts a new session (`hasSession`). */
   agentGone: boolean;
-  /** The turn the person pressed Stop in: whatever its prompt fails with, it was stopped. */
-  stoppedTurnId: TurnId | undefined;
+  /** How many times the person pressed Stop: a turn that saw it change was stopped, not broken. */
+  stops: number;
+  /** The turn the chat is in, or was in last. */
+  turn: CursorTurn | undefined;
   /** Instructions still owed to this ACP session (see harnessInstructions). */
   pendingHarnessInstructions: string | undefined;
 }
@@ -494,6 +505,7 @@ export function makeCursorAdapter(
             input.modelSelection?.instanceId === boundInstanceId ? input.modelSelection : undefined;
           const existing = sessions.get(input.threadId);
           if (existing && !existing.stopped) {
+            existing.replaced = true;
             yield* stopSessionInternal(existing);
           }
 
@@ -746,8 +758,10 @@ export function makeCursorAdapter(
             lastPlanFingerprint: undefined,
             activeTurnId: undefined,
             stopped: false,
+            replaced: false,
             agentGone: false,
-            stoppedTurnId: undefined,
+            stops: 0,
+            turn: undefined,
             pendingHarnessInstructions:
               resumeSessionId !== undefined && started.sessionId === resumeSessionId
                 ? undefined
@@ -918,10 +932,26 @@ export function makeCursorAdapter(
         }).pipe(Effect.scoped),
       );
 
+    const endTurn = (threadId: ThreadId, turn: CursorTurn, payload: TurnCompletedPayload) =>
+      Effect.gen(function* () {
+        if (turn.ended) return;
+        turn.ended = true;
+        yield* offerRuntimeEvent({
+          type: "turn.completed",
+          ...(yield* makeEventStamp()),
+          provider: PROVIDER,
+          threadId,
+          turnId: turn.id,
+          payload,
+        });
+      });
+
     const sendTurn: CursorAdapterShape["sendTurn"] = (input) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
         const turnId = TurnId.make(crypto.randomUUID());
+        const turn: CursorTurn = { id: turnId, ended: false };
+        const stopsAtStart = ctx.stops;
         const turnModelSelection =
           input.modelSelection?.instanceId === boundInstanceId ? input.modelSelection : undefined;
         const model = turnModelSelection?.model ?? ctx.session.model;
@@ -940,6 +970,15 @@ export function makeCursorAdapter(
           mapError: ({ cause, method }) =>
             mapAcpToAdapterError(PROVIDER, input.threadId, method, cause),
         });
+        // A message sent into a running turn takes over from it, as with
+        // Claude. The chat follows one turn: the start of a second one was
+        // dropped, and the chat then read as the first one ended, "Failed" on
+        // a chat that had answered the second.
+        const previous = ctx.turn;
+        ctx.turn = turn;
+        if (previous) {
+          yield* endTurn(input.threadId, previous, { state: "completed", stopReason: null });
+        }
         ctx.activeTurnId = turnId;
         ctx.lastPlanFingerprint = undefined;
         ctx.session = {
@@ -1027,23 +1066,18 @@ export function makeCursorAdapter(
 
           ctx.pendingHarnessInstructions = undefined;
           ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
-          ctx.session = {
-            ...ctx.session,
-            activeTurnId: turnId,
-            updatedAt: yield* nowIso,
-            model: resolvedModel,
-          };
+          if (!turn.ended) {
+            ctx.session = {
+              ...ctx.session,
+              activeTurnId: turnId,
+              updatedAt: yield* nowIso,
+              model: resolvedModel,
+            };
+          }
 
-          yield* offerRuntimeEvent({
-            type: "turn.completed",
-            ...(yield* makeEventStamp()),
-            provider: PROVIDER,
-            threadId: input.threadId,
-            turnId,
-            payload: {
-              state: result.stopReason === "cancelled" ? "cancelled" : "completed",
-              stopReason: result.stopReason ?? null,
-            },
+          yield* endTurn(input.threadId, turn, {
+            state: result.stopReason === "cancelled" ? "cancelled" : "completed",
+            stopReason: result.stopReason ?? null,
           });
 
           return {
@@ -1057,18 +1091,9 @@ export function makeCursorAdapter(
             agentName: "Cursor",
             acp: ctx.acp,
             sessionClosed: () => ctx.stopped,
-            stoppedByPerson: () => ctx.stoppedTurnId === turnId,
-            emitEnd: (payload) =>
-              Effect.gen(function* () {
-                yield* offerRuntimeEvent({
-                  type: "turn.completed",
-                  ...(yield* makeEventStamp()),
-                  provider: PROVIDER,
-                  threadId: input.threadId,
-                  turnId,
-                  payload,
-                });
-              }),
+            sessionReplaced: () => ctx.replaced,
+            stoppedByPerson: () => ctx.stops !== stopsAtStart,
+            emitEnd: (payload) => endTurn(input.threadId, turn, payload),
             stopped: () => ({
               threadId: input.threadId,
               turnId,
@@ -1081,7 +1106,7 @@ export function makeCursorAdapter(
     const interruptTurn: CursorAdapterShape["interruptTurn"] = (threadId) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(threadId);
-        ctx.stoppedTurnId = ctx.activeTurnId;
+        ctx.stops += 1;
         yield* settlePendingApprovalsAsCancelled(ctx.pendingApprovals);
         yield* settlePendingUserInputsAsEmptyAnswers(ctx.pendingUserInputs);
         yield* Effect.ignore(

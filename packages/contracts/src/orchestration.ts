@@ -1402,6 +1402,8 @@ export const ThreadTurnStartCommand = Schema.Struct({
   ),
   bootstrap: Schema.optional(ThreadTurnStartBootstrap),
   sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
+  /** The message is in the chat already and the agent didn't get it: only its turn is asked for. */
+  resend: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
 });
 
@@ -1421,6 +1423,8 @@ const ClientThreadTurnStartCommand = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   bootstrap: Schema.optional(ThreadTurnStartBootstrap),
   sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
+  /** The message is in the chat already and the agent didn't get it: only its turn is asked for. */
+  resend: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
 });
 

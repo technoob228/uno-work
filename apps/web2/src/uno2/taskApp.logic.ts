@@ -65,6 +65,9 @@ const URL_RE = /https?:\/\/[^\s<>"'`)\]]+/g;
 const MD_LINK_RE = /(?<!!)\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|\/v1\/[^)\s]+)\)/g;
 /** A line that is only an address, with or without its name: `Page: https://…`. */
 const LINK_LINE_RE = /^[\s*_-]*(?:([^\n:]{1,60}):[\s*_]*)?(https?:\/\/\S+)[\s*_]*$/gm;
+/** `Sources:` right over such lines: it goes with them. */
+const SOURCES_HEAD_RE =
+  /^[ \t#*_]*(?:sources?|references|links|источники|ссылки)[ \t*_]*:?[ \t*_]*\n(?=[\s*_-]*(?:[^\n:]{1,60}:[\s*_]*)?https?:\/\/\S+[\s*_]*$)/gim;
 const INTERNAL_FILE_RE = /(?:\/|%2F)(?:traces|logs)(?:\/|%2F)/i;
 /** `shop/letter.md`: a file the bot made and only named, without an address. */
 const FILE_NAME_RE =
@@ -283,6 +286,7 @@ export function hasProof(proof: Omit<TaskProof, "names">): boolean {
 /** The words without lines that are only an address: the link is right below as proof. */
 function withoutBareLinks(text: string): string {
   return text
+    .replace(SOURCES_HEAD_RE, "")
     .replace(LINK_LINE_RE, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

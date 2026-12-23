@@ -13,13 +13,19 @@ import {
   type TurnCompletedPayload,
 } from "@t3tools/contracts";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 
 import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ProviderAdapterRequestError } from "./Errors.ts";
 import { makeCursorAdapter } from "./Layers/CursorAdapter.ts";
 import { makeHermesAdapter } from "./Layers/HermesAdapter.ts";
-import { endStartedTurn, FAILED_SEND_STOP_REASON, turnEndedInEvents } from "./startedTurn.ts";
+import {
+  endAcpTurn,
+  endStartedTurn,
+  FAILED_SEND_STOP_REASON,
+  turnEndedInEvents,
+} from "./startedTurn.ts";
 
 const refused = new ProviderAdapterRequestError({
   provider: "acp",
@@ -70,6 +76,57 @@ describe("a turn that began", () => {
       yield* Deferred.await(running);
       yield* Fiber.interrupt(fiber);
       assert.deepEqual(ends, []);
+    }),
+  );
+});
+
+describe("a turn whose prompt failed", () => {
+  /** What the turn says, when this is asked right after the agent refused it. */
+  const refusedThen = (change: Partial<Record<"stopped" | "closed", true>>) =>
+    Effect.gen(function* () {
+      const ends: Array<TurnCompletedPayload> = [];
+      const now: typeof change = {};
+      const turn = yield* Effect.fail(refused).pipe(
+        endAcpTurn({
+          provider: ProviderDriverKind.make("hermes"),
+          agentName: "Hermes",
+          acp: { awaitTermination: Effect.never },
+          sessionReplaced: () => false,
+          sessionClosed: () => now.closed === true,
+          stoppedByPerson: () => now.stopped === true,
+          emitEnd: (payload) => Effect.sync(() => void ends.push(payload)),
+          stopped: () => "stopped",
+        }),
+        Effect.exit,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("100 millis");
+      Object.assign(now, change);
+      yield* TestClock.adjust("1 second");
+      return { ends, exit: yield* Fiber.join(turn) };
+    });
+
+  it.effect("is stopped when Stop comes while we ask whether the agent is alive", () =>
+    Effect.gen(function* () {
+      const { ends, exit } = yield* refusedThen({ stopped: true });
+      assert.deepEqual(ends, [{ state: "cancelled", stopReason: "cancelled" }]);
+      assert.deepEqual(exit, Exit.succeed("stopped"));
+    }),
+  );
+
+  it.effect("says nothing when its session is closed: the session's end does", () =>
+    Effect.gen(function* () {
+      const { ends, exit } = yield* refusedThen({ closed: true });
+      assert.deepEqual(ends, []);
+      assert.deepEqual(exit, Exit.succeed("stopped"));
+    }),
+  );
+
+  it.effect("is failed when nobody touched it", () =>
+    Effect.gen(function* () {
+      const { ends, exit } = yield* refusedThen({});
+      assert.equal(ends[0]?.errorMessage, "quota is over");
+      assert.isTrue(Exit.isFailure(exit) && turnEndedInEvents(exit.cause));
     }),
   );
 });

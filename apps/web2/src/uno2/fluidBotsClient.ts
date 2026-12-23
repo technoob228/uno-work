@@ -33,6 +33,7 @@ import {
 } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
 import { isDemoModeRequested, samplesAllowed } from "./sampleData";
+import { answersInWords } from "./questionNumber";
 import type {
   AccountSharedBoard,
   BotBurst,
@@ -511,7 +512,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
   let mode: ReturnType<FluidBotsClient["getMode"]> =
     baseUrl || !fallbackToDemo ? "live" : "demo";
 
-  const requestJson = async <T>(
+  const requestRaw = async <T>(
     path: string,
     init: RequestInit,
     fallback: () => Promise<T>,
@@ -626,6 +627,9 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       throw new Error("Bot service returned an invalid response", { cause: error });
     }
   };
+  /** Everything the window shows of the bots comes through here (and `sendMessageStream`). */
+  const requestJson = async <T>(...request: Parameters<typeof requestRaw<T>>): Promise<T> =>
+    answersInWords(await requestRaw<T>(...request));
 
   const workerRoles = (tier: "coder" | "deep" | undefined) =>
     tier
@@ -787,14 +791,14 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
               }
               if (sse.done) {
                 mode = "live";
-                resolve(sse.done);
+                resolve(answersInWords(sse.done));
                 return;
               }
               if (rawAll.trim()) {
                 try {
                   const parsed = JSON.parse(rawAll) as SendBotMessageResponse;
                   mode = "live";
-                  resolve(parsed);
+                  resolve(answersInWords(parsed));
                   return;
                 } catch {
                   // fall through
@@ -863,7 +867,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       const ct = response.headers.get("content-type")?.toLowerCase() ?? "";
       if (!ct.includes("text/event-stream") || !response.body) {
         mode = "live";
-        return (await response.json()) as SendBotMessageResponse;
+        return answersInWords((await response.json()) as SendBotMessageResponse);
       }
       const sse = {
         buf: "",
@@ -888,7 +892,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       if (sse.error) throw new Error(sse.error);
       if (!sse.done) throw new Error("Bot stream ended without a reply.");
       mode = "live";
-      return sse.done;
+      return answersInWords(sse.done);
     },
     recordMessages(botId: string, items: readonly RecordBotMessageItem[]) {
       const clean = items.slice(0, 10);

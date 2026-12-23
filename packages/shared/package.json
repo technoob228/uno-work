@@ -264,6 +264,10 @@
       "types": "./src/desktopRestartIntent.ts",
       "import": "./src/desktopRestartIntent.ts"
     },
+    "./unsentMessage": {
+      "types": "./src/unsentMessage.ts",
+      "import": "./src/unsentMessage.ts"
+    },
     "./turnErrorRetry": {
       "types": "./src/turnErrorRetry.ts",
       "import": "./src/turnErrorRetry.ts"

@@ -35,7 +35,7 @@ import type { BotProfile, BotSchedule, BotTask, HumanTaskItem } from "../../uno2
 import type { BotSchedulesGroup } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { ChoiceOptions, choiceAnswer } from "./BotCards";
+import { ChoiceOptions, choiceAnswer, pressedAmong } from "./BotCards";
 import { LaterWordsRow, TaskRow, TaskSection } from "./TaskRows";
 import { BotMonogram, TextAction } from "./uno2Layout";
 import { tasksOfBot, useParkTask, useTaskApp, useTaskPageActions } from "./useTaskApp";
@@ -308,14 +308,14 @@ function CurrentTaskRow(props: {
       {options.length > 0 ? (
         <ChoiceOptions
           options={options}
-          selected={picked}
+          selected={pressedAmong(options, picked)}
           busy={actions.busy}
           testId={`home-task-choice-${group.task.id}`}
           onChoose={(option) => {
             const answer = choiceAnswer(option);
             setPicked(answer);
             void actions.tell(answer).then((sent) => {
-              if (!sent) setPicked(null);
+              if (sent !== "sent") setPicked(null);
             });
           }}
         />

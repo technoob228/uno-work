@@ -38,6 +38,7 @@ import {
   Schema,
   Stream,
 } from "effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 import {
   coerceAssistantModelSelection,
   isAssistantHarnessSelection,
@@ -84,13 +85,18 @@ import {
   resolvePendingHandoffSeed,
 } from "../handoff.ts";
 import { type ChatLaneContext, makeChatLanes } from "../chatLanes.ts";
+import { connectorWatches, forgetUnsent, markHanding, markMessage } from "../unsentMessages.ts";
 import { buildProviderContextMessages } from "../providerContextMessages.ts";
 import { makeSessionStartSlots } from "../sessionStartSlots.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { classifyOrchestrationErrorDetail as classifyProviderErrorDetail } from "../../provider/unoBilling.ts";
 import type { ProviderServiceError } from "../../provider/Errors.ts";
-import { providerFailureDetail, turnEndedInEvents } from "../../provider/startedTurn.ts";
+import {
+  providerFailureDetail,
+  RESTARTED_MID_TURN,
+  turnEndedInEvents,
+} from "../../provider/startedTurn.ts";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
 import { ProviderRegistry } from "../../provider/Services/ProviderRegistry.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
@@ -285,6 +291,7 @@ const make = Effect.gen(function* () {
   const textGeneration = yield* TextGeneration;
   const serverSettingsService = yield* ServerSettingsService;
   const serverConfig = yield* ServerConfig;
+  const sql = yield* SqlClient.SqlClient;
   const sandboxPolicy = Option.getOrUndefined(yield* Effect.serviceOption(HarnessSandboxPolicy));
   const providerRegistry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
   const handoffCap = handoffTokenCap(process.env.T3CODE_CONTEXT_HANDOFF_TOKEN_CAP);
@@ -353,6 +360,13 @@ const make = Effect.gen(function* () {
    * the harness is: a prewarm restart must never kill a running turn.
    */
   const turnsInFlight = new Map<string, number>();
+
+  /** A dead agent's chat reads "stopped" while a message in it waits for the next one. */
+  const holdsAgent = (
+    thread: OrchestrationThread,
+  ): thread is OrchestrationThread & { readonly session: OrchestrationSession } =>
+    thread.session !== null &&
+    (thread.session.status !== "stopped" || turnsInFlight.has(String(thread.id)));
 
   const appendProviderFailureActivity = (input: {
     readonly threadId: ThreadId;
@@ -550,13 +564,20 @@ const make = Effect.gen(function* () {
         .pipe(Effect.map((sessions) => sessions.find((session) => session.threadId === threadId)));
 
     let activeSession = yield* resolveActiveSession(threadId);
+    // A message that waited behind a dead agent brings up the next one itself:
+    // this message joins it there. A start of its own would end that agent.
+    const held = holdsAgent(thread);
+    if (activeSession === undefined && turnsInFlight.has(String(threadId))) {
+      yield* providerService.reviveSession(threadId).pipe(Effect.ignore);
+      activeSession = yield* resolveActiveSession(threadId);
+    }
     const priorAssistantReplyCount = thread.messages.filter(
       (msg) => msg.role === "assistant" && msg.text.trim().length > 0,
     ).length;
     if (
       shouldStartFreshBotMicrothread({
         isBotConversation: isAssistantChat,
-        hasActiveSession: activeSession !== undefined,
+        hasActiveSession: activeSession !== undefined || turnsInFlight.has(String(threadId)),
         priorAssistantReplyCount,
       })
     ) {
@@ -585,10 +606,7 @@ const make = Effect.gen(function* () {
       sessionStartSelections.delete(threadId);
       activeSession = undefined;
     }
-    const activeThreadSession =
-      thread.session !== null && thread.session.status !== "stopped" && activeSession
-        ? thread.session
-        : null;
+    const activeThreadSession = held && activeSession ? thread.session : null;
     if (
       activeThreadSession !== null &&
       activeSession !== undefined &&
@@ -767,8 +785,7 @@ const make = Effect.gen(function* () {
         });
       });
 
-    const existingSessionThreadId =
-      thread.session && thread.session.status !== "stopped" && activeSession ? thread.id : null;
+    const existingSessionThreadId = held && activeSession ? thread.id : null;
     if (existingSessionThreadId) {
       const runtimeModeChanged = thread.runtimeMode !== thread.session?.runtimeMode;
       const cwdChanged = effectiveCwd !== activeSession?.cwd;
@@ -1148,12 +1165,43 @@ const make = Effect.gen(function* () {
     heldTurnStarts.set(threadId, { events, watcher });
   });
 
+  /**
+   * Nothing holds the message any more: its turn ran, or it was called off. Not
+   * while this daemon stops: what it closes on the way out is not over.
+   */
+  const settleUnsent = (event: TurnStartRequestedEvent) =>
+    Effect.suspend(() =>
+      isDaemonStopping() ? Effect.void : forgetUnsent(sql, event.sequence),
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("provider command reactor couldn't clear a sent message", {
+          threadId: event.payload.threadId,
+          error,
+        }),
+      ),
+    );
+
+  /** Right before the agent gets the message (unsentMessages.ts). */
+  const handOver = (event: TurnStartRequestedEvent) =>
+    Effect.suspend(() =>
+      isDaemonStopping()
+        ? Effect.fail("Uno Work is restarting.")
+        : markHanding(sql, event.sequence).pipe(Effect.mapError((error) => error.message)),
+    ).pipe(
+      Effect.mapError(
+        (detail) =>
+          new ProviderAdapterRequestError({ provider: "uno-work", method: "turn/start", detail }),
+      ),
+      Effect.asVoid,
+    );
+
   /** The person stopped a chat whose turn waits for the folder: it never starts. */
   const dropHeldTurnStarts = Effect.fn("dropHeldTurnStarts")(function* (threadId: ThreadId) {
     const held = heldTurnStarts.get(threadId);
     if (held === undefined) return false;
     heldTurnStarts.delete(threadId);
     yield* Fiber.interrupt(held.watcher);
+    yield* Effect.forEach(held.events, settleUnsent, { discard: true });
     return true;
   });
 
@@ -1195,6 +1243,20 @@ const make = Effect.gen(function* () {
           originalCause: Cause.pretty(cause),
         }),
       ),
+      Effect.andThen(settleUnsent(event)),
+      Effect.andThen(
+        detail === RESTARTED_MID_TURN && turnEndedInEvents(cause) && !connectorWatches(event)
+          ? markMessage({
+              id: `cut-off:${event.sequence}`,
+              threadId,
+              messageId: event.payload.messageId,
+              cutOff: true,
+            }).pipe(
+              Effect.provideService(OrchestrationEngineService, orchestrationEngine),
+              Effect.ignore,
+            )
+          : Effect.void,
+      ),
     );
   };
 
@@ -1210,6 +1272,7 @@ const make = Effect.gen(function* () {
 
     const requestedThread = yield* resolveThread(event.payload.threadId);
     if (!requestedThread) {
+      yield* settleUnsent(event);
       return;
     }
 
@@ -1223,6 +1286,7 @@ const make = Effect.gen(function* () {
         turnId: null,
         createdAt: event.payload.createdAt,
       });
+      yield* settleUnsent(event);
       return;
     }
 
@@ -1388,7 +1452,8 @@ const make = Effect.gen(function* () {
     const inFlightKey = String(event.payload.threadId);
     yield* Effect.suspend(() => {
       turnsInFlight.set(inFlightKey, (turnsInFlight.get(inFlightKey) ?? 0) + 1);
-      return providerService.sendTurn(sendTurnRequest.value).pipe(
+      return providerService.sendTurn(sendTurnRequest.value, handOver(event)).pipe(
+        Effect.andThen(settleUnsent(event)),
         Effect.catchCause((cause) => turnStartFailed(event, cause)),
         Effect.ensuring(
           Effect.sync(() => {
@@ -1597,8 +1662,7 @@ const make = Effect.gen(function* () {
       });
       return;
     }
-    const hasSession = thread.session && thread.session.status !== "stopped";
-    if (!hasSession) {
+    if (!holdsAgent(thread)) {
       return yield* appendProviderFailureActivity({
         threadId: event.payload.threadId,
         kind: "provider.turn.interrupt.failed",
@@ -1778,7 +1842,7 @@ const make = Effect.gen(function* () {
 
     yield* dropHeldTurnStarts(thread.id);
     const now = event.payload.createdAt;
-    if (thread.session && thread.session.status !== "stopped") {
+    if (holdsAgent(thread)) {
       yield* providerService.stopSession({ threadId: thread.id });
     }
 
@@ -1801,6 +1865,10 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** A start that a Stop calls off half way leaves nothing to send later. */
+  const startTurnOf = (event: TurnStartRequestedEvent, options?: { readonly retry?: boolean }) =>
+    processTurnStartRequested(event, options).pipe(Effect.onInterrupt(() => settleUnsent(event)));
+
   const processDomainEvent = Effect.fn("processDomainEvent")(function* (
     event: ProviderIntentEvent,
     lane: ChatLaneContext,
@@ -1816,7 +1884,7 @@ const make = Effect.gen(function* () {
     switch (event.type) {
       case "thread.runtime-mode-set": {
         const thread = yield* resolveThread(event.payload.threadId);
-        if (!thread?.session || thread.session.status === "stopped") {
+        if (!thread || !holdsAgent(thread)) {
           return;
         }
         const cachedModelSelection = threadModelSelections.get(event.payload.threadId);
@@ -1828,7 +1896,7 @@ const make = Effect.gen(function* () {
         return;
       }
       case "thread.turn-start-requested":
-        yield* processTurnStartRequested(event);
+        yield* startTurnOf(event);
         return;
       case "thread.turn-interrupt-requested":
         yield* processTurnInterruptRequested(event, lane);
@@ -1864,12 +1932,16 @@ const make = Effect.gen(function* () {
       item.type === "assistant.session-prewarm"
         ? runSessionPrewarm(item)
         : item.type === "parallel-chats.turn-start-retry"
-          ? processTurnStartRequested(item.event, { retry: true })
+          ? startTurnOf(item.event, { retry: true })
           : processDomainEvent(item, lane),
     onDropped: (item) =>
       item.type === "assistant.session-prewarm"
         ? Effect.asVoid(Deferred.succeed(item.outcome, "skipped"))
-        : Effect.void,
+        : item.type === "thread.turn-start-requested"
+          ? settleUnsent(item)
+          : item.type === "parallel-chats.turn-start-retry"
+            ? settleUnsent(item.event)
+            : Effect.void,
     onFailure: (item, cause) =>
       item.type === "thread.turn-start-requested"
         ? turnStartFailed(item, cause)

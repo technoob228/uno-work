@@ -28,6 +28,7 @@ import {
 } from "./persistence/Services/ManagerConnectorPendingReplies.ts";
 import { makeSelfUpdateController } from "./selfUpdate.ts";
 import {
+  SELF_UPDATE_CONTINUE_COMMAND_PREFIX,
   readContinuedThreads,
   readDeferredUpdate,
   readRestartTurns,
@@ -39,7 +40,6 @@ import {
   DEFERRED_UPDATE_IDLE_MS,
 } from "./selfUpdateTurns.ts";
 import {
-  SELF_UPDATE_CONTINUE_COMMAND_PREFIX,
   continueTurnsAfterRestartWith,
   continueTurnsAfterSelfUpdateWith,
   makeSelfUpdateWatcherTick,

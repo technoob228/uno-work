@@ -43,6 +43,11 @@ import {
   runSelfUpdateWatcher,
 } from "./selfUpdateTurnsRuntime.ts";
 import { isDaemonStopping, watchDaemonStop } from "./daemonStopping.ts";
+import {
+  chatsLeftWaiting,
+  readMessagesLeftUnsent,
+  sendMessagesLeftUnsent,
+} from "./orchestration/unsentMessages.ts";
 import { ManagerConnectorPendingReplyRepositoryLive } from "./persistence/Layers/ManagerConnectorPendingReplies.ts";
 import { AnalyticsService } from "./telemetry/Services/AnalyticsService.ts";
 import { ServerAuth } from "./auth/Services/ServerAuth.ts";
@@ -529,6 +534,17 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
       ),
     );
 
+    // And before a new message can be told from the ones it still held.
+    const leftUnsent = yield* readMessagesLeftUnsent.pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : Effect.logWarning("restart: could not read the messages it still held", {
+              cause,
+            }).pipe(Effect.as({ messages: [], working: new Set<string>(), downSince: 0 })),
+      ),
+    );
+
     yield* Effect.logDebug("startup phase: starting orchestration reactors");
     yield* runStartupPhase(
       "reactors.start",
@@ -562,8 +578,9 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
     yield* Effect.forkScoped(
       runStartupPhase(
         "self-update.continue",
-        continueTurnsAfterSelfUpdate.pipe(
-          Effect.andThen(continueTurnsAfterRestart),
+        continueTurnsAfterSelfUpdate(chatsLeftWaiting(leftUnsent)).pipe(
+          Effect.andThen(continueTurnsAfterRestart(chatsLeftWaiting(leftUnsent))),
+          Effect.andThen(sendMessagesLeftUnsent(leftUnsent)),
           Effect.provide(ManagerConnectorPendingReplyRepositoryLive),
           Effect.ignore,
         ),

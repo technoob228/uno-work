@@ -18,6 +18,7 @@ import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { describeCron } from "../../uno2/botSchedules.logic";
+import { answerLabel, isAnswer } from "../../uno2/questionNumber";
 import type {
   BotCard,
   BotChoiceCard,
@@ -40,6 +41,14 @@ export type BotPromptSender = (text: string) => Promise<void> | void;
 /** What an option sends back: its value, else its label. */
 export function choiceAnswer(option: BotChoiceOption): string {
   return option.value?.trim() || option.label;
+}
+
+/** The button pressed here, if it is one of these: the next question's buttons are free. */
+export function pressedAmong(
+  options: readonly BotChoiceOption[] | undefined,
+  pressed: string | null,
+): string | null {
+  return options?.some((option) => choiceAnswer(option) === pressed) ? pressed : null;
 }
 
 /** Recommended first, keeping the bot's order otherwise. */
@@ -79,7 +88,7 @@ export function ChoiceOptions(props: {
   const answered = props.selected !== null;
   const locked = answered || props.closed === true;
   const isChosen = (option: BotChoiceOption) =>
-    answered && (props.selected === choiceAnswer(option) || props.selected === option.label);
+    props.selected !== null && isAnswer(option, props.selected);
   const stacked = props.options.some((option) => option.description);
 
   if (stacked) {
@@ -305,9 +314,7 @@ function ChoiceCardView(props: {
   if (locked && !busy && !expanded) {
     const selectedLabel =
       selected !== null
-        ? (props.card.options.find(
-            (opt) => choiceAnswer(opt) === selected || opt.label === selected,
-          )?.label ?? selected)
+        ? answerLabel(props.card.options, selected)
         : null;
     return (
       <div

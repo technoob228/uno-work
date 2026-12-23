@@ -39,6 +39,7 @@ import {
 } from "../Errors.ts";
 import { decideOrchestrationCommand } from "../decider.ts";
 import { createEmptyReadModel, projectEvent } from "../projector.ts";
+import { trackUnsentMessages } from "../unsentMessages.ts";
 import { OrchestrationProjectionPipeline } from "../Services/ProjectionPipeline.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import {
@@ -187,8 +188,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
               for (const nextEvent of eventBases) {
                 const savedEvent = yield* eventStore.append(nextEvent);
+                const activeTurnBefore =
+                  nextCommandReadModel.threads.find(({ id }) => id === savedEvent.aggregateId)
+                    ?.session?.activeTurnId ?? null;
                 nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
                 yield* projectionPipeline.projectEvent(savedEvent);
+                yield* trackUnsentMessages(sql, savedEvent, activeTurnBefore);
                 committedEvents.push(savedEvent);
               }
 

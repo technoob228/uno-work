@@ -1,4 +1,6 @@
 import {
+  type EventId,
+  CommandId,
   type ApprovalRequestId,
   DEFAULT_MODEL,
   defaultInstanceIdForDriver,
@@ -38,6 +40,7 @@ import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/proje
 import { ACCOUNT_SWITCH_NOTE_BODY } from "@t3tools/shared/planLimitRules";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
 import { isRestartCutOffError, tryAgainNoteBody } from "@t3tools/shared/turnErrorRetry";
+import { messagesNotSent, sendAgainCommandId } from "@t3tools/shared/unsentMessage";
 import { fileEditorOwnsSave } from "../lib/editableFocus";
 import { truncate } from "@t3tools/shared/String";
 import { isAssistantConversation } from "@t3tools/shared/assistantChat";
@@ -4806,6 +4809,42 @@ export default function ChatView(props: ChatViewProps) {
       setThreadError,
     ],
   );
+  const notSentMessages = useMemo(() => messagesNotSent(threadActivities), [threadActivities]);
+  const onSendAgain = useCallback(
+    async (messageId: MessageId, mark: EventId) => {
+      const api = readEnvironmentApi(environmentId);
+      if (!api || !activeThread) return;
+      setThreadError(activeThread.id, null);
+      try {
+        await api.orchestration.dispatchCommand({
+          type: "thread.turn.start",
+          commandId: CommandId.make(sendAgainCommandId(mark)),
+          threadId: activeThread.id,
+          // The computer has its words and files: the chat gets no second copy.
+          message: { messageId, role: "user", text: "", attachments: [] },
+          resend: true,
+          modelSelection: activeThread.modelSelection,
+          runtimeMode,
+          interactionMode,
+          createdAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        setThreadError(
+          activeThread.id,
+          error instanceof Error ? error.message : "Failed to send message.",
+        );
+      }
+    },
+    [activeThread, environmentId, interactionMode, runtimeMode, setThreadError],
+  );
+  // Undefined in most chats: the send above changes with every event, and would redraw each row.
+  const notSent = useMemo(
+    () =>
+      notSentMessages.size === 0
+        ? undefined
+        : { messages: notSentMessages, sendAgain: onSendAgain },
+    [notSentMessages, onSendAgain],
+  );
   const onRetryAfterReauth = useCallback(async () => {
     const api = readEnvironmentApi(environmentId);
     if (
@@ -5403,6 +5442,7 @@ export default function ChatView(props: ChatViewProps) {
                   onOpenTurnDiff={onOpenTurnDiff}
                   revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
                   onRevertUserMessage={onRevertUserMessage}
+                  notSent={notSent}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImage}
                   markdownCwd={gitCwd ?? undefined}

@@ -35,6 +35,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   type ThreadId,
+  type TurnCompletedPayload,
   TurnId,
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -68,7 +69,13 @@ import {
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
 } from "../Errors.ts";
-import { endStartedTurn } from "../startedTurn.ts";
+import {
+  agentDeath,
+  endReplacedTurn,
+  endStartedTurn,
+  RESTARTED_MID_TURN,
+  sessionAfterDeath,
+} from "../startedTurn.ts";
 import { mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
@@ -239,6 +246,12 @@ export interface AcpAgentProfile {
   readonly computerWorkspace?: boolean;
 }
 
+/**
+ * How long an agent may take to end its turn after Stop. Then its process goes:
+ * it held every later message of the chat for ever.
+ */
+const ACP_AGENT_INTERRUPT_SETTLE_TIMEOUT_MS = 10_000;
+
 export interface AcpAgentAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly displayName: string;
@@ -255,6 +268,8 @@ export interface AcpAgentAdapterOptions {
     readonly cwd: string;
   }) => ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly nativeEventLogger?: EventNdjsonLogger;
+  /** Test hook, see ACP_AGENT_INTERRUPT_SETTLE_TIMEOUT_MS. */
+  readonly interruptSettleTimeoutMs?: number;
   /**
    * The Uno Work environment brief. ACP has no system-prompt slot, so it
    * rides as a leading text block on the first prompt of a fresh session
@@ -314,8 +329,12 @@ interface SessionContext {
    */
   openToolCalls: Map<string, AcpToolCallState>;
   stopped: boolean;
+  /** Stopped to make way for a new session of the same chat. */
+  replaced: boolean;
   /** Done when `stopped` is set: with the reason when the agent ended by itself. */
   readonly ended: Deferred.Deferred<string | undefined>;
+  /** The turn that runs, if any: done when it is over. */
+  turnOver: Deferred.Deferred<void> | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -407,6 +426,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const serverConfig = yield* Effect.service(ServerConfig);
     const nativeEventLogger = options.nativeEventLogger;
+    const interruptSettleTimeoutMs =
+      options.interruptSettleTimeoutMs ?? ACP_AGENT_INTERRUPT_SETTLE_TIMEOUT_MS;
 
     const sessions = new Map<ThreadId, SessionContext>();
     const threadLocksRef = yield* SynchronizedRef.make(new Map<string, Semaphore.Semaphore>());
@@ -485,7 +506,11 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
       return Effect.succeed(ctx);
     };
 
-    const stopSessionInternal = (ctx: SessionContext, failure?: string) =>
+    const stopSessionInternal = (
+      ctx: SessionContext,
+      failure?: string,
+      exitKind: "graceful" | "error" = failure === undefined ? "graceful" : "error",
+    ) =>
       Effect.gen(function* () {
         if (ctx.stopped) return;
         ctx.stopped = true;
@@ -503,9 +528,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           provider: PROVIDER,
           threadId: ctx.threadId,
           payload:
-            failure === undefined
+            exitKind === "graceful" || failure === undefined
               ? { exitKind: "graceful" }
-              : { exitKind: "error", reason: failure },
+              : { exitKind, reason: failure },
         });
       });
 
@@ -526,7 +551,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             );
             return Effect.logWarning("acp agent ended by itself").pipe(
               Effect.annotateLogs({ provider: PROVIDER, threadId: ctx.threadId, detail }),
-              Effect.andThen(stopSessionInternal(ctx, detail)),
+              // With the lock: the next session starts once this one is put away.
+              Effect.andThen(withThreadLock(ctx.threadId, stopSessionInternal(ctx, detail))),
             );
           }),
         ),
@@ -643,6 +669,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
 
           const existing = sessions.get(input.threadId);
           if (existing && !existing.stopped) {
+            existing.replaced = true;
             yield* stopSessionInternal(existing);
           }
 
@@ -988,7 +1015,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             lastEmittedPromptUsage: undefined,
             openToolCalls: new Map(),
             stopped: false,
+            replaced: false,
             ended: yield* Deferred.make<string | undefined>(),
+            turnOver: undefined,
             pendingHarnessInstructions: joinNotes(
               resumeSessionId !== undefined && started.sessionId === resumeSessionId
                 ? undefined
@@ -1170,7 +1199,11 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         }).pipe(Effect.scoped),
       );
 
-    const sendTurn: AcpAgentAdapterShape["sendTurn"] = (input) =>
+    const sendTurn: AcpAgentAdapterShape["sendTurn"] = (
+      input,
+      startNextSession,
+      handOver = Effect.void,
+    ) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
         const refused = profile.refusePrompt?.(input.input ?? "");
@@ -1250,7 +1283,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           turnId,
           resumeCursor: liveCtx.session.resumeCursor,
         });
-        const endAsStopped = (liveCtx: SessionContext) =>
+        const emitEnd = (payload: TurnCompletedPayload) =>
           Effect.gen(function* () {
             yield* offerRuntimeEvent({
               type: "turn.completed",
@@ -1258,10 +1291,12 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               provider: PROVIDER,
               threadId: input.threadId,
               turnId,
-              payload: { state: "cancelled", stopReason: "cancelled" },
+              payload,
             });
-            return turnResult(liveCtx);
           });
+
+        const endAsStopped = (liveCtx: SessionContext) =>
+          Effect.as(emitEnd({ state: "cancelled", stopReason: "cancelled" }), turnResult(liveCtx));
 
         const runTurn = (liveCtx: SessionContext) =>
           Effect.gen(function* () {
@@ -1428,9 +1463,12 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         ) =>
           Deferred.await(endedCtx.ended).pipe(
             Effect.flatMap((reason) => {
-              if (reason === undefined) return Effect.succeed(turnResult(endedCtx));
+              if (reason === undefined && (stoppedByPerson() || !endedCtx.replaced)) {
+                return Effect.succeed(turnResult(endedCtx));
+              }
               // Some agents answer Stop by leaving: nothing broke.
               if (stoppedByPerson()) return stopped;
+              if (reason === undefined) return endReplacedTurn(PROVIDER, emitEnd);
               return Effect.fail(
                 new ProviderAdapterRequestError({
                   provider: PROVIDER,
@@ -1443,32 +1481,46 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
 
         return yield* withPromptLock(
           input.threadId,
-          Effect.suspend(() => {
+          Effect.gen(function* () {
             // Another session may be here by now, or none: the agent can die on
-            // the message this one waited for.
-            const liveCtx = sessions.get(input.threadId) ?? ctx;
+            // the message this one waited for. A session on its way up holds
+            // the thread's lock.
+            let liveCtx = yield* withThreadLock(
+              input.threadId,
+              Effect.sync(() => sessions.get(input.threadId) ?? ctx),
+            );
             if (liveCtx.stopped) {
-              return whenSessionEnds(liveCtx, Effect.succeed(turnResult(liveCtx)));
+              const reason = yield* Deferred.await(liveCtx.ended);
+              if (stoppedByPerson() || (reason === undefined && !liveCtx.replaced)) {
+                return turnResult(liveCtx);
+              }
+              const next = yield* sessionAfterDeath({
+                provider: PROVIDER,
+                reason: reason ?? RESTARTED_MID_TURN,
+                startNextSession,
+                liveSession: () => sessions.get(input.threadId),
+              });
+              if (next === undefined) return turnResult(liveCtx);
+              liveCtx = next;
             }
+            const session = liveCtx;
+            yield* handOver;
+            const turnOver = yield* Deferred.make<void>();
+            session.turnOver = turnOver;
+            const withItsSession = whenSessionEnds(session, endAsStopped(session));
             // The prompt ends with its session, or it would hold the lock
             // of this chat for an agent that is gone.
-            return Effect.raceFirst(
-              runTurn(liveCtx),
-              whenSessionEnds(liveCtx, endAsStopped(liveCtx)),
-            ).pipe(
-              endStartedTurn((payload) =>
-                Effect.gen(function* () {
-                  yield* offerRuntimeEvent({
-                    type: "turn.completed",
-                    ...(yield* makeEventStamp()),
-                    provider: PROVIDER,
-                    threadId: input.threadId,
-                    turnId,
-                    payload,
-                  });
-                }),
+            return yield* Effect.raceFirst(
+              runTurn(session).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.flatMap(agentDeath(session.acp), (death) => {
+                    if (Option.isSome(death)) return withItsSession;
+                    return stoppedByPerson() ? endAsStopped(session) : Effect.failCause(cause);
+                  }),
+                ),
               ),
-            );
+              withItsSession,
+            ).pipe(endStartedTurn(emitEnd), Effect.ensuring(Deferred.succeed(turnOver, undefined)));
           }),
         );
       });
@@ -1504,7 +1556,25 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         const ctx = yield* requireSession(threadId);
         yield* settleAsCancelled(ctx.pendingApprovals);
         yield* settleUserInputs(ctx.pendingUserInputs);
+        const { turnOver } = ctx;
         yield* Effect.ignore(ctx.acp.cancel);
+        if (turnOver === undefined) return;
+        const over = yield* Deferred.await(turnOver).pipe(
+          Effect.timeoutOption(interruptSettleTimeoutMs),
+        );
+        if (Option.isSome(over)) return;
+        yield* Effect.logWarning("acp agent did not end its turn after Stop; restarting it").pipe(
+          Effect.annotateLogs({
+            provider: PROVIDER,
+            threadId,
+            timeoutMs: interruptSettleTimeoutMs,
+          }),
+        );
+        // The turn reads stopped, and what was sent since goes to the next process.
+        yield* withThreadLock(
+          threadId,
+          stopSessionInternal(ctx, `${options.displayName} did not stop when asked`, "graceful"),
+        );
       });
 
     const respondToRequest: AcpAgentAdapterShape["respondToRequest"] = (
@@ -1563,10 +1633,13 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         return { threadId, turns: ctx.turns };
       });
 
-    const stopSession: AcpAgentAdapterShape["stopSession"] = (threadId) =>
+    const stopSession: AcpAgentAdapterShape["stopSession"] = (threadId, replaced = false) =>
       withThreadLock(
         threadId,
-        Effect.flatMap(requireSession(threadId), (ctx) => stopSessionInternal(ctx)),
+        Effect.flatMap(requireSession(threadId), (ctx) => {
+          ctx.replaced = replaced;
+          return stopSessionInternal(ctx);
+        }),
       );
 
     const listSessions: AcpAgentAdapterShape["listSessions"] = () =>
@@ -1591,6 +1664,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
       provider: PROVIDER,
       capabilities: {
         sessionModelSwitch: "in-session",
+        holdsMessages: true,
         ...(profile.computerWorkspace === true ? { computerWorkspace: true } : {}),
       },
       startSession,

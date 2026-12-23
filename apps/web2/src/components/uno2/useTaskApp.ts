@@ -8,10 +8,12 @@
  */
 import { useMemo } from "react";
 
+import type { AnswerSent } from "../../uno2/answerDraft";
 import { botErrorText } from "../../uno2/botErrorText";
 import { useHumanTaskActions } from "../../uno2/humanTasksApi";
 import { useLater, useLaterActions } from "../../uno2/laterApi";
 import { addLater, type LaterItem, laterMessage } from "../../uno2/laterList.logic";
+import { questionOver } from "../../uno2/questionNumber";
 import { useBurstActions } from "../../uno2/sharedBoardApi";
 import {
   groupTasks,
@@ -152,13 +154,30 @@ export function useTaskPageActions(group: TaskAppGroup) {
       attempt("Couldn't start it again", () =>
         human.retryTask.mutateAsync({ ...target, wish: title }),
       ),
-    /** Words for the task: an answer, a correction on the way, or another round. */
-    tell: (text: string) =>
-      attempt("Couldn't send", () =>
-        outcome.state === "waiting" || outcome.state === "working"
-          ? steerTask.mutateAsync({ ...target, input: { text } })
-          : human.rejectTask.mutateAsync({ ...target, comment: text, wish: title, active: false }),
-      ),
+    /**
+     * Words for the task: an answer, a correction on the way, or another round.
+     * `question`: the one they answer, NO_QUESTION when none was on screen. Words to a question
+     * never start a round, even if the task is over by now.
+     */
+    tell: async (text: string, question?: string): Promise<AnswerSent> => {
+      let refused = false;
+      const sent = await attempt("Couldn't send", async () => {
+        if (!question && outcome.state !== "waiting" && outcome.state !== "working") {
+          return human.rejectTask.mutateAsync({
+            ...target,
+            comment: text,
+            wish: title,
+            active: false,
+          });
+        }
+        const input = { text, ...(question === undefined ? {} : { question_id: question }) };
+        return steerTask.mutateAsync({ ...target, input }).catch((error: unknown) => {
+          refused = questionOver(error) !== null;
+          throw error;
+        });
+      });
+      return sent ? "sent" : refused ? "refused" : "failed";
+    },
   };
 }
 

@@ -70,6 +70,12 @@ export function fileNameOf(path: string): string {
   );
 }
 
+/** The folder a file lies in, with the slash at its end. */
+export function folderOf(path: string): string {
+  const file = path.replace(/[\\/]+$/, "");
+  return file.slice(0, file.length - fileNameOf(file).length);
+}
+
 /** The key of the copy of `path` in `folder`; whoever downloads it gets the file's own name. */
 export function copyKeyIn(folder: string, path: string): string {
   return `${folder}/${fileNameOf(path)}`;
@@ -207,26 +213,37 @@ export const LISTED_LINKS_MAX = 200;
  * with this very file. `maybe`: only the name is the same - a copy made before
  * copies were marked, from another folder or computer, or a file the person
  * put in the Drive. Never drop a `maybe`: it can be this file, open to anyone.
+ * `beside`: marked with another name of the same kind in the same folder. When
+ * the folder has no such file anymore, that may be this one before a rename.
  */
 export function driveLinksToFile(
   shares: ReadonlyArray<FilesDriveShare>,
   file: { readonly path: string; readonly computer: string },
-): { readonly sure: FilesDriveShare[]; readonly maybe: FilesDriveShare[] } {
+): {
+  readonly sure: FilesDriveShare[];
+  readonly maybe: FilesDriveShare[];
+  readonly beside: FilesDriveShare[];
+} {
   const name = fileNameOf(file.path).normalize("NFC");
-  const marks = `${fileMark(file.path, file.computer)}${markOf(name)}/`;
+  const folder = folderOf(file.path);
+  const kindOf = (fileName: string) => /\.[^.]+$/.exec(fileName)?.[0].toLowerCase();
   const sure: FilesDriveShare[] = [];
   const maybe: FilesDriveShare[] = [];
+  const beside: FilesDriveShare[] = [];
   for (const share of shares) {
     const at = share.key.lastIndexOf("/") + 1;
     const own = OWN_FOLDER_IN_KEY.test(share.key);
     const keyName = share.key.slice(at).normalize("NFC");
-    if (own && keyName === name && share.key.slice(0, at).endsWith(marks)) sure.push(share);
+    const marks = `${fileMark(`${folder}${keyName}`, file.computer)}${markOf(keyName)}/`;
+    const fromFolder = own && share.key.slice(0, at).endsWith(marks);
+    if (fromFolder && keyName === name) sure.push(share);
+    else if (fromFolder && kindOf(keyName) === kindOf(name)) beside.push(share);
     // "report (2).pdf" beside "report.pdf": a second copy, before copies had their own folders.
     else if (keyName === name || (!own && copyNameOf(share.key)?.normalize("NFC") === name)) {
       maybe.push(share);
     }
   }
-  return { sure, maybe };
+  return { sure, maybe, beside };
 }
 
 /** The copy a turned off link leaves in Uno Drive, when the person may delete it. */

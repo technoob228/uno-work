@@ -1613,6 +1613,7 @@ export function SummonBar() {
                 await sendToBot(followUpText, {
                   includeScreen: false,
                   ...(opts?.forceBotDirect ? { forceBotDirect: true } : {}),
+                  ...(opts?.shownText ? { shownText: opts.shownText } : {}),
                 });
               }}
               onCollapse={() => {

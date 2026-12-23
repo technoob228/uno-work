@@ -234,7 +234,7 @@ export function SummonReplyPane(props: {
   readonly onChooseBotCard: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
   readonly onSendFollowUp: (
     text: string,
-    options?: { readonly forceBotDirect?: boolean },
+    options?: { readonly forceBotDirect?: boolean; readonly shownText?: string },
   ) => Promise<void>;
   readonly onCollapse?: () => void;
 }) {
@@ -400,7 +400,9 @@ export function SummonReplyPane(props: {
         <SummonRichCards
           cards={reply.cards}
           busy={props.busy}
-          onChooseOption={(answer) => void props.onSendFollowUp(answer)}
+          onChooseOption={(answer, label) =>
+            void props.onSendFollowUp(answer, { shownText: label })
+          }
         />
       ) : null}
 

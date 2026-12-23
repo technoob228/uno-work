@@ -44,6 +44,9 @@ import {
 
 import type { UpdaterStatus } from "./selfUpdate.ts";
 
+/** Command ids of the continuations sent after an update restart. */
+export const SELF_UPDATE_CONTINUE_COMMAND_PREFIX = "self-update-continue:";
+
 /** "Update when they finish" never waits longer than this. */
 export const DEFERRED_UPDATE_MAX_WAIT_MS = 30 * 60_000;
 /**

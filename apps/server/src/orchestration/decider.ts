@@ -15,6 +15,7 @@ import {
 import { findMarkedAssistantChat, isAssistantConversation } from "@t3tools/shared/assistantChat";
 
 import { OrchestrationCommandInvariantError } from "./Errors.ts";
+import { sentAgain } from "./messageSentAgain.ts";
 import {
   listThreadsByProjectId,
   requireProject,
@@ -1554,9 +1555,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           updatedAt: command.createdAt,
         },
       };
+      const messageEvent = command.resend ? sentAgain(mkTurnBase(), command) : userMessageEvent;
       const turnStartRequestedEvent: Omit<OrchestrationEvent, "sequence"> = {
         ...mkTurnBase(),
-        causationEventId: userMessageEvent.eventId,
+        causationEventId: messageEvent.eventId,
         type: "thread.turn-start-requested",
         payload: {
           threadId: command.threadId,
@@ -1616,7 +1618,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         ...(wakeEvent === null ? [] : [wakeEvent]),
         ...(pauseBotHandlerEvent === null ? [] : [pauseBotHandlerEvent]),
         ...(takeControlEvent === null ? [] : [takeControlEvent]),
-        userMessageEvent,
+        messageEvent,
         turnStartRequestedEvent,
       ];
     }

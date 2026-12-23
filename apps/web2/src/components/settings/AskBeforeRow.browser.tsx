@@ -65,7 +65,7 @@ it("everything is off until the person switches a kind on", async () => {
   await page.getByText("Sending email").click();
   expect(saved).toHaveBeenLastCalledWith({ askBefore: ["email"] });
   await expect.element(page.getByText("Agents ask before 1 of 7", { exact: false })).toBeVisible();
-  await page.screenshot({ path: "/private/tmp/ask-before.png" });
+  await page.screenshot({ path: "/tmp/ask-before.png" });
   await page.getByText("Sending email").click();
   expect(saved).toHaveBeenLastCalledWith({ askBefore: [] });
 });
