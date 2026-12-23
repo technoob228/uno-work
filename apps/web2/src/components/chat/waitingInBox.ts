@@ -25,11 +25,13 @@ import { useComposerDropStore } from "./chatDrop";
 
 const chatOf = (draft: DraftThreadState) => scopeThreadRef(draft.environmentId, draft.threadId);
 
-function filesLabel(box: ChatBox): string | null {
-  const [first, ...others] = [...box.files, ...box.videos];
-  if (!first) return null;
-  return others.length > 0 ? `${first.name} and ${others.length} more` : first.name;
+function namesLabel([first, ...others]: ReadonlyArray<string>): string | null {
+  if (first === undefined) return null;
+  return others.length > 0 ? `${first} and ${others.length} more` : first;
 }
+
+const filesLabel = (box: ChatBox) =>
+  namesLabel([...box.files, ...box.videos].map((file) => file.name));
 
 const quotesOf = (chat: ThreadId) => useComposerQuotesStore.getState().items[chat] ?? [];
 const voiceClipsOf = (chat: ThreadId) => useVoiceRecordingStore.getState().items[chat] ?? [];
@@ -59,6 +61,8 @@ export function draftHolds(draftId: DraftId): boolean {
   const { session: recording, items } = useScreenRecordingStore.getState();
   return (
     filesLabel(chatBox(chatOf(session))) !== null ||
+    // The note of what to attach again would go with the other message.
+    useChatBoxFiles.getState().gone[scopedThreadKey(chatOf(session))] !== undefined ||
     items[chat] !== undefined ||
     (recording.phase !== "idle" && recording.threadKey === chat) ||
     voiceClipsOf(chat).length > 0 ||
@@ -68,18 +72,19 @@ export function draftHolds(draftId: DraftId): boolean {
 
 /**
  * What lies in the boxes beside words and pictures, by `scopedThreadKey`: files
- * and videos of every chat, and recordings and quotes of the unsent ones.
+ * and videos of every chat (or the names of those that didn't stay), and
+ * recordings and quotes of the unsent ones.
  */
 export function useWaitingBesideWords(): Readonly<Record<string, string>> {
   const drafts = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   // A video reports its progress many times a second; the names stay the same.
   const files = useChatBoxFiles(
-    useShallow(({ boxes }) =>
+    useShallow(({ boxes, gone }) =>
       Object.fromEntries(
-        Object.entries(boxes).flatMap(([chat, box]) => {
-          const label = filesLabel(box);
-          return label === null ? [] : [[chat, label]];
-        }),
+        [
+          ...Object.entries(gone).map(([chat, names]) => [chat, namesLabel(names)] as const),
+          ...Object.entries(boxes).map(([chat, box]) => [chat, filesLabel(box)] as const),
+        ].flatMap(([chat, label]) => (label === null ? [] : [[chat, label]])),
       ),
     ),
   );

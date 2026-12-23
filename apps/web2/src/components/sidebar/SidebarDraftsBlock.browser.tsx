@@ -13,6 +13,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 }));
 
 const { useComposerDraftStore } = await import("../../composerDraftStore");
+const { useChatBoxFiles } = await import("../chat/chatBoxFiles");
 const { SidebarDraftsBlock } = await import("./SidebarDraftsBlock");
 
 const leave = (count: number) => {
@@ -29,6 +30,7 @@ const rows = () =>
 beforeEach(() => {
   navigate.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+  useChatBoxFiles.setState({ boxes: {}, gone: {} });
 });
 
 it("the message left last is on top, and the ones past the fifth are a click away", async () => {
@@ -51,4 +53,25 @@ it("a short list has nothing to unfold", async () => {
   await render(<SidebarDraftsBlock />);
   expect(rows()).toHaveLength(5);
   await expect.element(page.getByTestId("sidebar-drafts-more")).not.toBeInTheDocument();
+});
+
+it("a draft whose only file didn't survive a reload stays, says so, and goes with its cross", async () => {
+  useComposerDraftStore.setState({
+    draftThreadsByThreadKey: { d1: { environmentId: "env", threadId: "t1" } as never },
+  });
+  useChatBoxFiles.setState({ gone: { "env:t1": ["passport.pdf"], "env:t2": ["a.pdf", "b.pdf"] } });
+  await render(<SidebarDraftsBlock />);
+  const items = () => [...document.querySelectorAll("li")].map((row) => row.textContent);
+  expect(items()).toEqual(["passport.pdfAttach again", "a.pdf and 1 moreAttach again"]);
+
+  await userEvent.click(
+    page.getByTitle("passport.pdf is no longer attached. Attach it again to send it."),
+  );
+  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { draftId: "d1" } }));
+
+  await userEvent.click(page.getByRole("button", { name: "Discard passport.pdf" }));
+  expect(items()).toEqual(["a.pdf and 1 moreAttach again"]);
+  await userEvent.click(page.getByRole("button", { name: "Discard a.pdf and 1 more" }));
+  await expect.element(page.getByTestId("sidebar-drafts")).not.toBeInTheDocument();
+  expect(useChatBoxFiles.getState().gone).toEqual({});
 });
