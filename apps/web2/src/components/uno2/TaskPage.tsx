@@ -153,7 +153,7 @@ function WorkingNote(props: { readonly group: TaskAppGroup }) {
     <>
       {failed ? (
         <p className="text-sm leading-6 text-foreground" data-testid="task-trying-again">
-          The last try didn't finish, so it's trying again by itself.{" "}
+          The last try didn't finish, so it's trying again.{" "}
           <span className="text-muted-foreground">{failureReason(before)}</span>
         </p>
       ) : null}
@@ -267,7 +267,10 @@ function Details(props: { readonly group: TaskAppGroup }) {
   const computers = useConnectedComputers();
   const asked = task.wish?.trim() || task.goal?.trim() || "";
   const raw = outcome.state === "failed" ? [task.error, task.summary] : [];
-  const log = raw.filter((text) => text?.trim() && text !== outcome.text).join("\n");
+  const said = raw
+    .map((text) => text?.trim() ?? "")
+    .filter((text) => text && text !== outcome.text);
+  const log = [...new Set(said)].join("\n");
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <section className="border-t border-border/60 pt-3">

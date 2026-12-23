@@ -31,7 +31,6 @@
     "components/SidebarEnvSwitcher.tsx": 1,
     "components/SidebarWorkspaceSwitcher.tsx": 1,
     "components/uno2/BotDynamicBlocks.tsx": 2,
-    "components/uno2/BotTaskTrace.tsx": 1,
     "screenRecording/RecordingCards.tsx": 1
   },
   "switch-recolor": {
@@ -282,7 +281,7 @@
     "components/uno2/BotMessageContent.tsx": 5,
     "components/uno2/BotSchedules.tsx": 3,
     "components/uno2/BotSettingsSections.tsx": 3,
-    "components/uno2/BotTaskTrace.tsx": 9,
+    "components/uno2/BotTaskTrace.tsx": 6,
     "components/uno2/FluidAppsView.tsx": 1,
     "components/uno2/FluidBotView.tsx": 10,
     "components/uno2/HomeBotSections.tsx": 2,
