@@ -11,14 +11,17 @@ import { INBOX_PENDING_FOR_YOU_BODY_PREFIX, type InboxItem } from "@t3tools/cont
 import { type InboxEntry, isNeedsYou, isSnoozed } from "./inboxStore";
 
 /**
- * A question nobody answered for this long is history: it stays in the list,
- * but no longer calls. An approval waits until it is answered.
+ * A question or a request nobody answered for this long is history: it stays
+ * in the list, but no longer calls. The agent that asked for an Allow has long
+ * given up on it by then.
  */
 export const QUESTION_WAITS_MS = 3 * 24 * 60 * 60_000;
+export const APPROVAL_WAITS_MS = 24 * 60 * 60_000;
 
 export function itemWaitsForYou(item: InboxItem, nowMs: number): boolean {
   if (!isNeedsYou(item) || item.readAt !== null || isSnoozed(item, nowMs)) return false;
-  return item.kind === "agent.approval" || nowMs - Date.parse(item.updatedAt) < QUESTION_WAITS_MS;
+  const waitsMs = item.kind === "agent.approval" ? APPROVAL_WAITS_MS : QUESTION_WAITS_MS;
+  return nowMs - Date.parse(item.updatedAt) < waitsMs;
 }
 
 export function inboxThreadKey(item: Pick<InboxEntry, "environmentId" | "open">): string | null {
@@ -37,13 +40,19 @@ export interface ChatsOutOfTheQueue {
   readonly putAway: ReadonlySet<string>;
   /** Chats an agent started and leads: what waits in them is that agent's to answer. */
   readonly ledByAgent: ReadonlySet<string>;
+  /** Chats whose agent is gone with its approval unanswered: an Allow reaches nobody. */
+  readonly gone: ReadonlySet<string>;
 }
 
-const NO_CHATS: ChatsOutOfTheQueue = { putAway: new Set(), ledByAgent: new Set() };
+const NO_CHATS: ChatsOutOfTheQueue = {
+  putAway: new Set(),
+  ledByAgent: new Set(),
+  gone: new Set(),
+};
 
 /**
- * The items that wait: every approval, and one question per chat (the newest;
- * `entries` come newest first).
+ * The items that wait: every approval someone still acts on, and one question
+ * per chat (the newest; `entries` come newest first).
  */
 export function waitingInboxItems(
   entries: ReadonlyArray<InboxEntry>,
@@ -53,8 +62,8 @@ export function waitingInboxItems(
   const asked = new Set<string>();
   return entries.filter((item) => {
     if (!itemWaitsForYou(item, nowMs)) return false;
-    if (item.kind === "agent.approval") return true;
     const key = inboxThreadKey(item);
+    if (item.kind === "agent.approval") return key === null || !chats.gone.has(key);
     if (key === null) return true;
     if (chats.putAway.has(key) || asked.has(key)) return false;
     if (

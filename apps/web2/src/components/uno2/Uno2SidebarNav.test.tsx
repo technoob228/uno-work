@@ -252,7 +252,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(html).not.toMatch(SIDE_STRIPE);
   });
 
-  it("lists in Needs you what waits only in the Inbox, and counts it on the bell", async () => {
+  it("lists in Needs you what waits only in the Inbox", async () => {
     const founder = workspacePresetTemplate("founder");
     setWorkspaceState((state) => ({
       ui: {
@@ -262,8 +262,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
       },
     }));
     const client = await seededClient();
-    const countOf = (html: string) => Number(html.match(/Inbox · (\d+) waiting for you/)?.[1] ?? 0);
-    const before = countOf(renderSidebar(client));
+    expect(renderSidebar(client)).not.toContain("sidebar-needs-you-inbox-");
     inboxState.waiting = [
       {
         environmentId: "env",
@@ -278,7 +277,6 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
       const html = renderSidebar(client);
       expect(html).toContain('data-testid="sidebar-needs-you-inbox-inb_1"');
       expect(html).toContain("Create a new Uno computer");
-      expect(countOf(html)).toBe(before + 1);
     } finally {
       inboxState.waiting = [];
     }
@@ -709,24 +707,11 @@ describe("the sidebar's apps", () => {
     expect(elecHtml).toContain("pt-[60px]");
   });
 
-  it("always has a way into the Inbox, a bell that says what waits", async () => {
-    // 22.12: agents say "it's in your Inbox", and 2.0 had no Inbox to open.
+  it("has no counter among the places: they are dragged, and it slid from under the pointer", async () => {
+    // The bell is in the header beside Search (22.12, `InboxBell.browser.tsx`).
     const html = renderSidebar(await seededClient());
-    const bell = html.match(/<button[^>]*data-testid="inbox-bell"[^>]*>/);
-    expect(bell).not.toBeNull();
-    // Cooper's waiting question is in the number, whether or not a Needs you block is on.
-    expect(bell![0]).toMatch(/aria-label="Inbox · \d+ waiting for you"/);
-    expect(html).toContain('data-testid="inbox-bell-count"');
-  });
-
-  it("moves the bell aside on section hover (still clickable) so it never overlaps the reorder dots button", async () => {
-    const html = renderSidebar(await seededClient());
-    const match = html.match(/<button[^>]*data-testid="inbox-bell"[^>]*>/);
-    expect(match).not.toBeNull();
-    expect(match![0]).toContain("group-hover/sec:me-7");
-    expect(match![0]).toContain("group-focus-within/sec:me-7");
-    expect(match![0]).not.toContain("pointer-events-none");
-    expect(match![0]).not.toContain("opacity-0");
-    expect(html).not.toMatch(SIDE_STRIPE);
+    expect(html).toContain('data-testid="uno2-places"');
+    expect(html).not.toContain('data-testid="inbox-bell"');
+    expect(html).not.toContain("uno2-home-needs-you-count");
   });
 });

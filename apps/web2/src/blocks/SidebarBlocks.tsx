@@ -201,7 +201,8 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
       <li key={`inbox:${item.environmentId}:${item.id}`} className="list-none">
         <button
           type="button"
-          onClick={() => void openInboxItem(item)}
+          // Nowhere to go (a request without a chat): the list, where it is answered.
+          onClick={() => (item.open === null ? openList(true) : void openInboxItem(item))}
           title={item.body ?? item.title}
           data-testid={`sidebar-needs-you-inbox-${item.id}`}
           className={cn(SIDEBAR_ROW_CLASS, sidebarRowStateClass(false))}

@@ -1,11 +1,11 @@
 /**
  * Uno Work 2.0 sidebar body (WORK_V2_SIMPLIFICATION.md), calm like Settings:
  *
- *   ⌂  ▦  ▢              ◔ 2  ← Home · Apps · Files as one row of icons (the
- *                                 name grows on hover, as v1's top row); the
- *                                 bell opens the Inbox, its number is
- *                                 everything that waits for you. Files
+ *   ⌂  ▦  ▢                   ← Home · Apps · Files as one row of icons (the
+ *                                 name grows on hover, as v1's top row). Files
  *                                 beside a bot or a thread opens in the panel.
+ *                                 What waits for you is the bell above, beside
+ *                                 Search (`SidebarDHeader`).
  *
  *   BOTS                 +      ← `+`: New bot (a name, Create)
  *   (C) Cooper           •      ← dot = waiting for you; muted count = running
@@ -125,7 +125,6 @@ import {
 import { formatSummonShortcutLabel } from "./summonBar.logic";
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFullscreenFiles } from "../files/filesPanelTab";
-import { InboxBell } from "../inbox/InboxBell";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
 import { useBotChatDrop } from "../sidebar/useSidebarChatDrag";
@@ -699,17 +698,12 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       <TopBarPinnedApps
         pins={pinnedAppItems}
         apps={connectedApps}
-        maxInline={3}
+        maxInline={4}
         onOpen={(pin) => {
           closeOverlay();
           openPinnedItem(pin);
         }}
         onUnpin={unpinItem}
-      />
-      {/* On hover it steps aside for the reorder dots and stays a button you can click. */}
-      <InboxBell
-        variant="row"
-        className="ms-auto transition-[margin] group-hover/sec:me-7 group-focus-within/sec:me-7"
       />
     </nav>
   );

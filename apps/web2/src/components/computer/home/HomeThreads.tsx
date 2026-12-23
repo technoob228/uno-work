@@ -53,6 +53,7 @@ import { Button } from "../../ui/button";
 import { BotNeedsYouRows, useBotNeedsYouItems } from "../../uno2/HomeBotSections";
 import { toastManager } from "../../ui/toast";
 import {
+  agentChatStillWaits,
   approvalQuestion,
   attentionThreads,
   canMarkHomeChatDone,
@@ -303,6 +304,7 @@ export function useWaitingInboxItems(
   return useMemo(() => {
     const putAway = new Set<string>();
     const ledByAgent = new Set<string>();
+    const gone = new Set<string>();
     for (const thread of threads) {
       const key = `${thread.environmentId}:${thread.id}`;
       const snoozed = thread.snoozedUntil ? Date.parse(thread.snoozedUntil) > now : false;
@@ -310,8 +312,9 @@ export function useWaitingInboxItems(
         putAway.add(key);
       }
       if (isAgentStartedChat(thread) && !isPersonCallPending(thread)) ledByAgent.add(key);
+      if (thread.hasPendingApprovals && !agentChatStillWaits(thread)) gone.add(key);
     }
-    return waitingInboxItems(entries, now, { putAway, ledByAgent });
+    return waitingInboxItems(entries, now, { putAway, ledByAgent, gone });
   }, [entries, now, threads]);
 }
 

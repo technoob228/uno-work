@@ -34,9 +34,12 @@ function entry(id: string, overrides: Partial<InboxEntry> = {}): InboxEntry {
 const ids = (items: ReadonlyArray<InboxEntry>) => items.map((item) => item.id);
 
 describe("what waits for the person", () => {
-  it("an approval waits until it is answered, a question for three days", () => {
+  it("an approval waits for a day, a question for three", () => {
     const old = { updatedAt: ago(4 * 24 * HOUR) };
-    expect(itemWaitsForYou(entry("a", { kind: "agent.approval", ...old }), NOW)).toBe(true);
+    const approval = (hours: number) =>
+      entry("a", { kind: "agent.approval", updatedAt: ago(hours * HOUR) });
+    expect(itemWaitsForYou(approval(23), NOW)).toBe(true);
+    expect(itemWaitsForYou(approval(25), NOW)).toBe(false);
     expect(itemWaitsForYou(entry("q", old), NOW)).toBe(false);
     expect(itemWaitsForYou(entry("q"), NOW)).toBe(true);
     expect(itemWaitsForYou(entry("read", { readAt: ago(0) }), NOW)).toBe(false);
@@ -72,8 +75,23 @@ describe("what waits for the person", () => {
     const waiting = waitingInboxItems(items, NOW, {
       putAway: new Set(["env:chat-archived"]),
       ledByAgent: new Set(["env:chat-led", "env:chat-led-2"]),
+      gone: new Set(),
     });
     expect(ids(waiting)).toEqual(["archived-approval", "key"]);
+  });
+
+  it("an approval of a chat whose agent is gone doesn't call: an Allow reaches nobody", () => {
+    const items = [
+      entry("dead", { kind: "agent.approval" }),
+      entry("live", { kind: "agent.approval" }),
+      entry("no-chat", { kind: "agent.approval", open: null }),
+    ];
+    const waiting = waitingInboxItems(items, NOW, {
+      putAway: new Set(),
+      ledByAgent: new Set(),
+      gone: new Set(["env:chat-dead"]),
+    });
+    expect(ids(waiting)).toEqual(["live", "no-chat"]);
   });
 
   it("counts a waiting chat once, by its row or by its item", () => {

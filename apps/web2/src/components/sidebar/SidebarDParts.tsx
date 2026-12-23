@@ -57,7 +57,7 @@ import { FIX_WORK_COPY } from "../../fixWork/fixWork";
 import { SidebarDNetworkButton } from "./SidebarDNetworkButton";
 import { SidebarPinRow } from "./SidebarPinRow";
 import { isWebApp } from "../../webMode";
-import { BellPanel } from "../inbox/InboxBell";
+import { BellPanel, InboxBell } from "../inbox/InboxBell";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarHeader, useSidebar } from "../ui/sidebar";
@@ -303,6 +303,8 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
 /**
  * Account and computer on top, Search ⌘K as an icon. No footer. New chat is Home
  * right below (15.10: a second New chat icon up here squeezed the account name).
+ * Work 2.0: the Inbox's bell beside Search — outside the sections below, which
+ * are dragged and grow a reorder handle under the pointer.
  */
 export const SidebarDHeader = memo(function SidebarDHeader(props: {
   isElectron: boolean;
@@ -310,6 +312,8 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
   compactNetwork?: boolean;
   /** Work 2.0 in a browser: no network button (it is Settings → Network there). */
   hideNetwork?: boolean;
+  /** Work 2.0: the bell with what waits for you. */
+  inbox?: boolean;
 }) {
   const computerName = useSidebarDComputerName();
   const openPalette = useCommandPaletteStore((store) => store.setOpen);
@@ -320,6 +324,7 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
       {props.hideNetwork ? null : (
         <SidebarDNetworkButton iconOnly={props.compactNetwork === true} />
       )}
+      {props.inbox ? <InboxBell variant="header" /> : null}
       <SidebarDHeaderIcon
         label="Search"
         hint={`Search commands, projects and chats · ${searchShortcut()}`}

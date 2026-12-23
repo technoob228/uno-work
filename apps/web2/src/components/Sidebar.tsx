@@ -4244,7 +4244,7 @@ export default function Sidebar() {
     return (
       <MachineIdentityProvider identities={machineIdentities}>
         {unoWorkV2 ? (
-          <SidebarDHeader isElectron={isElectron} hideNetwork />
+          <SidebarDHeader isElectron={isElectron} hideNetwork inbox />
         ) : (
           <SidebarChromeHeader isElectron={isElectron} />
         )}
@@ -5389,6 +5389,7 @@ export default function Sidebar() {
             compactNetwork={unoWorkV2}
             // Work 2.0: Network lives in Settings → Network (keeps sidebar header uncluttered).
             hideNetwork={unoWorkV2}
+            inbox={unoWorkV2}
           />
           {unoWorkV2 ? (
             <>

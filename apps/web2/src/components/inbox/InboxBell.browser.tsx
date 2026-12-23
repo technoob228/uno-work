@@ -7,7 +7,7 @@ import "../../index.css";
 import { EnvironmentId, type InboxItem } from "@t3tools/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 vi.mock("@tanstack/react-router", { spy: true });
@@ -55,13 +55,15 @@ const approval = item("approval", {
   open: null,
 });
 
-function show(items: InboxItem[], variant: "row" | "rail" = "row") {
+function show(items: InboxItem[], sidebarOpen = true) {
   useInboxStore.getState().setSnapshot(env, { items, unread: items.length });
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <SidebarProvider>
-        <div className="flex h-[640px] w-64 justify-end bg-sidebar p-2">
-          <InboxBell variant={variant} />
+      <SidebarProvider open={sidebarOpen}>
+        <div className="flex h-[640px] w-64 items-start justify-end bg-sidebar p-2">
+          {/* As the app mounts them: a folded sidebar stays mounted beside the rail. */}
+          {sidebarOpen ? null : <InboxBell variant="rail" />}
+          <InboxBell variant="header" />
         </div>
       </SidebarProvider>
     </QueryClientProvider>,
@@ -104,4 +106,38 @@ it("a request that waits is counted, on top of the list and answered in place", 
   await expect.element(rows.first().getByRole("button", { name: "Allow" })).toBeVisible();
   await expect.element(rows.first().getByRole("button", { name: "Decline" })).toBeVisible();
   await page.screenshot({ path: "/private/tmp/inbox-waiting.png" });
+});
+
+it("on the collapsed rail the list opens and stays open", async () => {
+  await page.viewport(760, 700);
+  await show([done, approval], false);
+  const bell = page.getByTestId("inbox-bell");
+  expect(bell.elements()).toHaveLength(1);
+  await bell.click();
+  const list = page.getByTestId("inbox-popover");
+  await expect.element(list).toBeVisible();
+  // Two bells with one open list shut it within a frame.
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await expect.element(list).toBeVisible();
+  await expect.element(list.getByRole("button", { name: "Allow" })).toBeVisible();
+});
+
+it("keys and presses inside the list stay there: a filter picked by keyboard works", async () => {
+  await page.viewport(760, 700);
+  await show([done, approval]);
+  await page.getByTestId("inbox-bell").click();
+  const list = page.getByTestId("inbox-popover");
+  const chip = list.getByRole("tab", { name: /Needs you/ });
+  (chip.element() as HTMLElement).focus();
+  await userEvent.keyboard(" ");
+  await expect.element(chip).toHaveAttribute("aria-selected", "true");
+  await expect.element(list.getByText("Release notes are ready")).not.toBeInTheDocument();
+});
+
+it("an approval nobody answered for days doesn't call", async () => {
+  await page.viewport(760, 700);
+  await show([{ ...approval, updatedAt: minutesAgo(3 * 24 * 60) }]);
+  await expect
+    .element(page.getByTestId("inbox-bell"))
+    .not.toHaveAttribute("aria-label", expect.stringContaining("waiting"));
 });

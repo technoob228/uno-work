@@ -1,6 +1,6 @@
 /**
- * The Inbox as a bell in the sidebar (Work 2.0: beside Home, Apps and Files;
- * on the collapsed rail under them). The number is everything that waits for
+ * The Inbox as a bell on top of the sidebar (Work 2.0: beside Search; on the
+ * collapsed rail under it). The number is everything that waits for
  * you — the same list as Home's and the sidebar's Needs you — and a quiet dot
  * says there is news since you last looked. The list opens over whatever is on
  * screen; each item answers in place, by why it is there
@@ -40,9 +40,8 @@ export function inboxBellLabel(needsYou: number, news: boolean): string {
 }
 
 export const InboxBell = memo(function InboxBell(props: {
-  /** `row` — an icon among the places; `rail` — a button of the collapsed sidebar. */
-  variant: "row" | "rail";
-  className?: string;
+  /** `header` — an icon beside Search; `rail` — a button of the collapsed sidebar. */
+  variant: "header" | "rail";
 }) {
   const open = useInboxBellStore((state) => state.open);
   const setOpen = useInboxBellStore((state) => state.setOpen);
@@ -53,6 +52,11 @@ export const InboxBell = memo(function InboxBell(props: {
   const news = useMemo(() => hasNewsSince(entries, seenAtMs, now), [entries, now, seenAtMs]);
   const label = inboxBellLabel(needsYou, news);
   const rail = props.variant === "rail";
+  // A folded sidebar stays mounted out of sight beside the rail. Two bells with
+  // one open list shut it at once: a press on one is "outside" for the other.
+  const sidebar = useSidebar();
+  const headerShown = sidebar.isMobile ? sidebar.openMobile : sidebar.open;
+  if (!rail && !headerShown) return null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
@@ -67,7 +71,6 @@ export const InboxBell = memo(function InboxBell(props: {
                   ? "grid size-9 place-items-center rounded-lg"
                   : "inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1.5",
                 needsYou > 0 && "text-foreground",
-                props.className,
               )}
             />
           }
@@ -211,7 +214,7 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
             <DeployApprovalCards liveOnly={filter === "needs-you"} className="px-0 pt-2" />
             {bots.length > 0 || bareThreads.length > 0 ? (
               <div className="px-3 pt-2">
-                <BotNeedsYouRows items={bots} now={now} />
+                <BotNeedsYouRows items={bots} now={now} onOpened={onClose} />
                 <WaitingThreadRows
                   threads={bareThreads}
                   now={now}
