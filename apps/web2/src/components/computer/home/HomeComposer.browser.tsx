@@ -177,6 +177,9 @@ afterEach(() => {
   });
 });
 
+/** 2.0's model button: the model, whose plan, its level. */
+const PICKED = (level: string) => new RegExp(`Opus 5\\.5 · .*${level}$`);
+
 describe("Home's first screen after signing in to Claude", () => {
   it("shows the model and its reasoning, Claude picked", async () => {
     providers.list = [
@@ -184,71 +187,61 @@ describe("Home's first screen after signing in to Claude", () => {
       claudeWith({ status: "authenticated", type: "max", label: "Claude Max Subscription" }),
     ];
     const screen = await mountFirstScreen();
-    const chips = screen.getByTestId("home-composer-chips");
-    await expect.element(chips).toBeVisible();
-    await expect.element(chips.getByText("Claude Opus 5.5")).toBeVisible();
-    await expect.element(screen.getByTestId("model-effort-suffix")).toHaveTextContent("High");
+    await expect.element(screen.getByTestId("home-thread-model")).toHaveTextContent(PICKED("High"));
     // Still the simple screen: no folder or permissions chips.
     await expect.element(screen.getByTestId("home-folder-chip")).not.toBeInTheDocument();
-    await expect.element(screen.getByTestId("home-permissions")).not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("model-picker-permissions")).not.toBeInTheDocument();
   });
 
-  it("after the first screen: the model carries its level, context and permissions", async () => {
+  it("after the first screen: the model carries its level, permissions beside it", async () => {
     providers.list = [
       uno,
       claudeWith({ status: "authenticated", type: "max", label: "Claude Max Subscription" }),
     ];
     const { screen } = await mountHome();
-    const chips = screen.getByTestId("home-composer-chips");
-    await expect.element(chips.getByText("Claude Opus 5.5")).toBeVisible();
-    await expect.element(screen.getByTestId("model-effort-suffix")).toHaveTextContent("High");
-    await chips.getByText("Claude Opus 5.5").click();
-    await expect.element(screen.getByText("Reasoning")).toBeVisible();
+    const model = screen.getByTestId("home-thread-model");
+    await expect.element(model).toHaveTextContent(PICKED("High"));
+    await model.click();
+    await expect.element(screen.getByTestId("model-effort-row")).toHaveTextContent("ReasoningHigh");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByTestId("model-effort-row")).not.toBeInTheDocument();
     await screen.getByTestId("model-picker-permissions").click();
     await expect.element(screen.getByTestId("model-picker-permission-full-access")).toBeVisible();
     // Open, its portal outlives the page's cleanup and breaks the next test.
     await userEvent.keyboard("{Escape}");
-    await userEvent.keyboard("{Escape}");
-    await expect.element(screen.getByTestId("model-effort-column")).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByTestId("model-picker-permission-full-access"))
+      .not.toBeInTheDocument();
   });
 
-  it("the reasoning column works like T3 Code's: Default badge, no Ultrathink, keys, stays open", async () => {
+  it("the level is changed in the model's menu, and Ultrathink is not one of them", async () => {
     providers.list = [
       uno,
       claudeWith({ status: "authenticated", type: "max", label: "Claude Max Subscription" }),
     ];
     const { screen } = await mountHome();
-    const chips = screen.getByTestId("home-composer-chips");
-    await chips.getByText("Claude Opus 5.5").click();
-    const column = screen.getByTestId("model-effort-column");
-    await expect.element(column).toBeVisible();
-    // The header names the model the levels belong to.
-    await expect.element(column.getByText("Opus 5.5")).toBeVisible();
+    const model = screen.getByTestId("home-thread-model");
+    await model.click();
+    await screen.getByTestId("model-effort-row").click();
+    await expect.element(screen.getByTestId("model-effort-effort-high")).toBeVisible();
     // Ultrathink is a word in the prompt, not a level (upstream #28044).
     await expect
       .element(screen.getByTestId("model-effort-effort-ultrathink"))
       .not.toBeInTheDocument();
-    // The default level that isn't picked carries a "Default" badge (upstream #28162).
     await screen.getByTestId("model-effort-effort-low").click();
-    await expect
-      .element(screen.getByTestId("model-effort-effort-high"))
-      .toHaveTextContent("HighDefault");
-    // Picking a level keeps the picker open (upstream #28076).
-    await expect.element(column).toBeVisible();
-    await expect.element(screen.getByTestId("model-effort-suffix")).toHaveTextContent("Low");
-    // Down moves between levels.
-    await userEvent.keyboard("{ArrowDown}");
-    await expect.element(screen.getByTestId("model-effort-effort-high")).toHaveFocus();
+    await expect.element(model).toHaveTextContent(PICKED("Low"));
     await userEvent.keyboard("{Escape}");
-    await expect.element(column).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByTestId("model-effort-row")).not.toBeInTheDocument();
   });
 
   it("without a Claude plan: Uno · Smart, and the model can still be changed", async () => {
     providers.list = [uno, claudeWith({ status: "authenticated", type: "unoAi", label: "Uno AI" })];
     const screen = await mountFirstScreen();
-    const chips = screen.getByTestId("home-composer-chips");
-    await expect.element(chips.getByText("Smart")).toBeVisible();
-    await expect.element(chips.getByText("Claude Opus 5.5")).not.toBeInTheDocument();
+    const model = screen.getByTestId("home-thread-model");
+    await expect.element(model).toHaveTextContent("Smart");
+    await expect.element(model).not.toHaveTextContent("Opus");
+    await expect.element(model).toBeEnabled();
   });
 });
 
