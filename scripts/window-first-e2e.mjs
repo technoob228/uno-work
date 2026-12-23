@@ -13,6 +13,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 
 import {
@@ -75,6 +76,70 @@ const windowShown = (run) =>
   run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible()));
 const setNetwork = (up) =>
   execFileSync("ip", ["link", "set", "uno-e2e", up ? "up" : "down"], { stdio: "inherit" });
+
+/** What a person leaves in the window: a note in localStorage, a set-aside message with a file. */
+const keep = (page, note) =>
+  page.evaluate(async (words) => {
+    localStorage.setItem("uno:e2e:note", words);
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("uno-work-stash", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("stash", { keyPath: "id" });
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction("stash", "readwrite");
+      transaction.objectStore("stash").put({
+        id: "e2e",
+        text: words,
+        savedAt: new Date(0),
+        files: [
+          new File([new Uint8Array([0, 255, 10, 13]), words], "photo.png", { type: "image/png" }),
+        ],
+      });
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    db.close();
+  }, note);
+const kept = (page) =>
+  page.evaluate(async () => {
+    const note = localStorage.getItem("uno:e2e:note");
+    const names = (await indexedDB.databases()).map((database) => database.name);
+    if (!names.includes("uno-work-stash")) return { note, message: null };
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("uno-work-stash");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const entry = await new Promise((resolve, reject) => {
+      const request = db.transaction("stash").objectStore("stash").get("e2e");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    if (!entry) return { note, message: null };
+    const file = entry.files[0];
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return {
+      note,
+      message: entry.text,
+      date: entry.savedAt instanceof Date,
+      file: `${file.name} ${file.type} ${[...bytes.slice(0, 4)].join(",")} ${new TextDecoder().decode(bytes.slice(4))}`,
+    };
+  });
+function assertKept(found, words) {
+  const expected = {
+    note: words,
+    message: words,
+    date: true,
+    file: `photo.png image/png 0,255,10,13 ${words}`,
+  };
+  assert(
+    JSON.stringify(found) === JSON.stringify(expected),
+    `lost on the way: ${JSON.stringify(found)}`,
+  );
+}
 
 const scenarios = {
   async "first start: says that it starts"({ start, shot }) {
@@ -174,6 +239,43 @@ const scenarios = {
     assert(await signedIn(page), "signed out");
   },
 
+  async "the port is taken: drafts come along, there and back"({ start }) {
+    const first = await start({ port: 0 });
+    const page1 = await mainPage(first);
+    await mounted(page1);
+    await keep(page1, "written at the usual address");
+    const usual = new URL(page1.url());
+    await first.close();
+
+    // Another program lives there now. It must not hear a word from us.
+    const heard = [];
+    const stranger = createServer((request, response) => {
+      heard.push(request.url);
+      response.end("<title>somebody else</title>");
+    });
+    await new Promise((done) => stranger.listen(Number(usual.port), "127.0.0.1", done));
+    try {
+      const second = await start({ port: 0 });
+      const page2 = await mainPage(second);
+      await mounted(page2);
+      assert(new URL(page2.url()).port !== usual.port, "the port was not taken");
+      assertKept(await kept(page2), "written at the usual address");
+      await keep(page2, "written at the other address");
+      await second.close();
+    } finally {
+      stranger.closeAllConnections();
+      await new Promise((done) => stranger.close(done));
+    }
+    assert(heard.length === 0, `the other program was asked for ${heard.join(", ")}`);
+
+    const third = await start({ port: 0 });
+    const page3 = await mainPage(third);
+    await mounted(page3);
+    assert(new URL(page3.url()).port === usual.port, "not back at the usual address");
+    assertKept(await kept(page3), "written at the other address");
+    assert(await signedIn(page3), "not signed in");
+  },
+
   async "network: starts without any, keeps working when it comes and goes"({ start, shot }) {
     if (!ownNetwork) return "skipped: needs its own network namespace";
     setNetwork(false);
@@ -221,7 +323,9 @@ const scenarios = {
     await handsAre(page, "restarting", 5_000);
     const second = await run.app.evaluate(async ({ BrowserWindow }) => {
       const pages = BrowserWindow.getAllWindows().map((window) => window.webContents.getURL());
-      const response = await fetch(pages.find((url) => url.startsWith("http") && !url.includes("/summon")));
+      const response = await fetch(
+        pages.find((url) => url.startsWith("http") && !url.includes("/summon")),
+      );
       return { status: response.status, html: (await response.text()).includes("/assets2/") };
     });
     assert(second.status === 200 && second.html, "no page while the server is away");
