@@ -7,6 +7,13 @@
 import { ArrowUpIcon } from "lucide-react";
 import { useState } from "react";
 
+import {
+  type AnswerSent,
+  draftAfter,
+  NO_DRAFT,
+  questionOfDraft,
+  writeDraft,
+} from "../../uno2/answerDraft";
 import { Textarea } from "../ui/textarea";
 import { QuietButton } from "./uno2Layout";
 
@@ -14,13 +21,26 @@ export function FeedbackBox(props: {
   readonly placeholder: string;
   readonly busy: boolean;
   readonly autoFocus?: boolean;
-  readonly onSend: (text: string) => Promise<boolean>;
+  /** The number of the question on screen, when the words may answer one. */
+  readonly question?: string | undefined;
+  /** Words stand in the box, or no longer do. */
+  readonly onTyping?: (typing: boolean) => void;
+  /** `question`: the one that was on screen when the person began to write. */
+  readonly onSend: (text: string, question?: string) => Promise<AnswerSent>;
 }) {
-  const [text, setText] = useState("");
+  const [draft, setDraft] = useState(NO_DRAFT);
+  const { text } = draft;
+  const change = (next: string) => {
+    setDraft(writeDraft(draft, next, props.question));
+    props.onTyping?.(next.trim() !== "");
+  };
   const submit = async () => {
     const value = text.trim();
     if (!value || props.busy) return;
-    if (await props.onSend(value)) setText("");
+    const sent = await props.onSend(value, questionOfDraft(draft, props.question));
+    // They may have gone on writing meanwhile.
+    setDraft((current) => draftAfter(current, sent));
+    if (sent === "sent") props.onTyping?.(false);
   };
   return (
     <form
@@ -34,7 +54,7 @@ export function FeedbackBox(props: {
         size="sm"
         autoFocus={props.autoFocus}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => change(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();

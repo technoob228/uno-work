@@ -16,7 +16,18 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpIcon } from "lucide-react";
 import { type FormEvent, useMemo, useRef, useState } from "react";
 
+import {
+  type AnswerSent,
+  type BotQuestionItem,
+  draftAfter,
+  NO_DRAFT,
+  questionOfDraft,
+  useReplyDrafts,
+  withReplyDrafts,
+  writeDraft,
+} from "../../uno2/answerDraft";
 import { botErrorText } from "../../uno2/botErrorText";
+import { questionOfOptions, questionOver } from "../../uno2/questionNumber";
 import type { BotInboxItem, BotInboxResponse, BotProfile, BotTask } from "../../uno2/types";
 import {
   handLabel,
@@ -28,7 +39,7 @@ import {
 } from "../../uno2/useUno2Data";
 import { shortAgo } from "../computer/home/homeModel";
 import { toastManager } from "../ui/toast";
-import { ChoiceOptions, choiceAnswer } from "./BotCards";
+import { ChoiceOptions, choiceAnswer, pressedAmong } from "./BotCards";
 import { TASK_STATUS_LABEL } from "./BotTaskTrace";
 import { BotMonogram, TextAction } from "./uno2Layout";
 
@@ -37,12 +48,17 @@ export function botNeedsYouItems(inbox: BotInboxResponse): readonly BotInboxItem
   return inbox.items.filter((item) => item.kind === "needs_input");
 }
 
-/** Waiting bot questions; a bot service that is down waits for nothing. */
-export function useBotNeedsYouItems(enabled: boolean): readonly BotInboxItem[] {
+/**
+ * Waiting bot questions; a bot service that is down waits for nothing. One that
+ * is over stays while the person's words to it are not sent.
+ */
+export function useBotNeedsYouItems(enabled: boolean): readonly BotQuestionItem[] {
   const botInbox = useBotInbox({ enabled });
+  const drafts = useReplyDrafts((state) => state.drafts);
   return useMemo(
-    () => (enabled && !botInbox.isError ? botNeedsYouItems(botInbox.inbox) : []),
-    [botInbox.inbox, botInbox.isError, enabled],
+    () =>
+      enabled && !botInbox.isError ? withReplyDrafts(botNeedsYouItems(botInbox.inbox), drafts) : [],
+    [botInbox.inbox, botInbox.isError, drafts, enabled],
   );
 }
 
@@ -58,7 +74,7 @@ function timeOf(iso: string): number {
 // ── Needs you ───────────────────────────────────────────────────────────────
 
 export function BotNeedsYouRows(props: {
-  readonly items: readonly BotInboxItem[];
+  readonly items: readonly BotQuestionItem[];
   readonly now: number;
   /** The bot's page was opened from here: the list over it closes. */
   readonly onOpened?: () => void;
@@ -76,7 +92,7 @@ export function BotNeedsYouRows(props: {
 }
 
 function BotNeedsYouRow(props: {
-  readonly item: BotInboxItem;
+  readonly item: BotQuestionItem;
   readonly now: number;
   readonly onOpened?: (() => void) | undefined;
 }) {
@@ -84,29 +100,39 @@ function BotNeedsYouRow(props: {
   const navigate = useNavigate();
   const { answer } = useBotInboxMutations();
   const [picked, setPicked] = useState<string | null>(null);
-  const [reply, setReply] = useState("");
-  const hasOptions = (item.options?.length ?? 0) > 0;
+  const pressed = pressedAmong(item.options, picked);
+  const draft = useReplyDrafts((state) => state.drafts[item.id]) ?? NO_DRAFT;
+  const writeReply = useReplyDrafts((state) => state.write);
+  // The question on screen: what typed words are for. One that is over has none.
+  const question = item.closed ? undefined : (item.question_id ?? questionOfOptions(item.options));
+  const hasOptions = !item.closed && (item.options?.length ?? 0) > 0;
   // With options the box waits behind `Reply`; asked for, it takes the focus.
-  const [replyOpen, setReplyOpen] = useState(!hasOptions);
+  const [replyOpen, setReplyOpen] = useState(!hasOptions || draft.text !== "");
   const focusOnOpen = useRef(false);
   const busy = answer.isPending;
   const ago = shortAgo(timeOf(item.updated_at || item.created_at), props.now);
 
-  const send = async (text: string): Promise<boolean> => {
-    if (!text.trim() || busy) return false;
+  const send = async (text: string, answered?: string): Promise<AnswerSent> => {
+    if (!text.trim() || busy) return "failed";
     try {
-      await answer.mutateAsync({ botId: item.bot_id, taskId: item.task_id, text });
+      await answer.mutateAsync({
+        botId: item.bot_id,
+        taskId: item.task_id,
+        text,
+        question: answered,
+      });
       toastManager.add({ type: "success", title: `Sent to ${item.bot_name}` });
-      return true;
+      return "sent";
     } catch (error) {
       toastManager.add({ type: "error", title: "Answer not sent", description: errorText(error) });
-      return false;
+      return questionOver(error) ? "refused" : "failed";
     }
   };
 
   const submitReply = async (event: FormEvent) => {
     event.preventDefault();
-    if (await send(reply)) setReply("");
+    const sent = await send(draft.text, questionOfDraft(draft, question));
+    writeReply(item, draftAfter(draft, sent));
   };
 
   const open = () => {
@@ -142,18 +168,24 @@ function BotNeedsYouRow(props: {
           <div className="mt-2">
             <ChoiceOptions
               options={item.options}
-              selected={picked}
+              selected={pressed}
               busy={busy}
               testId="home-bot-choice"
               onChoose={(option) => {
                 const text = choiceAnswer(option);
                 setPicked(text);
                 void send(text).then((sent) => {
-                  if (!sent) setPicked(null);
+                  if (sent === "sent") writeReply(item, NO_DRAFT);
+                  else setPicked(null);
                 });
               }}
             />
           </div>
+        ) : null}
+        {item.closed ? (
+          <p className="mt-1 text-xs text-muted-foreground" data-testid="home-bot-closed">
+            This question is closed. Your words are still here.
+          </p>
         ) : null}
         {replyOpen ? (
           <form
@@ -168,18 +200,20 @@ function BotNeedsYouRow(props: {
                     node.focus();
                   }
                 }}
-                value={reply}
-                onChange={(event) => setReply(event.target.value)}
+                value={draft.text}
+                onChange={(event) =>
+                  writeReply(item, writeDraft(draft, event.target.value, question))
+                }
                 placeholder={`Reply to ${item.bot_name}`}
                 aria-label={`Reply to ${item.bot_name}`}
-                disabled={busy || picked !== null}
+                disabled={busy || pressed !== null}
                 data-testid="home-bot-reply"
                 className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-60"
               />
               <button
                 type="submit"
                 aria-label="Send reply"
-                disabled={busy || !reply.trim()}
+                disabled={busy || !draft.text.trim()}
                 className="mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-default disabled:bg-foreground/15 disabled:text-background"
               >
                 <ArrowUpIcon className="size-3.5" />
@@ -196,7 +230,7 @@ function BotNeedsYouRow(props: {
                 focusOnOpen.current = true;
                 setReplyOpen(true);
               }}
-              disabled={busy || picked !== null}
+              disabled={busy || pressed !== null}
               data-testid="home-bot-reply-toggle"
             >
               Reply

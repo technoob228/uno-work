@@ -44,6 +44,7 @@ import type { BotTask } from "../../uno2/types";
 import { useConnectedComputers } from "../../uno2/useUno2Computers";
 import { toastManager } from "../ui/toast";
 import { BotInlineArtifactImage } from "./BotArtifactImage";
+import { choiceAnswer } from "./BotCards";
 import { BotMessageContent } from "./BotMessageContent";
 import { TaskTraceTimeline } from "./BotTaskTrace";
 import { BotProjectsContext } from "./botProjectsContext";
@@ -393,6 +394,8 @@ function TaskDecision(props: {
   const { state } = outcome;
   const actions = useTaskPageActions(group);
   const [fixing, setFixing] = useState(false);
+  // The task may finish while an answer is being written: the box stays with the words.
+  const [typing, setTyping] = useState(false);
   const closed = Boolean(task.closed_at);
   const single = group.parts.length === 0;
   const acceptable = canAccept(group);
@@ -413,7 +416,7 @@ function TaskDecision(props: {
               key={option.label}
               disabled={actions.busy}
               title={option.description}
-              onClick={() => void actions.tell(option.label)}
+              onClick={() => void actions.tell(choiceAnswer(option))}
               className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal"
             >
               {option.label}
@@ -501,14 +504,16 @@ function TaskDecision(props: {
           </TextAction>
         ) : null}
       </div>
-      {single && (!acceptable || fixing) ? (
+      {single && (!acceptable || fixing || typing) ? (
         <FeedbackBox
           placeholder={FEEDBACK_PLACEHOLDER[state]}
           busy={actions.busy}
           autoFocus={fixing}
-          onSend={async (text) => {
-            const sent = await actions.tell(text);
-            if (sent) {
+          question={task.question_id}
+          onTyping={setTyping}
+          onSend={async (text, question) => {
+            const sent = await actions.tell(text, question);
+            if (sent === "sent") {
               setFixing(false);
               props.onSent();
             }

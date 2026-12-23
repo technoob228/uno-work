@@ -284,6 +284,8 @@ export interface BotChoiceCard {
   readonly id: string;
   readonly question: string;
   readonly task_id?: string;
+  /** Set when the card shows an earlier question again; otherwise its number is the card's `id`. */
+  readonly question_id?: string;
   readonly options: readonly BotChoiceOption[];
   readonly selected?: string;
   readonly closed?: boolean;
@@ -671,6 +673,8 @@ export interface BotTask {
   /** Set while `waiting_user`: what the task asks. */
   readonly waiting_question?: string;
   readonly waiting_options?: readonly BotChoiceOption[];
+  /** The number of that question; an older bot service has none. */
+  readonly question_id?: string;
   /** Live execution progress snapshot (includes optional `queue_position`). */
   readonly live_snapshot?: TaskLiveSnapshot;
   /** Optional direct 1-based queue position when waiting in FIFO queue. */
@@ -809,6 +813,8 @@ export interface BotTaskDetailResponse {
 
 export interface SteerTaskInput {
   readonly text: string;
+  /** The question the person was answering; the service refuses words to one that is over. */
+  readonly question_id?: string;
   readonly cancel?: boolean;
 }
 
@@ -1098,6 +1104,8 @@ export interface BotInboxItem {
   readonly title: string;
   readonly summary: string;
   readonly options?: readonly BotChoiceOption[];
+  /** The number of the question that waits; an older bot service has none. */
+  readonly question_id?: string;
   readonly created_at: string;
   readonly updated_at: string;
 }
