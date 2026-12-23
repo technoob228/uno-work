@@ -97,6 +97,12 @@ describe("taskOutcome: what came out of a task", () => {
     expect(taskOutcome(task("a", "done", { result, ...shot })).state).toBe("ready");
   });
 
+  it("a task that only looked: the files and pages in its words are what it read", () => {
+    const result = "Chats of today: the plan is in docs/delivery-plan.md, the page is https://example.com";
+    expect(taskOutcome(task("a", "done", { only_looked: true, result })).state).toBe("answered");
+    expect(taskOutcome(task("a", "done", { result })).state).toBe("ready");
+  });
+
   it("a failure says why, and can't be accepted", () => {
     const [group] = groups(task("a", "failed", { error: "The site didn't answer." }));
     expect(group!.outcome).toMatchObject({ state: "failed", text: "The site didn't answer." });
