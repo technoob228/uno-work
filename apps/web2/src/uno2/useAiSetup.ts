@@ -149,6 +149,12 @@ const NOTHING_YET: YourAi = { plans: [], keys: [] };
 const COMPUTERS_SETTLE_MS = 6_000;
 
 /**
+ * A list was on the screen since the page opened: a computer that starts to
+ * connect after that joins it, the list never goes back to loading.
+ */
+let listShown = false;
+
+/**
  * True in the first seconds of the app while a computer of the person is still
  * connecting: its sign-ins aren't known yet, and a list made without them
  * would show the laptop's plans first and then turn into another one.
@@ -168,7 +174,7 @@ function useComputersSettling(): boolean {
     );
     return () => window.clearTimeout(timer);
   }, [early]);
-  return early && connecting;
+  return early && connecting && !listShown;
 }
 
 /** A plan's own model list: asked again soon while empty, else now and then for new models. */
@@ -190,6 +196,9 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
     account.isPending && account.fetchStatus !== "paused" && account.errorUpdateCount === 0;
   const computersSettling = useComputersSettling();
   const waiting = accountWaiting || computersSettling;
+  useEffect(() => {
+    if (!waiting) listShown = true;
+  }, [waiting]);
   const computers = useConnectedComputers();
   const signIns = useComputerSignIns();
   const numbers = usePlanNumbers(nowMs);
