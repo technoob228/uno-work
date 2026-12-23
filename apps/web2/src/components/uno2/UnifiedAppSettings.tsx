@@ -142,7 +142,7 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
               title={setupStarted ? "Finish your setup" : "Bring in your setup"}
               description={
                 setupStarted
-                  ? "You stopped partway. Your choices are saved, and nothing has changed yet."
+                  ? "You stopped partway. Your choices are saved."
                   : "Bots for your projects, plus rules, skills and connections from your agents. Added to Uno, nothing overwritten."
               }
               trailing={
