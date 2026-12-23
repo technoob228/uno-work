@@ -54,7 +54,7 @@ import { TurnStartInbox } from "./persistence/Services/TurnStartInbox.ts";
 import { RepositoryIdentityResolverLive } from "./project/Layers/RepositoryIdentityResolver.ts";
 import { ProviderService } from "./provider/Services/ProviderService.ts";
 import { ProviderSessionDirectory } from "./provider/Services/ProviderSessionDirectory.ts";
-import { writeRestartTurns } from "./selfUpdateTurns.ts";
+import { type WorkingTurn, writeRestartTurns } from "./selfUpdateTurns.ts";
 import {
   continueTurnsAfterRestartWith,
   tellMessagesTheRestartLost,
@@ -159,12 +159,12 @@ const makeChat = Effect.gen(function* () {
       }),
     stop: () => send({ type: "thread.turn.interrupt", threadId }),
     /** Its turn is over, a command it started still runs. */
-    leavesInBackground: () =>
+    leavesInBackground: (running = true) =>
       send(
         {
           type: "thread.background-work.set",
           threadId,
-          backgroundWork: { count: 1, since: new Date().toISOString() },
+          backgroundWork: running ? { count: 1, since: new Date().toISOString() } : null,
         },
         systemCommandOrigin("test", "background work"),
       ),
@@ -223,6 +223,8 @@ const makeChat = Effect.gen(function* () {
 const nextServer = <E = never, R = never>(
   input: {
     readonly asked?: ReadonlyArray<string>;
+    /** That list as an update took it, some seconds before the stop. */
+    readonly listed?: ReadonlyArray<WorkingTurn>;
     readonly telegram?: ReadonlyArray<string>;
     /** What the person does before the server gets to its lists. */
     readonly meanwhile?: Effect.Effect<unknown, E, R>;
@@ -232,7 +234,7 @@ const nextServer = <E = never, R = never>(
     const stateDir = mkdtempSync(join(tmpdir(), "uno-undelivered-state-"));
     if (input.asked !== undefined) {
       // A clean stop leaves the list of who was working.
-      const turns = (yield* turnsARestartStops).filter((turn) =>
+      const turns = (input.listed ?? (yield* turnsARestartStops)).filter((turn) =>
         input.asked!.includes(turn.threadId),
       );
       yield* Effect.promise(() => writeRestartTurns(stateDir, turns, Date.now()));
@@ -474,6 +476,22 @@ it.layer(layer)("undelivered messages", (it) => {
         assert.strictEqual(backgroundStoppedNote(chat.threadId), "");
         yield* chat.stop();
       }
+    }),
+  );
+
+  it.effect("a command that was over before the stop: nobody is asked to go on", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      yield* chat.say("run it");
+      yield* chat.has("run it", "turn-run");
+      yield* chat.session("running", "turn-run");
+      yield* chat.session("ready");
+      yield* chat.leavesInBackground();
+      const listed = yield* turnsARestartStops;
+      yield* chat.leavesInBackground(false);
+      yield* nextServer({ asked: [chat.threadId], listed });
+      assert.strictEqual(yield* chat.notes, 0);
+      assert.deepStrictEqual(yield* chat.toldOfBackground, []);
     }),
   );
 

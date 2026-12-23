@@ -20,6 +20,7 @@ import {
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
 import {
   BACKGROUND_STOPPED_NOTE,
+  ORPHANED_PROVIDER_SESSION_ERROR,
   RESTART_BACKGROUND_NOTE_BODY,
   RESTART_NOTE_BODY,
   RESTART_NOTE_WAS_WAITING,
@@ -318,6 +319,15 @@ const goOn = (input: {
     const left = undelivered === undefined ? undefined : leftOf(undelivered, turn.threadId);
     const cutOffTurn = turn.turnId !== null || left?.cutOffTurn === true;
     const background = undelivered?.background.has(turn.threadId) === true;
+    // Listed for a command that ran in the background, and that was over before the stop.
+    if (
+      !cutOffTurn &&
+      !background &&
+      left?.messages !== true &&
+      thread.session?.lastError !== ORPHANED_PROVIDER_SESSION_ERROR
+    ) {
+      return false;
+    }
     const noted =
       background && !cutOffTurn
         ? yield* sendContinuation(thread, RESTART_BACKGROUND_NOTE_BODY)

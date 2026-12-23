@@ -94,11 +94,12 @@ export const messagesOnTheirWay = Effect.gen(function* () {
  */
 export const chatsWithBackgroundWork = Effect.gen(function* () {
   const query = yield* ProjectionSnapshotQuery;
-  const { threads } = yield* query.getShellSnapshot();
+  const { threads } = yield* query.getCommandReadModel();
   return threads
     .filter(
       (thread) =>
         thread.backgroundWork != null &&
+        thread.deletedAt === null &&
         thread.archivedAt === null &&
         thread.settledOverride !== "settled",
     )
