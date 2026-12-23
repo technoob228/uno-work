@@ -47,6 +47,8 @@ export async function readScreenSummary(input: {
   readonly describe: DescribeScreen | undefined;
   /** The person turned the eyes on for this take: the picture is the point. */
   readonly pointed?: boolean;
+  /** Why there is no picture although the words are about the screen. */
+  readonly unseen?: string | null;
   readonly waitMs?: number;
 }): Promise<string | null> {
   const { screen, describe } = input;
@@ -55,8 +57,12 @@ export async function readScreenSummary(input: {
   const asksAboutScreen =
     input.pointed === true || !input.text.trim() || refersToScreen(input.text);
   if (fromAx && !asksAboutScreen) return fromAx;
-  // No picture was taken (screen view off or refused): the bar already asks for it.
-  if (!screen) return fromAx;
+  // No picture: labels are not what the person sees, so the bot hears why it is blind.
+  if (!screen) {
+    if (!asksAboutScreen || !input.unseen) return fromAx;
+    const note = `(The person's screen was not seen: ${input.unseen.slice(0, 200).replace(/[.\s]+$/, "")}. Say so in one line; do not guess what is on it.)`;
+    return fromAx ? `${note} Window labels only: ${fromAx}` : note;
+  }
 
   let failure = "screen reading is not available";
   let description = "";

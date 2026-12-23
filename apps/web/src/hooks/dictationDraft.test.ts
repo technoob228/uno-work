@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   dictationErrorMessage,
-  joinDictationSegments,
   resolveDictationInsert,
   resolveLiveDictationRevert,
   resolveLiveDictationUpdate,
@@ -114,11 +113,6 @@ describe("live dictation range helpers", () => {
     expect(resolveLiveDictationUpdate(anchor, draft("", 0, "chat-b"), "hello")).toEqual({
       kind: "elsewhere",
     });
-  });
-
-  it("joins committed segments and partial without duplicating overlap", () => {
-    expect(joinDictationSegments(["Первая фраза."], "вторая")).toBe("Первая фраза. вторая");
-    expect(joinDictationSegments(["Первая фраза."], "Первая фраза.")).toBe("Первая фраза.");
   });
 });
 

@@ -1,7 +1,7 @@
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import type { UnoTranscribeStreamEvent } from "@t3tools/contracts";
 import { Effect, Stream } from "effect";
 
@@ -196,6 +196,44 @@ describe("runUnoTranscriptionStream", () => {
     }
   });
 
+  // Used to end as an empty "done": the person's words were lost as "Didn't hear anything".
+  // A draft alone used to be sent as the whole phrase: "Look at the..." and nothing after it.
+  it.each([
+    "no answer after the commit",
+    "no answer after the commit, a draft is on screen",
+    "the connection drops after the commit",
+  ])("without the final words, hands the recording over to be heard whole: %s", async (what) => {
+    vi.useFakeTimers();
+    try {
+      const fakeWs = new FakeWebSocket();
+      const sessionId = `sess-late-${what.length}`;
+      const events: UnoTranscribeStreamEvent[] = [];
+      const run = Effect.runPromise(
+        Stream.runForEach(
+          runUnoTranscriptionStream({
+            apiKey: "uno-secret-key",
+            input: { sessionId, sampleRate: 16000 },
+            wsFactory: () => fakeWs,
+          }),
+          (event) => Effect.sync(() => void events.push(event)),
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(10);
+      fakeWs.emit("message", { data: JSON.stringify({ type: "ready", model: "live" }) });
+      if (what.endsWith("a draft is on screen")) {
+        fakeWs.emit("message", { data: JSON.stringify({ type: "partial", text: "Look at the" }) });
+      }
+      await Effect.runPromise(stopUnoAudioStream({ sessionId }));
+      if (what.startsWith("no answer")) await vi.advanceTimersByTimeAsync(4_000);
+      else fakeWs.emit("close", {});
+      await vi.advanceTimersByTimeAsync(10);
+      await run;
+      expect(events.at(-1)).toMatchObject({ type: "error", fallbackToBatch: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("speaks OpenRouter Realtime Scribe v3 Live protocol when isOpenRouter is true", async () => {
     const fakeWs = new FakeWebSocket();
     let seenUrl = "";
@@ -267,12 +305,12 @@ describe("runUnoTranscriptionStream", () => {
       commit: true,
     });
 
-    fakeWs.emit("message", {
-      data: JSON.stringify({
-        message_type: "committed_transcript",
-        text: "Поставь встречу на 10:30",
-      }),
-    });
+    // The provider says the final phrase twice: plain, then with word times.
+    for (const message_type of ["committed_transcript", "committed_transcript_with_timestamps"]) {
+      fakeWs.emit("message", {
+        data: JSON.stringify({ message_type, text: "Поставь встречу на 10:30" }),
+      });
+    }
     await runPromise;
 
     expect(events.map((e) => e.type)).toEqual(["ready", "partial", "committed", "done"]);

@@ -100,7 +100,9 @@ import {
   homeRecordingKey,
   homeRecordingPrefill,
   homeSendCheck,
+  recordingGoesNow,
 } from "../../../screenRecording/homeRecording";
+import { useRecordingBox } from "../../../screenRecording/RecordingAutoSend";
 import { useScreenRecordingStore } from "../../../screenRecording/recordingStore";
 import { type DictationDraft, resolveDictationInsert } from "../../../hooks/dictationDraft";
 import { isDictationSupported, useDictation } from "../../../hooks/useDictation";
@@ -377,14 +379,9 @@ export function HomeComposer({
     voiceKey ? (state.items[voiceKey] ?? EMPTY_VOICE_CLIPS) : EMPTY_VOICE_CLIPS,
   );
   const markRecordingPrefilled = useScreenRecordingStore((state) => state.markPrefilled);
+  const keepRecordingForPerson = useScreenRecordingStore((state) => state.keepForPerson);
   const textRef = useRef(text);
   textRef.current = text;
-  useEffect(() => {
-    const prefill = homeRecordingPrefill(recording, textRef.current);
-    if (!recording || !prefill.mark) return;
-    markRecordingPrefilled(recording.threadKey);
-    if (prefill.text !== null) setText(prefill.text);
-  }, [recording, markRecordingPrefilled]);
   // Dictation, as in the chat's composer: the words go where the caret was,
   // or at the end if the person kept typing meanwhile.
   const [dictationSupported] = useState(isDictationSupported);
@@ -583,8 +580,11 @@ export function HomeComposer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [shortcutBindings]);
 
-  const submit = async (options?: { readonly inBackground?: boolean }) => {
-    const prompt = text.trim();
+  const submit = async (options?: {
+    readonly inBackground?: boolean;
+    readonly words?: string;
+  }) => {
+    const prompt = (options?.words ?? text).trim();
     const check = homeSendCheck({
       text: prompt,
       attachments: images.length + files.length + voiceClips.length,
@@ -634,6 +634,26 @@ export function HomeComposer({
       setStarting(false);
     }
   };
+
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  // The recording is watched: "With the agent" starts the chat, otherwise its words go into the box.
+  useRecordingBox(recordingKey);
+  const otherContent = images.length + files.length + voiceClips.length;
+  useEffect(() => {
+    if (!recording) return;
+    const next = recordingGoesNow(recording, { text: textRef.current, attachments: otherContent });
+    if (next.kind === "wait") return;
+    if (next.kind === "send" || next.kind === "stay") keepRecordingForPerson(recording.threadKey);
+    if (next.kind === "send") {
+      void submitRef.current({ words: next.text });
+      return;
+    }
+    const prefill = homeRecordingPrefill(recording, textRef.current);
+    if (!prefill.mark) return;
+    markRecordingPrefilled(recording.threadKey);
+    if (prefill.text !== null) setText(prefill.text);
+  }, [recording, otherContent, markRecordingPrefilled, keepRecordingForPerson]);
 
   const takeDrop = (data: DataTransfer) => {
     if (!dataTransferHasFolderOrZip(data)) {

@@ -947,7 +947,7 @@ export function FluidBotView(props: {
       });
     };
 
-    const activePanel = options?.activePanel ?? panel.activePanel;
+    let activePanel = options?.activePanel ?? panel.activePanel;
     try {
       if (typeof message !== "string") {
         const typed = message.typed?.trim();
@@ -963,6 +963,7 @@ export function FluidBotView(props: {
           return true;
         }
         patchOptimistic(optimistic.id, { text });
+        activePanel = (await message.seen?.catch(() => undefined)) ?? activePanel;
       }
       const res = await sendMessage.mutateAsync({
         botId: targetBotId,

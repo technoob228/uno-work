@@ -221,7 +221,11 @@ export function RecordingComposerCard(props: { readonly item: RecordingItem }) {
             icon={EyeIcon}
             testId="recording-watch"
             status={item.watch.status}
-            running="The agent is watching it…"
+            running={
+              item.sendWhenReady
+                ? "The agent is watching it, then it answers…"
+                : "The agent is watching it…"
+            }
             error={item.watch.error}
             onRetry={() => retryWatch(item.threadKey)}
             done={

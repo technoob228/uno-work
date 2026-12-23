@@ -84,6 +84,21 @@ describe("readScreenSummary", () => {
     });
     expect(summary).toMatch(/^Zoom In/);
   });
+
+  it("no picture and a known reason: the bot is told, and only when the words are about the screen", async () => {
+    const read = (text: string) =>
+      readScreenSummary({
+        text,
+        frontmost,
+        screen: null,
+        describe: undefined,
+        unseen: "Screen Recording is off for Uno Work",
+      });
+    const asked = await read("Что на экране?");
+    expect(asked).toContain("screen was not seen: Screen Recording is off for Uno Work");
+    expect(asked).toContain("Zoom In");
+    expect(await read("Open my work email")).toMatch(/^Zoom In/);
+  });
 });
 
 describe("a take with eyes", () => {

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   dictationErrorMessage,
-  joinDictationSegments,
   resolveDictationInsert,
   resolveLiveDictationRevert,
   resolveLiveDictationUpdate,
@@ -60,6 +59,12 @@ describe("dictationErrorMessage", () => {
     );
   });
 
+  it("doesn't blame the microphone access when the microphone gave sound", () => {
+    expect(dictationErrorMessage("No speech was recognized.", { sound: true })).toBe(
+      "Didn't catch any words. Try again",
+    );
+  });
+
   it("keeps the gateway's own sentence", () => {
     expect(dictationErrorMessage("You've used today's free dictation.")).toBe(
       "You've used today's free dictation.",
@@ -114,11 +119,6 @@ describe("live dictation range helpers", () => {
     expect(resolveLiveDictationUpdate(anchor, draft("", 0, "chat-b"), "hello")).toEqual({
       kind: "elsewhere",
     });
-  });
-
-  it("joins committed segments and partial without duplicating overlap", () => {
-    expect(joinDictationSegments(["Первая фраза."], "вторая")).toBe("Первая фраза. вторая");
-    expect(joinDictationSegments(["Первая фраза."], "Первая фраза.")).toBe("Первая фраза.");
   });
 });
 

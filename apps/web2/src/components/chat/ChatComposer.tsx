@@ -206,7 +206,8 @@ import {
 } from "../../mediaCapture/voiceRecordingStore";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
-import { prefilledInstruction } from "../../screenRecording/recordingLogic";
+import { homeRecordingPrefill, recordingGoesNow } from "../../screenRecording/homeRecording";
+import { useRecordingBox } from "../../screenRecording/RecordingAutoSend";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import { useTeammateOfThread } from "../assistants/useAssistantTeam";
 import type { ProjectUploadFile } from "../../projectUpload";
@@ -2160,15 +2161,33 @@ export const ChatComposer = memo(
       activeThreadId ? (state.items[activeThreadId] ?? null) : null,
     );
     const markRecordingPrefilled = useScreenRecordingStore((state) => state.markPrefilled);
+    const keepRecordingForPerson = useScreenRecordingStore((state) => state.keepForPerson);
+    const submitComposerRef = useRef<() => void>(() => undefined);
+    const chatIsBusy = isSendBusy || isConnecting || phase === "running";
+    useRecordingBox(activeThreadId);
     useEffect(() => {
-      if (!composerRecording || composerRecording.prefilled) return;
-      if (composerRecording.watch.status !== "done" && composerRecording.watch.status !== "skipped")
-        return;
+      if (!composerRecording) return;
+      const next = recordingGoesNow(composerRecording, {
+        text: promptRef.current,
+        attachments: composerSendState.hasSendableContent ? 1 : 0,
+      });
+      if (next.kind === "wait") return;
+      if (next.kind !== "none") keepRecordingForPerson(composerRecording.threadKey);
+      const prefill = homeRecordingPrefill(composerRecording, promptRef.current);
+      if (!prefill.mark) return;
       markRecordingPrefilled(composerRecording.threadKey);
-      if (promptRef.current.trim().length === 0) {
-        setPromptFromTraits(prefilledInstruction(composerRecording.watch.speech));
-      }
-    }, [composerRecording, markRecordingPrefilled, promptRef, setPromptFromTraits]);
+      if (prefill.text !== null) setPromptFromTraits(prefill.text);
+      // "With the agent": it goes by itself, unless the agent is still at work here.
+      if (next.kind === "send" && !chatIsBusy) submitComposerRef.current();
+    }, [
+      chatIsBusy,
+      composerRecording,
+      composerSendState.hasSendableContent,
+      keepRecordingForPerson,
+      markRecordingPrefilled,
+      promptRef,
+      setPromptFromTraits,
+    ]);
 
     const resolveActiveComposerTrigger = useCallback((): {
       snapshot: { value: string; cursor: number; expandedCursor: number };
@@ -2402,6 +2421,7 @@ export const ChatComposer = memo(
         unoCreditsChoice,
       ],
     );
+    submitComposerRef.current = submitComposer;
     // The choice is made (Uno credits allowed, signed in, or switched to
     // Smart from it): the waiting message goes. Another pick in the model
     // picker drops the wait — the person is doing something else.

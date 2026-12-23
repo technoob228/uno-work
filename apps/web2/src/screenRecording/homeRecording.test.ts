@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { homeRecordingKey, homeRecordingPrefill, homeSendCheck } from "./homeRecording";
+import {
+  homeRecordingKey,
+  homeRecordingPrefill,
+  homeSendCheck,
+  recordingGoesNow,
+} from "./homeRecording";
 import { INITIAL_SAVE, INITIAL_WATCH, type RecordingItem } from "./pipeline";
 
 function item(overrides: Partial<RecordingItem> = {}): RecordingItem {
@@ -123,5 +128,29 @@ describe("sending from Home", () => {
         recording: item({ save: saved, watch: watched("Put Pro first") }),
       }),
     ).toEqual({ kind: "send" });
+  });
+});
+
+describe("a recording made with the agent goes by itself", () => {
+  const empty = { text: "", attachments: 0 };
+  const live = (overrides: Partial<RecordingItem> = {}) =>
+    item({ sendWhenReady: true, save: saved, watch: watched("Put Pro first"), ...overrides });
+
+  it("as soon as it is watched, with the person's words", () => {
+    const running = live({ watch: { ...INITIAL_WATCH, status: "running" } });
+    expect(recordingGoesNow(running, empty)).toEqual({ kind: "wait" });
+    expect(recordingGoesNow(live(), empty)).toEqual({ kind: "send", text: "Put Pro first" });
+  });
+
+  it("never when the person chose Just record", () => {
+    expect(recordingGoesNow(live({ sendWhenReady: false }), empty)).toEqual({ kind: "none" });
+    expect(recordingGoesNow(null, empty)).toEqual({ kind: "none" });
+  });
+
+  it("stays for the person when the box has something else, or the agent missed a part", () => {
+    expect(recordingGoesNow(live(), { text: "Wait", attachments: 0 })).toEqual({ kind: "stay" });
+    expect(recordingGoesNow(live(), { text: "", attachments: 1 })).toEqual({ kind: "stay" });
+    const failed = live({ watch: { ...INITIAL_WATCH, status: "failed" } });
+    expect(recordingGoesNow(failed, empty)).toEqual({ kind: "stay" });
   });
 });

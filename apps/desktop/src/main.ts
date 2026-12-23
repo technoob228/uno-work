@@ -187,6 +187,11 @@ import {
   readSummonShortcutsConfig,
   writeSummonShortcutsConfig,
 } from "./summonShortcuts.ts";
+import {
+  createRecordingBarWindows,
+  isRecordingBarRequest,
+  recordingBarWindowOptions,
+} from "./recordingBarWindow.ts";
 import { readRegisteredProjectRoots } from "./summonProjectRoot.ts";
 import {
   createSummonController,
@@ -245,6 +250,7 @@ const SET_THEME_CHANNEL = "desktop:set-theme";
 const SET_BADGE_COUNT_CHANNEL = "desktop:set-badge-count";
 const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
 const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
+const RECORDING_BAR_FIT_CHANNEL = "desktop:recording-bar-fit";
 const FOCUS_WINDOW_CHANNEL = "desktop:focus-window";
 const MENU_ACTION_CHANNEL = "desktop:menu-action";
 const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state";
@@ -570,7 +576,7 @@ function getSummonController(): SummonController | null {
       }),
     getMainWindow: () => getNonSummonWindow(),
     // Like the update state, "the Quick Bar was shown" goes to every app window.
-    listMainWindows: () => BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed()),
+    listMainWindows: () => appWindows().filter((win) => !win.isDestroyed()),
     revealMainWindow: (win) => revealWindow(win),
     openSettingsInMainWindow: (section) => {
       dispatchMenuAction(section === "keyboard" ? "open-settings:keyboard" : "open-settings");
@@ -1280,11 +1286,18 @@ function ensureInitialBackendWindowOpen(): void {
   backendInitialWindowOpenInFlight = nextOpen;
 }
 
+const recordingBars = createRecordingBarWindows(process.platform);
+
+/** Every window of the app itself; the floating recording bar is not one of them. */
+function appWindows(): BrowserWindow[] {
+  return BrowserWindow.getAllWindows().filter((win) => !recordingBars.isBar(win));
+}
+
 function getNonSummonWindow(): BrowserWindow | null {
   if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
   const activeSummon = summon;
   return (
-    BrowserWindow.getAllWindows().find(
+    appWindows().find(
       (win) => !win.isDestroyed() && !(activeSummon?.isSummonWindow(win) ?? false),
     ) ?? null
   );
@@ -1695,8 +1708,7 @@ function registerDesktopProtocol(): void {
 }
 
 function dispatchMenuAction(action: string): void {
-  const existingWindow =
-    BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0];
+  const existingWindow = BrowserWindow.getFocusedWindow() ?? mainWindow ?? appWindows()[0];
   const targetWindow = existingWindow ?? createWindow();
   if (!existingWindow) {
     mainWindow = targetWindow;
@@ -1740,7 +1752,7 @@ function handleCheckForUpdatesMenuClick(): void {
     return;
   }
 
-  if (!BrowserWindow.getAllWindows().length) {
+  if (!appWindows().length) {
     mainWindow = createWindow();
   }
   void checkForUpdatesFromMenu();
@@ -1966,7 +1978,8 @@ function revealWindow(window: BrowserWindow): void {
 
   // The window booted unthrottled (createWindow); once shown, a hidden or
   // minimized window goes back to being cheap. Idempotent on later reveals.
-  window.webContents.setBackgroundThrottling(true);
+  // While recording it isn't: the recorder lives in this page.
+  if (!recordingBars.isOpen()) window.webContents.setBackgroundThrottling(true);
 
   if (!window.isVisible()) {
     window.show();
@@ -1980,7 +1993,7 @@ function revealWindow(window: BrowserWindow): void {
 }
 
 function emitUpdateState(): void {
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of appWindows()) {
     if (window.isDestroyed()) continue;
     window.webContents.send(UPDATE_STATE_CHANNEL, updateState);
   }
@@ -1992,7 +2005,7 @@ function setUpdateState(patch: Partial<DesktopUpdateState>): void {
 }
 
 function emitUnoCodeState(): void {
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of appWindows()) {
     if (window.isDestroyed()) continue;
     window.webContents.send(UNO_CODE_STATE_CHANNEL, unoCodeState);
   }
@@ -3201,6 +3214,10 @@ function registerIpcHandlers(): void {
   });
 
   if (uno2Lifetime) {
+    handleTrustedIpc(RECORDING_BAR_FIT_CHANNEL, async (event, size: unknown) => {
+      recordingBars.fit(event.sender, size);
+    });
+
     handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
       const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
       const method = input?.method;
@@ -3643,7 +3660,7 @@ function syncWindowAppearance(window: BrowserWindow): void {
 
 function syncAllWindowAppearance(): void {
   const activeSummon = summon;
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of appWindows()) {
     if (activeSummon?.isSummonWindow(window)) continue;
     syncWindowAppearance(window);
   }
@@ -3880,13 +3897,21 @@ function createWindow(): BrowserWindow {
   // goes to the system browser (web links only); any attempt to navigate the
   // window itself away from the app is cancelled the same way, so a stray
   // link can never load a third-party page next to the preload bridge.
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    const decision = decideMainWindowNavigation(url, getTrustedAppOrigins());
+  // The one window it may open is the empty one its recording bar is drawn into.
+  window.webContents.setWindowOpenHandler((details) => {
+    if (uno2Lifetime && isRecordingBarRequest(details) && !recordingBars.isOpen()) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: recordingBarWindowOptions(process.platform),
+      };
+    }
+    const decision = decideMainWindowNavigation(details.url, getTrustedAppOrigins());
     if (decision.kind === "open-external") {
       void shell.openExternal(decision.url);
     }
     return { action: "deny" };
   });
+  window.webContents.on("did-create-window", (child) => recordingBars.adopt(child, window));
   const guardMainFrameNavigation = (event: Electron.Event, url: string) => {
     const decision = decideMainWindowNavigation(url, getTrustedAppOrigins());
     if (decision.kind === "allow") return;
@@ -4351,7 +4376,7 @@ function flushUnsavedDraftsBeforeQuit(): Promise<void> {
     return quitDraftFlushInFlight;
   }
   quitDraftFlushInFlight = flushWindowsBeforeQuit({
-    windows: BrowserWindow.getAllWindows(),
+    windows: appWindows(),
     ipcMain,
     timeoutMs: QUIT_DRAFT_FLUSH_TIMEOUT_MS,
     isTrustedSender: (event) => isTrustedIpcSender(event as Electron.IpcMainEvent),
@@ -4375,7 +4400,7 @@ function flushUnsavedDraftsBeforeQuit(): Promise<void> {
 
 app.on("before-quit", (event) => {
   if (!isQuitting && !quitDraftFlushCompleted && uno2Switch?.running) {
-    const hasLiveWindows = BrowserWindow.getAllWindows().some(isLiveFlushableWindow);
+    const hasLiveWindows = appWindows().some(isLiveFlushableWindow);
     if (hasLiveWindows) {
       event.preventDefault();
       if (!quitDraftFlushInFlight) {
@@ -4485,7 +4510,7 @@ app
     // Closing the lid / system sleep: let the renderer run optional cloud
     // auto-offload for active local chats (off by default in Settings).
     powerMonitor.on("suspend", () => {
-      for (const win of BrowserWindow.getAllWindows()) {
+      for (const win of appWindows()) {
         if (!win.isDestroyed()) {
           win.webContents.send("desktop:system-suspend");
         }

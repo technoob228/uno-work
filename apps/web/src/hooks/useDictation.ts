@@ -18,13 +18,13 @@ import {
   UNO_TRANSCRIBE_STREAM_SAMPLE_RATE,
   type UnoTranscribeStreamEvent,
 } from "@t3tools/contracts";
+import { joinHeardPhrases } from "@t3tools/shared/heardPhrases";
 
 import { readLocalApi } from "../localApi";
 import {
   type DictationDraft,
   dictationErrorMessage,
   isNothingHeard,
-  joinDictationSegments,
   tidyDictationText,
 } from "./dictationDraft";
 import {
@@ -40,7 +40,7 @@ export type DictationState = "idle" | "recording" | "transcribing";
 
 /** Safari records audio/mp4; everything else prefers opus-in-webm. */
 const RECORDER_MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
-const MAX_PENDING_CHUNKS = 32;
+const MAX_PENDING_CHUNKS = 45;
 const STOP_STREAM_SAFETY_TIMEOUT_MS = 10_000;
 
 const pickRecorderMimeType = (): string | undefined =>
@@ -221,7 +221,7 @@ export function useDictation(callbacks: {
 
       if (take.cancelled || take.settled) return;
 
-      const accumulated = joinDictationSegments(take.committed, take.partial);
+      const accumulated = joinHeardPhrases(take.committed, take.partial);
       if (accumulated.length > 0) {
         finishLiveTake(take, accumulated);
         return;
@@ -361,9 +361,7 @@ export function useDictation(callbacks: {
           }
           case "partial": {
             take.partial = tidyDictationText(event.text);
-            callbacksRef.current.onLiveUpdate?.(
-              joinDictationSegments(take.committed, take.partial),
-            );
+            callbacksRef.current.onLiveUpdate?.(joinHeardPhrases(take.committed, take.partial));
             break;
           }
           case "committed": {
@@ -372,7 +370,7 @@ export function useDictation(callbacks: {
               take.committed.push(segment);
             }
             take.partial = "";
-            callbacksRef.current.onLiveUpdate?.(joinDictationSegments(take.committed, ""));
+            callbacksRef.current.onLiveUpdate?.(joinHeardPhrases(take.committed, ""));
             break;
           }
           case "done": {

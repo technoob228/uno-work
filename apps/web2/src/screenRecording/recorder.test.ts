@@ -335,6 +335,32 @@ describe("recording", () => {
     expect(result.cameraBlob).not.toBeNull();
   });
 
+  it("with the agent: a part ends in a pause of speech, and never later than 45 s", async () => {
+    let quiet = false;
+    const recorder = await ScreenRecorder.start(
+      { ...options, camera: false, sendWhileRecording: true },
+      makeEnv({ listenForQuiet: () => ({ quiet: () => quiet, close: () => undefined }) }),
+    );
+    const parts = () => FakeRecorder.instances.length;
+    const first = parts();
+    clock += 26_000;
+    recorder.tick();
+    expect(parts()).toBe(first); // long enough, but mid-word
+    quiet = true;
+    clock += 1_000;
+    recorder.tick();
+    expect(parts()).toBe(first + 1);
+    quiet = false;
+    clock += 44_000;
+    recorder.tick();
+    expect(parts()).toBe(first + 1);
+    clock += 1_000;
+    recorder.tick();
+    expect(parts()).toBe(first + 2); // no pause at all: cut anyway
+    const result = await recorder.stop();
+    expect(result.agentParts.map((part) => part.durationMs)).toEqual([27_000, 45_000, 0]);
+  });
+
   it("captures a standalone 3rd MediaRecorder on the raw uncropped 1280x720 camera stream", async () => {
     const env = makeEnv();
     const recorder = await ScreenRecorder.start(options, env);

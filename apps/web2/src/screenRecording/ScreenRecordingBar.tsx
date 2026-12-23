@@ -3,14 +3,21 @@
  * Done, Discard, and the camera preview. Global (mounted by the app shell):
  * it stays put whatever the person opens in Work.
  *
- * It floats over the window's title bar, and macOS turns every click there
- * into dragging the window: without its own `no-drag` no button here works.
+ * In the desktop app it is drawn into a small window of its own that stays
+ * over every other app and full-screen windows (recordingBarWindow.ts). In a
+ * browser, and in a desktop app too old to open that window, it floats over
+ * the page. There it lies on the window's title bar, and macOS turns every
+ * click there into dragging the window: without its own `no-drag` no button
+ * works.
  */
 import { PauseIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { createPortal } from "react-dom";
+
 import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
+import { useRecordingBarWindow } from "./recordingBarWindow";
 import { RECORDING_MAX_MS, RECORDING_WARN_MS, formatClock } from "./recordingLogic";
 import { useScreenRecordingStore } from "./recordingStore";
 
@@ -36,6 +43,10 @@ function CameraPreview({ stream }: { readonly stream: MediaStream }) {
   );
 }
 
+const IN_PAGE = "fixed top-2 left-1/2 z-[60] -translate-x-1/2 shadow-lg [-webkit-app-region:no-drag]";
+/** The window is the bar: any place of it but the buttons moves it. */
+const OWN_WINDOW = "w-max select-none whitespace-nowrap [-webkit-app-region:drag]";
+
 export function ScreenRecordingBar() {
   const session = useScreenRecordingStore((state) => state.session);
   const elapsedMs = useScreenRecordingStore((state) => state.elapsedMs);
@@ -58,33 +69,44 @@ export function ScreenRecordingBar() {
     return () => clearInterval(id);
   }, [active, elapsedMs]);
 
+  // The system's own picker is on screen while starting: no window over it.
+  const floating = useRecordingBarWindow(active || session.phase === "finishing");
+  const show = (bar: React.ReactElement) =>
+    floating ? createPortal(bar, floating.document.body) : bar;
+
   if (session.phase === "idle") return null;
 
   if (session.phase === "starting" || session.phase === "finishing") {
-    return (
+    return show(
       <div
         data-testid="recording-bar"
         data-phase={session.phase}
-        className="fixed top-2 left-1/2 z-[60] [-webkit-app-region:no-drag] -translate-x-1/2 rounded-full border bg-popover px-4 py-2 text-sm text-muted-foreground shadow-lg"
+        className={cn(
+          "rounded-full border bg-popover px-4 py-2 text-sm text-muted-foreground",
+          floating ? OWN_WINDOW : IN_PAGE,
+        )}
       >
         {session.phase === "starting"
           ? session.mode === "camera"
             ? "Starting camera…"
             : "Choose what to share…"
           : "Finishing the recording…"}
-      </div>
+      </div>,
     );
   }
 
   const paused = session.phase === "paused";
   const nearLimit = elapsed >= RECORDING_WARN_MS;
-  return (
+  return show(
     <div
       data-testid="recording-bar"
       data-phase={session.phase}
       role="toolbar"
       aria-label="Screen recording"
-      className="fixed top-2 left-1/2 z-[60] [-webkit-app-region:no-drag] flex -translate-x-1/2 items-center gap-2 rounded-full border bg-popover py-1.5 pr-2 pl-1.5 shadow-lg"
+      className={cn(
+        "flex items-center gap-2 rounded-full border bg-popover py-1.5 pr-2 pl-1.5 text-foreground [&_button]:[-webkit-app-region:no-drag]",
+        floating ? OWN_WINDOW : IN_PAGE,
+      )}
     >
       {session.cameraStream ? <CameraPreview stream={session.cameraStream} /> : null}
       <span className="flex items-center gap-1.5 pl-1 text-sm font-medium tabular-nums">
@@ -94,7 +116,10 @@ export function ScreenRecordingBar() {
             paused ? "bg-muted-foreground" : "animate-pulse bg-red-500",
           )}
         />
-        <span data-testid="recording-time">{formatClock(elapsed)}</span>
+        {/* One width for every digit: the bar and its window don't twitch each second. */}
+        <span data-testid="recording-time" className="inline-block min-w-[4ch]">
+          {formatClock(elapsed)}
+        </span>
         {nearLimit ? (
           <span className="text-xs font-normal text-amber-600 dark:text-amber-400">
             · stops at {formatClock(RECORDING_MAX_MS)}
@@ -154,6 +179,6 @@ export function ScreenRecordingBar() {
         <span className="size-2.5 rounded-[2px] bg-current" />
         Done
       </Button>
-    </div>
+    </div>,
   );
 }

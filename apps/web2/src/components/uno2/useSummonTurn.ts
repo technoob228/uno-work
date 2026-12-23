@@ -27,6 +27,10 @@ import { type Dispatch, type RefObject, type SetStateAction, useCallback } from 
 
 import { takeLastFirstFrameMs } from "../../hooks/pcmCapture";
 import { readLocalApi } from "../../localApi";
+import {
+  appendVoiceRecordingsToPrompt,
+  type VoiceRecordingForAgent,
+} from "../../mediaCapture/voiceRecording";
 import { maxMessageSeq, type OptimisticUserMessage } from "../../uno2/botStreamState";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type {
@@ -74,6 +78,7 @@ import {
   EMPTY_BRAIN_REPLY,
   isSummonLiveBrainOn,
 } from "./summonLiveBrain";
+import { takeQuickBarVoice } from "./quickBarVoice";
 import { readCameraSummary, readScreenSummary, type ScreenPicture } from "./summonScreenSummary";
 import { visualToChatBlock } from "./summonVisualStore";
 import { turnLooksAtScreen } from "./useSummonEyes";
@@ -253,6 +258,8 @@ export function useSummonTurn(deps: {
         readonly activePanel?: ReturnType<typeof buildPillActivePanel>;
         readonly switchBot?: boolean;
         readonly mirror?: boolean;
+        /** The sound of the person's words, kept with the message. */
+        readonly voice?: readonly VoiceRecordingForAgent[];
       },
     ): Promise<{ readonly text: string; readonly taskIds: readonly string[] }> => {
       if (options?.switchBot && targetBotId !== activeBotId) {
@@ -279,7 +286,7 @@ export function useSummonTurn(deps: {
       const response = await getSharedFluidBotsClient().sendMessageStream(
         targetBotId,
         {
-          text: finalText,
+          text: appendVoiceRecordingsToPrompt(finalText, options?.voice ?? []),
           surface: "quick",
           // The reply pane draws the same card as the chat; without this the bot answers "make it yourself".
           ui_can: [CREATE_BOT_CARD],
@@ -388,6 +395,8 @@ export function useSummonTurn(deps: {
       readonly audioMimeType?: string;
       readonly language?: string;
       readonly screen?: ScreenCaptureSuccess | null;
+      /** Why the screen could not be pictured, when the words are about it. */
+      readonly unseen?: string | null;
       /** A still from the camera, when the take had eyes. */
       readonly camera?: ScreenPicture | null;
       /** The take had eyes: the pictures are what it is about. */
@@ -434,6 +443,7 @@ export function useSummonTurn(deps: {
       const looksAtScreen = (text: string) =>
         turnLooksAtScreen({ eyesOpen: input.pointed === true, text });
       const journalBefore = readActionJournal(activeBotId);
+      const voice = takeQuickBarVoice();
       const describe = readLocalApi()?.server.describeScreen;
       const screenSummaryPromise = Promise.all([
         readScreenSummary({
@@ -442,6 +452,7 @@ export function useSummonTurn(deps: {
           screen,
           describe,
           pointed: input.pointed === true,
+          unseen: input.unseen ?? null,
         }),
         readCameraSummary({ text: typed, camera: input.camera ?? null, describe }),
       ]).then((parts) => parts.filter(Boolean).join("\n") || null);
@@ -467,6 +478,7 @@ export function useSummonTurn(deps: {
             ...(input.cardId ? { cardId: input.cardId } : {}),
             ...(input.shownText ? { shownText: input.shownText } : {}),
             ...(activePanel ? { activePanel } : {}),
+            voice: await voice(),
           });
           return true;
         } catch {
@@ -752,10 +764,10 @@ export function useSummonTurn(deps: {
         const jobs: Promise<unknown>[] = [];
         /** Tasks this turn started: its words in the history carry them, so nobody starts them again. */
         const startedTaskIds: string[] = [];
-        const saidItem = (): RecordBotMessageItem => ({
+        const saidItem = async (): Promise<RecordBotMessageItem> => ({
           id: `${commandId}-u`,
           sender: "user",
-          text: words,
+          text: appendVoiceRecordingsToPrompt(words, await voice()),
           surface: "quick",
           ...(startedTaskIds.length > 0 ? { task_ids: [...new Set(startedTaskIds)] } : {}),
         });
@@ -799,11 +811,10 @@ export function useSummonTurn(deps: {
                   `… the quick bar is doing this on the Mac right now (don't refuse or repeat it): ${describeComputerAction(s.action)}`,
               );
               const activePanel = await panelFor([...journalBefore, ...plannedLines]);
-              const sent = await dispatchToFluidBot(
-                activeBotId,
-                words,
-                activePanel ? { activePanel } : undefined,
-              );
+              const sent = await dispatchToFluidBot(activeBotId, words, {
+                ...(activePanel ? { activePanel } : {}),
+                voice: await voice(),
+              });
               botReply = sent.text;
             })().catch(() => {
               setAwaitingSince(null);
@@ -924,7 +935,7 @@ export function useSummonTurn(deps: {
           // already); the step details stay in the action journal the bot sees next turn.
           if (activeBotId)
             recordToBot(activeBotId, [
-              ...(converse ? [] : [saidItem()]),
+              ...(converse ? [] : [await saidItem()]),
               {
                 id: `${commandId}-b`,
                 sender: "bot",
@@ -951,7 +962,7 @@ export function useSummonTurn(deps: {
           patchReply({ text: phrase, phrase: undefined });
           if (activeBotId)
             recordToBot(activeBotId, [
-              saidItem(),
+              await saidItem(),
               {
                 id: `${commandId}-b`,
                 sender: "bot",
@@ -969,7 +980,7 @@ export function useSummonTurn(deps: {
         ) {
           // Pictures / Uno Work / microthreads only: keep the exchange in the bot's history.
           recordToBot(activeBotId, [
-            saidItem(),
+            await saidItem(),
             ...(phrase
               ? [
                   {
@@ -1027,7 +1038,10 @@ export function useSummonTurn(deps: {
         if (activeBotId && !botsUnavailable && typed) {
           try {
             const activePanel = await panelFor(journalBefore);
-            await dispatchToFluidBot(activeBotId, typed, activePanel ? { activePanel } : undefined);
+            await dispatchToFluidBot(activeBotId, typed, {
+              ...(activePanel ? { activePanel } : {}),
+              voice: await voice(),
+            });
             patchReply({ streaming: false, phrase: undefined });
             return true;
           } catch {

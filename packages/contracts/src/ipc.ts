@@ -1051,7 +1051,15 @@ export type DesktopSummonEvent =
  * that is open now (or the last bot).
  */
 export interface DesktopWorkDictationCommand {
-  readonly action: "start" | "send" | "cancel" | "retarget" | "focus" | "hands-free";
+  readonly action:
+    | "start"
+    | "send"
+    | "cancel"
+    | "retarget"
+    | "focus"
+    | "hands-free"
+    /** The second key: the chat's take also sees the screen and the camera. */
+    | "add-screen";
   readonly botId: string | null;
   readonly ts: number;
 }
@@ -1233,6 +1241,11 @@ export interface DesktopBridge {
    * script in instead.
    */
   pageTools?: { readonly version: number };
+  /**
+   * The recording bar's own window takes the size of the bar drawn in it.
+   * Absent before 0.0.225: such a desktop has no window for the bar.
+   */
+  fitRecordingBar?: (size: { readonly width: number; readonly height: number }) => Promise<void>;
   /** Absent before 0.0.139. */
   unoDrive?: DesktopUnoDriveBridge;
   getAppBranding: () => DesktopAppBranding | null;

@@ -1,5 +1,5 @@
 /**
- * Sending while recording ("Send while recording", on by default): the video
+ * Sending while recording ("With the agent", the default): the video
  * is written to its place on the chat's computer second by second, and every
  * closed part of the agent copy (recorder.ts LIVE_AGENT_PART_MS) is watched by
  * the gateway at once. After Done only the tail is left to write and watch.

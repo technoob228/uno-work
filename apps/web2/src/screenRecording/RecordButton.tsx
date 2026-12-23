@@ -32,6 +32,11 @@ const SOURCES: ReadonlyArray<{
   { id: "camera", label: "Camera", hint: "Just you and your microphone", icon: CameraIcon },
 ];
 
+const AFTER_DONE = [
+  { withAgent: true, label: "With the agent", hint: "Watches live, answers after Done" },
+  { withAgent: false, label: "Just record", hint: "Waits in the box until you send" },
+] as const;
+
 export function screenRecordingAvailable(): boolean {
   if (typeof window === "undefined") return false;
   const env = {
@@ -210,20 +215,32 @@ export function RecordButton(props: {
               onCheckedChange={(checked) => setOptions({ microphone: checked })}
             />
           </label>
-          <label className="flex items-center justify-between gap-2 text-sm">
-            <span>
-              Send while recording
-              <span className="block text-xs text-muted-foreground">
-                Parts are sent to be watched before you press Done. Discard stops that and deletes
-                the file.
-              </span>
-            </span>
-            <Switch
-              data-testid="record-send-live"
-              checked={options.sendWhileRecording !== false}
-              onCheckedChange={(checked) => setOptions({ sendWhileRecording: checked })}
-            />
-          </label>
+          <div
+            className="grid grid-cols-2 gap-1.5"
+            role="radiogroup"
+            aria-label="What happens after Done"
+          >
+            {AFTER_DONE.map((choice) => {
+              const selected = (options.sendWhileRecording !== false) === choice.withAgent;
+              return (
+                <button
+                  key={choice.label}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  data-testid={choice.withAgent ? "record-with-agent" : "record-just-record"}
+                  onClick={() => setOptions({ sendWhileRecording: choice.withAgent })}
+                  className={cn(
+                    "flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-2 text-left text-xs hover:bg-accent",
+                    selected ? "border-primary bg-accent font-medium" : "border-input",
+                  )}
+                >
+                  {choice.label}
+                  <span className="font-normal text-muted-foreground">{choice.hint}</span>
+                </button>
+              );
+            })}
+          </div>
           <Button data-testid="record-start" onClick={begin} className="w-full">
             <span className="size-2.5 rounded-full bg-red-400 ring-2 ring-primary-foreground/30" />
             Start recording

@@ -116,26 +116,6 @@ export function tidyDictationText(text: string): string {
     .trim();
 }
 
-/** Combine committed live segments with the current in-progress partial text. */
-export function joinDictationSegments(
-  committedSegments: readonly string[],
-  partial: string,
-): string {
-  const parts: string[] = [];
-  for (const seg of committedSegments) {
-    const trimmed = seg.trim();
-    if (trimmed.length > 0) parts.push(trimmed);
-  }
-  const trimmedPartial = partial.trim();
-  if (trimmedPartial.length > 0) {
-    const last = parts[parts.length - 1];
-    if (last === undefined || !last.endsWith(trimmedPartial)) {
-      parts.push(trimmedPartial);
-    }
-  }
-  return parts.join(" ");
-}
-
 /**
  * Where the provisional words are in the box now. The person may have typed
  * before or after them; null when they changed the words themselves.
@@ -249,16 +229,29 @@ export function isNothingHeard(message: string): boolean {
   return NOTHING_HEARD.test(message);
 }
 
+/** The system refused the microphone: the only take error that asks for the permission. */
+export const MIC_DENIED_MESSAGE = "Microphone access was denied.";
+
+/** Not a word match: "Didn't hear anything — check microphone access" is silence, not a refusal. */
+export function isMicDenied(message: string): boolean {
+  return message === MIC_DENIED_MESSAGE;
+}
+
 /**
  * The dictation error a person can act on (the gateway's own words otherwise).
  * `kept`: the recording is kept for Retry — the message says so (08.12: a 502
  * used to lose a long dictation).
+ * `sound`: the microphone gave sound, so it works and there is no access to check.
  */
 export function dictationErrorMessage(
   message: string,
-  options?: { readonly kept?: boolean },
+  options?: { readonly kept?: boolean; readonly sound?: boolean },
 ): string {
-  if (NOTHING_HEARD.test(message)) return "Didn't hear anything — check microphone access";
+  if (NOTHING_HEARD.test(message)) {
+    return options?.sound
+      ? "Didn't catch any words. Try again"
+      : "Didn't hear anything — check microphone access";
+  }
   if (!options?.kept) return message;
   if (SERVICE_DOWN.test(message)) {
     return "Voice service didn't respond — recording kept, click Retry";
