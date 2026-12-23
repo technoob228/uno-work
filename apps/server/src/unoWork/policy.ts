@@ -147,6 +147,9 @@ const LETTER_ASKS_CATEGORIES: ReadonlySet<AsksFirstCategory> = new Set([
  * not others), `browser_command` (a sign-up is a letter's code typed into a
  * page), commands on the person's own computer (`myComputer/trust/` judges
  * them), and chats started here, which take the mark along (`carryLetters`).
+ * A message into a chat of another computer and an automation set up from an
+ * assistant's own conversation ask too; they need a lookup (`lettersAsk`,
+ * `tools.ts`).
  */
 export function letterAsks(tool: string, args: Readonly<Record<string, unknown>>): boolean {
   switch (tool) {

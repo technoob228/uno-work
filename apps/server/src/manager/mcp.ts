@@ -60,7 +60,7 @@ import {
   PROJECT_CONTEXT_CHATS_MAX,
 } from "../assistants/projectPassport.ts";
 import type { ManagerToolError } from "./Errors.ts";
-import { outsideTextRefusal } from "./outsideTextGate.ts";
+import { letterRefusal, outsideTextRefusal } from "./outsideTextGate.ts";
 import type { ManagerCaller, ManagerToolServiceShape } from "./Services/ManagerToolService.ts";
 
 /** Optional services some tools need; absent → the tool explains it. */
@@ -97,6 +97,20 @@ export interface ManagerMcpExtras {
    * the "read someone's letter" mark along (`carryLetters`).
    */
   readonly carryLetters?: (to: string) => Effect.Effect<void>;
+  /**
+   * The caller's conversation gets another chat's text: that chat's "read
+   * someone's letter" mark comes along (`carryLetters`, the other way).
+   */
+  readonly takeLetters?: (from: string) => Effect.Effect<void>;
+  /**
+   * Whether the caller's conversation read someone's letter (`letterRefusal`);
+   * for a call that names no conversation (`unknownCaller`), whether any chat
+   * here did.
+   */
+  readonly letters?: {
+    readonly held: Effect.Effect<boolean>;
+    readonly unknownCaller: boolean;
+  };
 }
 
 type ManagerMcpToolError =
@@ -965,6 +979,36 @@ interface ManagerMcpContext {
   readonly extras: ManagerMcpExtras;
 }
 
+const fieldOf = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+
+const rowsOf = (value: unknown): ReadonlyArray<unknown> => (Array.isArray(value) ? value : []);
+
+/** The chats whose own text (an answer, a message, a question) a read tool's result holds. */
+function threadsWithText(tool: string, result: unknown): ReadonlyArray<string> {
+  const ids = (rows: ReadonlyArray<unknown>, ...textKeys: ReadonlyArray<string>) =>
+    rows
+      .filter((row) => textKeys.some((key) => fieldOf(row, key) != null))
+      .map((row) => fieldOf(row, "threadId"))
+      .filter((id): id is string => typeof id === "string");
+  switch (tool) {
+    case "list_threads":
+      return ids(rowsOf(fieldOf(result, "threads")), "lastAssistantText");
+    case "work_status":
+      return ids(rowsOf(fieldOf(result, "threads")), "lastAnswer");
+    case "wait_for_thread":
+      return ids([result], "lastAssistantMessage", "pendingRequest");
+    case "wait_for_threads":
+      return ids(rowsOf(fieldOf(result, "results")), "lastAssistantMessage", "pendingRequest");
+    case "read_thread_detail": {
+      const id = fieldOf(fieldOf(result, "thread"), "threadId");
+      return typeof id === "string" && rowsOf(fieldOf(result, "messages")).length > 0 ? [id] : [];
+    }
+    default:
+      return [];
+  }
+}
+
 const MANAGER_MCP_SERVER: McpServerDefinition<ManagerMcpContext, ManagerMcpToolError> = {
   serverInfo: MANAGER_MCP_SERVER_INFO,
   tools: MANAGER_MCP_TOOLS.map((tool) => ({
@@ -977,6 +1021,11 @@ const MANAGER_MCP_SERVER: McpServerDefinition<ManagerMcpContext, ManagerMcpToolE
         if (refusal !== null && ctx.extras.outsideText) {
           if (yield* ctx.extras.outsideText) return { error: refusal };
         }
+        const letters = ctx.extras.letters;
+        if (letters !== undefined) {
+          const lettersRefusal = letterRefusal(tool.name, args, letters.unknownCaller);
+          if (lettersRefusal !== null && (yield* letters.held)) return { error: lettersRefusal };
+        }
         const carry = ctx.extras.carryLetters;
         if (carry !== undefined && tool.name === "send_turn") {
           const to = (args as { readonly threadId?: unknown } | null | undefined)?.threadId;
@@ -986,6 +1035,15 @@ const MANAGER_MCP_SERVER: McpServerDefinition<ManagerMcpContext, ManagerMcpToolE
         if (carry !== undefined && tool.name === "create_thread") {
           const to = (result as { readonly threadId?: unknown } | null | undefined)?.threadId;
           if (typeof to === "string") yield* carry(to);
+        }
+        if (carry !== undefined && tool.name === "assistant_create") {
+          const to = (result as { readonly firstTaskChat?: unknown } | null | undefined)
+            ?.firstTaskChat;
+          if (typeof to === "string") yield* carry(to);
+        }
+        const take = ctx.extras.takeLetters;
+        if (take !== undefined) {
+          for (const from of threadsWithText(tool.name, result)) yield* take(from);
         }
         return result;
       }),

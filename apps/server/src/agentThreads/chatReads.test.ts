@@ -125,6 +125,70 @@ describe("chat_message from a chat that read someone's letter", () => {
   });
 });
 
+describe("reading another chat's text takes its letters mark", () => {
+  const reading = (
+    answers: Record<string, string>,
+    carry: AgentThreadsDeps["carryLetters"] = () => Effect.void,
+  ) => {
+    const carried: string[] = [];
+    const threads = new Map([
+      [CALLER as string, shell(CALLER)],
+      [CHILD as string, shell(CHILD, { spawnedByThreadId: CALLER })],
+      ["quiet", shell("quiet" as ThreadId, { spawnedByThreadId: CALLER })],
+    ]);
+    const { handlers } = stage({
+      projections: {
+        getThreadShellById: (id: string) => Effect.succeed(Option.fromNullishOr(threads.get(id))),
+        getShellSnapshot: () => Effect.succeed({ threads: [...threads.values()] }),
+        getThreadDetailById: (id: string) =>
+          Effect.succeed(
+            Option.some({
+              ...threads.get(id),
+              messages:
+                answers[id] === undefined
+                  ? []
+                  : [{ role: "assistant", text: answers[id], createdAt: T0 }],
+            } as unknown as OrchestrationThread),
+          ),
+      },
+      carryLetters: (from: string, to: string) =>
+        Effect.sync(() => void carried.push(`${from}→${to}`)).pipe(
+          Effect.andThen(carry?.(from, to) ?? Effect.void),
+        ),
+    } as unknown as Partial<AgentThreadsDeps>);
+    return { handlers, carried };
+  };
+
+  it("chat_status: the reader gets the mark of the chat whose messages it reads", async () => {
+    const { handlers, carried } = reading({ [CHILD]: "Sent the invoice." });
+    const reply = await Effect.runPromise(handlers.getThread(caller, input));
+    expect(reply.status).toBe(200);
+    expect(carried).toEqual([`${CHILD}→${CALLER}`]);
+  });
+
+  it("chat_status of a chat with no messages passes nothing", async () => {
+    const { handlers, carried } = reading({});
+    expect((await Effect.runPromise(handlers.getThread(caller, input))).status).toBe(200);
+    expect(carried).toEqual([]);
+  });
+
+  it("chat_status: the mark can't be saved, so the text isn't shown", async () => {
+    const { handlers } = reading({ [CHILD]: "Sent the invoice." }, () =>
+      Effect.die(new Error("ENOSPC")),
+    );
+    const reply = await Effect.runPromise(handlers.getThread(caller, input));
+    expect(reply).toMatchObject({ status: 500, body: { error: "letters_mark_failed" } });
+    expect(JSON.stringify(reply.body)).not.toContain("Sent the invoice.");
+  });
+
+  it("chats_list: only a chat whose last answer is shown passes its mark", async () => {
+    const { handlers, carried } = reading({ [CHILD]: "Sent the invoice." });
+    const reply = await Effect.runPromise(handlers.listThreads(caller, { scope: null }));
+    expect(reply.status).toBe(200);
+    expect(carried).toEqual([`${CHILD}→${CALLER}`]);
+  });
+});
+
 describe("chat_message into a chat on another computer", () => {
   const remote = (allowlist: AssistantAccessView["allowlist"]) => {
     const sent: unknown[] = [];

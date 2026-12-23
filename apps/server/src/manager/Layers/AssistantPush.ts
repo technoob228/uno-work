@@ -45,6 +45,7 @@ import * as crypto from "node:crypto";
 import * as os from "node:os";
 
 import { readReports, reportOfThread } from "../../sites/reports.ts";
+import { carryLetters, OutsideThreads } from "../../automations/outsideThreads.ts";
 
 import { ServerConfig } from "../../config.ts";
 import { ServerEnvironment } from "../../environment/Services/ServerEnvironment.ts";
@@ -206,6 +207,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const serverConfig = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
     const serverEnvironment = Option.getOrNull(yield* Effect.serviceOption(ServerEnvironment));
     const serverSettings = Option.getOrNull(yield* Effect.serviceOption(ServerSettingsService));
+    const outsideThreads = Option.getOrNull(yield* Effect.serviceOption(OutsideThreads));
     const file = serverConfig === null ? null : pushStateFile(serverConfig.stateDir);
     const botHandedHost = makeBotHandedHost({ engine, projections });
     const lastBotPullAtRef = yield* Ref.make<number>(0);
@@ -1505,6 +1507,27 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     /** Turns the engine refused, by {@link batchTurnId}: how many times. */
     const refusedRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
 
+    /** The marks of the chats whose words a batch holds go to `to` first. `false`: not saved. */
+    const carryNoticeLetters = (batch: PushBatch, to: string) =>
+      outsideThreads === null
+        ? Effect.succeed(true)
+        : Effect.forEach(
+            batch.notices.filter(
+              (notice) =>
+                notice.computer === undefined &&
+                (notice.excerpt !== null || notice.request !== null),
+            ),
+            (notice) => carryLetters(outsideThreads, notice.threadId, to),
+            { discard: true },
+          ).pipe(
+            Effect.as(true),
+            Effect.catchDefect((defect) =>
+              Effect.logError("assistant push: the letters mark wasn't carried", { defect }).pipe(
+                Effect.as(false),
+              ),
+            ),
+          );
+
     /** Hand one batch over. `true`: out of the outbox (sent, queued, or not deliverable). */
     const deliverBatch = (batch: PushBatch) =>
       Effect.gen(function* () {
@@ -1521,6 +1544,9 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           );
           return true;
         }
+        // The notices hand over their chats' own words: a chat that read
+        // someone's letter passes its mark on first. Not saved: tried again later.
+        if (!(yield* carryNoticeLetters(batch, conversation.id))) return false;
         const turnKey = batchTurnId(batch);
         const text = formatPushNotice(batch.notices);
         const fallbackText = formatPushFallback(batch.notices);
