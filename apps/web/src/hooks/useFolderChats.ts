@@ -18,19 +18,15 @@ import {
   type RuntimeMode,
   type ScopedProjectRef,
   type ServerProvider,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { NO_PROJECT_TITLE, isNoProjectRoot } from "@t3tools/shared/noProject";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback } from "react";
 
-import { useComposerFileHandoffStore } from "../components/computer/composerFileHandoffStore";
-import { useComposerHandleContext, type ComposerHandleRef } from "../composerHandleContext";
-import {
-  useComposerDraftStore,
-  type ComposerFileAttachment,
-  type DraftId,
-} from "../composerDraftStore";
+import { moveChatBox } from "../components/chat/chatBoxFiles";
+import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { ensureEnvironmentApi } from "../environmentApi";
 import {
   readEnvironmentServerConfig,
@@ -145,26 +141,25 @@ export async function ensureFolderProjectOn(
 
 /**
  * What a new chat carries when it moves (folder or computer): the model and
- * permissions, and the non-image files attached in its box. The words,
- * pictures and terminal snippets move inside the draft store
+ * permissions, and the chat whose files wait in the box (`moveChatBox`). The
+ * words, pictures and terminal snippets move inside the draft store
  * (`moveComposerContent`).
  */
 interface DraftCarry {
   readonly modelSelection: ModelSelection | undefined;
   readonly runtimeMode: RuntimeMode | null;
-  readonly files: ReadonlyArray<ComposerFileAttachment>;
+  readonly threadId: ThreadId | null;
 }
 
-function readDraftCarry(draftId: DraftId, composer: ComposerHandleRef | null): DraftCarry {
-  const before = useComposerDraftStore.getState().getComposerDraft(draftId);
+function readDraftCarry(draftId: DraftId): DraftCarry {
+  const store = useComposerDraftStore.getState();
+  const before = store.getComposerDraft(draftId);
   return {
     modelSelection: before?.activeProvider
       ? before.modelSelectionByProvider[before.activeProvider]
       : undefined,
     runtimeMode: before?.runtimeMode ?? null,
-    // Files live in the composer, not the store (File objects, not saved);
-    // read before the move — the composer empties them when the chat changes.
-    files: composer?.current?.getDraftFiles(draftId) ?? [],
+    threadId: store.getDraftSession(draftId)?.threadId ?? null,
   };
 }
 
@@ -187,8 +182,8 @@ function applyDraftCarry(
   const moved = route.draftId;
   const next = useComposerDraftStore.getState();
   next.moveComposerContent(draftId, moved);
-  // The composer picks these up when it shows the moved draft (as Home's files).
-  useComposerFileHandoffStore.getState().handOff(moved, carry.files);
+  const movedThreadId = next.getDraftSession(moved)?.threadId;
+  if (carry.threadId && movedThreadId) moveChatBox(carry.threadId, movedThreadId);
   if (options.keepModel && carry.modelSelection) {
     next.setModelSelection(moved, carry.modelSelection);
   }
@@ -201,7 +196,6 @@ function applyDraftCarry(
 export function useFolderChats(environmentId: EnvironmentId | null) {
   const { handleNewThread } = useNewThreadHandler();
   const router = useRouter();
-  const composer = useComposerHandleContext();
   const providers = useEnvironmentProviders(environmentId);
 
   /** The project for `folder` on this machine, created when it isn't one yet. */
@@ -264,12 +258,12 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
       if (environmentId === null) return;
       const target = folder ?? (await resolveHomeFolder(environmentId));
       if (!target) throw new Error("Couldn't find the home folder on this computer.");
-      const carry = readDraftCarry(draftId, composer);
+      const carry = readDraftCarry(draftId);
       if (projectRef) await handleNewThread(projectRef, { envMode: "local" });
       else await chatInFolder(target, folder ? undefined : HOME_FOLDER_TITLE);
       applyDraftCarry(router, draftId, carry, { keepModel: true });
     },
-    [chatInFolder, composer, environmentId, handleNewThread, router],
+    [chatInFolder, environmentId, handleNewThread, router],
   );
 
   return { ensureFolderProject, chatInFolder, chatInHomeFolder, moveDraftToFolder };
@@ -284,7 +278,6 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
 export function useChatOnComputer() {
   const { handleNewThread } = useNewThreadHandler();
   const router = useRouter();
-  const composer = useComposerHandleContext();
 
   const chatIn = useCallback(
     async (environmentId: EnvironmentId, folder: string | null): Promise<ScopedProjectRef> => {
@@ -305,11 +298,11 @@ export function useChatOnComputer() {
   // the model doesn't: an assistant works on its own.
   const moveDraftToAssistant = useCallback(
     async (draftId: DraftId, projectRef: ScopedProjectRef): Promise<void> => {
-      const carry = readDraftCarry(draftId, composer);
+      const carry = readDraftCarry(draftId);
       await handleNewThread(projectRef, { envMode: "local" });
       applyDraftCarry(router, draftId, carry, { keepModel: false });
     },
-    [composer, handleNewThread, router],
+    [handleNewThread, router],
   );
 
   const moveDraft = useCallback(
@@ -320,7 +313,7 @@ export function useChatOnComputer() {
       // here is at its limit); without it the other computer picks its own.
       options?: { readonly modelSelection?: ModelSelection },
     ): Promise<void> => {
-      const carry = readDraftCarry(draftId, composer);
+      const carry = readDraftCarry(draftId);
       await chatIn(environmentId, null);
       applyDraftCarry(
         router,
@@ -329,7 +322,7 @@ export function useChatOnComputer() {
         { keepModel: options?.modelSelection !== undefined },
       );
     },
-    [chatIn, composer, router],
+    [chatIn, router],
   );
 
   /**

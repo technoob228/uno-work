@@ -3,6 +3,7 @@
  * the page again by itself. Imported once, by the root route. A component that
  * holds something itself says so with `useReloadHold`.
  */
+import { useChatBoxFiles } from "./components/chat/chatBoxFiles";
 import { useComposerDropStore } from "./components/chat/chatDrop";
 import { useComposerFileHandoffStore } from "./components/computer/composerFileHandoffStore";
 import { useComposerDraftStore } from "./composerDraftStore";
@@ -24,6 +25,7 @@ guardReload(() => {
   const { session, items } = useScreenRecordingStore.getState();
   return session.phase !== "idle" || holdsAny(items);
 });
+guardReload(() => holdsAny(useChatBoxFiles.getState().boxes));
 // On their way to a chat that isn't open yet: its box takes them when it opens.
 guardReload(
   () =>

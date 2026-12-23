@@ -52,7 +52,19 @@ import {
 } from "../../composer-logic";
 import { deriveComposerSendState, readFileAsDataUrl } from "../ChatView.logic";
 import { useComposerQuotes, useComposerQuotesStore } from "../../composerQuotesStore";
+import {
+  changeChatBox,
+  chatBox,
+  endVideoWork,
+  forgetGoneFiles,
+  patchChatVideo,
+  startVideoWork,
+  stopVideos,
+  useChatBox,
+  useGoneFileNames,
+} from "./chatBoxFiles";
 import { ComposerQuoteChip } from "./ComposerQuoteChips";
+import { GoneFilesNote } from "./GoneFilesNote";
 import { chatFileRejection, composerFileFromFile, routeComposerFiles } from "../../chatUploads";
 import { formatFileSize } from "../files/fileTypes";
 import { useComposerFileHandoffStore } from "../computer/composerFileHandoffStore";
@@ -217,7 +229,8 @@ import { prefilledInstruction } from "../../screenRecording/recordingLogic";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import { useTeammateOfThread } from "../assistants/useAssistantTeam";
 import type { ProjectUploadFile } from "../../projectUpload";
-import { holdReloadUntil, useReloadHold } from "../../reloadHold";
+import { holdReloadUntil } from "../../reloadHold";
+import { selectSidebarThreadSummaryByRef, useStore } from "../../store";
 import { dataTransferHasFolderOrZip, readDroppedUploadFiles } from "../../projectUploadPickers";
 
 const ANSWER_IS_THE_FILES = "See the attached files.";
@@ -353,6 +366,7 @@ function PermissionsPopupHeader() {
 }
 const COMPOSER_PATH_QUERY_DEBOUNCE_MS = 120;
 const EMPTY_PROJECT_ENTRIES: ProjectEntry[] = [];
+const NO_FILES: ReadonlyArray<ComposerFileAttachment> = [];
 const COMPOSER_FLOATING_LAYER_SELECTOR = [
   '[data-slot="popover-popup"]',
   '[data-slot="menu-popup"]',
@@ -592,16 +606,6 @@ export interface ChatComposerHandle {
   acceptTransfer: (dataTransfer: DataTransfer) => void;
   /** What goes with the answer to the agent's open question. */
   getAnswerFiles: () => File[];
-  clearVideoAttachments: () => void;
-  setVideoAttachments: (videos: ComposerVideoAttachment[]) => void;
-  /** Non-image files (staged on send); cleared/restored like videos. */
-  setFileAttachments: (files: ComposerFileAttachment[]) => void;
-  /**
-   * The files attached in this box while it shows the new chat `draftId`
-   * (none for any other chat): they move with it to another folder or
-   * computer (useFolderChats).
-   */
-  getDraftFiles: (draftId: DraftId) => ReadonlyArray<ComposerFileAttachment>;
   /**
    * From the right panel (the browser's Comment / Debug, the launcher's app
    * ideas): attach cards and/or put words into the box, then focus it.
@@ -618,8 +622,8 @@ export interface ChatComposerHandle {
   getSendContext: () => {
     prompt: string;
     images: ComposerImageAttachment[];
-    videos: ComposerVideoAttachment[];
-    files: ComposerFileAttachment[];
+    videos: ReadonlyArray<ComposerVideoAttachment>;
+    files: ReadonlyArray<ComposerFileAttachment>;
     terminalContexts: TerminalContextDraft[];
     selectedPromptEffort: string | null;
     selectedModelOptionsForDispatch: unknown;
@@ -732,7 +736,6 @@ export interface ChatComposerProps {
   // Refs the parent needs kept in sync
   promptRef: React.MutableRefObject<string>;
   composerImagesRef: React.MutableRefObject<ComposerImageAttachment[]>;
-  composerVideosRef: React.MutableRefObject<ComposerVideoAttachment[]>;
   composerTerminalContextsRef: React.MutableRefObject<TerminalContextDraft[]>;
 
   // Scroll
@@ -830,7 +833,6 @@ export const ChatComposer = memo(
       gitCwd,
       promptRef,
       composerImagesRef,
-      composerVideosRef,
       composerTerminalContextsRef,
       shouldAutoScrollRef,
       scheduleStickToBottom,
@@ -860,26 +862,44 @@ export const ChatComposer = memo(
     const composerDraft = useComposerThreadDraft(composerDraftTarget);
     const prompt = composerDraft.prompt;
     const composerImages = composerDraft.images;
-    const [composerVideos, setComposerVideos] = useState<ComposerVideoAttachment[]>([]);
-    // Non-image files: in memory only, staged on the chat's computer on send.
-    const [composerFiles, setComposerFiles] = useState<ComposerFileAttachment[]>([]);
+    // Videos and non-image files: in memory only, by chat. A file is staged on
+    // the chat's computer on send.
+    const boxChat = routeThreadRef.threadId;
+    const {
+      videos: composerVideos,
+      files: composerFiles,
+      answer: keptAnswer,
+    } = useChatBox(boxChat);
+    const goneFileNames = useGoneFileNames(boxChat);
     // Files for the agent's open question; the message draft stays as it is.
-    const [answerFiles, setAnswerFiles] = useState<ComposerFileAttachment[]>([]);
-    useReloadHold(composerVideos.length + composerFiles.length + answerFiles.length > 0);
+    const openQuestionRequestId = pendingUserInputs[0]?.requestId ?? null;
+    const answerFiles =
+      keptAnswer !== null && keptAnswer.requestId === openQuestionRequestId
+        ? keptAnswer.files
+        : NO_FILES;
     const answerFilesRef = useRef(answerFiles);
     answerFilesRef.current = answerFiles;
-    const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
+    const setAnswerFiles = (
+      updater: (
+        files: ReadonlyArray<ComposerFileAttachment>,
+      ) => ReadonlyArray<ComposerFileAttachment>,
+    ) => {
+      const requestId = openQuestionRequestId;
+      if (requestId === null) return;
+      changeChatBox(boxChat, ({ answer }) => ({
+        answer: {
+          requestId,
+          files: updater(answer?.requestId === requestId ? answer.files : NO_FILES),
+        },
+      }));
+    };
     const setComposerFilesState = useCallback(
       (
         updater: (
           files: ReadonlyArray<ComposerFileAttachment>,
         ) => ReadonlyArray<ComposerFileAttachment>,
-      ) => {
-        const next = [...updater(composerFilesRef.current)];
-        composerFilesRef.current = next;
-        setComposerFiles(next);
-      },
-      [],
+      ) => changeChatBox(boxChat, (box) => ({ files: updater(box.files) })),
+      [boxChat],
     );
     const composerTerminalContexts = composerDraft.terminalContexts;
     const nonPersistedComposerImageIds = composerDraft.nonPersistedImageIds;
@@ -1280,7 +1300,6 @@ export const ChatComposer = memo(
     const shortcutBindings = useMemo(() => withAppShortcutDefaults(keybindings), [keybindings]);
     const dragDepthRef = useRef(0);
     const pasteAsTextUntilRef = useRef(0);
-    const videoAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
 
     // ------------------------------------------------------------------
     // Derived: composer send state
@@ -1655,23 +1674,8 @@ export const ChatComposer = memo(
     }, [composerImages, composerImagesRef]);
 
     useEffect(() => {
-      composerVideosRef.current = composerVideos;
-    }, [composerVideos, composerVideosRef]);
-
-    useEffect(() => {
       composerTerminalContextsRef.current = composerTerminalContexts;
     }, [composerTerminalContexts, composerTerminalContextsRef]);
-
-    const cleanupComposerVideos = useCallback(() => {
-      for (const controller of videoAbortControllersRef.current.values()) {
-        controller.abort();
-      }
-      videoAbortControllersRef.current.clear();
-      for (const video of composerVideosRef.current) {
-        URL.revokeObjectURL(video.previewUrl);
-      }
-      composerVideosRef.current = [];
-    }, [composerVideosRef]);
 
     // ------------------------------------------------------------------
     // Composer menu highlight sync
@@ -1758,17 +1762,21 @@ export const ChatComposer = memo(
       setComposerTrigger(detectComposerTrigger(promptRef.current, promptRef.current.length));
       dragDepthRef.current = 0;
       setIsDragOverComposer(false);
-      cleanupComposerVideos();
-      setComposerVideos([]);
-      setComposerFilesState(() => []);
-      setAnswerFiles([]);
-    }, [draftId, activeThreadId, cleanupComposerVideos, promptRef, setComposerFilesState]);
+    }, [draftId, activeThreadId, promptRef]);
 
-    // An answered question takes its files with it.
-    const openQuestionRequestId = pendingUserInputs[0]?.requestId ?? null;
+    // An answered question takes its files with it. A chat that has just opened
+    // may not have loaded its question yet: the sidebar's row knows there is one.
+    const waitsForAnswer = useStore(
+      (state) =>
+        selectSidebarThreadSummaryByRef(state, routeThreadRef)?.hasPendingUserInput === true,
+    );
+    const hasFilesOfClosedQuestion =
+      keptAnswer !== null &&
+      keptAnswer.requestId !== openQuestionRequestId &&
+      (openQuestionRequestId !== null || !waitsForAnswer);
     useEffect(() => {
-      setAnswerFiles([]);
-    }, [openQuestionRequestId]);
+      if (hasFilesOfClosedQuestion) changeChatBox(boxChat, () => ({ answer: null }));
+    }, [boxChat, hasFilesOfClosedQuestion]);
 
     // Files attached on Home's composer for this new chat (after the reset
     // above, before ChatView's pending send).
@@ -1949,8 +1957,8 @@ export const ChatComposer = memo(
       // Something attached: recalling old text into it is never what ↑ meant.
       if (
         composerImagesRef.current.length > 0 ||
-        composerVideosRef.current.length > 0 ||
-        composerFilesRef.current.length > 0
+        composerVideos.length > 0 ||
+        composerFiles.length > 0
       ) {
         return false;
       }
@@ -2608,23 +2616,8 @@ export const ChatComposer = memo(
         updater: (
           videos: ReadonlyArray<ComposerVideoAttachment>,
         ) => ReadonlyArray<ComposerVideoAttachment>,
-      ) => {
-        setComposerVideos((current) => {
-          const next = [...updater(current)];
-          composerVideosRef.current = next;
-          return next;
-        });
-      },
-      [composerVideosRef],
-    );
-
-    const patchComposerVideo = useCallback(
-      (videoId: string, patch: Partial<ComposerVideoAttachment>) => {
-        setComposerVideosState((videos) =>
-          videos.map((video) => (video.id === videoId ? { ...video, ...patch } : video)),
-        );
-      },
-      [setComposerVideosState],
+      ) => changeChatBox(boxChat, (box) => ({ videos: updater(box.videos) })),
+      [boxChat],
     );
 
     const processComposerVideo = useCallback(
@@ -2640,7 +2633,7 @@ export const ChatComposer = memo(
           sizeBytes: video.sizeBytes,
           ...(activeThreadId ? { threadHint: activeThreadId } : {}),
         });
-        patchComposerVideo(video.id, {
+        patchChatVideo(video.id, {
           uploadId: upload.uploadId,
           status: "uploading",
           progress: 5,
@@ -2677,7 +2670,7 @@ export const ChatComposer = memo(
             throw new Error("Video upload response did not include an ETag.");
           }
           completedParts.push({ partNumber: part.partNumber, etag });
-          patchComposerVideo(video.id, {
+          patchChatVideo(video.id, {
             progress: Math.min(50, Math.round(((index + 1) / uploadParts.length) * 50)),
           });
         }
@@ -2686,7 +2679,7 @@ export const ChatComposer = memo(
           uploadId: upload.uploadId,
           parts: completedParts,
         });
-        patchComposerVideo(video.id, {
+        patchChatVideo(video.id, {
           videoId: completed.videoId,
           sourceArtifactId: completed.sourceArtifactId,
           status: "processing",
@@ -2700,7 +2693,7 @@ export const ChatComposer = memo(
           profile: "ui_review",
           quality: "high",
         });
-        patchComposerVideo(video.id, {
+        patchChatVideo(video.id, {
           jobId: job.jobId,
           jobStatus: job.status,
           status: "processing",
@@ -2713,7 +2706,7 @@ export const ChatComposer = memo(
           latestJob = await api.server.getUnoVideoJob({ jobId: job.jobId });
           const jobPercent =
             latestJob.progress > 1 ? latestJob.progress : Math.round(latestJob.progress * 100);
-          patchComposerVideo(video.id, {
+          patchChatVideo(video.id, {
             jobStatus: latestJob.status,
             stage: latestJob.stage,
             progress: Math.min(98, 55 + Math.round(Math.max(0, Math.min(100, jobPercent)) * 0.43)),
@@ -2725,7 +2718,7 @@ export const ChatComposer = memo(
               throw new Error("Video processing completed without a digest id.");
             }
             const digest = await api.server.getUnoVideoDigest({ digestId: latestJob.digestId });
-            patchComposerVideo(video.id, {
+            patchChatVideo(video.id, {
               status: "ready",
               progress: 100,
               stage: "complete",
@@ -2740,7 +2733,7 @@ export const ChatComposer = memo(
             throw new Error(latestJob.error ?? "Video processing failed.");
           }
           if (latestJob.status === "cancelled") {
-            patchComposerVideo(video.id, {
+            patchChatVideo(video.id, {
               status: "cancelled",
               stage: "cancelled",
               jobStatus: "cancelled",
@@ -2752,17 +2745,16 @@ export const ChatComposer = memo(
           await delay(VIDEO_JOB_POLL_INTERVAL_MS, controller.signal);
         }
       },
-      [activeThreadId, patchComposerVideo],
+      [activeThreadId],
     );
 
     const startComposerVideoProcessing = useCallback(
       (video: ComposerVideoAttachment) => {
-        const controller = new AbortController();
-        videoAbortControllersRef.current.set(video.id, controller);
+        const controller = startVideoWork(video.id);
         void processComposerVideo(video, controller)
           .catch((error: unknown) => {
             if (isAbortError(error)) {
-              patchComposerVideo(video.id, {
+              patchChatVideo(video.id, {
                 status: "cancelled",
                 stage: "cancelled",
                 error: "Video processing was cancelled.",
@@ -2770,7 +2762,7 @@ export const ChatComposer = memo(
               return;
             }
             const message = error instanceof Error ? error.message : "Video processing failed.";
-            patchComposerVideo(video.id, {
+            patchChatVideo(video.id, {
               status: "failed",
               error: message,
             });
@@ -2781,10 +2773,10 @@ export const ChatComposer = memo(
             });
           })
           .finally(() => {
-            videoAbortControllersRef.current.delete(video.id);
+            endVideoWork(video.id, controller);
           });
       },
-      [patchComposerVideo, processComposerVideo],
+      [processComposerVideo],
     );
 
     // ------------------------------------------------------------------
@@ -2817,8 +2809,8 @@ export const ChatComposer = memo(
       const nextImages: ComposerImageAttachment[] = [];
       let nextImageCount =
         composerImagesRef.current.length +
-        composerVideosRef.current.length +
-        composerFilesRef.current.length;
+        chatBox(boxChat).videos.length +
+        chatBox(boxChat).files.length;
       let error: string | null = null;
       for (const file of files) {
         if (!file.type.startsWith("image/")) {
@@ -2876,8 +2868,8 @@ export const ChatComposer = memo(
       const nextVideos: ComposerVideoAttachment[] = [];
       let nextAttachmentCount =
         composerImagesRef.current.length +
-        composerVideosRef.current.length +
-        composerFilesRef.current.length;
+        chatBox(boxChat).videos.length +
+        chatBox(boxChat).files.length;
       let error: string | null = null;
       for (const file of files) {
         const mimeType = inferVideoMimeType(file);
@@ -2915,24 +2907,19 @@ export const ChatComposer = memo(
     };
 
     const removeComposerVideo = (videoId: string) => {
-      const current = composerVideosRef.current.find((video) => video.id === videoId);
-      videoAbortControllersRef.current.get(videoId)?.abort();
-      videoAbortControllersRef.current.delete(videoId);
-      if (current?.jobId) {
+      const current = chatBox(boxChat).videos.find((video) => video.id === videoId);
+      if (!current) return;
+      stopVideos([current]);
+      if (current.jobId) {
         const api = readLocalApi();
         void api?.server.cancelUnoVideoJob({ jobId: current.jobId }).catch(() => undefined);
-      }
-      if (current?.previewUrl) {
-        URL.revokeObjectURL(current.previewUrl);
       }
       setComposerVideosState((videos) => videos.filter((video) => video.id !== videoId));
     };
 
     const retryComposerVideo = (videoId: string) => {
-      const current = composerVideosRef.current.find((video) => video.id === videoId);
+      const current = chatBox(boxChat).videos.find((video) => video.id === videoId);
       if (!current) return;
-      videoAbortControllersRef.current.get(videoId)?.abort();
-      videoAbortControllersRef.current.delete(videoId);
       const retryVideo: ComposerVideoAttachment = {
         type: "video",
         id: current.id,
@@ -2991,8 +2978,8 @@ export const ChatComposer = memo(
       const nextFiles: ComposerFileAttachment[] = [];
       let nextAttachmentCount =
         composerImagesRef.current.length +
-        composerVideosRef.current.length +
-        composerFilesRef.current.length;
+        chatBox(boxChat).videos.length +
+        chatBox(boxChat).files.length;
       let error: string | null = null;
       for (const file of files) {
         const rejection = chatFileRejection(file);
@@ -3083,11 +3070,9 @@ export const ChatComposer = memo(
       event.preventDefault();
       event.stopPropagation();
       addComposerPlainFiles([
-        new File(
-          [text],
-          nextPastedTextFileName(composerFilesRef.current.map((file) => file.name)),
-          { type: "text/plain" },
-        ),
+        new File([text], nextPastedTextFileName(composerFiles.map((file) => file.name)), {
+          type: "text/plain",
+        }),
       ]);
     };
 
@@ -3143,7 +3128,7 @@ export const ChatComposer = memo(
         text,
         files: [
           ...composerImagesRef.current.map((image) => image.file),
-          ...composerFilesRef.current.map((attachment) => attachment.file),
+          ...composerFiles.map((attachment) => attachment.file),
         ],
         quotes,
       });
@@ -3158,7 +3143,7 @@ export const ChatComposer = memo(
       setComposerTrigger(null);
       toastSetAside(result.entry, {
         leftBehind:
-          composerVideosRef.current.length > 0 ||
+          composerVideos.length > 0 ||
           useScreenRecordingStore.getState().items[activeThreadId] !== undefined
             ? "Videos and recordings stay in this chat."
             : null,
@@ -3291,7 +3276,6 @@ export const ChatComposer = memo(
 
     useEffect(() => {
       return () => {
-        cleanupComposerVideos();
         if (composerBlurFrameRef.current !== null) {
           window.cancelAnimationFrame(composerBlurFrameRef.current);
         }
@@ -3302,7 +3286,7 @@ export const ChatComposer = memo(
           window.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
         }
       };
-    }, [cleanupComposerVideos]);
+    }, []);
 
     // ------------------------------------------------------------------
     // Imperative handle
@@ -3388,17 +3372,6 @@ export const ChatComposer = memo(
             composerEditorRef.current?.focusAt(nextCollapsedCursor);
           });
         },
-        clearVideoAttachments: () => {
-          cleanupComposerVideos();
-          setComposerVideosState(() => []);
-        },
-        setVideoAttachments: (videos: ComposerVideoAttachment[]) => {
-          setComposerVideosState(() => videos);
-        },
-        setFileAttachments: (files: ComposerFileAttachment[]) => {
-          setComposerFilesState(() => files);
-        },
-        getDraftFiles: (forDraftId) => (forDraftId === draftId ? composerFilesRef.current : []),
         acceptTransfer: (dataTransfer) => acceptTransferRef.current(dataTransfer),
         setAside: () => setComposerAsideRef.current(),
         getAnswerFiles: () => answerFilesRef.current.map((attachment) => attachment.file),
@@ -3441,8 +3414,8 @@ export const ChatComposer = memo(
         getSendContext: () => ({
           prompt: promptRef.current,
           images: composerImagesRef.current,
-          videos: composerVideosRef.current,
-          files: composerFilesRef.current,
+          videos: chatBox(boxChat).videos,
+          files: chatBox(boxChat).files,
           terminalContexts: composerTerminalContextsRef.current,
           selectedPromptEffort,
           selectedModelOptionsForDispatch,
@@ -3455,17 +3428,15 @@ export const ChatComposer = memo(
       }),
       [
         activeThread,
+        boxChat,
         composerDraftTarget,
         composerDropKey,
         composerCursor,
-        draftId,
         composerTerminalContexts,
         insertComposerDraftTerminalContext,
         promptRef,
         composerImagesRef,
-        composerVideosRef,
         composerTerminalContextsRef,
-        cleanupComposerVideos,
         isComposerModelPickerOpen,
         readComposerSnapshot,
         selectedModel,
@@ -3476,7 +3447,6 @@ export const ChatComposer = memo(
         selectedProviderModels,
         imageAttachmentSupport,
         setComposerFilesState,
-        setComposerVideosState,
         setPromptFromTraits,
       ],
     );
@@ -4064,6 +4034,13 @@ export const ChatComposer = memo(
                     ? "Selected model cannot read attached images. Choose an Images/Vision model or remove the images before sending."
                     : "Image support for this model is unknown. The image will be sent, but the agent may ignore it."}
                 </div>
+              ) : null}
+
+              {!isComposerCollapsedMobile &&
+              !isComposerApprovalState &&
+              pendingUserInputs.length === 0 &&
+              goneFileNames.length > 0 ? (
+                <GoneFilesNote names={goneFileNames} onDismiss={() => forgetGoneFiles(boxChat)} />
               ) : null}
 
               {!isComposerCollapsedMobile && !isComposerApprovalState && composerRecording ? (
