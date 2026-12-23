@@ -19,7 +19,7 @@ import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { useMyComputers } from "../../localComputer/useMyComputers";
-import { connectorName, useFluidBots } from "../../uno2/useUno2Data";
+import { connectorName, useFluidBots, useWorkConnectors } from "../../uno2/useUno2Data";
 import { AssistantAvatar, avatarImageOf } from "../assistants/AssistantAvatar";
 import { accessOf, connectorsLine } from "../assistants/assistantTeam.logic";
 import { useConnectorItems } from "../assistants/TeammateAccess";
@@ -269,17 +269,32 @@ function TeamWhoCanUseConnectors({
   );
 }
 
-/** `Gmail & Calendar (a@x, b@y), Notion`: each app once; or that the bot has none yet. */
-export function botConnectorsLine(connectors: readonly string[] | undefined): string {
+/**
+ * `Gmail & Calendar (a@x, b@y), Notion`: each app once; or that the bot has
+ * none yet. A bot with the whole app reads every account of it, so when there
+ * are several (`severalAccounts`) the line says `(all accounts)`.
+ */
+export function botConnectorsLine(
+  connectors: readonly string[] | undefined,
+  severalAccounts: ReadonlySet<string> = new Set(),
+): string {
   if (!connectors || connectors.length === 0) return "No connectors yet";
   const accounts = new Map<string, string[]>();
+  const whole = new Set<string>();
   for (const key of connectors) {
     const colon = key.startsWith("mcp:") ? -1 : key.indexOf(":");
     const app = connectorName(colon > 0 ? key.slice(0, colon) : key);
     accounts.set(app, [...(accounts.get(app) ?? []), ...(colon > 0 ? [key.slice(colon + 1)] : [])]);
+    if (severalAccounts.has(key)) whole.add(app);
   }
   return [...accounts]
-    .map(([app, mine]) => (mine.length > 0 ? `${app} (${mine.join(", ")})` : app))
+    .map(([app, mine]) =>
+      whole.has(app)
+        ? `${app} (all accounts)`
+        : mine.length > 0
+          ? `${app} (${mine.join(", ")})`
+          : app,
+    )
     .join(", ");
 }
 
@@ -287,6 +302,11 @@ export function botConnectorsLine(connectors: readonly string[] | undefined): st
 function BotsWhoCanUseConnectors() {
   const navigate = useNavigate();
   const { bots, isError } = useFluidBots();
+  const { connectors } = useWorkConnectors();
+  const connected = connectors.filter((item) => item.connected).map((item) => item.provider);
+  const severalAccounts = new Set(
+    connected.filter((provider, index) => connected.indexOf(provider) !== index),
+  );
   if (isError || bots.length === 0) return null;
   return (
     <SettingsSection title="Who can use them">
@@ -307,7 +327,7 @@ function BotsWhoCanUseConnectors() {
           <BotMonogram name={bot.name} size="md" />
           <span className="w-28 shrink-0 truncate text-sm font-medium">{bot.name}</span>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            {botConnectorsLine(bot.connectors)}
+            {botConnectorsLine(bot.connectors, severalAccounts)}
           </span>
           <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
         </button>

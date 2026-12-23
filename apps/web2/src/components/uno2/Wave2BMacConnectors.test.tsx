@@ -63,6 +63,7 @@ const {
   buildBotConnectorChoices,
   connectorGrantsByAccount,
   isBotConnectorChoiceEnabled,
+  wholeAppGrants,
   toggleBotConnectorChoice,
 } = await import("./BotSettingsChoices");
 
@@ -177,7 +178,7 @@ describe("Wave 2B: Multi-account connectors logic & backwards-compatibility", ()
     expect(newGrantLanded([gmailOne], [gmailOne, gmailTwo], "gmail")).toBe(true);
   });
 
-  it("isolates multiple Gmail accounts per bot and migrates legacy bare gmail safely on toggle", () => {
+  it("ticks every account a bot can read and keeps the ticks that are left", () => {
     const choices = buildBotConnectorChoices(
       [
         {
@@ -214,14 +215,21 @@ describe("Wave 2B: Multi-account connectors logic & backwards-compatibility", ()
       "github",
     ]);
 
-    // Legacy bare "gmail" only inherits on default account, NEVER auto-enables newly added personal Gmail!
-    const legacySet = new Set(["gmail"]);
-    expect(isBotConnectorChoiceEnabled(legacySet, work)).toBe(true);
-    expect(isBotConnectorChoiceEnabled(legacySet, personal)).toBe(false);
+    // Bare "gmail" opens every account in the bot's engine, so every account is ticked.
+    const whole = new Set(["gmail"]);
+    expect(isBotConnectorChoiceEnabled(whole, work)).toBe(true);
+    expect(isBotConnectorChoiceEnabled(whole, personal)).toBe(true);
+    expect(wholeAppGrants(whole, choices)).toEqual(["Gmail"]);
+    const byAddress = new Set(["gmail:work@uno.place"]);
+    expect(isBotConnectorChoiceEnabled(byAddress, work)).toBe(true);
+    expect(isBotConnectorChoiceEnabled(byAddress, personal)).toBe(false);
+    expect(wholeAppGrants(byAddress, choices)).toEqual([]);
 
-    // Toggling personal ON migrates bare "gmail" -> explicit keys
-    expect(toggleBotConnectorChoice(["gmail"], choices, personal, true)).toEqual([
+    // Unticking one leaves the others, by address: what the screen shows is what is saved.
+    expect(toggleBotConnectorChoice(["gmail"], choices, personal, false)).toEqual([
       "gmail:work@uno.place",
+    ]);
+    expect(toggleBotConnectorChoice(["gmail"], choices, work, false)).toEqual([
       "gmail:personal@gmail.com",
     ]);
     // Turning personal OFF leaves ONLY work Gmail
@@ -233,6 +241,23 @@ describe("Wave 2B: Multi-account connectors logic & backwards-compatibility", ()
         false,
       ),
     ).toEqual(["gmail:work@uno.place"]);
+  });
+
+  it("shows the one account left as the bot has it: by its address", () => {
+    const gmail = {
+      id: 1,
+      provider: "gmail",
+      name: "Gmail & Calendar",
+      connected: true,
+      account: "Work@uno.place",
+    };
+    const keys = (bot: readonly string[]) =>
+      buildBotConnectorChoices([gmail], [], bot)
+        .filter((choice) => choice.connected && choice.provider === "gmail")
+        .map((choice) => choice.key);
+    expect(keys(["gmail:work@uno.place"])).toEqual(["gmail:work@uno.place"]);
+    expect(keys(["gmail"])).toEqual(["gmail"]);
+    expect(keys([])).toEqual(["gmail"]);
   });
 });
 
@@ -291,6 +316,15 @@ describe("Wave 2B: UI rendering (Bot Settings Mac Opt-In, Per-Account Connectors
     expect(html).toContain('data-testid="bot-can-use-gmail:work@uno.place"');
     expect(html).toContain('data-testid="bot-can-use-gmail:personal@gmail.com"');
     expect(html).toContain("Default");
+    // Each account by address: nothing to say about the ones added later.
+    expect(html).not.toContain('data-testid="bot-connectors-whole-app"');
+    const whole = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <BotConnectorsSection bot={{ ...BASE_BOT, connectors: ["gmail"] }} />
+      </QueryClientProvider>,
+    );
+    expect(whole).toContain('data-testid="bot-connectors-whole-app"');
+    expect(whole.match(/aria-checked="true"/g)).toHaveLength(2);
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 

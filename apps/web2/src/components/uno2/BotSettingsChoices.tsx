@@ -377,27 +377,22 @@ export interface BotConnectorChoice {
 }
 
 /**
- * Whether a connector choice is enabled on a bot:
- * - Direct key match (`gmail:work@uno.place` or `gmail`);
- * - When a provider gained a second account after a bot only had legacy bare `gmail`,
- *   ONLY the account marked `isDefault` inherits bare `gmail` (never silently granting
- *   a newly connected personal account!).
+ * Whether the bot can use this account, as its engine decides it
+ * (`remoteConnectorMatchesGrant`): by its own key (`gmail:work@uno.place`), or
+ * by the whole app (`gmail`), which opens every account of it, the ones added
+ * later too. The tick shows what the bot can read now, it grants nothing.
  */
 export function isBotConnectorChoiceEnabled(
   enabled: ReadonlySet<string>,
-  choice: Pick<BotConnectorChoice, "key" | "provider" | "isDefault" | "multiAccount">,
+  choice: Pick<BotConnectorChoice, "key" | "provider">,
 ): boolean {
-  if (enabled.has(choice.key)) return true;
-  if (choice.multiAccount && choice.isDefault === true && enabled.has(choice.provider)) {
-    return true;
-  }
-  return false;
+  return enabled.has(choice.key) || enabled.has(choice.provider);
 }
 
 /**
- * Toggles a single connector account key on `bot.connectors` cleanly:
- * when toggling one account of a multi-account provider that previously had legacy bare
- * `provider`, migrates cleanly to explicit per-account keys so accounts stay isolated.
+ * The bot's connectors after the person ticks or unticks one account. A bot
+ * that has the whole app (`gmail`) keeps exactly the ticks that are left,
+ * written out by address.
  */
 export function toggleBotConnectorChoice(
   current: readonly string[],
@@ -409,9 +404,7 @@ export function toggleBotConnectorChoice(
   if (choice.multiAccount && normalized.has(choice.provider)) {
     normalized.delete(choice.provider);
     for (const peer of allChoices) {
-      if (peer.connected && peer.provider === choice.provider && peer.isDefault === true) {
-        normalized.add(peer.key);
-      }
+      if (peer.connected && peer.provider === choice.provider) normalized.add(peer.key);
     }
   }
   if (nextOn) {
@@ -422,11 +415,24 @@ export function toggleBotConnectorChoice(
   return [...normalized];
 }
 
+/** Apps with several accounts the bot has as a whole: it reads them all, and the next one too. */
+export function wholeAppGrants(
+  enabled: ReadonlySet<string>,
+  choices: readonly BotConnectorChoice[],
+): readonly string[] {
+  return [
+    ...new Set(
+      choices
+        .filter((choice) => choice.multiAccount && enabled.has(choice.provider))
+        .map((choice) => choice.label),
+    ),
+  ];
+}
+
 /**
  * The apps setup gives a bot, with two accounts of one app written out by
- * address (`gmail:a@x`, `gmail:b@y`), as the ticks in its settings do. A bare
- * `gmail` reads there as "the main account only", while the engine answers
- * with both.
+ * address (`gmail:a@x`, `gmail:b@y`): what the person saw at setup and nothing
+ * more. A bare `gmail` would open every account added later too.
  */
 export function connectorGrantsByAccount(
   ids: readonly string[],
@@ -503,6 +509,7 @@ export function buildBotConnectorChoices(
     }
 
     const multi = connectedEntries.length > 1;
+    const saved = new Set(botEnabled.map((item) => item.trim().toLowerCase()));
     const hasExplicitDefault = connectedEntries.some((entry) => entry.isDefault === true);
     for (const [entryIdx, entry] of connectedEntries.entries()) {
       const account = entry.account?.trim() || null;
@@ -513,7 +520,10 @@ export function buildBotConnectorChoices(
           : entry.id != null
             ? `${provider}#${entry.id}`
             : `${provider}:${entryIdx + 1}`
-        : provider;
+        : // The one account left may be saved on the bot by its address.
+          accountKey && saved.has(`${provider}:${accountKey.toLowerCase()}`)
+          ? `${provider}:${accountKey.toLowerCase()}`
+          : provider;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
       out.push({
@@ -592,6 +602,7 @@ export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
   );
   const connectedChoices = choices.filter((item) => item.connected);
   const unconnectedChoices = choices.filter((item) => !item.connected);
+  const wholeApps = wholeAppGrants(enabled, choices);
 
   const handleToggle = (choice: BotConnectorChoice, nextOn: boolean) => {
     const next = toggleBotConnectorChoice(bot.connectors ?? [], choices, choice, nextOn);
@@ -669,6 +680,13 @@ export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
         ) : !isLoading ? (
           <p className="text-xs text-muted-foreground">
             No connected apps or custom tools yet. Connect one in Settings → Connectors.
+          </p>
+        ) : null}
+
+        {!isLoading && wholeApps.length > 0 ? (
+          <p className="text-xs text-muted-foreground" data-testid="bot-connectors-whole-app">
+            {bot.name} can use all your {wholeApps.join(" and ")} accounts, and any you add later.
+            Untick one to choose accounts.
           </p>
         ) : null}
 

@@ -21,7 +21,15 @@ import { useBotStream, useWorkConnectors } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
 import { AiRolePicker, botDefaultPick, modelSaveErrorText } from "./AiModelPicker";
 import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
-import { buildBotConnectorChoices, Chip, ProjectChips, useSaveBot } from "./BotSettingsChoices";
+import {
+  type BotConnectorChoice,
+  buildBotConnectorChoices,
+  Chip,
+  isBotConnectorChoiceEnabled,
+  ProjectChips,
+  toggleBotConnectorChoice,
+  useSaveBot,
+} from "./BotSettingsChoices";
 import { TextAction } from "./uno2Layout";
 
 export function BotOnboardingSetupCard(props: {
@@ -75,12 +83,10 @@ export function BotOnboardingSetupCard(props: {
       }),
     );
 
-  const toggleConnector = (key: string) => {
-    const next = enabledConnectors.has(key)
-      ? [...enabledConnectors].filter((item) => item !== key)
-      : [...enabledConnectors, key];
-    void save({ connectors: next });
-  };
+  const toggleConnector = (choice: BotConnectorChoice, nextOn: boolean) =>
+    void save({
+      connectors: toggleBotConnectorChoice(bot.connectors ?? [], connectorChoices, choice, nextOn),
+    });
 
   // Once the person talks to the bot the card is gone: every choice in it was
   // saved as it was made and lives in the bot's settings, and a bot asks no
@@ -147,13 +153,13 @@ export function BotOnboardingSetupCard(props: {
             <span className="text-xs font-medium text-muted-foreground">Connectors</span>
             <div className="flex flex-wrap gap-1.5" data-testid="bot-onboarding-connectors">
               {connectorChoices.map((choice) => {
-                const on = enabledConnectors.has(choice.key);
+                const on = isBotConnectorChoiceEnabled(enabledConnectors, choice);
                 return (
                   <Chip
                     key={choice.key}
                     on={on}
                     disabled={pending || connectorsLoading}
-                    onClick={() => toggleConnector(choice.key)}
+                    onClick={() => toggleConnector(choice, !on)}
                     title={choice.account ?? undefined}
                     testId={`bot-onboarding-connector-${choice.key}`}
                   >
