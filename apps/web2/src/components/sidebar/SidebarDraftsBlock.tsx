@@ -7,7 +7,7 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArchiveIcon, SquarePenIcon, XIcon } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import {
   DraftId,
@@ -24,6 +24,7 @@ import { buildThreadRouteParams, resolveThreadRouteTarget } from "../../threadRo
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
+/** This many of each kind before "Show N more". */
 const MAX_DRAFT_ROWS = 5;
 
 export interface UnsentDraft {
@@ -99,11 +100,17 @@ export function SidebarDraftsBlock() {
   const sessions = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const stashed = useComposerStashStore((store) => store.entries);
   const removeStashed = useComposerStashStore((store) => store.remove);
+  const [showAll, setShowAll] = useState(false);
+  // The box started last is first: it is the one just left.
   const unsent = useMemo(
-    () => unsentDrafts({ drafts, sessions, onScreenKey }),
+    () => unsentDrafts({ drafts, sessions, onScreenKey }).toReversed(),
     [drafts, onScreenKey, sessions],
   );
   if (unsent.length === 0 && stashed.length === 0) return null;
+  const limit = showAll ? Number.POSITIVE_INFINITY : MAX_DRAFT_ROWS;
+  const hiddenCount =
+    Math.max(0, stashed.length - limit) + Math.max(0, unsent.length - limit);
+  const canFold = stashed.length > MAX_DRAFT_ROWS || unsent.length > MAX_DRAFT_ROWS;
 
   const openDraft = (draft: UnsentDraft) => {
     if (draft.open.kind === "draft") {
@@ -120,7 +127,7 @@ export function SidebarDraftsBlock() {
     <section className="shrink-0 pb-1" data-testid="sidebar-drafts">
       <h3 className="px-2.5 pt-1 pb-0.5 text-[11px] text-sidebar-muted-foreground">Drafts</h3>
       <ul role="list" className="flex flex-col gap-px">
-        {stashed.slice(0, MAX_DRAFT_ROWS).map((entry) => {
+        {stashed.slice(0, limit).map((entry) => {
           const label = stashedMessagePreview(entry);
           return (
             <DraftRow
@@ -137,7 +144,7 @@ export function SidebarDraftsBlock() {
             />
           );
         })}
-        {unsent.slice(0, MAX_DRAFT_ROWS).map((draft) => (
+        {unsent.slice(0, limit).map((draft) => (
           <DraftRow
             key={draft.key}
             icon={<SquarePenIcon className="size-3.5 shrink-0" aria-hidden />}
@@ -153,6 +160,19 @@ export function SidebarDraftsBlock() {
             }}
           />
         ))}
+        {canFold ? (
+          <li className="list-none">
+            <Button
+              variant="ghost"
+              size="xs"
+              className="w-full justify-start font-normal text-sidebar-muted-foreground"
+              data-testid="sidebar-drafts-more"
+              onClick={() => setShowAll(!showAll)}
+            >
+              {hiddenCount > 0 ? `Show ${hiddenCount} more` : "Show less"}
+            </Button>
+          </li>
+        ) : null}
       </ul>
     </section>
   );
