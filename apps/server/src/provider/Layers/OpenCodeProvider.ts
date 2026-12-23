@@ -20,7 +20,10 @@ import {
   providerModelsFromSettings,
   type ServerProviderDraft,
 } from "../providerSnapshot.ts";
+import packageJson from "../../../package.json" with { type: "json" };
 import { compareCliVersions } from "../cliVersion.ts";
+import { HELPER_POLL_MEMORY_LIMIT_BYTES } from "../helperGuard.ts";
+import { knownModelsKey, readKnownModels, writeKnownModels } from "../openCodeKnownModels.ts";
 import {
   OpenCodeRuntime,
   openCodeRuntimeErrorDetail,
@@ -376,6 +379,12 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   cwd: string,
   environment: NodeJS.ProcessEnv = process.env,
   presentation: ProviderPresentation = OPENCODE_PRESENTATION,
+  /**
+   * Where the last answer is kept (`openCodeKnownModels.ts`). With
+   * `reuse` it stands for a new one while nothing here has changed, and no
+   * server is started.
+   */
+  known?: { readonly file: string; readonly reuse: boolean },
 ): Effect.fn.Return<ServerProviderDraft, never, OpenCodeRuntime> {
   const openCodeRuntime = yield* OpenCodeRuntime;
   const checkedAt = new Date().toISOString();
@@ -431,6 +440,52 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
           : `${displayName} is disabled in Uno Work settings.`,
       },
     });
+  }
+
+  const ready = (
+    version: string | null,
+    openCodeModels: ReadonlyArray<ServerProviderModel>,
+    connectedCount: number,
+  ) =>
+    buildServerProvider({
+      presentation,
+      enabled: true,
+      checkedAt,
+      models: providerModelsFromSettings(
+        openCodeModels,
+        PROVIDER,
+        customModels,
+        DEFAULT_OPENCODE_MODEL_CAPABILITIES,
+      ),
+      probe: {
+        installed: true,
+        version,
+        status: connectedCount > 0 ? "ready" : "warning",
+        auth: {
+          status: connectedCount > 0 ? "authenticated" : "unknown",
+          type: "opencode",
+        },
+        message:
+          connectedCount > 0
+            ? `${connectedCount} upstream provider${connectedCount === 1 ? "" : "s"} connected through ${isExternalServer ? `the configured ${displayName} server` : displayName}.`
+            : isExternalServer
+              ? `Connected to the configured ${displayName} server, but it did not report any connected upstream providers.`
+              : `${displayName} is available, but it did not report any connected upstream providers.`,
+      },
+    });
+
+  const knownKey =
+    known === undefined || isExternalServer
+      ? null
+      : knownModelsKey({
+          binaryPath: openCodeSettings.binaryPath,
+          daemonVersion: packageJson.version,
+          cwd,
+          environment,
+        });
+  if (known?.reuse === true && knownKey !== null) {
+    const last = readKnownModels(known.file, knownKey, Date.now());
+    if (last !== null) return ready(last.version, last.models, last.connectedCount);
   }
 
   let version: string | null = null;
@@ -498,6 +553,7 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
             binaryPath: openCodeSettings.binaryPath,
             serverUrl: openCodeSettings.serverUrl,
             environment,
+            memoryLimitBytes: HELPER_POLL_MEMORY_LIMIT_BYTES,
           })
           .pipe(
             Effect.mapError(
@@ -516,9 +572,14 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
             }),
           )
           .pipe(
-            Effect.mapError(
-              (cause) =>
-                new OpenCodeProbeError({ cause, detail: openCodeRuntimeErrorDetail(cause) }),
+            Effect.catch((cause) =>
+              Effect.gen(function* () {
+                const endedBecause = server.endedBecause ? yield* server.endedBecause : null;
+                return yield* new OpenCodeProbeError({
+                  cause,
+                  detail: endedBecause ?? openCodeRuntimeErrorDetail(cause),
+                });
+              }),
             ),
           );
       }),
@@ -528,32 +589,17 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
     return fallback(Cause.squash(inventoryExit.cause), version);
   }
 
-  const models = providerModelsFromSettings(
-    flattenOpenCodeModels(inventoryExit.value),
-    PROVIDER,
-    customModels,
-    DEFAULT_OPENCODE_MODEL_CAPABILITIES,
-  );
+  const models = flattenOpenCodeModels(inventoryExit.value);
   const connectedCount = inventoryExit.value.providerList.connected.length;
-  return buildServerProvider({
-    presentation,
-    enabled: true,
-    checkedAt,
-    models,
-    probe: {
-      installed: true,
+  // Nothing connected is not kept: the next look should notice the sign-in.
+  if (known !== undefined && knownKey !== null && version !== null && connectedCount > 0) {
+    writeKnownModels(known.file, {
+      key: knownKey,
+      askedAt: Date.now(),
       version,
-      status: connectedCount > 0 ? "ready" : "warning",
-      auth: {
-        status: connectedCount > 0 ? "authenticated" : "unknown",
-        type: "opencode",
-      },
-      message:
-        connectedCount > 0
-          ? `${connectedCount} upstream provider${connectedCount === 1 ? "" : "s"} connected through ${isExternalServer ? `the configured ${displayName} server` : displayName}.`
-          : isExternalServer
-            ? `Connected to the configured ${displayName} server, but it did not report any connected upstream providers.`
-            : `${displayName} is available, but it did not report any connected upstream providers.`,
-    },
-  });
+      connectedCount,
+      models,
+    });
+  }
+  return ready(version, models, connectedCount);
 });

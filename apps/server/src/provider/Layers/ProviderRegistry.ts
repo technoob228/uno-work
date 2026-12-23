@@ -463,9 +463,10 @@ export const ProviderRegistryLive = Layer.effect(
           const initialProbes = Effect.forEach(
             newlyAdded,
             ([, instance]) =>
-              refreshOneSource(buildSnapshotSource(instance)).pipe(
-                Effect.ignoreCause({ log: true }),
-              ),
+              refreshOneSource({
+                ...buildSnapshotSource(instance),
+                refresh: instance.snapshot.refreshUnasked ?? instance.snapshot.refresh,
+              }).pipe(Effect.ignoreCause({ log: true })),
             { concurrency: "unbounded", discard: true },
           );
           if (options.awaitInitialProbes) {

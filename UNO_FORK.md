@@ -414,3 +414,11 @@ A chat that started another one (`chat_create`, here or with `computerId`) ended
 - **Other computer:** `GET /api/manager/remote-chats/:id` also says `turnId`, `turnEndedAt`, `error`, `notStarted`, `stillWorking`, `byPerson` (an older Uno Work there: without them, at most one extra notice). New `POST /api/manager/remote-chats/:id/messages`: `chat_message` into a chat started from here, by the rules of a chat on this computer; an older Uno Work there answers "too old".
 - **Off:** `UNO_WORK_ASSISTANT_PUSH=0` (assistants' updates too); the tools then say to read the result.
 - **Live check:** `node apps/server/scripts/chat-result-live.mjs` (`APP=<folder>` for another copy of the server): two real daemons, a stand-in console, a scripted agent; ~6 minutes. `SLEEP_WATCH_S=3600` counts the reads of a sleeping computer for an hour; `PORT` for two runs at once.
+
+## The `opencode serve` helper (23.12)
+
+Other harnesses talk over stdin and end with the daemon; `opencode serve` listens on a port in a process group of its own. It takes about 1 GB, and in about one start out of seven it goes on growing by up to 350 MB a second some ten seconds after it has answered (seen at 33 GB; the cause is inside OpenCode, 1.18.32).
+
+- **Not started without need.** The model list is kept in `caches/<instance>.known-models.json` (`provider/openCodeKnownModels.ts`). Starts of the daemon and the 30-minute timer use it while the program, its config, sign-ins, keys and our version are the same, for a day at most (`checkProviderUnasked` in `makeManagedServerProvider.ts`). Refresh, an install and a sign-in always ask.
+- **Always ends.** The list is waited for 30 s. `provider/helperGuard.ts` starts the helper through `sh`, which leaves a watcher on our stdin pipe: the daemon is gone, so is the helper's group.
+- **Limited.** One process of the group may take half of the computer's memory, 1.5–4 GB (a poll: 2 GB), checked every second; over it the group is killed and the chat says why. `UNO_WORK_HELPER_MEMORY_LIMIT_MB` changes it, `0` turns it off. `ulimit` does not fit: Bun reserves 128 GB of address space. Linux also gets `oom_score_adj` 500. Windows has none of this.

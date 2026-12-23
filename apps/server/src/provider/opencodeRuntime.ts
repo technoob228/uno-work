@@ -31,7 +31,15 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
 import { isWindowsCommandNotFound } from "../processRunner.ts";
 import { withBunScratchDir } from "./bunScratchDir.ts";
+import { currentHarnessBudget } from "./harnessBudget.ts";
 import { withHarnessLeftoverSweep } from "./harnessLeftovers.ts";
+import {
+  describeMemory,
+  guardedHelperCommand,
+  guardedSpawnFailure,
+  helperMemoryLimitBytes,
+  watchHelperMemory,
+} from "./helperGuard.ts";
 import { collectStreamAsString } from "./providerSnapshot.ts";
 import { NetService } from "@t3tools/shared/Net";
 
@@ -45,14 +53,19 @@ const OPENCODE_SERVER_READY_PREFIX = "opencode server listening";
 // server start" and only the second message worked.
 const DEFAULT_OPENCODE_SERVER_TIMEOUT_MS = 30_000;
 const DEFAULT_HOSTNAME = "127.0.0.1";
+/** A running server answers its model list in a second or two, or not at all. */
+export const OPENCODE_INVENTORY_TIMEOUT_MS = 30_000;
 export interface OpenCodeServerProcess {
   readonly url: string;
   readonly exitCode: Effect.Effect<number, never>;
+  /** Why we ended it ourselves, for the person; `null` when it ended on its own. */
+  readonly endedBecause?: Effect.Effect<string | null>;
 }
 
 export interface OpenCodeServerConnection {
   readonly url: string;
   readonly exitCode: Effect.Effect<number, never> | null;
+  readonly endedBecause?: Effect.Effect<string | null>;
   readonly external: boolean;
 }
 
@@ -122,6 +135,8 @@ export interface OpenCodeRuntimeShape {
     readonly port?: number;
     readonly hostname?: string;
     readonly timeoutMs?: number;
+    /** Lowers the computer's own limit for this server (see `helperGuard.ts`). */
+    readonly memoryLimitBytes?: number;
   }) => Effect.Effect<OpenCodeServerProcess, OpenCodeRuntimeError, Scope.Scope>;
   /**
    * Returns a handle to either an externally-managed OpenCode server (when
@@ -135,6 +150,8 @@ export interface OpenCodeRuntimeShape {
     readonly port?: number;
     readonly hostname?: string;
     readonly timeoutMs?: number;
+    /** Lowers the computer's own limit for this server (see `helperGuard.ts`). */
+    readonly memoryLimitBytes?: number;
   }) => Effect.Effect<OpenCodeServerConnection, OpenCodeRuntimeError, Scope.Scope>;
   readonly runOpenCodeCommand: (input: {
     readonly binaryPath: string;
@@ -414,9 +431,10 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       yield* withHarnessLeftoverSweep(baseEnv).pipe(
         Effect.provideService(Scope.Scope, runtimeScope),
       );
+      const guarded = guardedHelperCommand(input.binaryPath, args);
       const child = yield* spawner
         .spawn(
-          ChildProcess.make(input.binaryPath, args, {
+          ChildProcess.make(guarded.command, [...guarded.args], {
             detached: process.platform !== "win32",
             shell: process.platform === "win32",
             env: {
@@ -456,6 +474,29 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       );
       yield* Scope.addFinalizer(runtimeScope, terminateChild);
 
+      const endedBecauseRef = yield* Ref.make<string | null>(null);
+      const computerLimit = helperMemoryLimitBytes(currentHarnessBudget().totalMemoryBytes);
+      if (process.platform !== "win32" && computerLimit !== null) {
+        const limitBytes = Math.min(computerLimit, input.memoryLimitBytes ?? computerLimit);
+        yield* watchHelperMemory({ processGroupId: Number(child.pid), limitBytes }).pipe(
+          Effect.tap((bytes) =>
+            Ref.set(
+              endedBecauseRef,
+              `OpenCode took ${describeMemory(bytes)} of memory, over its limit of ${describeMemory(limitBytes)}, and was stopped to keep this computer working.`,
+            ),
+          ),
+          Effect.tap((bytes) =>
+            Effect.logWarning("opencode.server.over-memory-limit", {
+              binaryPath: input.binaryPath,
+              bytes,
+              limitBytes,
+            }),
+          ),
+          Effect.andThen(killOpenCodeProcessGroup("SIGKILL")),
+          Effect.forkIn(runtimeScope),
+        );
+      }
+
       const stdoutRef = yield* Ref.make("");
       const stderrRef = yield* Ref.make("");
       const readyDeferred = yield* Deferred.make<string, OpenCodeRuntimeError>();
@@ -489,6 +530,21 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
             const stdout = yield* Ref.get(stdoutRef);
             const stderr = yield* Ref.get(stderrRef);
             const exitCode = Number(code);
+            const spawnFailure =
+              guarded.command === input.binaryPath
+                ? null
+                : guardedSpawnFailure(input.binaryPath, exitCode);
+            if (spawnFailure !== null) {
+              yield* Deferred.fail(
+                readyDeferred,
+                new OpenCodeRuntimeError({
+                  operation: "startOpenCodeServerProcess",
+                  detail: `Failed to spawn OpenCode server process: ${spawnFailure}`,
+                  cause: { exitCode, stdout, stderr },
+                }),
+              ).pipe(Effect.ignore);
+              return;
+            }
             yield* Deferred.fail(
               readyDeferred,
               new OpenCodeRuntimeError({
@@ -544,6 +600,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           Effect.map(Number),
           Effect.orElseSucceed(() => 0),
         ),
+        endedBecause: Ref.get(endedBecauseRef),
       } satisfies OpenCodeServerProcess;
     });
 
@@ -564,10 +621,12 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       ...(input.port !== undefined ? { port: input.port } : {}),
       ...(input.hostname !== undefined ? { hostname: input.hostname } : {}),
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      ...(input.memoryLimitBytes !== undefined ? { memoryLimitBytes: input.memoryLimitBytes } : {}),
     }).pipe(
       Effect.map((server) => ({
         url: server.url,
         exitCode: server.exitCode,
+        ...(server.endedBecause ? { endedBecause: server.endedBecause } : {}),
         external: false,
       })),
     );
@@ -611,6 +670,18 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
   const loadOpenCodeInventory: OpenCodeRuntimeShape["loadOpenCodeInventory"] = (client) =>
     Effect.all([loadProviders(client), loadAgents(client)], { concurrency: "unbounded" }).pipe(
       Effect.map(([providerList, agents]) => ({ providerList, agents })),
+      // The SDK's requests have no timeout of their own: a server that never
+      // answered was kept for good, and with it every later check.
+      Effect.timeoutOrElse({
+        duration: OPENCODE_INVENTORY_TIMEOUT_MS,
+        orElse: () =>
+          Effect.fail(
+            new OpenCodeRuntimeError({
+              operation: "loadOpenCodeInventory",
+              detail: `OpenCode did not list its models in ${OPENCODE_INVENTORY_TIMEOUT_MS / 1000} seconds.`,
+            }),
+          ),
+      }),
     );
 
   return {

@@ -63,6 +63,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly haveSettingsChanged: (previous: Settings, next: Settings) => boolean;
   readonly initialSnapshot: (settings: Settings) => ServerProvider;
   readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
+  /**
+   * The check nobody asked for: at creation and on the timer. For a provider
+   * whose full check is heavy (OpenCode starts a whole server) it may answer
+   * from what is known while nothing has changed. A refresh somebody asked
+   * for and changed settings always run `checkProvider`.
+   */
+  readonly checkProviderUnasked?: Effect.Effect<ServerProvider, ServerSettingsError>;
   readonly enrichSnapshot?: (input: {
     readonly settings: Settings;
     readonly snapshot: ServerProvider;
@@ -137,7 +144,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const applySnapshotBase = Effect.fn("applySnapshot")(function* (
     nextSettings: Settings,
-    options?: { readonly forceRefresh?: boolean },
+    options?: { readonly forceRefresh?: boolean; readonly unasked?: boolean },
   ) {
     const forceRefresh = options?.forceRefresh === true;
     const previousSettings = yield* Ref.get(settingsRef);
@@ -146,7 +153,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
     }
 
-    const nextSnapshot = yield* input.checkProvider;
+    const nextSnapshot = yield* options?.unasked === true
+      ? (input.checkProviderUnasked ?? input.checkProvider)
+      : input.checkProvider;
     const nextGeneration = yield* Ref.modify(snapshotStateRef, (state) => {
       const generation = input.enrichSnapshot
         ? state.enrichmentGeneration + 1
@@ -164,12 +173,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     yield* restartSnapshotEnrichment(nextSettings, nextSnapshot, nextGeneration);
     return nextSnapshot;
   });
-  const applySnapshot = (nextSettings: Settings, options?: { readonly forceRefresh?: boolean }) =>
-    refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
+  const applySnapshot = (
+    nextSettings: Settings,
+    options?: { readonly forceRefresh?: boolean; readonly unasked?: boolean },
+  ) => refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
 
-  const refreshSnapshot = Effect.fn("refreshSnapshot")(function* () {
+  const refreshSnapshot = Effect.fn("refreshSnapshot")(function* (options?: {
+    readonly unasked?: boolean;
+  }) {
     const nextSettings = yield* input.getSettings;
-    return yield* applySnapshot(nextSettings, { forceRefresh: true });
+    return yield* applySnapshot(nextSettings, { forceRefresh: true, ...options });
   });
 
   yield* Stream.runForEach(input.streamSettings, (nextSettings) =>
@@ -196,7 +209,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           } else {
             yield* Ref.set(notInstalledTicksRef, 0);
           }
-          yield* refreshSnapshot();
+          yield* refreshSnapshot({ unasked: true });
         }),
       ),
       Effect.ignoreCause({ log: true }),
@@ -232,7 +245,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const creationProbe = yield* Deferred.make<ServerProvider, ServerSettingsError>();
   const creationProbeDoneAtRef = yield* Ref.make<number | null>(null);
-  yield* applySnapshot(initialSettings, { forceRefresh: true }).pipe(
+  yield* applySnapshot(initialSettings, { forceRefresh: true, unasked: true }).pipe(
     Effect.exit,
     Effect.tap(() =>
       Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Ref.set(creationProbeDoneAtRef, now))),
@@ -257,11 +270,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     return Exit.isSuccess(exit) ? exit.value : null;
   });
 
-  const refreshOrReuseCreationProbe = Effect.gen(function* () {
-    const reused = yield* reuseCreationProbe;
-    if (reused !== null) return reused;
-    return yield* refreshSnapshot();
-  });
+  const refreshOrReuseCreationProbe = (options?: { readonly unasked?: boolean }) =>
+    Effect.gen(function* () {
+      // An answer from what is known is not what somebody asked for.
+      const reusable = options?.unasked === true || input.checkProviderUnasked === undefined;
+      const reused = reusable ? yield* reuseCreationProbe : null;
+      if (reused !== null) return reused;
+      return yield* refreshSnapshot(options);
+    }).pipe(Effect.tapError(Effect.logError), Effect.orDie);
 
   return {
     getSnapshot: input.getSettings.pipe(
@@ -269,7 +285,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Effect.tapError(Effect.logError),
       Effect.orDie,
     ),
-    refresh: refreshOrReuseCreationProbe.pipe(Effect.tapError(Effect.logError), Effect.orDie),
+    refresh: refreshOrReuseCreationProbe(),
+    refreshUnasked: refreshOrReuseCreationProbe({ unasked: true }),
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { Effect, Layer, Schema } from "effect";
-import { beforeEach, describe, expect, it as vitestIt } from "vitest";
+import { afterEach, beforeEach, describe, expect, it as vitestIt, vi } from "vitest";
 
 import { OpenCodeSettings } from "@t3tools/contracts";
 import { ServerConfig } from "../../config.ts";
+import { KNOWN_MODELS_MAX_AGE_MS, knownModelsFile } from "../openCodeKnownModels.ts";
 import {
   OpenCodeRuntime,
   OpenCodeRuntimeError,
@@ -39,6 +43,8 @@ const runtimeMock = {
     versionStderr: "",
     inventoryError: null as Error | null,
     closeCalls: 0,
+    startCalls: 0,
+    endedBecause: null as string | null,
     inventory: {
       providerList: { connected: [] as string[], all: [] as unknown[], default: {} },
       agents: [] as unknown[],
@@ -51,6 +57,8 @@ const runtimeMock = {
     this.state.versionStderr = "";
     this.state.inventoryError = null;
     this.state.closeCalls = 0;
+    this.state.startCalls = 0;
+    this.state.endedBecause = null;
     this.state.inventory = {
       providerList: { connected: [], all: [] as unknown[], default: {} },
       agents: [] as unknown[],
@@ -82,6 +90,7 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
   connectToOpenCodeServer: ({ serverUrl }) =>
     Effect.gen(function* () {
       if (!serverUrl) {
+        runtimeMock.state.startCalls += 1;
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             runtimeMock.state.closeCalls += 1;
@@ -91,6 +100,7 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
       return {
         url: serverUrl ?? "http://127.0.0.1:4301",
         exitCode: null,
+        endedBecause: Effect.sync(() => runtimeMock.state.endedBecause),
         external: Boolean(serverUrl),
       };
     }),
@@ -284,6 +294,15 @@ it.layer(testLayer)("checkOpenCodeProviderStatus", (it) => {
     }),
   );
 
+  it.effect("says that the server was stopped for its memory, not that a fetch failed", () =>
+    Effect.gen(function* () {
+      runtimeMock.state.inventoryError = new Error("fetch failed");
+      runtimeMock.state.endedBecause = "OpenCode took 2.1 GB of memory.";
+      const snapshot = yield* checkOpenCodeProviderStatus(makeOpenCodeSettings(), process.cwd());
+      expect(snapshot.message).toContain("OpenCode took 2.1 GB of memory.");
+    }),
+  );
+
   it.effect("parses version from stderr when stdout is empty", () =>
     Effect.gen(function* () {
       // Our uno-code fork prints `--version` on stderr; the previous
@@ -401,6 +420,106 @@ it.layer(testLayer)("checkOpenCodeProviderStatus with configured server URL", (i
         "Couldn't reach the configured OpenCode server at http://127.0.0.1:9999. Check that the server is running and the URL is correct.",
       );
     }),
+  );
+});
+
+describe("the models already known", () => {
+  let home = "";
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "opencode-known-"));
+    writeFileSync(join(home, "opencode"), "binary");
+    runtimeMock.state.inventory = {
+      providerList: {
+        connected: ["acme"],
+        all: [{ id: "acme", name: "Acme", models: { one: { id: "one", name: "One" } } }],
+        default: {},
+      },
+      agents: [],
+    };
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  /** `asked`: somebody pressed Refresh. Otherwise it is a start or the timer. */
+  const check = (options: { readonly asked?: boolean; readonly env?: NodeJS.ProcessEnv } = {}) =>
+    checkOpenCodeProviderStatus(
+      makeOpenCodeSettings({ customModels: ["acme/mine"] }),
+      home,
+      { HOME: home, PATH: home, UNO_WORK_BRIDGE_TOKEN: String(Math.random()), ...options.env },
+      undefined,
+      { file: knownModelsFile(join(home, "caches"), "opencode"), reuse: options.asked !== true },
+    );
+  const slugs = (snapshot: { readonly models: ReadonlyArray<{ readonly slug: string }> }) =>
+    snapshot.models.map((model) => model.slug);
+
+  it.effect("start no server while nothing here has changed", () =>
+    Effect.gen(function* () {
+      const first = yield* check();
+      clearOpenCodeVersionCache(); // the daemon was started again
+      const second = yield* check();
+
+      assert.equal(runtimeMock.state.startCalls, 1);
+      assert.equal(runtimeMock.state.versionCalls, 1);
+      assert.deepEqual(slugs(first), ["acme/one", "acme/mine"]);
+      assert.deepEqual({ ...second, checkedAt: "" }, { ...first, checkedAt: "" });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("are asked for again on Refresh, a sign-in, a key, settings or a new version", () =>
+    Effect.gen(function* () {
+      yield* check();
+      yield* check({ asked: true });
+      assert.equal(runtimeMock.state.startCalls, 2);
+
+      const auth = join(home, ".local", "share", "opencode");
+      mkdirSync(auth, { recursive: true });
+      writeFileSync(join(auth, "auth.json"), "{}");
+      yield* check();
+      assert.equal(runtimeMock.state.startCalls, 3);
+
+      yield* check({ env: { ACME_API_KEY: "secret-value" } });
+      assert.equal(runtimeMock.state.startCalls, 4);
+
+      yield* check({ env: { ACME_API_KEY: "secret-value", OPENCODE_CONFIG_CONTENT: "{}" } });
+      assert.equal(runtimeMock.state.startCalls, 5);
+
+      writeFileSync(join(home, "opencode"), "a newer binary");
+      yield* check();
+      assert.equal(runtimeMock.state.startCalls, 6);
+      yield* check();
+      assert.equal(runtimeMock.state.startCalls, 6);
+
+      const kept = readFileSync(knownModelsFile(join(home, "caches"), "opencode"), "utf8");
+      assert.equal(kept.includes("secret-value"), false);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("are asked for once a day all the same", () =>
+    Effect.gen(function* () {
+      yield* check();
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + KNOWN_MODELS_MAX_AGE_MS + 1 });
+      yield* check();
+      assert.equal(runtimeMock.state.startCalls, 2);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("are not kept while nothing is connected or the check failed", () =>
+    Effect.gen(function* () {
+      const answer = runtimeMock.state.inventory;
+      runtimeMock.state.inventory = {
+        providerList: { connected: [], all: [], default: {} },
+        agents: [],
+      };
+      yield* check();
+      runtimeMock.state.inventory = answer;
+      runtimeMock.state.inventoryError = new Error("it broke");
+      assert.equal((yield* check()).status, "error");
+      runtimeMock.state.inventoryError = null;
+      assert.equal((yield* check()).status, "ready");
+      assert.equal(runtimeMock.state.startCalls, 3);
+    }).pipe(Effect.provide(testLayer)),
   );
 });
 

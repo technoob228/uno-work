@@ -35,6 +35,7 @@ import {
 } from "../Layers/OpenCodeProvider.ts";
 import { ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
+import { knownModelsFile } from "../openCodeKnownModels.ts";
 import { OpenCodeRuntime } from "../opencodeRuntime.ts";
 import {
   defaultProviderContinuationIdentity,
@@ -53,11 +54,11 @@ import {
 
 const DRIVER_KIND = ProviderDriverKind.make("opencode");
 /**
- * The periodic re-probe starts a whole `serve` process to read models and
- * agents: several seconds of a full processor on a small cloud computer. At
- * every five minutes that made an idle computer look busy on its own screen.
- * Settings changes, a finished install/sign-in and "Refresh" still probe at
- * once, so only a model added upstream shows up later.
+ * The periodic look is a few file checks while nothing here has changed; a
+ * change (settings, sign-in, a new version) or a day since the last answer
+ * starts a whole `serve` process to read the models again
+ * (`openCodeKnownModels.ts`). "Refresh", a finished install and a sign-in
+ * through Uno Work always ask at once.
  */
 export const SNAPSHOT_REFRESH_INTERVAL = Duration.minutes(30);
 
@@ -198,18 +199,19 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
       });
       const textGeneration = yield* makeOpenCodeTextGeneration(effectiveConfig, processEnv);
 
-      const checkProvider = checkOpenCodeProviderStatus(
-        effectiveConfig,
-        serverConfig.cwd,
-        processEnv,
-      ).pipe(Effect.map(stampIdentity), Effect.provideService(OpenCodeRuntime, openCodeRuntime));
+      const checkProvider = (reuse: boolean) =>
+        checkOpenCodeProviderStatus(effectiveConfig, serverConfig.cwd, processEnv, undefined, {
+          file: knownModelsFile(serverConfig.providerStatusCacheDir, instanceId),
+          reuse,
+        }).pipe(Effect.map(stampIdentity), Effect.provideService(OpenCodeRuntime, openCodeRuntime));
 
       const snapshot = yield* makeManagedServerProvider<OpenCodeSettings>({
         getSettings: Effect.succeed(effectiveConfig),
         streamSettings: Stream.never,
         haveSettingsChanged: () => false,
         initialSnapshot: (settings) => stampIdentity(makePendingOpenCodeProvider(settings)),
-        checkProvider,
+        checkProvider: checkProvider(false),
+        checkProviderUnasked: checkProvider(true),
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
       }).pipe(
         Effect.mapError(
