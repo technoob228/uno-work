@@ -23,6 +23,7 @@ import {
   KeyRoundIcon,
   ListChecksIcon,
   PlusIcon,
+  SearchIcon,
   Settings2Icon,
 } from "lucide-react";
 import {
@@ -62,12 +63,14 @@ import {
 import { takeHomeMessages } from "../../uno2/homeMessageHandoff";
 import {
   dropUnsentMessage,
+  isWorthResending,
   keepUnsentMessage,
-  keepWhileSaving,
+  keepWhileSending,
   readUnsentMessages,
   unsentReason,
   watchUnsentMessages,
 } from "../../uno2/unsentBotMessages";
+import { registerChatResend } from "../../uno2/resendUnsentMessages";
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
@@ -104,6 +107,7 @@ import {
 } from "../../uno2/useUno2Data";
 import { refreshWorkspaceUI } from "../../uno2/workspaceUiStore";
 import { chatDockStatus, type ChatDockMode } from "../chat/chatDock.logic";
+import { ThreadFindBar } from "../chat/ThreadFindBar";
 import { ChatMiniWindow } from "../chat/ChatMiniWindow";
 import type { ComposerPromptHistoryMessage } from "../chat/composerPromptHistory";
 import { FullscreenChatDockHeader } from "../chat/FullscreenChatDock";
@@ -155,6 +159,8 @@ import {
 } from "./uno2Layout";
 import { BotShortcutHint } from "./BotShortcutHint";
 import { tasksOfBot, useTaskApp } from "./useTaskApp";
+import { BotLoadErrorCard } from "./BotLoadErrorCard";
+import { useBotFind } from "./useBotFind";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -385,9 +391,9 @@ function MessageItem(props: {
       systemText = "Task cancelled";
     }
     return (
-      <div data-testid={`bot-message-${message.id}`}>
+      <div data-testid={`bot-message-${message.id}`} data-message-id={message.id}>
         {systemText ? (
-          <div className="mb-2 text-xs text-muted-foreground">
+          <div className="mb-2 text-xs text-muted-foreground" data-thread-find-text>
             <BotMessageContent
               text={systemText}
               className="text-[13px] leading-6 text-muted-foreground"
@@ -410,9 +416,13 @@ function MessageItem(props: {
   const footnote = formatMessageFootnote(message);
   const fallbackLine = messageFallbackLine(message);
   return (
-    <div className="group" data-testid={`bot-message-${message.id}`}>
+    <div
+      className="group"
+      data-testid={`bot-message-${message.id}`}
+      data-message-id={message.id}
+    >
       {displayText ? (
-        <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }}>
+        <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }} data-thread-find-text>
           <BotMessageContent text={displayText} />
         </div>
       ) : null}
@@ -443,58 +453,6 @@ function MessageItem(props: {
           ) : null}
         </div>
       ) : null}
-    </div>
-  );
-}
-
-/** The bot service is down or answered 404/5xx: say so calmly, offer one retry. */
-function BotsUnreachableCard(props: {
-  readonly error: unknown;
-  readonly retrying: boolean;
-  readonly onRetry: () => void;
-}) {
-  const detail = errorText(props.error).trim();
-  return (
-    <div
-      className="mx-auto mt-[14vh] flex w-full max-w-[420px] flex-col items-center gap-3 rounded-xl border border-border bg-card px-6 py-7 text-center"
-      data-testid="bot-service-error"
-      role="alert"
-    >
-      <p className="text-[15px] font-medium text-foreground">Couldn't reach your bots.</p>
-      {detail ? (
-        <p className="line-clamp-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
-          {detail}
-        </p>
-      ) : null}
-      <QuietButton disabled={props.retrying} onClick={props.onRetry} data-testid="bot-retry">
-        {props.retrying ? "Trying…" : "Try again"}
-      </QuietButton>
-    </div>
-  );
-}
-
-/** Stream failed to load: calm error with Retry (never masked behind StarterPrompts). */
-function StreamErrorCard(props: {
-  readonly error: unknown;
-  readonly retrying: boolean;
-  readonly onRetry: () => void;
-}) {
-  const detail = errorText(props.error).trim();
-  return (
-    <div
-      className="mx-auto mt-[14vh] flex w-full max-w-[420px] flex-col items-center gap-3 rounded-xl border border-border bg-card px-6 py-7 text-center"
-      data-testid="bot-stream-error"
-      role="alert"
-    >
-      <p className="text-[15px] font-medium text-foreground">Couldn't load this conversation.</p>
-      {detail ? (
-        <p className="line-clamp-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
-          {detail}
-        </p>
-      ) : null}
-      <QuietButton disabled={props.retrying} onClick={props.onRetry} data-testid="bot-stream-retry">
-        {props.retrying ? "Trying…" : "Try again"}
-      </QuietButton>
     </div>
   );
 }
@@ -894,9 +852,27 @@ export function FluidBotView(props: {
     }
   };
 
+  const find = useBotFind({
+    botId,
+    container: scrollEl,
+    messages: displayMessages,
+    hasEarlier: hasMoreEarlier && serverMessages.length >= STREAM_PAGE_SIZE,
+    loadingEarlier,
+    loadEarlier: () => void loadEarlier(),
+  });
+
   // ── Sending, steering, quoting ─────────────────────────────────────────────
 
-  const addOptimisticUserMessage = (text: string): OptimisticUserMessage => {
+  const addOptimisticUserMessage = (
+    text: string,
+    again?: OptimisticUserMessage,
+  ): OptimisticUserMessage => {
+    // The same message once more: its place, its time and its history stay.
+    if (again) {
+      const { notSent: _notSent, reason: _reason, leftAt: _leftAt, ...entry } = again;
+      setOptimisticMessages((prev) => [...prev.filter((item) => item.id !== entry.id), entry]);
+      return entry;
+    }
     optimisticNonceRef.current += 1;
     const id = `optimistic_${Date.now()}_${optimisticNonceRef.current}`;
     const entry: OptimisticUserMessage = {
@@ -927,6 +903,8 @@ export function FluidBotView(props: {
       /** Didn't go out: it stays in the chat as "Not sent" with Send again. */
       readonly keepUnsent?: boolean | undefined;
       readonly restoreQuotesOnError?: readonly ChatQuote[] | undefined;
+      /** This message didn't go out before: the same line goes again. */
+      readonly again?: OptimisticUserMessage | undefined;
       /** A failure is not worth a word to the person. */
       readonly quiet?: boolean | undefined;
       /** Instead of the tab on screen (the instant layer's "already done" note). */
@@ -938,7 +916,10 @@ export function FluidBotView(props: {
     let text: string | null = typeof message === "string" ? preview : null;
     const targetBotId = botId;
     const baselineBotSeq = maxBotMessageSeq(liveStreamMessages);
-    const optimistic = addOptimisticUserMessage(options?.displayText?.trim() || preview);
+    const optimistic = addOptimisticUserMessage(
+      options?.displayText?.trim() || preview,
+      options?.again,
+    );
     const startedAt = new Date().toISOString();
     inFlightCountRef.current += 1;
     setInFlightCount(inFlightCountRef.current);
@@ -990,7 +971,7 @@ export function FluidBotView(props: {
     try {
       if (typeof message !== "string") {
         const typed = message.typed?.trim();
-        if (typed) keepWhileSaving(targetBotId, { ...optimistic, text: typed });
+        if (typed) keepWhileSending(targetBotId, { ...optimistic, text: typed, retry: false });
         try {
           text = (await message.text)?.trim() || null;
         } finally {
@@ -1004,10 +985,17 @@ export function FluidBotView(props: {
         patchOptimistic(optimistic.id, { text });
         activePanel = (await message.seen?.catch(() => undefined)) ?? activePanel;
       }
+      // Written down until the bot has it: a reload must not lose the words.
+      if (options?.keepUnsent) {
+        keepWhileSending(targetBotId, { ...optimistic, text: text ?? preview, retry: true });
+        // Offline the request would hang in silence: say it now, send it when the network is back.
+        if (globalThis.navigator?.onLine === false) throw new TypeError("offline");
+      }
       const res = await sendMessage.mutateAsync({
         botId: targetBotId,
         input: {
           text: text ?? preview,
+          sent_id: optimistic.id,
           ...(options?.cardId ? { card_id: options.cardId } : {}),
           ui_can: [CREATE_BOT_CARD],
           ...(activePanel ? { active_panel: activePanel } : {}),
@@ -1015,6 +1003,7 @@ export function FluidBotView(props: {
         onDelta,
         onInterim,
       });
+      dropUnsentMessage(targetBotId, optimistic.id);
       patchOptimistic(optimistic.id, { landedId: res.user_message?.id });
       endLive(res.reply?.id ?? null);
       if (res.drain_scheduled?.scheduled === true) {
@@ -1036,6 +1025,7 @@ export function FluidBotView(props: {
           .getStream(targetBotId, { limit: 50 })
           .catch(() => null);
         if (stream && messageLanded(stream.messages, { ...optimistic, text }, options?.displayText)) {
+          dropUnsentMessage(targetBotId, optimistic.id);
           queryClient.setQueryData(uno2QueryKeys.botStream(targetBotId), stream);
           if (maxBotMessageSeq(stream.messages) <= baselineBotSeq) {
             markBotAwaitingReply(targetBotId, { baselineBotSeq, startedAt });
@@ -1044,7 +1034,14 @@ export function FluidBotView(props: {
         }
       }
       if (options?.keepUnsent && text !== null) {
-        const unsent = { ...optimistic, text, notSent: true as const, reason: unsentReason(error) };
+        const retry = isWorthResending(error);
+        const unsent = {
+          ...optimistic,
+          text,
+          notSent: true as const,
+          retry,
+          reason: retry ? undefined : unsentReason(error),
+        };
         // Its chat isn't on screen by now, so the line isn't either: say it.
         if (!keepUnsentMessage(targetBotId, unsent)) {
           toastManager.add({
@@ -1099,9 +1096,17 @@ export function FluidBotView(props: {
     // Two quick clicks are one message.
     if (!botId || !unsent || resentIdsRef.current.has(id)) return;
     resentIdsRef.current.add(id);
-    discardUnsent(id);
-    void dispatchMessage(unsent.text, { keepUnsent: true });
+    void dispatchMessage(unsent.text, { keepUnsent: true, again: unsent }).finally(() =>
+      resentIdsRef.current.delete(id),
+    );
   };
+  // The connection is back: what waited here goes out from here, with its live answer.
+  const resendRef = useRef(sendAgain);
+  resendRef.current = sendAgain;
+  useEffect(
+    () => (botId ? registerChatResend(botId, (id) => resendRef.current(id)) : undefined),
+    [botId],
+  );
 
   // Also one sent before the person looked elsewhere and came back.
   useEffect(() => {
@@ -1468,6 +1473,10 @@ export function FluidBotView(props: {
         <MenuPopup align="end" side="bottom" className="min-w-52">
           {ready && activeBot ? (
             <>
+              <MenuItem onClick={find.openFind} data-testid="bot-find-in-chat">
+                <SearchIcon />
+                Find in chat
+              </MenuItem>
               <MenuItem onClick={openSettings} data-testid="open-bot-settings">
                 <Settings2Icon />
                 Settings
@@ -1606,6 +1615,7 @@ export function FluidBotView(props: {
               onQuoteAndSend={handleQuoteAndSend}
             />
           ) : null}
+          {find.bar ? <ThreadFindBar {...find.bar} /> : null}
           <div
             ref={setScrollEl}
             onScroll={handleStreamScroll}
@@ -1614,7 +1624,10 @@ export function FluidBotView(props: {
           >
             <div
               ref={streamInnerRef}
-              className="mx-auto flex w-full max-w-[720px] flex-col gap-8 px-6 pt-6 pb-10"
+              className={cn(
+                "mx-auto flex w-full max-w-[720px] flex-col gap-8 px-6 pb-10",
+                find.bar ? "pt-16" : "pt-6",
+              )}
             >
               {showingSamples ? (
                 <p
@@ -1648,7 +1661,10 @@ export function FluidBotView(props: {
                   <BotAccessKeyCard baseUrl={baseUrl} rejected={keyRejected} />
                 )
               ) : isError && !activeBot ? (
-                <BotsUnreachableCard
+                <BotLoadErrorCard
+                title="Couldn't reach your bots."
+                testId="bot-service-error"
+                retryTestId="bot-retry"
                   error={botsError}
                   retrying={isFetching}
                   onRetry={() => void reload()}
@@ -1681,7 +1697,10 @@ export function FluidBotView(props: {
                   <div className="h-14 w-1/2 animate-pulse rounded-xl bg-muted/30" />
                 </div>
               ) : streamQuery.isError && displayMessages.length === 0 ? (
-                <StreamErrorCard
+                <BotLoadErrorCard
+                title="Couldn't load this conversation."
+                testId="bot-stream-error"
+                retryTestId="bot-stream-retry"
                   error={streamQuery.error}
                   retrying={streamQuery.isFetching}
                   onRetry={() => void streamQuery.refetch()}
@@ -1729,6 +1748,15 @@ export function FluidBotView(props: {
                           ? {
                               reason: optimisticMessages.find((item) => item.id === message.id)
                                 ?.reason,
+                              onItsWay: optimisticMessages.some(
+                                (item) =>
+                                  item.id === message.id &&
+                                  item.retry === true &&
+                                  item.leftAt !== undefined,
+                              ),
+                              retrying: optimisticMessages.some(
+                                (item) => item.id === message.id && item.retry === true,
+                              ),
                               onSendAgain: () => sendAgain(message.id),
                               onDiscard: () => discardUnsent(message.id),
                             }

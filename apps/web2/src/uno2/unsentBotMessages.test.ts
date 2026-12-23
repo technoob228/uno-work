@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mergeStreamWithOptimistic } from "./botStreamState";
 import {
   dropUnsentMessage,
+  isWorthResending,
   keepUnsentMessage,
-  keepWhileSaving,
+  keepWhileSending,
   readUnsentMessages,
   unsentReason,
   watchUnsentMessages,
@@ -49,7 +50,7 @@ describe("unsent bot messages", () => {
   });
 
   it("words whose picture is still being saved survive a reload, and only a reload", async () => {
-    keepWhileSaving("cooper", unsent("a", "look at this"));
+    keepWhileSending("cooper", unsent("a", "look at this"));
     // Still going out in this tab: not "Not sent", so nobody sends it twice.
     expect(readUnsentMessages("cooper")).toEqual([]);
     vi.resetModules();
@@ -68,6 +69,10 @@ describe("unsent bot messages", () => {
     expect(unsentReason(new Error('HTTP 402: {"error":"payment_required"}'))).toBeUndefined();
     expect(unsentReason(new Error('HTTP 503: {"error":"The gateway is busy"}'))).toBeUndefined();
     expect(unsentReason(new Error("Can't reach bot service"))).toBe("Can't reach bot service");
+    // What the bot client says over a lost connection; without one behind it, it is its own refusal.
+    const lost = new TypeError("Failed to fetch");
+    expect(isWorthResending(new Error("Can't reach bot service", { cause: lost }))).toBe(true);
+    expect(isWorthResending(new Error("Can't reach bot service"))).toBe(false);
   });
 
   it("one that arrived after all is no longer shown as unsent", () => {

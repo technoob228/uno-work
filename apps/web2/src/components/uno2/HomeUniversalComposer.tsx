@@ -21,6 +21,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
+import { HOME_DRAFT_ID, readBotDraft, writeBotDraft } from "../../uno2/botStreamState";
 import { handOffHomeMessage } from "../../uno2/homeMessageHandoff";
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { buildSidebarBotsSummary, resolveDefaultBotId } from "../../uno2/sidebar2.logic";
@@ -245,7 +246,12 @@ export function HomeUniversalComposer(props: {
   );
   const [direct, setDirect] = useState(false);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
-  const [draft, setDraft] = useState("");
+  // A look elsewhere, a reload or a restart must not lose half a message.
+  const [draft, setDraftState] = useState(() => readBotDraft(HOME_DRAFT_ID));
+  const setDraft = (next: string) => {
+    setDraftState(next);
+    writeBotDraft(HOME_DRAFT_ID, next);
+  };
 
   // Switching chips stays on Home; sending navigates into the chosen bot's chat.
   const target = defaultComposerTarget(liveBots, selectedBotId);
@@ -261,6 +267,8 @@ export function HomeUniversalComposer(props: {
   const openBotChat = (botId: string) => {
     writeLastBotId(botId);
     const typed = draft.trim();
+    // It goes along: left here too, it would be sent twice.
+    if (typed) setDraft("");
     void navigate({
       to: "/bots/$botId",
       params: { botId },

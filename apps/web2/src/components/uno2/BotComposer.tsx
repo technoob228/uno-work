@@ -13,7 +13,6 @@
 import {
   ArrowUpIcon,
   FileTextIcon,
-  ImageIcon,
   LoaderCircleIcon,
   MicIcon,
   PanelRightIcon,
@@ -37,6 +36,8 @@ import {
   useState,
 } from "react";
 
+import type { EnvironmentId } from "@t3tools/contracts";
+
 import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictationDraft";
 import {
   isChatVoiceCommand,
@@ -44,6 +45,7 @@ import {
   routeSpokenPhrase,
 } from "../../appCommands/spokenPhrase";
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
+import { useLiveDictationDraft } from "../../hooks/useLiveDictationDraft";
 import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
 import { cn, randomUUID } from "../../lib/utils";
 import { realRawMediaWriterDeps } from "../../mediaCapture/rawMediaRuntime";
@@ -70,8 +72,6 @@ import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { appendRecordingToPrompt } from "../../screenRecording/recordingLogic";
 import { recordingFrameAttachments } from "../../screenRecording/frameAttachments";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
-import { rememberLocalPicture } from "../../uno2/localPictures";
-import { pictureForBot } from "../../uno2/pictureForBot";
 import type { BotProfile } from "../../uno2/types";
 import { useWorkHotkeyDictation } from "../../uno2/useWorkHotkeyDictation";
 import {
@@ -86,29 +86,22 @@ import {
   botComposerDropKey,
   chatTranscriptFile,
   type ComposerDrop,
-  readChatDrag,
+  readComposerDrop,
   useComposerDropStore,
 } from "../chat/chatDrop";
+import { filesForChat } from "../files2/moveByDrag";
 import { DictationRetryChip, showDictationError } from "../chat/DictationRetry";
 import { toastManager } from "../ui/toast";
 import { useComposerEyes } from "./useComposerEyes";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
+import { BotAttachmentChips } from "./BotAttachmentChips";
 import {
   appendImagesToMessage,
   isAttachableImageFile,
-  MAX_IMAGE_ATTACHMENT_BYTES,
   type SavedBotImage,
-  saveBotImage,
   saveRecordingFrames,
 } from "./botComposerImages";
-
-/** A picture on its way to the computer; the message waits for it on Send. */
-interface ComposerImage {
-  readonly kind?: "chat" | "file";
-  readonly id: string;
-  readonly name: string;
-  readonly saved: Promise<SavedBotImage | null>;
-}
+import { savedAttachments, useBotAttachments } from "./useBotAttachments";
 
 export interface ComposerAttachment {
   readonly id: string;
@@ -323,12 +316,23 @@ export function BotComposer(props: {
   readonly takesSidebarDrops?: boolean;
 }) {
   const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
-  const [images, setImages] = useState<readonly ComposerImage[]>([]);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [dictationSupported, setDictationSupported] = useState(false);
   const [recordingSupported, setRecordingSupported] = useState(false);
   const workspaceEnvId = useWorkspaceEnvironmentId();
-  const effectiveEnvId = props.environmentId ?? workspaceEnvId ?? null;
+  const effectiveEnvId = (props.environmentId as EnvironmentId | null) ?? workspaceEnvId ?? null;
+  // Pictures, and files that can't go inline: a bot message is text, so it
+  // carries where on the computer they are.
+  const {
+    items: images,
+    setItems: setImages,
+    add: addSavedFiles,
+    addChat,
+    remove: removeImage,
+  } = useBotAttachments({
+    environmentId: effectiveEnvId,
+    projectCwd: props.projectCwd ?? null,
+  });
   const recordingKey = props.botId ? `bot:${props.botId}` : "home:bot";
   const recording = useScreenRecordingStore((state) => state.items[recordingKey] ?? null);
   const voiceClips = useVoiceRecordingStore(
@@ -403,8 +407,25 @@ export function BotComposer(props: {
   const hotkeyAutoSendAtRef = useRef<number | null>(null);
   const dropEyesRef = useRef<() => void>(() => undefined);
 
+  // The words show in the box while the person speaks, as in a direct chat.
+  const liveWords = useLiveDictationDraft({
+    capture: captureDictationDraft,
+    write: (text, caret) => {
+      historyPosRef.current = null;
+      draftRef.current = text;
+      onDraftChangeRef.current(text);
+      requestAnimationFrame(() => {
+        const box = textareaRef.current;
+        if (box && document.activeElement === box) box.setSelectionRange(caret, caret);
+      });
+    },
+  });
+
   const dictation = useDictation({
     captureDraft: captureDictationDraft,
+    onLiveStart: liveWords.start,
+    onLiveUpdate: liveWords.show,
+    onLiveCancel: liveWords.drop,
     onRecordedClip: (clip) => {
       ensureVoiceRecordingRuntime();
       void useVoiceRecordingStore.getState().recordClip({
@@ -417,6 +438,7 @@ export function BotComposer(props: {
     onTranscript: (words, captured) => {
       // "Стоп." stops what the bot is doing; with nothing running it is a reply to the bot.
       if (isSpokenStop(words) && onVoiceStopRef.current?.() === true) {
+        liveWords.drop();
         takeHotkeyAutoSendRef.current();
         return;
       }
@@ -430,7 +452,14 @@ export function BotComposer(props: {
           allow: isChatVoiceCommand,
         })
       ) {
+        liveWords.drop();
         takeHotkeyAutoSendRef.current();
+        return;
+      }
+      if (liveWords.settle(words)) {
+        // The box may already hold these very words: nothing changes for the effect below to see.
+        if (takeHotkeyAutoSendRef.current()) requestAnimationFrame(() => void sendRef.current());
+        textareaRef.current?.focus();
         return;
       }
       const result = resolveDictationInsert(captured, captureDictationDraft(), words);
@@ -543,9 +572,7 @@ export function BotComposer(props: {
         await voiceStore.waitForLocalSaves(voiceKey);
         voice.taken = voiceStore.take(voiceKey);
       }
-      const savedImages = (await Promise.all(sentImages.map((image) => image.saved))).filter(
-        (image): image is SavedBotImage => image !== null,
-      );
+      const savedImages = [...(await savedAttachments(sentImages))];
       if (frames.length > 0 && effectiveEnvId) {
         savedImages.push(
           ...(await saveRecordingFrames(realRawMediaWriterDeps(effectiveEnvId), {
@@ -622,60 +649,16 @@ export function BotComposer(props: {
     if (prefill.text !== null) onDraftChangeRef.current(prefill.text);
   }, [recording, otherContent, markRecordingPrefilled, keepRecordingForPerson]);
 
-  // Pictures, and files that can't go inline, are saved on the chat's computer
-  // right away (Send waits for it): a bot message is text, so it carries where they are.
-  const startImageSave = (file: File, kind?: "file"): ComposerImage | null => {
-    if (file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
-      toastManager.add({ type: "error", title: `${file.name} is larger than 50 MB` });
-      return null;
-    }
-    if (!effectiveEnvId) {
-      toastManager.add({
-        type: "error",
-        title: `Couldn't attach ${file.name || "the picture"}`,
-        description: "Connect a computer first: the file is saved there for the bot.",
-      });
-      return null;
-    }
-    const deps = realRawMediaWriterDeps(effectiveEnvId);
-    if (!kind) rememberLocalPicture(file.name || "image", file);
-    const saved = (async () =>
-      saveBotImage(deps, {
-        file: kind ? file : await pictureForBot(file),
-        projectCwd: props.projectCwd ?? null,
-        ...(kind ? { kind } : {}),
-      }))().catch((error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: `Couldn't attach ${file.name || "the picture"}`,
-        description: error instanceof Error ? error.message : String(error),
-      });
-      return null;
-    });
-    return {
-      ...(kind ? { kind } : {}),
-      id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
-      name: file.name || "image",
-      saved,
-    };
-  };
-
   const attachFiles = async (files: readonly File[]) => {
     if (files.length === 0) return;
     const accepted: ComposerAttachment[] = [];
-    const pictures: ComposerImage[] = [];
-    for (const file of files) {
-      if (isAttachableImageFile(file)) {
-        const picture = startImageSave(file);
-        if (picture) pictures.push(picture);
-        continue;
-      }
-      // A PDF, a spreadsheet, an archive or a long text: the bot opens it from the computer.
-      if (!isAttachableTextFile(file) || file.size > MAX_ATTACHMENT_BYTES) {
-        const saved = startImageSave(file, "file");
-        if (saved) pictures.push(saved);
-        continue;
-      }
+    // A picture, a PDF, a spreadsheet, an archive or a long text: the bot opens it from the computer.
+    const inline = (file: File) =>
+      !isAttachableImageFile(file) &&
+      isAttachableTextFile(file) &&
+      file.size <= MAX_ATTACHMENT_BYTES;
+    addSavedFiles(files.filter((file) => !inline(file)));
+    for (const file of files.filter(inline)) {
       try {
         const content = await file.text();
         accepted.push({
@@ -692,7 +675,6 @@ export function BotComposer(props: {
         });
       }
     }
-    if (pictures.length > 0) setImages((prev) => [...prev, ...pictures]);
     if (accepted.length > 0) {
       setAttachments((prev) => [
         ...prev.filter((item) => !accepted.some((next) => next.id === item.id)),
@@ -714,28 +696,10 @@ export function BotComposer(props: {
       });
       return;
     }
-    const environmentId = effectiveEnvId;
     await Promise.all(
       chats.map(async (chat) => {
         try {
-          const file = await chatTranscriptFile(chat);
-          const saved = saveBotImage(realRawMediaWriterDeps(environmentId), {
-            file,
-            projectCwd: props.projectCwd ?? null,
-            kind: "chat",
-          }).catch((error: unknown) => {
-            toastManager.add({
-              type: "error",
-              title: `Couldn't attach ${file.name}`,
-              description: error instanceof Error ? error.message : String(error),
-            });
-            return null;
-          });
-          const id = `chat-${chat.environmentId}-${chat.threadId}`;
-          setImages((prev) => [
-            ...prev.filter((item) => item.id !== id),
-            { kind: "chat", id, name: file.name, saved },
-          ]);
+          addChat(`chat-${chat.environmentId}-${chat.threadId}`, await chatTranscriptFile(chat));
         } catch (error) {
           toastManager.add({
             type: "error",
@@ -770,11 +734,10 @@ export function BotComposer(props: {
 
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
     setDraggingFiles(false);
-    const files = Array.from(event.dataTransfer?.files ?? []);
-    const chats = event.dataTransfer ? readChatDrag(event.dataTransfer) : [];
-    if (files.length === 0 && chats.length === 0) return;
+    const drop = event.dataTransfer ? readComposerDrop(event.dataTransfer) : null;
+    if (!drop) return;
     event.preventDefault();
-    acceptDropRef.current({ files, chats });
+    acceptDropRef.current(drop);
   };
 
   // Anywhere in the chat window, as in the old chat: a screenshot dropped on
@@ -783,7 +746,12 @@ export function BotComposer(props: {
   const acceptDrop = (drop: ComposerDrop) => {
     if (drop.files.length > 0) void attachFiles(drop.files);
     if (drop.chats.length > 0) void attachChats(drop.chats);
+    if (drop.computerFiles) {
+      void filesForChat(drop.computerFiles).then((files) => attachFilesRef.current(files));
+    }
   };
+  const attachFilesRef = useRef(attachFiles);
+  attachFilesRef.current = attachFiles;
   const acceptDropRef = useRef(acceptDrop);
   acceptDropRef.current = acceptDrop;
   useEffect(() => {
@@ -802,11 +770,10 @@ export function BotComposer(props: {
     const onAnyDrop = () => setDraggingFiles(false);
     const onWindowDrop = (event: globalThis.DragEvent) => {
       if (!carries(event) || event.defaultPrevented || !event.dataTransfer) return;
-      const files = Array.from(event.dataTransfer.files);
-      const chats = readChatDrag(event.dataTransfer);
-      if (files.length === 0 && chats.length === 0) return;
+      const drop = readComposerDrop(event.dataTransfer);
+      if (!drop) return;
       event.preventDefault();
-      acceptDropRef.current({ files, chats });
+      acceptDropRef.current(drop);
     };
     window.addEventListener("dragover", onWindowDragOver);
     window.addEventListener("drop", onWindowDrop);
@@ -890,7 +857,10 @@ export function BotComposer(props: {
       attachments.length > 0 ||
       images.length > 0 ||
       voiceClips.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5 px-3 pt-3" data-testid="bot-composer-attachments">
+        <div
+          className="flex flex-wrap items-end gap-1.5 px-3 pt-3"
+          data-testid="bot-composer-attachments"
+        >
           <VoiceRecordingChips threadKey={recordingKey} clips={voiceClips} />
           {quotes.map((quote) => (
             <span
@@ -912,28 +882,7 @@ export function BotComposer(props: {
               ) : null}
             </span>
           ))}
-          {images.map((image) => (
-            <span
-              key={image.id}
-              data-testid="bot-composer-image"
-              className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-lg border border-border bg-background ps-2 pe-1 text-xs text-foreground"
-            >
-              {image.kind ? (
-                <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              ) : (
-                <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              )}
-              <span className="truncate">{image.name}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${image.name}`}
-                onClick={() => setImages((prev) => prev.filter((item) => item.id !== image.id))}
-                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <XIcon className="size-3" />
-              </button>
-            </span>
-          ))}
+          <BotAttachmentChips items={images} onRemove={removeImage} />
           {attachments.map((file) => (
             <span
               key={file.id}

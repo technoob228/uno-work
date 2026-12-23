@@ -4,7 +4,7 @@
  * - Per-bot awaiting-reply tracker (survives Home → Bot navigation; 120s cap)
  * - Choice card question deduplication against `message.text`
  * - Attached fenced-file parsing for compact chips inside user bubbles
- * - Per-bot sessionStorage draft persistence
+ * - Drafts per bot, kept in localStorage
  *
  * @module uno2/botStreamState
  */
@@ -24,6 +24,13 @@ export interface OptimisticUserMessage {
   readonly notSent?: boolean | undefined;
   /** Why, in the service's words. */
   readonly reason?: string | undefined;
+  /** It was the connection: it goes out again by itself (`resendUnsentMessages.ts`). */
+  readonly retry?: boolean | undefined;
+  /**
+   * When it left, while its fate is unknown: a reload cut the wait for the
+   * answer, and the message itself may still arrive.
+   */
+  readonly leftAt?: number | undefined;
 }
 
 /** Server and person's clocks may differ by this much. */
@@ -362,14 +369,16 @@ export function parseUserMessageAttachments(raw: string): {
   };
 }
 
-// ── Per-bot sessionStorage draft persistence ─────────────────────────────────
+// ── Drafts: kept through a reload and a restart of the app ───────────────────
 
 const BOT_DRAFT_KEY_PREFIX = "uno2:bot-draft:";
+/** What was typed on Home and not sent yet, whichever bot is picked. */
+export const HOME_DRAFT_ID = "home:message";
 
 export function readBotDraft(botId: string | null): string {
   if (!botId || typeof window === "undefined") return "";
   try {
-    return window.sessionStorage?.getItem(`${BOT_DRAFT_KEY_PREFIX}${botId}`) ?? "";
+    return window.localStorage?.getItem(`${BOT_DRAFT_KEY_PREFIX}${botId}`) ?? "";
   } catch {
     return "";
   }
@@ -379,8 +388,8 @@ export function writeBotDraft(botId: string | null, draft: string): void {
   if (!botId || typeof window === "undefined") return;
   try {
     const key = `${BOT_DRAFT_KEY_PREFIX}${botId}`;
-    if (draft) window.sessionStorage?.setItem(key, draft);
-    else window.sessionStorage?.removeItem(key);
+    if (draft) window.localStorage?.setItem(key, draft);
+    else window.localStorage?.removeItem(key);
   } catch {
     // ignore storage errors
   }
