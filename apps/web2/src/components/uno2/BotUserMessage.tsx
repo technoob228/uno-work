@@ -46,7 +46,7 @@ function UserAttachmentChip(props: { readonly file: ParsedUserAttachment }) {
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
-        className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-muted"
+        className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted"
       >
         <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-medium">{file.name}</span>

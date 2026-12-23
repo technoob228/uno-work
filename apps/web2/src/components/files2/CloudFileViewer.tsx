@@ -6,11 +6,13 @@
  * @module components/files2/CloudFileViewer
  */
 import { useQuery } from "@tanstack/react-query";
-import { DownloadIcon, Loader2Icon, XIcon } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { CodeXmlIcon, DownloadIcon, EyeIcon, Loader2Icon, XIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { fileKindOf, formatFileSize } from "../files/fileTypes";
 import { MarkdownDocument } from "../files/openers/textOpeners";
+import { HtmlFileFrame } from "../preview/HtmlFileFrame";
+import { wrapHtmlForPreview } from "../preview/PreviewBodyRenderers";
 import { Button } from "../ui/button";
 import { DocumentStatusPill } from "../../documentBuffer/DocumentStatusPill";
 import { useDocumentBufferStore } from "../../documentBuffer/documentBufferStore";
@@ -51,6 +53,10 @@ export function CloudFileViewer(props: {
     if (tooBig) skipCloudFor(props.cloudRef);
   }, [props.cloudRef, tooBig]);
   const preparing = preparingLine(file.failureReason);
+  // A web page opens as the page, like a computer's one; its code comes by the button.
+  const [codeOf, setCodeOf] = useState<string | null>(null);
+  const isPage = kind === "html" && data?.content != null;
+  const showsCode = codeOf === props.path;
 
   const download = () => {
     if (data?.url) {
@@ -92,6 +98,14 @@ export function CloudFileViewer(props: {
         fileId={data.id}
         version={data.version || (props.version ?? "")}
       />
+    ) : isPage && !showsCode ? (
+      <HtmlFileFrame
+        name={name}
+        environmentId={undefined}
+        path={undefined}
+        content={data.content}
+        fallbackSrcDoc={wrapHtmlForPreview(data.content)}
+      />
     ) : kind === "markdown" ? (
       <div className="mx-auto max-w-3xl px-6 py-5">
         <MarkdownDocument markdown={data.content} />
@@ -129,6 +143,17 @@ export function CloudFileViewer(props: {
         <div className="min-w-0 flex-1 truncate text-sm font-medium">{name}</div>
         <div className="flex shrink-0 items-center gap-1.5">
           <CloudSavePill docId={cloudDocId(props.cloudRef, props.path)} />
+          {isPage ? (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={showsCode ? "Preview only" : "Show source"}
+              title={showsCode ? "Preview only" : "Source"}
+              onClick={() => setCodeOf(showsCode ? null : props.path)}
+            >
+              {showsCode ? <EyeIcon /> : <CodeXmlIcon />}
+            </Button>
+          ) : null}
           {data ? (
             <Button
               size="icon-sm"
