@@ -3,7 +3,8 @@
  * Settings → AI). A row is settled as soon as the sources its own answer
  * depends on have answered, one slow source doesn't hold the others:
  *
- * - a plan saved on the account: the account's answer is enough;
+ * - a plan saved on the account: the account's answer is enough (one saved from
+ *   the person's own computer waits like a sign-in found there);
  * - a sign-in bots reach (a cloud computer): the account and that computer;
  * - "Connect", or a sign-in only on the person's own computer: the account and
  *   every computer still connecting, since any of them may turn the row into
@@ -53,7 +54,7 @@ export function aiRowWaits(
   const waits: Partial<Record<AiFamily, AiRowWait>> = {};
   for (const family of AI_FAMILIES) {
     const mine = input.plans.filter((plan) => plan.family === family);
-    if (mine.some((plan) => plan.sourceId !== null)) continue;
+    if (mine.some((plan) => plan.sourceId !== null && plan.state !== "local")) continue;
     if (input.accountSilent) {
       waits[family] = wait;
       continue;

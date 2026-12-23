@@ -194,6 +194,117 @@ describe("Your AI: everything the person has, each account once", () => {
     expect(plans[0]!.place).toMatchObject({ kind: "computer", name: "uno-work" });
   });
 
+  // Misha 22.12: the bots must get the plan that is there for them. A plan saved
+  // from the Mac used to hide the very same account signed in on the cloud computer.
+  describe("a plan saved from the Mac, next to a sign-in the bots can use", () => {
+    const mac = { id: "env-mac", name: "MacBook", kind: "mac", environmentId: "env-mac" } as const;
+    const savedFromMac = (patch: Partial<AISource> = {}) =>
+      source({
+        id: "agy",
+        label: "Antigravity · Personal",
+        provider: "gemini",
+        computer_id: "env-mac",
+        harness_host_label: "Mac",
+        ...patch,
+      });
+    const onBoth = numbers({
+      id: "antigravity:me@example.com",
+      provider: "antigravity",
+      email: "me@example.com",
+      environmentIds: ["env-mac", "env-work"],
+      computerNames: ["MacBook", "uno-work"],
+    });
+    const rows = (input: Partial<Parameters<typeof buildYourAi>[0]>) => {
+      const { plans } = buildYourAi({
+        ...none,
+        sources: [savedFromMac()],
+        computers: [cloudComputer, mac],
+        ...input,
+      });
+      return {
+        rows: plans.map((plan) => [
+          plan.email ?? null,
+          plan.state,
+          plan.place.kind === "computer" ? plan.place.name : "cloud",
+        ]),
+        work: autoSetup(plans, DEFAULT_ACCOUNT_AI_PREFS).work.source,
+      };
+    };
+
+    it("the same account: one row, the one the bots can use", () => {
+      const cloud = signIn({ driver: "antigravity", email: "me@example.com" });
+      expect(rows({ signIns: [cloud], numbers: [onBoth] })).toEqual({
+        rows: [["me@example.com", "ready", "uno-work"]],
+        work: "on:gemini:me@example.com",
+      });
+      // The Mac says whose its sign-in is only by its own agent: still one account.
+      const onMac = signIn({
+        driver: "antigravity",
+        email: "Me@example.com",
+        environmentId: "env-mac",
+        computerName: "MacBook",
+      });
+      expect(rows({ signIns: [onMac, cloud] }).rows).toEqual([
+        ["me@example.com", "ready", "uno-work"],
+      ]);
+    });
+
+    it("the cloud computer's agents are not read yet: its plan limits say the account is there", () => {
+      expect(rows({ numbers: [onBoth] })).toEqual({
+        rows: [["me@example.com", "ready", "uno-work"]],
+        work: "on:gemini:me@example.com",
+      });
+    });
+
+    it("neither says whose it is: both are listed, the bots get theirs", () => {
+      expect(rows({ signIns: [signIn({ driver: "antigravity" })] })).toEqual({
+        rows: [
+          [null, "local", "MacBook"],
+          [null, "ready", "uno-work"],
+        ],
+        work: "on:gemini:env-work",
+      });
+    });
+
+    it("another account: both are listed, and the cloud one's email isn't the Mac's", () => {
+      const other = signIn({ driver: "antigravity", email: "other@example.com" });
+      const limits = numbers({
+        id: "antigravity:other@example.com",
+        provider: "antigravity",
+        email: "other@example.com",
+      });
+      expect(rows({ signIns: [other], numbers: [limits] }).rows).toEqual([
+        [null, "local", "MacBook"],
+        ["other@example.com", "ready", "uno-work"],
+      ]);
+    });
+
+    it("a plan the person paused, or one out of its limit, is not brought back by that", () => {
+      const cloud = signIn({ driver: "antigravity", email: "me@example.com" });
+      const paused = rows({
+        sources: [savedFromMac({ enabled: false, status: "disabled" })],
+        signIns: [cloud],
+        numbers: [onBoth],
+      });
+      expect(paused).toEqual({ rows: [["me@example.com", "paused", "MacBook"]], work: "uno" });
+      expect(
+        rows({
+          sources: [savedFromMac({ enabled: false, status: "disabled" })],
+          signIns: [signIn({ driver: "antigravity" })],
+        }).rows,
+      ).toEqual([[null, "paused", "MacBook"]]);
+      expect(
+        rows({
+          sources: [
+            savedFromMac({ status: "cooldown", cooldown_until: "2026-12-14T15:00:00Z" }),
+          ],
+          signIns: [cloud],
+          numbers: [onBoth],
+        }).rows,
+      ).toEqual([["me@example.com", "resting", "MacBook"]]);
+    });
+  });
+
   it("lists a plan Home's limits know about even when the computer's agents are not read yet", () => {
     const { plans } = buildYourAi({
       ...none,

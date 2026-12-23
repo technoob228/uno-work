@@ -532,6 +532,10 @@ export function buildYourAi(input: {
     environmentId: string | null;
     email: string | null;
     forBots: boolean;
+    /** The person paused it: that holds for a sign-in that may be the same account. */
+    paused: boolean;
+    /** A row of the person's own computer: the same account bots can use takes its place. */
+    givesWayKey: string | null;
   }[] = [];
   // Bots reach a cloud computer by themselves; a laptop's own sign-in they don't.
   const botsReach = (environmentId: string | null) =>
@@ -565,20 +569,30 @@ export function buildYourAi(input: {
       findSourceHostComputer(source, input.computers)?.environmentId ?? null;
     const { title, account } = sourceTitle(source, family);
     const named = `${source.label} ${source.account_tag}`;
-    const plan =
-      numbersFor(family, { environmentId: hostEnvironmentId, email: null, named }, input.numbers) ??
-      matchNumbersByOnlyOne(family, input.numbers, usedNumbers);
-    if (plan) usedNumbers.add(plan.id);
-    const email = plan?.email ?? null;
     const saved = sourceState(source, input.nowMs);
     const onOwnComputer =
       place.kind === "computer" &&
       source.harness_host_box_id == null &&
       !botsReach(hostEnvironmentId);
+    // Limits read on another computer say nothing about whose plan the Mac has.
+    const plan =
+      numbersFor(family, { environmentId: hostEnvironmentId, email: null, named }, input.numbers) ??
+      (onOwnComputer ? null : matchNumbersByOnlyOne(family, input.numbers, usedNumbers));
+    if (plan) usedNumbers.add(plan.id);
+    const email =
+      plan?.email ?? (onOwnComputer ? onlyEmailOn(input.signIns, family, hostEnvironmentId) : null);
     const state: YourAiState = onOwnComputer && saved === "ready" ? "local" : saved;
-    covered.push({ family, environmentId: hostEnvironmentId, email, forBots: !onOwnComputer });
+    const key = `src:${source.id}`;
+    covered.push({
+      family,
+      environmentId: hostEnvironmentId,
+      email,
+      forBots: !onOwnComputer,
+      paused: saved === "paused",
+      givesWayKey: onOwnComputer && (saved === "ready" || saved === "signin") ? key : null,
+    });
     plans.push({
-      key: `src:${source.id}`,
+      key,
       family,
       title: plan?.plan && title === AI_FAMILY_NAME[family] ? `${title} ${plan.plan}` : title,
       account,
@@ -601,15 +615,56 @@ export function buildYourAi(input: {
 
   // A sign-in that doesn't say whose it is can't be told from a plan of its
   // family already listed: it is that plan, not "Claude" a second time. Except
-  // one bots can use, next to one only the person's own computer can.
-  const isCovered = (family: AiFamily, environmentId: string | null, email: string | null) =>
-    covered.some(
+  // one bots can use, next to one only the person's own computer can: that one
+  // is listed too, and takes the row of the same account.
+  const isCovered = (
+    family: AiFamily,
+    environmentId: string | null,
+    email: string | null,
+    forBots: boolean,
+  ) =>
+    covered.some((entry) => {
+      if (entry.family !== family) return false;
+      const mail = lower(email);
+      const theirs = lower(entry.email);
+      if (mail !== null && mail === theirs) return !(forBots && entry.givesWayKey);
+      if (mail === null && (entry.forBots || !forBots || (entry.paused && theirs === null))) {
+        return true;
+      }
+      return environmentId !== null && entry.environmentId === environmentId;
+    });
+  /** Lists a found plan; one bots can use replaces the same account's row of the Mac. */
+  const add = (plan: YourAiPlan, environmentId: string | null, forBots: boolean) => {
+    const mail = lower(plan.email);
+    const sameAccount = covered.filter(
       (entry) =>
-        entry.family === family &&
-        ((email === null && (entry.forBots || !botsReach(environmentId))) ||
-          lower(entry.email) === lower(email) ||
-          (environmentId !== null && entry.environmentId === environmentId)),
+        forBots &&
+        entry.givesWayKey !== null &&
+        entry.family === plan.family &&
+        mail !== null &&
+        lower(entry.email) === mail,
     );
+    const at = plans.findIndex((row) => sameAccount.some((entry) => entry.givesWayKey === row.key));
+    covered.push({
+      family: plan.family,
+      environmentId,
+      email: plan.email ?? null,
+      forBots,
+      paused: false,
+      givesWayKey: null,
+    });
+    if (at < 0) {
+      plans.push(plan);
+      return;
+    }
+    // In the place the person gave that account.
+    plans[at] = { ...plan, priority: plans[at]!.priority };
+    for (const entry of sameAccount) {
+      const extra = plans.findIndex((row) => row.key === entry.givesWayKey);
+      if (extra >= 0) plans.splice(extra, 1);
+      entry.givesWayKey = null;
+    }
+  };
 
   // One account on a cloud computer and on the person's own is the cloud one.
   const signIns = input.signIns.toSorted(
@@ -628,14 +683,13 @@ export function buildYourAi(input: {
       input.numbers,
     );
     const email = signIn.email ?? plan?.email ?? null;
-    if (isCovered(family, signIn.environmentId, email)) {
+    const forBots = botsReach(signIn.environmentId);
+    if (isCovered(family, signIn.environmentId, email, forBots)) {
       if (plan) usedNumbers.add(plan.id);
       continue;
     }
     if (plan) usedNumbers.add(plan.id);
-    const forBots = botsReach(signIn.environmentId);
-    covered.push({ family, environmentId: signIn.environmentId, email, forBots });
-    plans.push(
+    add(
       foundPlan({
         family,
         key: `on:${family}:${lower(email) ?? signIn.environmentId}`,
@@ -646,22 +700,26 @@ export function buildYourAi(input: {
         ...listedModels(family, signIn.models, signIn.updatingForModel),
         forBots,
       }),
+      signIn.environmentId,
+      forBots,
     );
   }
 
   for (const entry of input.numbers) {
-    if (usedNumbers.has(entry.id)) continue;
+    const reached = entry.environmentIds.findIndex((id) => botsReach(id));
+    const forBots = reached >= 0;
+    // Already behind a row; only a row of the Mac may still give way to the cloud.
+    if (usedNumbers.has(entry.id) && !(forBots && entry.email !== null)) continue;
     const family: AiFamily =
       entry.provider === "claude"
         ? "claude"
         : entry.provider === "antigravity"
           ? "gemini"
           : "chatgpt";
-    const environmentId = entry.environmentIds[0] ?? null;
-    if (isCovered(family, environmentId, entry.email)) continue;
-    const forBots = entry.environmentIds.some((id) => botsReach(id));
-    covered.push({ family, environmentId, email: entry.email, forBots });
-    plans.push(
+    const at = forBots ? reached : 0;
+    const environmentId = entry.environmentIds[at] ?? null;
+    if (isCovered(family, environmentId, entry.email, forBots)) continue;
+    add(
       foundPlan({
         family,
         key: `on:${family}:${lower(entry.email) ?? environmentId ?? entry.id}`,
@@ -669,13 +727,15 @@ export function buildYourAi(input: {
         email: entry.email,
         place: {
           kind: "computer",
-          name: entry.computerNames[0] ?? "your computer",
+          name: entry.computerNames[at] ?? "your computer",
           environmentId,
         },
         numbers: entry,
         ...listedModels(family, catalog[family]),
         forBots,
       }),
+      environmentId,
+      forBots,
     );
   }
 
@@ -698,6 +758,22 @@ function listedModels(
       ? "Updating models"
       : null;
   return { models: familyModels(family, listed), ...(modelsNote ? { modelsNote } : {}) };
+}
+
+/** Whose sign-in a computer has, when its own agent says so and there is only one. */
+function onlyEmailOn(
+  signIns: readonly ComputerSignIn[],
+  family: AiFamily,
+  environmentId: string | null,
+): string | null {
+  if (environmentId === null) return null;
+  const there = signIns.filter(
+    (signIn) =>
+      signIn.signedIn &&
+      signIn.environmentId === environmentId &&
+      familyOfDriver(signIn.driver) === family,
+  );
+  return there.length === 1 ? there[0]!.email : null;
 }
 
 /** The one plan of a family Home knows about, when nothing else tells them apart. */

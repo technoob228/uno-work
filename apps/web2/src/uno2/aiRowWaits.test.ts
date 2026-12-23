@@ -39,6 +39,10 @@ describe("AI rows settle one by one", () => {
     });
     // Only on the person's Mac: the same account may be on the slow one.
     expect(waits({ ...slow, plans: [foundOnMac("claude")] }).claude).toBe("loading");
+    // Saved on the account from that Mac: still only the Mac's until the slow one answers.
+    const savedOnMac = { family: "claude", sourceId: "src", state: "local" } as const;
+    expect(waits({ ...slow, plans: [savedOnMac] }).claude).toBe("loading");
+    expect(waits({ plans: [savedOnMac] })).toEqual({});
   });
 
   it("the Mac's sign-in isn't shown first and then turned into the account's", () => {
