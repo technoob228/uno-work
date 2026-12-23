@@ -65,6 +65,8 @@ export const AI_FAMILY_NAME: Readonly<Record<AiFamily, string>> = {
   grok: "Grok",
 };
 
+export const AI_FAMILIES = Object.keys(AI_FAMILY_NAME) as readonly AiFamily[];
+
 /** Strongest first: what "best for each job" reaches for. */
 const FAMILY_ORDER: Readonly<Record<AiFamily, number>> = {
   claude: 0,

@@ -152,7 +152,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           title: plan.title,
           account: plan.account,
           state: plan.state,
-          line: planStateLine(plan, nowMs),
+          line: planStateLine(plan, nowMs, yourAi.waits[plan.family] === "checking"),
         }),
       ),
       ...yourAi.keys.map(
@@ -166,7 +166,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         }),
       ),
     ],
-    [nowMs, yourAi.keys, yourAi.plans],
+    [nowMs, yourAi.keys, yourAi.plans, yourAi.waits],
   );
   const [aiDialog, setAiDialog] = useState<ConnectChoice | null>(null);
 
@@ -656,7 +656,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
             loading: subscriptionRead.isLoading || balanceRead.isLoading,
           },
           sources: aiSources,
-          loading: yourAi.isLoading,
+          waits: yourAi.waits,
+          checkingText: yourAi.checkingText,
           onConnect: setAiDialog,
         }}
         computers={{

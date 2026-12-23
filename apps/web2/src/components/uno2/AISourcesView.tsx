@@ -80,9 +80,11 @@ export function useNowTick(): number {
 
 /**
  * `Ready · In your cloud session`, `Sign in needed`, `Resting until 9:40 PM`,
- * `On MacBook Air · bots can use it only through that computer`.
+ * `On MacBook Air · bots can use it only through that computer`. While the
+ * row isn't settled, only where it was found: `On MacBook Air`.
  */
-export function planStateLine(plan: YourAiPlan, nowMs: number): string {
+export function planStateLine(plan: YourAiPlan, nowMs: number, checking = false): string {
+  if (checking && plan.place.kind === "computer") return `On ${ownComputerName(plan.place.name)}`;
   const where =
     plan.place.kind === "cloud" ? "In your cloud session" : `Signed in on ${plan.place.name}`;
   switch (plan.state) {
@@ -156,6 +158,8 @@ function PlanLimits(props: { readonly plan: YourAiPlan }) {
 function PlanRow(props: {
   readonly plan: YourAiPlan;
   readonly nowMs: number;
+  /** Not settled: another source may still turn it into a plan bots use. */
+  readonly checking: boolean;
   readonly busy: boolean;
   readonly onSignIn: (family: AiFamily) => void;
   readonly onPause: (paused: boolean) => void;
@@ -174,7 +178,7 @@ function PlanRow(props: {
       }
       description={
         <span className={cn(attention && "text-warning-foreground")}>
-          {planStateLine(plan, props.nowMs)}
+          {planStateLine(plan, props.nowMs, props.checking)}
         </span>
       }
       trailing={
@@ -189,7 +193,7 @@ function PlanRow(props: {
           ) : (
             <PlanLimits plan={plan} />
           )}
-          {plan.state === "local" && CONNECT_CHOICE[plan.family] ? (
+          {plan.state === "local" && !props.checking && CONNECT_CHOICE[plan.family] ? (
             <TextAction
               onClick={() => props.onSignIn(plan.family)}
               data-testid={`your-ai-add-for-bots-${plan.key}`}
@@ -289,6 +293,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
   const yourAi = useYourAi(nowMs);
   const { updateSource, deleteSource } = useAISourcesMutations();
   const busy = updateSource.isPending || deleteSource.isPending;
+  const waits = Object.values(yourAi.waits);
   const pause = (sourceId: string, paused: boolean) =>
     void updateSource.mutateAsync({ id: sourceId, patch: { enabled: !paused } });
   const remove = (sourceId: string, title: string) =>
@@ -301,12 +306,12 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
       <SettingsSection title="Your AI">
         <div className="divide-y divide-border/60">
           <UnoAiRow />
-          {yourAi.isLoading ? <PlansLoadingRow /> : null}
           {yourAi.plans.map((plan) => (
             <PlanRow
               key={plan.key}
               plan={plan}
               nowMs={nowMs}
+              checking={yourAi.waits[plan.family] === "checking"}
               busy={busy}
               onSignIn={(family) =>
                 props.onAdd(CONNECT_CHOICE[family] ?? "claude")
@@ -324,6 +329,17 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
               onRemove={() => remove(item.sourceId, item.title)}
             />
           ))}
+          {/* Below what is known, so nothing moves when the rest is in. */}
+          {waits.includes("loading") ? (
+            <PlansLoadingRow />
+          ) : waits.length > 0 ? (
+            <p
+              className="px-5 py-3 text-xs text-muted-foreground"
+              data-testid="your-ai-still-checking"
+            >
+              {yourAi.checkingText}
+            </p>
+          ) : null}
           {yourAi.isError ? (
             <Uno2Row
               testId="your-ai-load-error"
@@ -335,7 +351,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
                 </TextAction>
               }
             />
-          ) : yourAi.plans.length === 0 && yourAi.keys.length === 0 && !yourAi.isLoading ? (
+          ) : yourAi.plans.length === 0 && yourAi.keys.length === 0 && waits.length === 0 ? (
             <Uno2Row
               testId="your-ai-empty"
               title="Have Claude, ChatGPT or Antigravity? Add it and Uno uses it first."

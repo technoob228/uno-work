@@ -41,6 +41,47 @@ describe("canonical setup screens", () => {
     expect(html).toContain("Use an API key instead");
   });
 
+  it("step 1: each subscription settles by itself, a slow answer is never a Connect button", () => {
+    const { ai, ...rest } = canonFixture("ai", { desktop: false, advanced: null });
+    const step = (patch: Partial<typeof ai>) =>
+      render(<CanonOnboardingView {...rest} ai={{ ...ai, ...patch }} />);
+    const row = (html: string, id: string) =>
+      html.slice(html.indexOf(`data-testid="${id}"`)).split('data-testid="canon-ai-')[1] ?? "";
+
+    // Claude is saved on the account: its row is final while the others wait.
+    const grey = step({ waits: { chatgpt: "loading", gemini: "loading" } });
+    expect(grey).toContain("Ready · In your cloud session");
+    expect(grey).toContain('data-testid="canon-ai-loading-chatgpt"');
+    expect(grey).toContain('data-testid="canon-ai-loading-gemini"');
+    expect(grey).not.toContain("canon-ai-connect-chatgpt");
+
+    // Silent for long: no grey, no "Connect", who is silent in the tooltip.
+    const checking = step({
+      sources: [
+        {
+          key: "on:gemini:mac",
+          family: "gemini",
+          title: "Antigravity",
+          account: null,
+          state: "local",
+          line: "On MacBook Air",
+        },
+      ],
+      waits: { claude: "checking", chatgpt: "checking", gemini: "checking" },
+      checkingText: "Still checking your account",
+    });
+    expect(checking).not.toContain("canon-ai-loading-");
+    expect(checking).not.toContain("canon-ai-connect-c");
+    expect(checking).not.toContain("canon-ai-add-gemini");
+    expect(checking).toContain("On MacBook Air");
+    expect(checking.match(/title="Still checking your account"/g)).toHaveLength(3);
+
+    // One of them answered: only its row changes.
+    const one = step({ waits: { gemini: "checking" } });
+    expect(one).toContain("canon-ai-connect-chatgpt");
+    expect(row(one, "canon-ai-gemini")).toContain("Still checking");
+  });
+
   it("step 2 shows resources and temporary computers on, with no question", () => {
     const html = screen("computers");
     expect(html).toContain("8 vCPU · 16 GB · 160 GB disk");

@@ -23,7 +23,19 @@ import { planUntilText, poolPlans } from "../planRoom/planRoom.logic";
 import { usePlanComputers } from "../planRoom/usePlanComputers";
 import { useServerConfig } from "../rpc/serverState";
 import {
+  AI_ROW_COMPUTER_MS,
+  AI_ROW_GREY_MS,
+  type AiRowSources,
+  aiRowsWaiting,
+  type AiRowWaits,
+  aiRowWaits,
+  familiesBeingLookedUp,
+  stillCheckingText,
+} from "./aiRowWaits";
+import {
   type AccountAiPrefs,
+  AI_FAMILIES,
+  type AiFamily,
   type AiPick,
   type AiRole,
   type AiSetup,
@@ -143,47 +155,71 @@ export function usePlanNumbers(nowMs: number): readonly PlanNumbers[] {
   );
 }
 
-const NOTHING_YET: YourAi = { plans: [], keys: [] };
+/** Rows that said their final word since the page opened (`aiRowWaits`). */
+const settledRows = new Set<AiFamily>();
+/** When the list began to wait, shared by every place that shows it. */
+let waitingSince: number | null = null;
 
-/** How long a list waits for the computers that are still connecting at start. */
-const COMPUTERS_SETTLE_MS = 6_000;
+/** The computers that haven't said who is signed in there, and what the others still look up. */
+function useSilentComputers(): Pick<AiRowSources, "silentComputers" | "lookingUp"> {
+  const primaryId = usePrimaryEnvironmentId();
+  const primaryConfig = useServerConfig();
+  const runtimeById = useSavedEnvironmentRuntimeStore((state) => state.byId);
+  const labels = useMachineLabels();
+  const hidden = useHiddenCloudSessionEnvironmentIds();
+  return useMemo(() => {
+    const silent: string[] = [];
+    const providers = [...(primaryConfig?.providers ?? [])];
+    if (primaryId && !primaryConfig && !runtimeById[primaryId]?.serverConfig) {
+      silent.push(labels.get(primaryId) ?? "your computer");
+    }
+    for (const [environmentId, runtime] of Object.entries(runtimeById)) {
+      if (hidden.includes(environmentId)) continue;
+      if (runtime.serverConfig) providers.push(...runtime.serverConfig.providers);
+      else if (runtime.connectionState === "connecting") {
+        silent.push(labels.get(environmentId) ?? "your computer");
+      }
+    }
+    return { silentComputers: silent, lookingUp: familiesBeingLookedUp(providers) };
+  }, [hidden, labels, primaryConfig, primaryId, runtimeById]);
+}
 
-/**
- * A list was on the screen since the page opened: a computer that starts to
- * connect after that joins it, the list never goes back to loading.
- */
-let listShown = false;
-
-/**
- * True in the first seconds of the app while a computer of the person is still
- * connecting: its sign-ins aren't known yet, and a list made without them
- * would show the laptop's plans first and then turn into another one.
- */
-function useComputersSettling(): boolean {
-  const connecting = useSavedEnvironmentRuntimeStore((state) =>
-    Object.values(state.byId).some(
-      (runtime) => runtime.connectionState === "connecting" && runtime.serverConfig === null,
-    ),
+/** How long the list has been waiting, in the steps the rows care about. */
+function useWaitedMs(waiting: boolean): number {
+  // A screen opened in the middle of a wait joins it, it isn't grey again.
+  const [waitedMs, setWaitedMs] = useState(() =>
+    waitingSince === null ? 0 : performance.now() - waitingSince,
   );
-  const [early, setEarly] = useState(() => performance.now() < COMPUTERS_SETTLE_MS);
   useEffect(() => {
-    if (!early) return;
-    const timer = window.setTimeout(
-      () => setEarly(false),
-      Math.max(0, COMPUTERS_SETTLE_MS - performance.now()),
+    if (!waiting) {
+      waitingSince = null;
+      setWaitedMs(0);
+      return;
+    }
+    waitingSince ??= performance.now();
+    const passed = performance.now() - waitingSince;
+    const timers = [AI_ROW_GREY_MS, AI_ROW_COMPUTER_MS].map((step) =>
+      window.setTimeout(() => setWaitedMs(step), Math.max(0, step - passed)),
     );
-    return () => window.clearTimeout(timer);
-  }, [early]);
-  return early && connecting && !listShown;
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [waiting]);
+  return waitedMs;
 }
 
 /** A plan's own model list: asked again soon while empty, else now and then for new models. */
 const MODELS_EMPTY_REFETCH_MS = 20_000;
 const MODELS_REFETCH_MS = 5 * 60_000;
 
-/** "Your AI": saved plans, plans found on computers, API keys. Empty while `isLoading`. */
+/**
+ * "Your AI": saved plans, plans found on computers, API keys. Each family's
+ * row settles by itself (`waits`); a family still grey has no plans here.
+ */
 export function useYourAi(nowMs: number = Date.now()): YourAi & {
+  /** The list as a whole isn't final: what is made from it waits. */
   readonly isLoading: boolean;
+  readonly waits: AiRowWaits;
+  /** Who is still silent, in words (`Still checking Mac mini`). */
+  readonly checkingText: string;
   readonly isError: boolean;
   readonly refetch: () => void;
   readonly isRefetching: boolean;
@@ -192,13 +228,10 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
   const { sources, isError, refetch, isRefetching } = account;
   // Only the first answer is waited for: offline or refused, the list on the
   // computers is what there is.
-  const accountWaiting =
+  const accountSilent =
     account.isPending && account.fetchStatus !== "paused" && account.errorUpdateCount === 0;
-  const computersSettling = useComputersSettling();
-  const waiting = accountWaiting || computersSettling;
-  useEffect(() => {
-    if (!waiting) listShown = true;
-  }, [waiting]);
+  const { silentComputers, lookingUp } = useSilentComputers();
+  const waitedMs = useWaitedMs(aiRowsWaiting({ accountSilent, silentComputers, lookingUp }));
   const computers = useConnectedComputers();
   const signIns = useComputerSignIns();
   const numbers = usePlanNumbers(nowMs);
@@ -245,11 +278,33 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
       }),
     [sources, computers, signIns, numbers, modelsBySourceId, tick],
   );
+  const waits = useMemo(
+    () =>
+      aiRowWaits({
+        plans: yourAi.plans,
+        accountSilent,
+        silentComputers,
+        lookingUp,
+        waitedMs,
+        settled: settledRows,
+      }),
+    [accountSilent, lookingUp, silentComputers, waitedMs, yourAi.plans],
+  );
+  useEffect(() => {
+    for (const family of AI_FAMILIES) if (!waits[family]) settledRows.add(family);
+  }, [waits]);
+  // A grey row has no plan yet: the one on the person's own computer alone
+  // would show first and then turn into the account's.
+  const plans = useMemo(
+    () => yourAi.plans.filter((plan) => waits[plan.family] !== "loading"),
+    [waits, yourAi.plans],
+  );
   return {
-    // Until the account answers, no list at all: the plans on the person's
-    // computers alone would show first and then be replaced by the real list.
-    ...(waiting ? NOTHING_YET : yourAi),
-    isLoading: waiting,
+    plans,
+    keys: yourAi.keys,
+    isLoading: accountSilent || Object.values(waits).includes("loading"),
+    waits,
+    checkingText: stillCheckingText({ accountSilent, silentComputers }),
     isError,
     refetch: () => void refetch(),
     isRefetching,

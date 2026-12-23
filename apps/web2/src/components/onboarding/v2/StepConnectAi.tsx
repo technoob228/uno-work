@@ -134,12 +134,16 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
               title={row.title}
               description={ready ? "Connected and ready" : row.pitch}
               trailing={
-                yourAi.isLoading ? (
-                  // The account hasn't said yet: neither "Ready" nor "Connect".
+                yourAi.waits[row.family] === "loading" ? (
+                  // Not known yet: neither "Ready" nor "Connect".
                   <Skeleton
                     className="h-7 w-20 rounded-lg"
                     data-testid={`onboarding-ai-loading-${row.family}`}
                   />
+                ) : yourAi.waits[row.family] ? (
+                  <span className="text-xs text-muted-foreground" title={yourAi.checkingText}>
+                    Still checking
+                  </span>
                 ) : ready ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                     <CheckCircle2Icon className="size-3.5 text-success" />
@@ -174,7 +178,7 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
                     <span className="truncate text-xs text-muted-foreground">{account}</span>
                   ) : null
                 }
-                description={planStateLine(plan, nowMs)}
+                description={planStateLine(plan, nowMs, yourAi.waits[plan.family] === "checking")}
                 trailing={
                   plan.state === "signin" &&
                   (plan.family === "claude" ||
