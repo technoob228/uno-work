@@ -111,7 +111,7 @@ export function CloudFileViewer(props: {
         <MarkdownDocument markdown={data.content} />
       </div>
     ) : (
-      <pre className="min-w-0 px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+      <pre className="min-w-0 px-4 py-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
         {data.content}
       </pre>
     );
