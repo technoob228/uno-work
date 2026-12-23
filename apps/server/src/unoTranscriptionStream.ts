@@ -405,8 +405,9 @@ export const runUnoTranscriptionStream = (options: {
               return;
             }
             commitTimer = setTimeout(() => {
-              // Late words are not silence: with none so far the kept recording is heard whole.
-              if (committedSegments.length > 0 || lastPartial.length > 0) finishWithTranscript();
+              // Late words are not silence, and a draft is only the start of a phrase: then the
+              // kept recording is heard whole.
+              if (committedSegments.length > 0 && lastPartial.length === 0) finishWithTranscript();
               else finishWithError("Live dictation didn't answer in time.", true);
             }, COMMIT_TIMEOUT_MS);
           },

@@ -60,7 +60,7 @@ export async function readScreenSummary(input: {
   // No picture: labels are not what the person sees, so the bot hears why it is blind.
   if (!screen) {
     if (!asksAboutScreen || !input.unseen) return fromAx;
-    const note = `(The person's screen was not seen: ${input.unseen.slice(0, 200)}. Say so in one line; do not guess what is on it.)`;
+    const note = `(The person's screen was not seen: ${input.unseen.slice(0, 200).replace(/[.\s]+$/, "")}. Say so in one line; do not guess what is on it.)`;
     return fromAx ? `${note} Window labels only: ${fromAx}` : note;
   }
 

@@ -197,8 +197,13 @@ describe("runUnoTranscriptionStream", () => {
   });
 
   // Used to end as an empty "done": the person's words were lost as "Didn't hear anything".
-  it.each(["no answer after the commit", "the connection drops after the commit"])(
-    "with nothing heard yet, hands the recording over to be heard whole: %s",
+  // A draft alone used to be sent as the whole phrase: "Look at the..." and nothing after it.
+  it.each([
+    "no answer after the commit",
+    "no answer after the commit, a draft is on screen",
+    "the connection drops after the commit",
+  ])(
+    "without the final words, hands the recording over to be heard whole: %s",
     async (what) => {
       vi.useFakeTimers();
       try {
@@ -217,6 +222,9 @@ describe("runUnoTranscriptionStream", () => {
         );
         await vi.advanceTimersByTimeAsync(10);
         fakeWs.emit("message", { data: JSON.stringify({ type: "ready", model: "live" }) });
+        if (what.endsWith("a draft is on screen")) {
+          fakeWs.emit("message", { data: JSON.stringify({ type: "partial", text: "Look at the" }) });
+        }
         await Effect.runPromise(stopUnoAudioStream({ sessionId }));
         if (what.startsWith("no answer")) await vi.advanceTimersByTimeAsync(4_000);
         else fakeWs.emit("close", {});

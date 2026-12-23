@@ -119,7 +119,11 @@ interface ActiveLiveTake {
   readonly capturedAtStart: DictationDraft | null;
   streamReady: boolean;
   fallbackToBatch: boolean;
+  /** The live words stopped halfway: the recording is heard whole, they are only a reserve. */
+  hearWhole: boolean;
   stopping: boolean;
+  /** The words are known and wait a moment for the sound. */
+  finishing: boolean;
   cancelled: boolean;
   settled: boolean;
   doneReceived: boolean;
@@ -234,9 +238,9 @@ export function useDictation(callbacks: {
   }, []);
 
   const notifyRecordedClipFromPcm = useCallback(
-    (capture: PcmCaptureResult, startedAtIso: string) => {
+    async (capture: PcmCaptureResult, startedAtIso: string): Promise<void> => {
       if (!callbacksRef.current.onRecordedClip || capture.pcmChunks.length === 0) return;
-      void buildWavClipFromPcm(capture, startedAtIso)
+      await buildWavClipFromPcm(capture, startedAtIso)
         .then((clip) => {
           try {
             callbacksRef.current.onRecordedClip?.(clip);
@@ -250,7 +254,7 @@ export function useDictation(callbacks: {
   );
 
   const transcribe = useCallback(
-    async (clip: FailedClip) => {
+    async (clip: FailedClip, heardLive = "") => {
       busyRef.current = true;
       setState("transcribing");
       try {
@@ -278,6 +282,12 @@ export function useDictation(callbacks: {
         keepFailed(null);
         callbacksRef.current.onTranscript(text, clip.captured);
       } catch (error) {
+        const words = stripPhantomLines(heardLive).trim();
+        if (words.length > 0) {
+          keepFailed(null);
+          callbacksRef.current.onTranscript(words, clip.captured);
+          return;
+        }
         const raw = error instanceof Error ? error.message : String(error);
         // A silent clip is not worth sending again.
         const kept = !isNothingHeard(raw);
@@ -295,8 +305,13 @@ export function useDictation(callbacks: {
   );
 
   const finishLiveTake = useCallback(
-    (take: ActiveLiveTake, text: string) => {
-      if (take.settled || take.cancelled) return;
+    async (take: ActiveLiveTake, text: string, capture: PcmCaptureResult) => {
+      if (take.settled || take.cancelled || take.finishing) return;
+      take.finishing = true;
+      // The sound first: words that send themselves (a shortcut, the Quick Bar) must find it
+      // there, or it stays behind and goes with the next message.
+      await notifyRecordedClipFromPcm(capture, take.startedAtIso);
+      if (take.cancelled) return;
       take.settled = true;
       if (liveTakeRef.current === take) {
         liveTakeRef.current = null;
@@ -315,7 +330,7 @@ export function useDictation(callbacks: {
       rememberDictationLanguage(cleaned);
       callbacksRef.current.onTranscript(cleaned, take.capturedAtStart);
     },
-    [keepFailed],
+    [keepFailed, notifyRecordedClipFromPcm],
   );
 
   const stopLiveTake = useCallback(
@@ -342,12 +357,11 @@ export function useDictation(callbacks: {
         ]);
       }
 
-      if (take.cancelled || take.settled) return;
+      if (take.cancelled || take.settled || take.finishing) return;
 
       const accumulated = joinHeardPhrases(take.committed, take.partial);
-      if (accumulated.length > 0) {
-        notifyRecordedClipFromPcm(capture, take.startedAtIso);
-        finishLiveTake(take, accumulated);
+      if (accumulated.length > 0 && (!take.hearWhole || capture.pcmChunks.length === 0)) {
+        void finishLiveTake(take, accumulated, capture);
         return;
       }
 
@@ -365,7 +379,10 @@ export function useDictation(callbacks: {
       if (liveTakeRef.current === take) liveTakeRef.current = null;
       take.settled = true;
 
-      if (!hasSpeechEnergy(capture.maxPeak) || capture.pcmChunks.length === 0) {
+      if (
+        accumulated.length === 0 &&
+        (!hasSpeechEnergy(capture.maxPeak) || capture.pcmChunks.length === 0)
+      ) {
         busyRef.current = false;
         setState("idle");
         callbacksRef.current.onLiveCancel?.();
@@ -402,7 +419,7 @@ export function useDictation(callbacks: {
           setState("idle");
           return;
         }
-        await transcribe({ ...rawClip, captured: take.capturedAtStart });
+        await transcribe({ ...rawClip, captured: take.capturedAtStart }, accumulated);
       } catch (error) {
         busyRef.current = false;
         setState("idle");
@@ -413,7 +430,7 @@ export function useDictation(callbacks: {
         );
       }
     },
-    [finishLiveTake, notifyRecordedClipFromPcm, transcribe],
+    [finishLiveTake, transcribe],
   );
 
   const start = useCallback(async () => {
@@ -526,7 +543,9 @@ export function useDictation(callbacks: {
         capturedAtStart,
         streamReady: false,
         fallbackToBatch: false,
+        hearWhole: false,
         stopping: false,
+        finishing: false,
         cancelled: false,
         settled: false,
         doneReceived: false,
@@ -586,14 +605,13 @@ export function useDictation(callbacks: {
           }
           case "done": {
             take.doneReceived = true;
-            const finalCapture = take.capture.stop();
-            notifyRecordedClipFromPcm(finalCapture, take.startedAtIso);
-            finishLiveTake(take, tidyDictationText(event.text));
+            void finishLiveTake(take, tidyDictationText(event.text), take.capture.stop());
             break;
           }
           case "error": {
             if (event.fallbackToBatch) {
               take.fallbackToBatch = true;
+              take.hearWhole = true;
               take.pendingChunks.length = 0;
               return;
             }
@@ -760,7 +778,7 @@ export function useDictation(callbacks: {
     recorderRef.current = recorder;
     recorder.start(1000);
     setState("recording");
-  }, [finishLiveTake, keepFailed, notifyRecordedClipFromPcm, transcribe]);
+  }, [finishLiveTake, keepFailed, transcribe]);
 
   const stop = useCallback(() => {
     if (startingRef.current && !liveTakeRef.current && !recorderRef.current) {
