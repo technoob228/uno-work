@@ -73,6 +73,10 @@ const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.ElicitationCompleteNotification,
 );
 const parserFactory = RpcSerialization.ndJsonRpc();
+/** How long a closed stdout waits for the process's exit status. */
+const EXIT_STATUS_GRACE = "250 millis";
+/** Every message is an object or a batch; other lines are the agent's logs that strayed to stdout. */
+const isWireLine = (line: string) => /^\s*[{[]/.test(line);
 
 export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(function* (
   options: AcpPatchedProtocolOptions,
@@ -85,6 +89,8 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const outgoing = yield* Queue.unbounded<string | Uint8Array, Cause.Done<void>>();
   const nextRequestId = yield* Ref.make(1n);
   const terminationHandled = yield* Ref.make(false);
+  /** Why the connection is over; nothing answers a request made after that. */
+  let terminatedWith: AcpError.AcpError | undefined;
   const extPending = yield* Ref.make(
     new Map<string, Deferred.Deferred<unknown, AcpError.AcpError>>(),
   );
@@ -107,7 +113,8 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       return "";
     }
     incomingLineBuffer = combined.slice(lastNewline + 1);
-    const lines = combined.slice(0, lastNewline).split("\n");
+    const lines = combined.slice(0, lastNewline).split("\n").filter(isWireLine);
+    if (lines.length === 0) return "";
     const rewritten = lines.map((line) => {
       if (!line.includes('"id"') || !line.includes('"method"')) return line;
       try {
@@ -267,6 +274,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
           if (!error) {
             return;
           }
+          terminatedWith = error;
           yield* failAllExtPending(error);
           yield* emitClientProtocolError(error);
           if (options.onTermination) {
@@ -314,6 +322,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     );
   };
 
+  /**
+   * A notification we can't read (a newer agent's kind of `session/update`)
+   * is news we don't show. It used to end the connection: the chat never
+   * answered again, though the agent was alive.
+   */
+  const skipUnreadable = (error: AcpError.AcpProtocolParseError) =>
+    logProtocol({
+      direction: "incoming",
+      stage: "decode_failed",
+      payload: { detail: error.detail, cause: error.cause },
+    });
+
   const handleRequestEncoded = (message: RpcMessage.RequestEncoded) => {
     if (message.id === "") {
       if (message.tag === CLIENT_METHODS.session_update) {
@@ -333,7 +353,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
                 cause,
               }),
           ),
-          Effect.flatMap(dispatchNotification),
+          Effect.matchEffect({ onFailure: skipUnreadable, onSuccess: dispatchNotification }),
         );
       }
       if (
@@ -357,7 +377,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
                 cause,
               }),
           ),
-          Effect.flatMap(dispatchNotification),
+          Effect.matchEffect({ onFailure: skipUnreadable, onSuccess: dispatchNotification }),
         );
       }
       return dispatchNotification({
@@ -496,16 +516,22 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         return handleTermination(() => Effect.succeed(normalized));
       },
       onSuccess: () =>
-        handleTermination(
-          () =>
-            options.terminationError ??
-            Effect.succeed(
-              new AcpError.AcpTransportError({
-                detail: "ACP input stream ended",
-                cause: new Error("ACP input stream ended"),
-              }),
-            ),
-        ),
+        handleTermination(() => {
+          const ended = new AcpError.AcpTransportError({
+            detail: "ACP input stream ended",
+            cause: new Error("ACP input stream ended"),
+          });
+          // stdout can close while the process keeps running: a moment for the
+          // exit status, not a prompt that waits for it forever (as Codex's).
+          return options.terminationError === undefined
+            ? Effect.succeed(ended)
+            : options.terminationError.pipe(
+                Effect.timeoutOrElse({
+                  duration: EXIT_STATUS_GRACE,
+                  orElse: () => Effect.succeed(ended),
+                }),
+              );
+        }),
     }),
     Effect.forkScoped,
   );
@@ -518,7 +544,10 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         Stream.runForEach((message) => f(message)),
         Effect.forever,
       ),
-    send: (_clientId, request) => offerOutgoing(request).pipe(Effect.mapError(toRpcClientError)),
+    send: (_clientId, request) =>
+      Effect.suspend(() =>
+        terminatedWith === undefined ? offerOutgoing(request) : Effect.fail(terminatedWith),
+      ).pipe(Effect.mapError(toRpcClientError)),
     supportsAck: true,
     supportsTransferables: false,
   });
@@ -553,6 +582,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   });
 
   const sendRequest = Effect.fn("sendRequest")(function* (method: string, payload: unknown) {
+    if (terminatedWith !== undefined) return yield* terminatedWith;
     const requestId = yield* Ref.modify(
       nextRequestId,
       (current) => [current, current + 1n] as const,

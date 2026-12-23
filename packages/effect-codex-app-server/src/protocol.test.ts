@@ -256,4 +256,37 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       assert.equal(params?.delta?.length, big.length);
     }),
   );
+
+  it.effect("fails a request made after Codex is gone", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const ended = yield* Deferred.make<CodexError.CodexAppServerError>();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        terminationError: Effect.succeed(
+          new CodexError.CodexAppServerProcessExitedError({ code: 9 }),
+        ),
+        onTermination: (error) => Deferred.succeed(ended, error).pipe(Effect.asVoid),
+      });
+      yield* Queue.end(input);
+      yield* Deferred.await(ended);
+
+      const late = yield* transport.request("thread/read", {}).pipe(Effect.flip, Effect.forkScoped);
+      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      assert.isDefined(late.pollUnsafe(), "the request still waits for Codex that is gone");
+      assert.instanceOf(yield* Fiber.join(late), CodexError.CodexAppServerProcessExitedError);
+    }),
+  );
+
+  it.effect("goes on after a log line on stdout", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
+      const answer = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+      yield* Queue.offer(input, encoder.encode("WARN a new version is available\n"));
+      yield* Queue.offer(input, encodeJsonl({ id: 1, result: { ok: true } }));
+      assert.deepEqual(yield* Fiber.join(answer), { ok: true });
+    }),
+  );
 });

@@ -663,7 +663,7 @@ function mapToRuntimeEvents(
         type: "session.exited",
         payload: {
           ...(event.message ? { reason: event.message } : {}),
-          ...(event.method === "session/closed" ? { exitKind: "graceful" } : {}),
+          exitKind: event.method === "session/closed" ? "graceful" : "error",
         },
       },
     ];
@@ -1400,6 +1400,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     options?.nativeEventLogger === undefined ? nativeEventLogger : undefined;
   const runtimeEventQueue = yield* Queue.unbounded<ProviderRuntimeEvent>();
   const sessions = new Map<ThreadId, CodexAdapterSessionContext>();
+  const adapterScope = yield* Scope.Scope;
 
   /** `codex app-server` ended before a thread was open: this build's fault, or not? */
   const noteFailedLaunch = (executable: string, text: string) =>
@@ -1523,25 +1524,43 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         // Only while it starts: why it didn't is on stderr, not in the error.
         let startStderr: string | null = "";
-        const eventFiber = yield* Stream.runForEach(runtime.events, (event) =>
-          Effect.gen(function* () {
-            if (startStderr !== null && event.method === "process/stderr") {
-              startStderr = `${startStderr}\n${event.message ?? ""}`.slice(-4_000);
-            }
-            yield* writeNativeEvent(event);
-            const runtimeEvents = mapToRuntimeEvents(event, event.threadId);
-            if (runtimeEvents.length === 0) {
-              yield* Effect.logDebug("ignoring unhandled Codex provider event", {
-                method: event.method,
-                threadId: event.threadId,
-                turnId: event.turnId,
-                itemId: event.itemId,
-              });
-              return;
-            }
-            yield* Queue.offerAll(runtimeEventQueue, runtimeEvents);
-          }),
-        ).pipe(Effect.forkChild);
+        let endedByItself = false;
+        const eventFiber = yield* Stream.runForEach(
+          runtime.events,
+          (event) =>
+            Effect.gen(function* () {
+              if (startStderr !== null && event.method === "process/stderr") {
+                startStderr = `${startStderr}\n${event.message ?? ""}`.slice(-4_000);
+              }
+              yield* writeNativeEvent(event);
+              const runtimeEvents = mapToRuntimeEvents(event, event.threadId);
+              if (runtimeEvents.length === 0) {
+                yield* Effect.logDebug("ignoring unhandled Codex provider event", {
+                  method: event.method,
+                  threadId: event.threadId,
+                  turnId: event.turnId,
+                  itemId: event.itemId,
+                });
+                return;
+              }
+              // The goodbye of a session that already said why it ended.
+              if (event.method === "session/closed" && endedByItself) return;
+              yield* Queue.offerAll(runtimeEventQueue, runtimeEvents);
+              if (event.method === "session/exited") {
+                // Codex ended by itself: a dead session kept here would take the
+                // next message, and nobody would answer it. In the adapter's
+                // scope: ending the session ends this listener.
+                endedByItself = true;
+                const dead = sessions.get(event.threadId);
+                if (dead?.runtime === runtime) {
+                  yield* stopSessionInternal(dead).pipe(Effect.forkIn(adapterScope));
+                }
+              }
+            }),
+          // Tied to the session, not to the fiber that started it: a start run
+          // in a race (a timeout) or in a chat's queue ends that fiber right
+          // away, and with it the only reader of what Codex says.
+        ).pipe(Effect.forkIn(sessionScope));
 
         const started = yield* runtime.start().pipe(
           Effect.tap(() =>

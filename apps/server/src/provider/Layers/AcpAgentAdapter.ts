@@ -313,6 +313,8 @@ interface SessionContext {
    */
   openToolCalls: Map<string, AcpToolCallState>;
   stopped: boolean;
+  /** Done when `stopped` is set: with the reason when the agent ended by itself. */
+  readonly ended: Deferred.Deferred<string | undefined>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -399,6 +401,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
   const PROVIDER = profile.provider;
   return Effect.gen(function* () {
     const boundInstanceId = options.instanceId;
+    const adapterScope = yield* Scope.Scope;
     const fileSystem = yield* FileSystem.FileSystem;
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const serverConfig = yield* Effect.service(ServerConfig);
@@ -481,10 +484,11 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
       return Effect.succeed(ctx);
     };
 
-    const stopSessionInternal = (ctx: SessionContext) =>
+    const stopSessionInternal = (ctx: SessionContext, failure?: string) =>
       Effect.gen(function* () {
         if (ctx.stopped) return;
         ctx.stopped = true;
+        yield* Deferred.succeed(ctx.ended, failure);
         yield* settleAsCancelled(ctx.pendingApprovals);
         yield* settleUserInputs(ctx.pendingUserInputs);
         if (ctx.notificationFiber) {
@@ -497,9 +501,35 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           ...(yield* makeEventStamp()),
           provider: PROVIDER,
           threadId: ctx.threadId,
-          payload: { exitKind: "graceful" },
+          payload:
+            failure === undefined
+              ? { exitKind: "graceful" }
+              : { exitKind: "error", reason: failure },
         });
       });
+
+    /**
+     * The agent died, in a turn or at rest: the session ends with it, and the
+     * next message starts a new one (resumed). A dead session used to stay
+     * here as "ready", and every later message waited for it forever.
+     */
+    const endWithAgent = (ctx: SessionContext) =>
+      ctx.acp.awaitTermination.pipe(
+        Effect.raceFirst(Effect.as(Deferred.await(ctx.ended), undefined)),
+        Effect.flatMap((error) =>
+          Effect.suspend(() => {
+            if (ctx.stopped || error === undefined) return Effect.void;
+            const detail = withStderr(
+              `${options.displayName} stopped: ${error.message}`,
+              ctx.stderr.get(),
+            );
+            return Effect.logWarning("acp agent ended by itself").pipe(
+              Effect.annotateLogs({ provider: PROVIDER, threadId: ctx.threadId, detail }),
+              Effect.andThen(stopSessionInternal(ctx, detail)),
+            );
+          }),
+        ),
+      );
 
     const applyModel = (
       ctx: SessionContext,
@@ -957,6 +987,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             lastEmittedPromptUsage: undefined,
             openToolCalls: new Map(),
             stopped: false,
+            ended: yield* Deferred.make<string | undefined>(),
             pendingHarnessInstructions: joinNotes(
               resumeSessionId !== undefined && started.sessionId === resumeSessionId
                 ? undefined
@@ -1110,6 +1141,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           ctx.notificationFiber = nf;
           sessions.set(input.threadId, ctx);
           sessionScopeTransferred = true;
+          // In the adapter's scope: ending the session closes the session's own.
+          yield* endWithAgent(ctx).pipe(Effect.forkIn(adapterScope));
 
           yield* offerRuntimeEvent({
             type: "session.started",
@@ -1209,10 +1242,28 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           });
         }
 
-        return yield* withPromptLock(
-          input.threadId,
+        const stoppedByPerson = () =>
+          (stopEpochs.get(String(input.threadId)) ?? 0) !== stopEpochAtSend;
+        const turnResult = (liveCtx: SessionContext) => ({
+          threadId: input.threadId,
+          turnId,
+          resumeCursor: liveCtx.session.resumeCursor,
+        });
+        const endAsStopped = (liveCtx: SessionContext) =>
           Effect.gen(function* () {
-            const liveCtx = yield* requireSession(input.threadId);
+            yield* offerRuntimeEvent({
+              type: "turn.completed",
+              ...(yield* makeEventStamp()),
+              provider: PROVIDER,
+              threadId: input.threadId,
+              turnId,
+              payload: { state: "cancelled", stopReason: "cancelled" },
+            });
+            return turnResult(liveCtx);
+          });
+
+        const runTurn = (liveCtx: SessionContext) =>
+          Effect.gen(function* () {
             // Only now, with the lock: a turn that waits behind another one
             // has not started. Announced at send, its start was dropped as a
             // conflict with the running turn, and the chat read "ready" while
@@ -1225,23 +1276,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               turnId,
               payload: { model: model ?? liveCtx.currentModel ?? CUSTOM_HARNESS_DEFAULT_MODEL },
             });
-            if ((stopEpochs.get(String(input.threadId)) ?? 0) !== stopEpochAtSend) {
-              // The person pressed Stop while this message waited for the
-              // prompt before it: it ends as stopped, the agent never sees it.
-              yield* offerRuntimeEvent({
-                type: "turn.completed",
-                ...(yield* makeEventStamp()),
-                provider: PROVIDER,
-                threadId: input.threadId,
-                turnId,
-                payload: { state: "cancelled", stopReason: "cancelled" },
-              });
-              return {
-                threadId: input.threadId,
-                turnId,
-                resumeCursor: liveCtx.session.resumeCursor,
-              };
-            }
+            // The person pressed Stop while this message waited for the
+            // prompt before it: it ends as stopped, the agent never sees it.
+            if (stoppedByPerson()) return yield* endAsStopped(liveCtx);
             yield* applyModel(liveCtx, model, modelOptions);
             yield* applyMode(liveCtx, {
               runtimeMode:
@@ -1329,7 +1366,11 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                 return runPrompt(textOnlyParts);
               }),
               Effect.tapError(() => settleOpenToolCalls(liveCtx, turnId)),
+              // Agents answer a cancelled prompt with an error too: the person
+              // stopped it, nothing broke.
+              Effect.catch((error) => (stoppedByPerson() ? Effect.void : Effect.fail(error))),
             );
+            if (result === undefined) return yield* endAsStopped(liveCtx);
             if (result.stopReason === "cancelled") {
               yield* settleOpenToolCalls(liveCtx, turnId);
             }
@@ -1377,12 +1418,33 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                 stopReason: result.stopReason ?? null,
               },
             });
-            return {
-              threadId: input.threadId,
-              turnId,
-              resumeCursor: liveCtx.session.resumeCursor,
-            };
-          }),
+            return turnResult(liveCtx);
+          });
+
+        return yield* withPromptLock(
+          input.threadId,
+          requireSession(input.threadId).pipe(
+            Effect.flatMap((liveCtx) =>
+              // The prompt ends with its session, or it would hold the lock
+              // of this chat for an agent that is gone.
+              Effect.raceFirst(
+                runTurn(liveCtx),
+                Deferred.await(liveCtx.ended).pipe(
+                  Effect.flatMap((reason) =>
+                    reason === undefined
+                      ? Effect.succeed(turnResult(liveCtx))
+                      : Effect.fail(
+                          new ProviderAdapterRequestError({
+                            provider: PROVIDER,
+                            method: "session/prompt",
+                            detail: reason,
+                          }),
+                        ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         );
       });
 
@@ -1492,10 +1554,10 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
       });
 
     const stopAll: AcpAgentAdapterShape["stopAll"] = () =>
-      Effect.forEach(sessions.values(), stopSessionInternal, { discard: true });
+      Effect.forEach(sessions.values(), (ctx) => stopSessionInternal(ctx), { discard: true });
 
     yield* Effect.addFinalizer(() =>
-      Effect.forEach(sessions.values(), stopSessionInternal, { discard: true }).pipe(
+      Effect.forEach(sessions.values(), (ctx) => stopSessionInternal(ctx), { discard: true }).pipe(
         Effect.tap(() => PubSub.shutdown(runtimeEventPubSub)),
       ),
     );
