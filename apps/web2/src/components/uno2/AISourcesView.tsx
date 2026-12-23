@@ -28,6 +28,7 @@ import {
   type YourAiKey,
   type YourAiPlan,
 } from "../../uno2/aiSetup.logic";
+import { samplesOnly } from "../../uno2/sampleData";
 import { useYourAi } from "../../uno2/useAiSetup";
 import { useAISourcesMutations } from "../../uno2/useUno2Data";
 import { AntigravityIcon, ClaudeAI, OpenAI, UnoIcon } from "../Icons";
@@ -353,7 +354,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
             />
           ))}
           {grey ? <PlansLoadingRow /> : null}
-          {!accountReachable() ? (
+          {!accountReachable() && !samplesOnly() ? (
             <Uno2Row
               testId="your-ai-sign-in"
               title="Sign in to Uno to see your saved AI plans"

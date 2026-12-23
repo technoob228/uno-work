@@ -8,6 +8,8 @@ import { ExternalLinkIcon, LogInIcon } from "lucide-react";
 import { useState } from "react";
 
 import { UNO_WORK_URL, accountTransport, refreshAccountQueries } from "../../account/unoAccount";
+import { leaveSamples } from "../../uno2/leaveSamples";
+import { samplesOnly } from "../../uno2/sampleData";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -17,6 +19,19 @@ export function AccountSignInCta({ className }: { readonly className?: string })
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const transport = accountTransport();
+
+  if (samplesOnly()) {
+    return (
+      <div className={className}>
+        <p className="mb-3 text-sm text-muted-foreground">
+          This tab shows samples, so your Uno account isn't read here.
+        </p>
+        <Button size="sm" variant="outline" onClick={leaveSamples}>
+          Leave samples
+        </Button>
+      </div>
+    );
+  }
 
   if (transport === "desktop") {
     return (

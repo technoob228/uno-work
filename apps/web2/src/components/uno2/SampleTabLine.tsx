@@ -10,26 +10,8 @@
 import { useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 
-import { isElectron } from "../../env";
+import { leaveSamples } from "../../uno2/leaveSamples";
 import { samplesOnly } from "../../uno2/sampleData";
-
-/** Home without the samples: a sample's own address means nothing outside them. */
-export function addressWithoutSamples(href: string, hashRoutes: boolean): string {
-  const url = new URL(href);
-  url.searchParams.delete("demo");
-  if (hashRoutes) url.hash = "#/";
-  else {
-    url.pathname = "/";
-    url.hash = "";
-  }
-  return url.toString();
-}
-
-function leaveSamples(): void {
-  window.history.replaceState(null, "", addressWithoutSamples(window.location.href, isElectron));
-  // The address alone changes nothing: the samples last until the page loads anew.
-  window.location.reload();
-}
 
 export function SampleTabLine({ onLeave = leaveSamples }: { readonly onLeave?: () => void }) {
   useLayoutEffect(() => {

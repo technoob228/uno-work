@@ -4,7 +4,8 @@ import { page } from "vitest/browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-import { addressWithoutSamples, SampleTabLine } from "./SampleTabLine";
+import { addressWithoutSamples } from "../../uno2/leaveSamples";
+import { SampleTabLine } from "./SampleTabLine";
 
 function Screen() {
   return (
