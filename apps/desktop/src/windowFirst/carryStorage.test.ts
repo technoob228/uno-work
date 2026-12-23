@@ -4,39 +4,50 @@ import * as Path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { carryWindowStorage, type StoragePlaces } from "./carryStorage.ts";
+import { carryWindowStorage, type StoragePlaces, UNSENT_MESSAGES_KEYS } from "./carryStorage.ts";
 import type { PageStorage } from "./pageStorage.ts";
 
 const USUAL = 3773;
 const OTHER = 3774;
 
 /** The browser's storage per port; a missing port was never opened. */
-let browser: Map<number, { words: string; unfinished?: boolean }>;
-let broken: { read?: number; write?: number };
+let browser: Map<number, { words: string; unsent?: string; unfinished?: boolean }>;
+let broken: { read?: number; write?: number; forget?: number };
 let free: Set<number>;
 let directory: string;
 let recordPath: string;
 const log = vi.fn();
 
+const OUTBOX = "uno.outbox.v1";
 const places: StoragePlaces = {
   read: async (port): Promise<PageStorage> => {
     if (broken.read === port) throw new Error("took too long");
     const place = browser.get(port);
+    const local = [
+      ...(place?.words ? [["draft", place.words]] : []),
+      ...(place?.unsent ? [[OUTBOX, place.unsent]] : []),
+    ];
     return {
-      text: JSON.stringify(place?.words ?? ""),
-      empty: !place?.words,
+      text: JSON.stringify({ local, databases: [] }),
+      empty: local.length === 0,
       skipped: 0,
       unfinished: place?.unfinished === true,
     };
   },
   write: async (port, storage) => {
-    const words = JSON.parse(storage.text) as string | object;
     if (broken.write === port) {
       delete broken.write;
       browser.set(port, { words: "half", unfinished: true });
       throw new Error("disk full");
     }
-    browser.set(port, { words: typeof words === "string" ? words : "" });
+    const local = new Map((JSON.parse(storage.text) as { local: [string, string][] }).local);
+    const unsent = local.get(OUTBOX);
+    browser.set(port, { words: local.get("draft") ?? "", ...(unsent ? { unsent } : {}) });
+  },
+  forget: async (port, keys) => {
+    if (broken.forget === port) throw new Error("took too long");
+    const place = browser.get(port);
+    if (place && keys.includes(OUTBOX)) delete place.unsent;
   },
 };
 /** One launch: the port the app would take → the port it lives at. */
@@ -46,6 +57,7 @@ const launch = (port: number) =>
     recordPath,
     port,
     usualPort: USUAL,
+    toSend: UNSENT_MESSAGES_KEYS,
     canUse: async (candidate) => free.has(candidate),
     log,
   });
@@ -159,6 +171,56 @@ describe("carryWindowStorage", () => {
     browser.set(OTHER, { words: "dra", unfinished: true });
     expect(await launch(OTHER)).toBe(OTHER);
     expect(browser.get(OTHER)).toEqual({ words: "draft" });
+  });
+
+  it("the very first time too: what could not come along is still at the usual address", async () => {
+    write(USUAL, "draft");
+    broken.read = USUAL;
+    expect(await launch(OTHER)).toBe(OTHER);
+    write(OTHER, "a theme");
+    delete broken.read;
+    free = new Set([USUAL, OTHER]);
+    expect(await launch(USUAL)).toBe(USUAL);
+    expect(words(USUAL)).toBe("draft");
+  });
+
+  it("…and when the other address has something of its own", async () => {
+    write(USUAL, "draft");
+    write(OTHER, "a theme");
+    expect(await launch(OTHER)).toBe(OTHER);
+    free = new Set([USUAL, OTHER]);
+    expect(await launch(USUAL)).toBe(USUAL);
+    expect([words(USUAL), words(OTHER)]).toEqual(["draft", "a theme"]);
+  });
+
+  it("messages that wait to be sent are in one place only", async () => {
+    browser.set(USUAL, { words: "draft", unsent: "hello" });
+    expect(await launch(OTHER)).toBe(OTHER);
+    expect(browser.get(OTHER)).toEqual({ words: "draft", unsent: "hello" });
+    expect(browser.get(USUAL)).toEqual({ words: "draft" });
+    // Deleted there; back home it must not go out, and the way home is still open.
+    write(OTHER, "draft two");
+    expect(await launch(USUAL)).toBe(USUAL);
+    expect(browser.get(USUAL)).toEqual({ words: "draft two" });
+  });
+
+  it("…never in none, whatever breaks", async () => {
+    browser.set(USUAL, { words: "draft", unsent: "hello" });
+    broken = { write: OTHER, forget: USUAL };
+    await launch(OTHER);
+    expect(browser.get(USUAL)?.unsent).toBe("hello");
+    await launch(OTHER);
+    expect(browser.get(OTHER)?.unsent).toBe("hello");
+    expect(await launch(OTHER)).toBe(OTHER);
+  });
+
+  it("knows the names the interface gives them", () => {
+    const web = Path.resolve(import.meta.dirname, "../../../web2/src");
+    const [outbox, queued] = ["outbox/outboxStore.ts", "queuedMessageStore.ts"].map((file) =>
+      FS.readFileSync(Path.join(web, file), "utf8"),
+    );
+    expect(outbox).toContain(`OUTBOX_STORAGE_KEY = "${UNSENT_MESSAGES_KEYS[0]}"`);
+    expect(queued).toContain(`QUEUED_MESSAGES_STORAGE_KEY = "${UNSENT_MESSAGES_KEYS[1]}"`);
   });
 
   it("a damaged record means the usual address, not a loss", async () => {

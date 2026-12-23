@@ -225,7 +225,7 @@ import {
   WINDOW_FIRST_PAGE_ARG,
 } from "./uno2Channels.ts";
 import { DEFAULT_DESKTOP_BACKEND_PORT, resolveDesktopBackendPort } from "./backendPort.ts";
-import { carryWindowStorage } from "./windowFirst/carryStorage.ts";
+import { carryWindowStorage, UNSENT_MESSAGES_KEYS } from "./windowFirst/carryStorage.ts";
 import { HANDS_REASON } from "./windowFirst/hands.ts";
 import { openWindowFirst, type WindowFirst } from "./windowFirst/index.ts";
 import { withStoragePlaces } from "./windowFirst/storagePlaces.ts";
@@ -706,6 +706,7 @@ async function carryDraftsToPort(port: number, mayStay: boolean): Promise<number
         recordPath: Path.join(STATE_DIR, "window-storage.json"),
         port,
         usualPort: DEFAULT_DESKTOP_BACKEND_PORT,
+        toSend: UNSENT_MESSAGES_KEYS,
         canUse: async (candidate) =>
           mayStay &&
           (await resolveDesktopBackendPort({
@@ -724,8 +725,7 @@ async function carryDraftsToPort(port: number, mayStay: boolean): Promise<number
     uiLog("[window-storage] not carried", { port, error: String(error) });
     return port;
   } finally {
-    // The hidden pages are gone and the window is not there yet: not a quit.
-    setImmediate(() => (carryingDrafts = false));
+    carryingDrafts = false;
   }
 }
 
@@ -785,10 +785,18 @@ async function retryWindowFirstServer(): Promise<void> {
   const hands = windowFirst?.hands;
   if (!hands || isQuitting || !uno2Lifetime || hands.state().status !== "down") return;
   uno2ServerRecovery = createUno2ServerRecovery();
-  hands.restarting(0, null);
+  hands.retrying();
   // Still there but silent: end it first, two servers must not share one database.
-  await stopBackendAndWaitForExit();
-  if (!isQuitting && uno2Lifetime) startUno2Backend();
+  const last = backendProcess;
+  const gone = await stopBackendAndWaitForExit();
+  if (isQuitting || !uno2Lifetime) return;
+  if (gone) {
+    startUno2Backend();
+    return;
+  }
+  // The next try has to wait for it too.
+  backendProcess = last;
+  hands.down(HANDS_REASON.stillClosing);
 }
 
 /** 2.0 is really there: the interface is up (and, with "window first", so is the server). */
@@ -2588,16 +2596,24 @@ function startUno2Backend(): void {
   );
   backendProcess = child;
   backendListeningDetector = new ServerListeningDetector();
+  // Said before it listens; later the words may come from anything it runs.
   let wantsPort = false;
+  let listens = false;
   if (windowFirst) {
     const { hands } = windowFirst;
     hands.processStarted(child, { ownsPort: !socketsFromDesktop });
     void backendListeningDetector.promise.then(
-      () => hands.listening(child),
+      () => {
+        listens = true;
+        hands.listening(child);
+      },
       () => undefined,
     );
-    child.stderr?.on("data", (chunk) => (wantsPort ||= String(chunk).includes("EADDRINUSE")));
-    child.stdout?.on("data", (chunk) => (wantsPort ||= String(chunk).includes("EADDRINUSE")));
+    const onOutput = (chunk: unknown) => {
+      wantsPort ||= !listens && String(chunk).includes("EADDRINUSE");
+    };
+    child.stderr?.on("data", onOutput);
+    child.stdout?.on("data", onOutput);
   }
   sendUno2Bootstrap(child, payload + "\n", (reason) => {
     writeBackendSessionBoundary("END", `pid=${child.pid ?? "unknown"} ${reason}`);
@@ -4686,6 +4702,8 @@ app
     });
 
     app.on("activate", () => {
+      // No address for a window yet; it opens by itself in a moment.
+      if (carryingDrafts) return;
       retryUnoCodeIfTransientlyFailed("app-activate");
       const existingWindow = getNonSummonWindow();
       if (existingWindow) {
@@ -4701,7 +4719,6 @@ app
   });
 
 app.on("window-all-closed", () => {
-  if (carryingDrafts) return;
   if (process.platform !== "darwin" && !isQuitting && !modeRestart.closing()) {
     app.quit();
   }

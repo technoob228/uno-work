@@ -13,17 +13,24 @@
  *   - otherwise stay at the old address if it can be had, else change nothing;
  *   - "could not read" is not "nothing there";
  *   - the old place is never cleared, and the new one is remembered only after
- *     it was read back and is the same.
+ *     it was read back and is the same. One exception, after that: messages that
+ *     wait to be sent. Left there, one deleted here would go out from there, the
+ *     day the app opens at the old address again.
  */
 import * as Crypto from "node:crypto";
 import * as FS from "node:fs";
 
-import type { PageStorage } from "./pageStorage.ts";
+import { type PageStorage, withoutLocal } from "./pageStorage.ts";
+
+/** Written by the interface (web2: outboxStore.ts, queuedMessageStore.ts); a test holds them together. */
+export const UNSENT_MESSAGES_KEYS = ["uno.outbox.v1", "uno.queued-messages.v1"] as const;
 
 export interface StoragePlaces {
   read(port: number): Promise<PageStorage>;
   /** Replaces what is there; safe on the disk when it returns. */
   write(port: number, storage: PageStorage): Promise<void>;
+  /** Removes these keys and nothing else. */
+  forget(port: number, keys: readonly string[]): Promise<void>;
 }
 
 export interface CarryStorageOptions {
@@ -34,6 +41,8 @@ export interface CarryStorageOptions {
   readonly port: number;
   /** Where the window lived before there was a record. */
   readonly usualPort: number;
+  /** Keys that must be in one place only. */
+  readonly toSend: readonly string[];
   /** Whether the app may live at this port instead. */
   readonly canUse: (port: number) => Promise<boolean>;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
@@ -88,10 +97,9 @@ export async function carryWindowStorage(options: CarryStorageOptions): Promise<
   const stay = async (why: string, details: Record<string, unknown> = {}) => {
     const back = await options.canUse(home);
     log(`[window-storage] not carried: ${why}`, { from: home, to: port, back, ...details });
-    if (back) return home;
-    // Two places, both with something: the person goes on where they are, and
-    // without a record nothing says the other one was ever theirs.
-    return known ? port : settle();
+    // Not recorded: what the person has is still at home, and that is where the
+    // window goes as soon as it can.
+    return back ? home : port;
   };
 
   try {
@@ -120,7 +128,16 @@ export async function carryWindowStorage(options: CarryStorageOptions): Promise<
       throw error;
     }
     log("[window-storage] carried", { from: home, to: port, skipped: source.skipped });
-    return settle(left);
+    settle(left);
+    const rest = withoutLocal(source, options.toSend);
+    if (rest.text === source.text) return port;
+    return await places.forget(home, options.toSend).then(
+      () => settle({ ...left, [home]: digest(rest) }),
+      (error: unknown) => {
+        log("[window-storage] unsent messages stay in the old place too", { error: String(error) });
+        return port;
+      },
+    );
   } catch (error) {
     return await stay("failed", { error: String(error) }).catch(() => port);
   }
