@@ -729,7 +729,8 @@ const make = Effect.gen(function* () {
         );
 
     // Closing the old agent and starting the new one takes seconds: the chat
-    // reads as starting, not as idle (23.12). If it fails, as it was.
+    // reads as starting, not as idle (23.12). If it fails, as it was; when the
+    // server stops in the middle, the next one sees a chat it cut off.
     const readsAsStarting = <A, E, R>(start: Effect.Effect<A, E, R>) => {
       const session = thread.session;
       if (!session || session.status === "running" || session.status === "starting") return start;
@@ -743,7 +744,9 @@ const make = Effect.gen(function* () {
       };
       return show("starting").pipe(
         Effect.andThen(start),
-        Effect.onError(() => show(session.status).pipe(Effect.ignore)),
+        Effect.onError(() =>
+          isDaemonStopping() ? Effect.void : show(session.status).pipe(Effect.ignore),
+        ),
       );
     };
 
