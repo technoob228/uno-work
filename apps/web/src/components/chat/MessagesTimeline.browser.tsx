@@ -1,6 +1,6 @@
 import "../../index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, EventId, MessageId } from "@t3tools/contracts";
 import { createRef, type ReactNode } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { page } from "vitest/browser";
@@ -86,6 +86,58 @@ describe("MessagesTimeline", () => {
     getStateSpy.mockClear();
     vi.restoreAllMocks();
     document.body.innerHTML = "";
+  });
+
+  it("a message the agent may not have says so and is sent again by one press", async () => {
+    const lost = MessageId.make("message-lost");
+    const mark = EventId.make("not-sent:7");
+    const words = (id: string, text: string) => ({
+      id,
+      kind: "message" as const,
+      createdAt: "2026-04-13T12:00:00.000Z",
+      message: {
+        id: MessageId.make(id),
+        role: "user" as const,
+        text,
+        createdAt: "2026-04-13T12:00:00.000Z",
+        streaming: false,
+      },
+    });
+    const pressed: Array<[string, string]> = [];
+    let done = () => {};
+    const timeline = (notSent: ReadonlyMap<MessageId, EventId>) =>
+      inPanel(
+        <MessagesTimeline
+          {...buildProps()}
+          notSent={{
+            messages: notSent,
+            sendAgain: (messageId, at) => {
+              pressed.push([messageId, at]);
+              return new Promise((resolve) => (done = resolve));
+            },
+          }}
+          timelineEntries={[words(lost, "book the hall"), words("message-other", "and the food")]}
+        />,
+      );
+    const screen = await render(timeline(new Map([[lost, mark]])));
+
+    try {
+      const line = page.getByTestId("message-not-sent");
+      await expect.element(line).toHaveTextContent("Not sent: Uno Work restarted");
+      expect(line.elements()).toHaveLength(1);
+      const button = page.getByRole("button", { name: "Send again" });
+      await button.click();
+      await expect.element(button).toBeDisabled();
+      expect(pressed).toEqual([[lost, mark]]);
+      done();
+      await expect.element(button).toBeEnabled();
+
+      await screen.rerender(timeline(new Map()));
+      await expect.element(line).not.toBeInTheDocument();
+      await expect.element(page.getByText("book the hall")).toBeVisible();
+    } finally {
+      await screen.unmount();
+    }
   });
 
   it("renders activity rows instead of the empty placeholder when a thread has non-message timeline data", async () => {

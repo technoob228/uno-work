@@ -33,6 +33,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { deriveTimelineEntries, formatElapsed, type PendingApproval } from "../../session-logic";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { HandedChatMessage, isHandedChatText } from "./HandedChatMessage";
+import { type NotSent, NotSentLine } from "./NotSentLine";
 import { SupportDraftCard } from "./SupportDraftCard";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { useDevMode } from "../../devMode";
@@ -155,6 +156,7 @@ interface TimelineRowSharedState {
   /** Each agent task's latest message here (agentTasks.logic): it says "done". */
   latestTaskReportIds: ReadonlySet<string>;
   onRevertUserMessage: (messageId: MessageId) => void;
+  notSent: NotSent | undefined;
   onImageExpand: (preview: ExpandedImagePreview) => void;
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
   onToggleTurnFold: (turnId: TurnId) => void;
@@ -207,6 +209,7 @@ interface MessagesTimelineProps {
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
   revertTurnCountByUserMessageId: Map<MessageId, number>;
   onRevertUserMessage: (messageId: MessageId) => void;
+  notSent?: NotSent | undefined;
   isRevertingCheckpoint: boolean;
   onImageExpand: (preview: ExpandedImagePreview) => void;
   activeThreadEnvironmentId: EnvironmentId;
@@ -290,6 +293,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   onOpenTurnDiff,
   revertTurnCountByUserMessageId,
   onRevertUserMessage,
+  notSent,
   isRevertingCheckpoint,
   onImageExpand,
   activeThreadEnvironmentId,
@@ -481,6 +485,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       workspaceRoot,
       activeThreadEnvironmentId,
       onRevertUserMessage,
+      notSent,
       onImageExpand,
       onOpenTurnDiff,
       onToggleTurnFold,
@@ -505,6 +510,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       activeThreadEnvironmentId,
       latestTaskReportIds,
       onRevertUserMessage,
+      notSent,
       onImageExpand,
       onOpenTurnDiff,
       onToggleTurnFold,
@@ -704,6 +710,7 @@ function TimelineRowContent({ row }: { row: TimelineRow }) {
           const terminalContexts = displayedUserMessage.contexts;
           const canRevertAgentWork = devMode && typeof row.revertTurnCount === "number";
           const sentByThreadId = row.message.sentByThreadId ?? null;
+          const notSentLine = <NotSentLine messageId={row.message.id} notSent={ctx.notSent} />;
           const bubble = (
             <div className="group flex justify-end">
               <div className="relative flex max-w-[80%] min-w-0 flex-col items-end">
@@ -801,6 +808,7 @@ function TimelineRowContent({ row }: { row: TimelineRow }) {
                     )
                   )}
                 </div>
+                {sentByThreadId ? null : notSentLine}
                 {/* Time and actions under the bubble, on hover (always on touch screens). */}
                 <div
                   className="absolute top-full right-1 mt-0.5 flex h-6 items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
@@ -836,15 +844,18 @@ function TimelineRowContent({ row }: { row: TimelineRow }) {
           );
           // A report from one of this chat's tasks folds into one line.
           return sentByThreadId ? (
-            <AgentTaskReportRow
-              environmentId={ctx.activeThreadEnvironmentId}
-              chatKey={ctx.routeThreadKey}
-              sentByThreadId={sentByThreadId}
-              text={row.message.text}
-              latest={ctx.latestTaskReportIds.has(row.message.id)}
-              markdownCwd={ctx.markdownCwd}
-              fallback={bubble}
-            />
+            <>
+              <AgentTaskReportRow
+                environmentId={ctx.activeThreadEnvironmentId}
+                chatKey={ctx.routeThreadKey}
+                sentByThreadId={sentByThreadId}
+                text={row.message.text}
+                latest={ctx.latestTaskReportIds.has(row.message.id)}
+                markdownCwd={ctx.markdownCwd}
+                fallback={bubble}
+              />
+              {notSentLine}
+            </>
           ) : (
             bubble
           );

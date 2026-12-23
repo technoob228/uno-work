@@ -1,4 +1,5 @@
 import { approvalActivityLine } from "@t3tools/shared/approvalActivity";
+import { isUnsentMessageActivity } from "@t3tools/shared/unsentMessage";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import {
@@ -638,6 +639,8 @@ export function deriveWorkLogEntries(
     .filter((activity) => activity.kind !== "task.started")
     // The chat's own error notice says it (ThreadErrorBanner), in words for a person.
     .filter((activity) => activity.kind !== "provider.turn.start.failed")
+    // Shown on the message itself (NotSentLine).
+    .filter((activity) => !isUnsentMessageActivity(activity))
     .filter((activity) => activity.kind !== "context-window.updated")
     .filter((activity) => activity.kind !== THREAD_GOAL_ACTIVITY_KIND)
     .filter((activity) => !activity.kind.startsWith("plan-limit."))

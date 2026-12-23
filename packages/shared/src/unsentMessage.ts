@@ -14,10 +14,14 @@ type MarkActivity = Pick<OrchestrationThreadActivity, "id" | "kind" | "payload">
 export const isUnsentMessageActivity = ({ kind }: Pick<OrchestrationThreadActivity, "kind">) =>
   kind === MESSAGE_NOT_SENT_ACTIVITY_KIND || kind === MESSAGE_SENT_AGAIN_ACTIVITY_KIND;
 
+/** Always the same map: most chats have no mark, and a new one would redraw them. */
+const NONE: ReadonlyMap<MessageId, EventId> = new Map();
+
 /** The messages marked as not sent, each with its mark. `activities` in their order. */
 export function messagesNotSent(
   activities: ReadonlyArray<MarkActivity>,
 ): ReadonlyMap<MessageId, EventId> {
+  if (!activities.some(isUnsentMessageActivity)) return NONE;
   const marks = new Map<MessageId, EventId>();
   for (const activity of activities) {
     if (!isUnsentMessageActivity(activity)) continue;
