@@ -246,8 +246,9 @@ export interface CanonConnectorRow {
 }
 
 /**
- * Connected first, then the rest in the canonical order. Microsoft shows
- * only when the account offers it (or one is already connected).
+ * Connected first, then the rest in the canonical order. An app the account
+ * says it can't connect yet is left out (Settings shows it as Soon): its
+ * Connect would only fail. Microsoft shows only when the account offers it.
  */
 export function buildConnectorRows(
   connectors: readonly CanonConnectorInput[],
@@ -256,7 +257,8 @@ export function buildConnectorRows(
     const mine = connectors.filter((c) => c.provider.toLowerCase() === spec.id);
     const connected = mine.filter((c) => c.connected);
     const offered = mine.some((c) => c.available !== false);
-    if (spec.id === "microsoft" && connected.length === 0 && !offered) return [];
+    const listed = mine.length > 0 || spec.id === "microsoft";
+    if (listed && connected.length === 0 && !offered) return [];
     const accounts = [
       ...new Set(connected.map((c) => (c.account ?? c.label ?? "").trim()).filter(Boolean)),
     ];
