@@ -55,6 +55,7 @@ import { connectorCommandOrigin, systemCommandOrigin } from "../orchestration/co
 import { ORPHANED_PROVIDER_SESSION_ERROR } from "../orchestration/orphanedSession.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { ReactorReadiness } from "../orchestration/Services/ReactorReadiness.ts";
 import {
   ManagerConnectorPendingReplyRepository,
   type ConnectorPendingReply,
@@ -639,6 +640,7 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
     const repository = yield* ManagerConnectorPendingReplyRepository;
     const serverSettings = Option.getOrNull(yield* Effect.serviceOption(ServerSettingsService));
     const outsideThreads = Option.getOrNull(yield* Effect.serviceOption(OutsideThreads));
+    const reactors = Option.getOrNull(yield* Effect.serviceOption(ReactorReadiness));
     const engine = yield* OrchestrationEngineService;
     const projections = yield* ProjectionSnapshotQuery;
     const turnRepository = yield* ProjectionTurnRepository;
@@ -751,6 +753,8 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
 
     const tryDispatchQueued = (row: ConnectorPendingReply) =>
       Effect.gen(function* () {
+        // Hold dispatches until startup reactors are listening so turn starts are not dropped.
+        if (reactors !== null && !(yield* reactors.isReady)) return row;
         const busy = yield* threadBusy(row);
         const nowMs = yield* Clock.currentTimeMillis;
         if (busy.busy) {
@@ -1462,7 +1466,12 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
       yield* Effect.sleep(Duration.millis(replyPauseMs(wakeAt - nowMs)));
     });
 
-    yield* Effect.forkScoped(Effect.forever(tick.pipe(Effect.andThen(pause))));
+    // Wait for orchestration reactors before polling so cut-off turns are not
+    // retried into an empty event bus and forced to wait for LOST_TURN_MS.
+    const waitReactors = reactors === null ? Effect.void : reactors.awaitReady;
+    yield* Effect.forkScoped(
+      waitReactors.pipe(Effect.andThen(Effect.forever(tick.pipe(Effect.andThen(pause))))),
+    );
 
     /** Whether a message already has its pending reply (a replayed update). */
     const isKnown = (connectorProjectId: ProjectId, replyKey: string) =>

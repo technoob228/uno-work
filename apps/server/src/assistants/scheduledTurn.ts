@@ -44,6 +44,7 @@ import { assistantCommandOrigin, systemCommandOrigin } from "../orchestration/co
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurns.ts";
+import { unresolvedTurnToolIssue } from "../unoWork/turnToolOutcomes.ts";
 import { assistantAccessDepsOption, readAssistantRuntimeMode } from "./assistantAccess.ts";
 import { isAskCardRequest } from "./askCards.ts";
 import { assistantProjectOfCaller } from "./schedules.ts";
@@ -131,6 +132,8 @@ export interface AssistantEventTurnInput {
  */
 export type AssistantEventTurnResult = ManagerAssistantTurnResult & {
   readonly reply: string | null;
+  /** Set when the turn ended with an error, stop, or an unsent/unapproved step. */
+  readonly failedReason?: string | undefined;
 };
 
 /**
@@ -167,9 +170,10 @@ export interface ChatTurnInput {
 }
 
 export interface ChatTurnResult {
-  readonly status: "answered" | "timeout";
+  readonly status: "answered" | "failed" | "timeout";
   readonly threadId: string;
   readonly reply: string | null;
+  readonly reason?: string | undefined;
 }
 
 export interface AssistantScheduledTurnsShape {
@@ -359,16 +363,46 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
             case "wait":
               lostSinceMs = null;
               continue;
-            case "answer":
-              return { text: verdict.text };
-            case "stopped":
-              return { text: verdict.partial ?? stoppedText("en") };
+            case "answer": {
+              const issue = unresolvedTurnToolIssue(threadId, Date.parse(requestedAtIso));
+              if (issue !== null) {
+                return { kind: "failed" as const, text: verdict.text, reason: issue.reason };
+              }
+              const pendingApproval = deriveRuntimeRequests(detail.value.activities).find(
+                (request) =>
+                  request.status === "pending" &&
+                  request.type === "approval" &&
+                  (knownTurnId !== null
+                    ? request.turnId === knownTurnId
+                    : request.createdAt >= requestedAtIso),
+              );
+              if (pendingApproval !== undefined) {
+                return {
+                  kind: "failed" as const,
+                  text: verdict.text,
+                  reason: "Waiting for your Allow.",
+                };
+              }
+              return { kind: "answer" as const, text: verdict.text };
+            }
+            case "stopped": {
+              const reason = stoppedText("en");
+              return { kind: "failed" as const, text: verdict.partial ?? reason, reason };
+            }
             case "lost":
               lostSinceMs ??= Date.now();
               if (Date.now() - lostSinceMs < LOST_GRACE_MS && Date.now() < deadlineMs) continue;
-              return { text: `${failurePrefix}: ${verdict.reason}` };
+              return {
+                kind: "failed" as const,
+                text: `${failurePrefix}: ${verdict.reason}`,
+                reason: verdict.reason,
+              };
             case "failed":
-              return { text: `${failurePrefix}: ${verdict.reason}` };
+              return {
+                kind: "failed" as const,
+                text: `${failurePrefix}: ${verdict.reason}`,
+                reason: verdict.reason,
+              };
           }
         }
         yield* stopIfItWaits(threadId, knownTurnId);
@@ -395,7 +429,7 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
           failurePrefix: "The scheduled task could not finish",
         }).pipe(
           // The CLI's answer stays what it was: the status, not the text.
-          Effect.map(({ reply: _reply, ...result }) => result),
+          Effect.map(({ reply: _reply, failedReason: _failedReason, ...result }) => result),
         );
       });
 
@@ -465,8 +499,15 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
         if (reply === null) {
           return { status: "timeout" as const, threadId, delivered: 0, reply: null };
         }
+        const failedReason = reply.kind === "failed" ? reply.reason : undefined;
         if (isNoReply(reply.text)) {
-          return { status: "no_reply" as const, threadId, delivered: 0, reply: reply.text };
+          return {
+            status: "no_reply" as const,
+            threadId,
+            delivered: 0,
+            reply: reply.text,
+            ...(failedReason !== undefined ? { failedReason } : {}),
+          };
         }
         const text = reply.text.trim().length > 0 ? reply.text : "Done.";
         const chats = yield* notify.resolveChats({
@@ -484,6 +525,7 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
           threadId,
           delivered: sent.delivered,
           reply: text,
+          ...(failedReason !== undefined ? { failedReason } : {}),
         };
       }).pipe(
         // Engine / projection failures are the daemon's, not the request's.
@@ -596,7 +638,9 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
         );
         return reply === null
           ? { status: "timeout" as const, threadId, reply: null }
-          : { status: "answered" as const, threadId, reply: reply.text };
+          : reply.kind === "failed"
+            ? { status: "failed" as const, threadId, reply: reply.text, reason: reply.reason }
+            : { status: "answered" as const, threadId, reply: reply.text };
       }).pipe(
         Effect.mapError((error) =>
           error instanceof AssistantTurnError

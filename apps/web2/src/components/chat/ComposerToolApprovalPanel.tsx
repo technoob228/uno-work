@@ -15,6 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { environmentFetchJson, isEnvironmentHttpError } from "../../environments/http/target";
 import {
   type ActiveToolApproval,
+  markToolApprovalExpired,
   removeToolApproval,
   useToolApprovals,
 } from "../../toolApprovalStore";
@@ -96,14 +97,47 @@ const ToolApprovalCard = memo(function ToolApprovalCard({
       }
     } catch (cause) {
       if (isEnvironmentHttpError(cause) && cause.status === 404) {
-        // Already answered elsewhere or timed out — nothing waits on it.
-        removeToolApproval(event.requestId);
+        // Server no longer holds this request (restart, timeout, or answered elsewhere):
+        // dim the card instead of pretending the click worked.
+        markToolApprovalExpired(event.requestId);
+        setIsSubmitting(false);
         return;
       }
       setError(cause instanceof Error ? cause.message : String(cause));
       setIsSubmitting(false);
     }
   };
+
+  if (approval.expired === true) {
+    return (
+      <div
+        data-testid="tool-approval-card"
+        data-expired="true"
+        className="rounded-t-[19px] border-b border-border/65 bg-muted/15 px-4 py-3 opacity-75 sm:px-5"
+      >
+        <div className="flex items-center gap-2">
+          <ShieldQuestionIcon className="size-3.5 text-muted-foreground/50" />
+          <span className="text-xs font-semibold tracking-widest text-muted-foreground/60 uppercase">
+            Request expired
+          </span>
+        </div>
+        <p className="mt-1.5 text-sm text-muted-foreground">{event.title}</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          This request expired. The agent will ask again if needed.
+        </p>
+        <div className="mt-3 flex items-center justify-end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => removeToolApproval(event.requestId)}
+          >
+            Dismiss
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

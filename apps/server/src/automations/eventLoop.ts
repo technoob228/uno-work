@@ -192,17 +192,26 @@ export function resultOfChatTurn(
 ): AutomationResultBody {
   if (!turn.ok) return { state: "failed", reason: turn.message };
   const { result } = turn;
-  return result.status === "timeout"
-    ? {
-        state: "failed",
-        reason: automationSummary({ kind: "timeout", minutes: TURN_TIMEOUT_SEC / 60 }),
-        threadId: result.threadId,
-      }
-    : {
-        state: "done",
-        summary: automationSummary({ kind: "answered", text: result.reply ?? "" }),
-        threadId: result.threadId,
-      };
+  if (result.status === "timeout") {
+    return {
+      state: "failed",
+      reason: automationSummary({ kind: "timeout", minutes: TURN_TIMEOUT_SEC / 60 }),
+      threadId: result.threadId,
+    };
+  }
+  if (result.status === "failed") {
+    return {
+      state: "failed",
+      reason: result.reason ?? "The automation did not finish.",
+      ...(result.reply ? { summary: automationSummary({ kind: "answered", text: result.reply }) } : {}),
+      threadId: result.threadId,
+    };
+  }
+  return {
+    state: "done",
+    summary: automationSummary({ kind: "answered", text: result.reply ?? "" }),
+    threadId: result.threadId,
+  };
 }
 
 /** 5xx or no answer: worth another try. A 4xx is the console's final word. */
@@ -236,6 +245,16 @@ export function resultOfTurn(
 ): AutomationResultBody {
   if (!turn.ok) return { state: "failed", reason: turn.message };
   const { result } = turn;
+  if (result.failedReason !== undefined) {
+    return {
+      state: "failed",
+      reason: result.failedReason,
+      ...(result.reply && result.status !== "no_reply"
+        ? { summary: automationSummary({ kind: "answered", text: result.reply }) }
+        : {}),
+      threadId: result.threadId,
+    };
+  }
   switch (result.status) {
     case "timeout":
       return {
