@@ -14,7 +14,7 @@ import {
   type OrchestrationCommand,
   type OrchestrationCommandOrigin,
 } from "@t3tools/contracts";
-import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry";
+import { ORPHANED_PROVIDER_SESSION_ERROR, restartNoteUnseen } from "@t3tools/shared/turnErrorRetry";
 import { Effect, Layer, Option, Stream } from "effect";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,6 +54,7 @@ import { reconcileProviderSessions } from "./serverRuntimeStartup.ts";
 import {
   UNDELIVERED_MESSAGE_SUMMARY,
   UNDELIVERED_NEWS_SUMMARY,
+  UNSEEN_MESSAGE_SUMMARY,
   readUndeliveredMessages,
 } from "./undeliveredMessages.ts";
 
@@ -152,11 +153,11 @@ const makeChat = Effect.gen(function* () {
         const row = (yield* inbox.list()).find((entry) => entry.messageId === `${name}:${text}`);
         yield* inbox.delivered({ sequence: row!.sequence, turnId: TurnId.make(turn) });
       }),
-    answer: (turn: string, text: string) =>
+    answer: (turn: string, text: string, part = "answer") =>
       send({
         type: "thread.message.assistant.delta",
         threadId,
-        messageId: MessageId.make(`${name}:answer-${turn}`),
+        messageId: MessageId.make(`${name}:${part}-${turn}`),
         delta: text,
         turnId: TurnId.make(turn),
       }),
@@ -175,6 +176,11 @@ const makeChat = Effect.gen(function* () {
             ? [[activity.summary, (activity.payload as { detail: string }).detail]]
             : [],
         ),
+      ),
+    ),
+    note: detail.pipe(
+      Effect.map(
+        (thread) => thread.messages.findLast((m) => m.text.startsWith("(Uno Work)"))?.text,
       ),
     ),
     notes: detail.pipe(
@@ -481,6 +487,39 @@ it.layer(layer)("undelivered messages", (it) => {
           asked ? [] : [[UNDELIVERED_MESSAGE_SUMMARY, "and this"]],
         );
       }
+    }),
+  );
+
+  // Claude and Codex hold a message that came during a long command in memory
+  // until that command ends: the next server's agent resumes without it.
+  it.effect("what came while a cut-off turn ran goes along with the note to go on", () =>
+    Effect.gen(function* () {
+      const working = function* (answers: number) {
+        const chat = yield* makeChat;
+        yield* chat.say("one");
+        yield* chat.has("one", "turn-1");
+        yield* chat.session("running", "turn-1");
+        yield* chat.answer("turn-1", "On it.");
+        yield* chat.say("two");
+        yield* chat.has("two", "turn-1");
+        yield* chat.session("running", "turn-1");
+        yield* chat.say("three");
+        yield* chat.has("three", "turn-1");
+        for (let n = 0; n < answers; n += 1) yield* chat.answer("turn-1", `Step ${n}.`, `${n}`);
+        assert.deepStrictEqual(yield* chat.owed, []);
+        return chat;
+      };
+      const updated = yield* Effect.gen(() => working(1));
+      const crashed = yield* Effect.gen(() => working(0));
+      const seen = yield* Effect.gen(() => working(2));
+      yield* nextServer({ asked: [updated.threadId, seen.threadId] });
+
+      assert.include((yield* updated.note) ?? "", restartNoteUnseen(["two", "three"]));
+      assert.deepStrictEqual(yield* updated.told, []);
+      assert.strictEqual(yield* seen.notes, 1);
+      assert.notInclude((yield* seen.note) ?? "", "two");
+      assert.deepStrictEqual(yield* crashed.told, [[UNSEEN_MESSAGE_SUMMARY, "two\n\nthree"]]);
+      yield* Effect.forEach([updated, seen], (chat) => chat.stop());
     }),
   );
 

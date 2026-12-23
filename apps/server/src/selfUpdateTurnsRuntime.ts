@@ -9,11 +9,19 @@
  * too, but not the ones the person stopped by quitting
  * ({@link rememberTurnsCutByDesktopRestart}).
  */
-import { CommandId, MessageId, type OrchestrationThread, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationMessage,
+  type OrchestrationThread,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
 import {
   RESTART_NOTE_BODY,
   RESTART_NOTE_WAS_WAITING,
+  restartNoteUnseen,
   UPDATE_RESTART_NOTE_BODY,
 } from "@t3tools/shared/turnErrorRetry";
 import { Cause, Duration, Effect, Option } from "effect";
@@ -206,7 +214,11 @@ const hasOpenConnectorReply = (threadId: ThreadId) =>
     Effect.orElseSucceed(() => true),
   );
 
-const dispatchContinuation = (thread: OrchestrationThread, noteBody: string) =>
+const dispatchContinuation = (
+  thread: OrchestrationThread,
+  noteBody: string,
+  unseen: ReadonlyArray<OrchestrationMessage>,
+) =>
   Effect.gen(function* () {
     const engine = yield* OrchestrationEngineService;
     const createdAt = new Date().toISOString();
@@ -219,7 +231,9 @@ const dispatchContinuation = (thread: OrchestrationThread, noteBody: string) =>
           messageId: MessageId.make(crypto.randomUUID()),
           role: "user",
           text: `${UNO_WORK_NOTE_PREFIX}${noteBody}`,
-          attachments: [],
+          attachments: unseen
+            .flatMap((message) => message.attachments ?? [])
+            .slice(-PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
         },
         runtimeMode: thread.runtimeMode,
         interactionMode: thread.interactionMode,
@@ -237,10 +251,22 @@ const wasWaitingForPerson = (threadId: ThreadId) =>
     return shell !== null && (shell.hasPendingApprovals || shell.hasPendingUserInput);
   });
 
-const sendContinuation = (thread: OrchestrationThread, noteBody: string) =>
+const sendContinuation = (
+  thread: OrchestrationThread,
+  noteBody: string,
+  unseen: ReadonlyArray<OrchestrationMessage> = [],
+) =>
   wasWaitingForPerson(thread.id).pipe(
     Effect.flatMap((waiting) =>
-      dispatchContinuation(thread, waiting ? `${noteBody} ${RESTART_NOTE_WAS_WAITING}` : noteBody),
+      dispatchContinuation(
+        thread,
+        [
+          noteBody,
+          ...(waiting ? [RESTART_NOTE_WAS_WAITING] : []),
+          ...(unseen.length > 0 ? [restartNoteUnseen(unseen.map((message) => message.text))] : []),
+        ].join(" "),
+        unseen,
+      ),
     ),
     Effect.as(true),
     Effect.catchCause((cause) =>
@@ -269,8 +295,9 @@ const goOn = (input: {
     const left = undelivered === undefined ? undefined : leftOf(undelivered, turn.threadId);
     const noted =
       turn.turnId !== null || left?.cutOffTurn === true || left?.messages !== true
-        ? yield* sendContinuation(thread, noteBody)
+        ? yield* sendContinuation(thread, noteBody, undelivered?.unseen.get(turn.threadId))
         : false;
+    if (noted) undelivered?.unseen.delete(turn.threadId);
     if (undelivered === undefined || left?.messages !== true) return noted;
     return (yield* deliverAgain(undelivered, turn.threadId)) || noted;
   });

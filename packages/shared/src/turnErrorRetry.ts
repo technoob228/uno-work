@@ -223,6 +223,26 @@ export const RESTART_NOTE_BODY = `${RESTART_NOTE_OPENING}. Continue the task fro
 export const RESTART_NOTE_WAS_WAITING =
   "You were waiting for the person's answer or approval, and it did not come: ask again, don't decide for them.";
 
+/**
+ * Added to either note: what was sent to the agent while it worked. Claude and
+ * Codex keep such a message in memory until their next step (behind a long
+ * command that is minutes), and a restart takes it with them; tried with both,
+ * 23.12. Whether they got to it can't be told, hence the last sentence.
+ */
+export function restartNoteUnseen(messages: ReadonlyArray<string>): string {
+  const texts = messages
+    .slice(-UNSEEN_MAX_MESSAGES)
+    .map((text) =>
+      text.length > UNSEEN_MAX_CHARS ? `${text.slice(0, UNSEEN_MAX_CHARS)}… (cut here)` : text,
+    );
+  const left = messages.length - texts.length;
+  const more = left > 0 ? ` (the last ${texts.length}; ${left} earlier ones are in the chat)` : "";
+  return `These messages came while you worked, and you may not have seen them${more}:\n\n${texts.join("\n\n---\n\n")}\n\nTake them into account; what you have already done about them, don't do again.`;
+}
+/** Together well under what one message to an agent may hold. */
+const UNSEEN_MAX_MESSAGES = 6;
+const UNSEEN_MAX_CHARS = 15_000;
+
 /** The person's words for those two notes; null for any other text. */
 export function updateRestartNoteLine(body: string): string | null {
   if (body.startsWith(UPDATE_RESTART_NOTE_OPENING)) {

@@ -825,6 +825,52 @@ const scenarios = {
     }
   },
 
+  /**
+   * A message comes while the agent is at a long command, and the server goes
+   * down before the agent got to it. Codex only: its stand-in holds the message
+   * back as the real agents do.
+   */
+  async joined(c, check) {
+    if (!NAMES.includes("codex")) return;
+    for (const signal of ["SIGTERM", "SIGKILL"]) {
+      const threadId = await c.create("codex", `joined ${signal}`);
+      await c.say(threadId, "work 6 FIRST");
+      await sleep(2000);
+      const id = await c.say(threadId, "say SECOND");
+      await sleep(1000);
+      const before = c.journal().length;
+      await c.stop(signal);
+      c.killAgents();
+      await c.start();
+      const heard = async () => {
+        const { threads } = await c.snapshot();
+        const thread = threads.find((entry) => entry.id === threadId);
+        return {
+          agent: c
+            .journal()
+            .slice(before)
+            .some((entry) => entry.text?.includes(id)),
+          chat: thread.activities.some(
+            (entry) =>
+              entry.kind === "message.not-delivered" && entry.payload?.detail?.includes(id),
+          ),
+        };
+      };
+      let now = await heard();
+      for (let n = 0; n < 30 && !now.agent && !now.chat; n += 1) {
+        await sleep(500);
+        now = await heard();
+      }
+      check(
+        signal === "SIGTERM"
+          ? "codex: after an update the agent hears what came while it worked"
+          : "codex: after a crash the chat says what the agent may have missed",
+        signal === "SIGTERM" ? now.agent && !now.chat : now.chat && !now.agent,
+        JSON.stringify(now),
+      );
+    }
+  },
+
   /** The same, but the restart was asked for (an update): the work goes on by itself. */
   async restart(c, check) {
     const POINTS = Number(process.env.POINTS ?? 24);
