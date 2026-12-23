@@ -1,14 +1,12 @@
 /**
- * Last step · What happens now. Before anything is written: which projects go
- * to the cloud, what stays on the computer, where keys go, how bots live, and
- * what comes first this week. The person reads it once and presses Start.
+ * The last screen before anything is written: one honest sentence about what
+ * Start does, and Start. Which projects go to the cloud, where keys go and how
+ * bots live are one press away for those who want to know or change it.
  *
  * @module components/onboarding/canon/CanonStartStep
  */
-import { CloudUploadIcon, FlagIcon, KeyRoundIcon, LaptopIcon, ZapIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 
-import { cn } from "../../../lib/utils";
 import type {
   OnboardingApplyProgress,
   OnboardingReviewSelections,
@@ -19,26 +17,30 @@ import {
   type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
 import { howBotsLive, rankProjects } from "../../../uno2/onboarding/teamDesign";
-import { QuietButton, Uno2Section } from "../../uno2/uno2Layout";
+import { BotMonogram, QuietButton } from "../../uno2/uno2Layout";
 import { AccessChip } from "./AccessChip";
-import { CanonStepTitle } from "./CanonShell";
+import { CanonMore, CanonScreen, CanonTitle } from "./CanonShell";
 
-function Fact(props: {
-  readonly icon: typeof ZapIcon;
-  readonly title: string;
-  readonly testId: string;
-  readonly children: ReactNode;
-}) {
-  const Icon = props.icon;
+/** A bot as a face: who starts working after the press. */
+export interface CanonFace {
+  readonly id: string;
+  readonly name: string;
+  readonly emoji?: string | null | undefined;
+}
+
+export function CanonFaces(props: { readonly bots: readonly CanonFace[] }) {
+  if (props.bots.length === 0) return null;
   return (
-    <div className="flex items-start gap-3.5 px-5 py-4" data-testid={props.testId}>
-      <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <h2 className="text-sm font-medium text-foreground">{props.title}</h2>
-        <div className="flex flex-col gap-2 text-[0.8125rem] leading-snug text-muted-foreground">
-          {props.children}
-        </div>
-      </div>
+    <div className="flex flex-wrap items-center justify-center gap-3" data-testid="canon-faces">
+      {props.bots.slice(0, 8).map((bot) => (
+        <BotMonogram
+          key={bot.id}
+          name={bot.name}
+          bot={{ id: bot.id, emoji: bot.emoji ?? null }}
+          size="lg"
+          className="size-12"
+        />
+      ))}
     </div>
   );
 }
@@ -47,29 +49,35 @@ export interface CanonStartStepProps {
   readonly proposal: OnboardingProposalV1;
   readonly selections: OnboardingReviewSelections;
   readonly manifests: readonly OnboardingScanManifestV1[];
+  /** Everybody who will be there after Start. */
+  readonly faces: readonly CanonFace[];
   readonly computerLabels: Readonly<Record<string, string>>;
   /** Projects on a computer that isn't connected now: they can't move to the cloud yet. */
   readonly unavailableSyncProjects: readonly string[];
   /** At least one bot may work on the person's own computer. */
   readonly hasComputer: boolean;
-  readonly focus: {
-    readonly options: readonly { readonly slug: string; readonly name: string }[];
-    readonly picked: string | null;
-    /** What the pick changes, in one line. */
-    readonly effect: string;
-  };
   readonly launching: boolean;
   /** An earlier Start didn't finish: part of the list may be done already. */
   readonly startTried?: boolean | undefined;
   readonly applyProgress: OnboardingApplyProgress | null;
   readonly applyError: string | null;
   readonly onToggleProject: (key: string, on: boolean) => void;
-  readonly onPickFocus: (slug: string) => void;
   readonly onLaunch: () => void;
 }
 
+/** What Start does, in one breath. The keys are named: they leave with the projects. */
+function startLead(going: number, startTried: boolean): string {
+  const before = startTried
+    ? "The last start didn’t finish. Start again, nothing is added twice."
+    : "Nothing has changed yet.";
+  if (going === 0) return `${before} Your projects stay on your computer.`;
+  return `${before} ${
+    going === 1 ? "One project and its keys go" : `${going} projects and their keys go`
+  } to your private Uno cloud, so bots can work while your computer is off.`;
+}
+
 export function CanonStartStep(props: CanonStartStepProps) {
-  // Right above the button that was pressed, and scrolled to if it is off screen.
+  // Right under the title, and scrolled to if it is off screen.
   const error = props.launching ? null : props.applyError;
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -99,117 +107,28 @@ export function CanonStartStep(props: CanonStartStepProps) {
     };
   });
   const going = rows.filter((row) => row.on).length;
-  const chips = (offered: boolean) =>
-    rows
-      .filter((row) => row.offered === offered)
-      .map((row) => (
-        <AccessChip
-          key={row.key}
-          label={row.label}
-          on={row.on}
-          disabled={row.offline || props.launching}
-          title={row.offline ? "Its computer is offline" : undefined}
-          testId={`team-cloud-${row.slug}`}
-          onToggle={(on) => props.onToggleProject(row.key, on)}
-        />
-      ));
-  const cloud = chips(true);
-  const staying = chips(false);
+  const sorted = [...rows.filter((row) => row.offered), ...rows.filter((row) => !row.offered)];
   const known = new Set(projects.map((project) => project.slug));
   const more = rankProjects(props.manifests).filter((project) => !known.has(project.slug)).length;
 
-  return (
-    <div className="flex flex-col gap-6" data-testid="canon-step-start">
-      <CanonStepTitle
-        title="What happens now"
-        lead={
-          props.launching
-            ? "Starting. This takes a few seconds."
-            : props.startTried
-              ? "The last start didn’t finish. Start again, nothing is added twice."
-              : "Nothing has changed yet. Look once, then start."
-        }
-      />
+  if (props.launching) {
+    return (
+      <CanonScreen testId="canon-step-starting">
+        <CanonFaces bots={props.faces} />
+        <CanonTitle title="Putting it all in place." lead="This takes a few seconds." />
+      </CanonScreen>
+    );
+  }
 
-      <Uno2Section label="After you press Start" testId="start-facts">
-        {cloud.length > 0 ? (
-          <Fact
-            icon={CloudUploadIcon}
-            title={
-              going === 0
-                ? "No projects go to the cloud"
-                : `${going} ${going === 1 ? "project goes" : "projects go"} to your cloud`
-            }
-            testId="start-cloud"
-          >
-            <p>
-              {going === 0
-                ? "Pick the ones your bots may work on while your computer is off."
-                : going === 1
-                  ? "It stays in sync, so bots can work on it while your computer is off."
-                  : "They stay in sync, so bots can work on them while your computer is off."}
-            </p>
-            <div className="flex flex-wrap gap-1.5">{cloud}</div>
-          </Fact>
-        ) : null}
-        {staying.length > 0 ? (
-          <Fact icon={LaptopIcon} title="Stays only on your computer" testId="start-stays">
-            <p>
-              {more > 0 ? `And ${more} more. ` : ""}Add any you want in the cloud too.
-            </p>
-            <div className="flex flex-wrap gap-1.5">{staying}</div>
-          </Fact>
-        ) : null}
-        {going > 0 ? (
-          <Fact icon={KeyRoundIcon} title="Keys stay out of the copied files" testId="start-keys">
-            {/* The sync writes a project's keys into .env on the person's other computers
-                (projectSyncCore syncKeys): a bot that works there needs no word for them. */}
-            <p>
-              Keys from .env files go to your private Uno vault and your other computers. Bots on
-              your cloud computer can use them without asking. Temporary computers don’t get them.
-            </p>
-          </Fact>
-        ) : null}
-        <Fact icon={ZapIcon} title="How your bots live" testId="start-bots-live">
-          {howBotsLive(props.hasComputer).map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-        </Fact>
-        {props.focus.options.length > 1 && props.focus.picked ? (
-          <Fact icon={FlagIcon} title="First this week" testId="start-focus">
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="First this week">
-              {props.focus.options.map((option) => {
-                const on = option.slug === props.focus.picked;
-                return (
-                  <button
-                    key={option.slug}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    disabled={props.launching}
-                    onClick={() => props.onPickFocus(option.slug)}
-                    data-testid={`start-focus-${option.slug}`}
-                    className={cn(
-                      "inline-flex h-7 cursor-pointer items-center rounded-full border px-3 text-xs transition-colors disabled:cursor-default",
-                      on
-                        ? "border-primary/60 bg-primary/10 text-foreground"
-                        : "border-border bg-background text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {option.name}
-                  </button>
-                );
-              })}
-            </div>
-            <p data-testid="start-focus-effect">{props.focus.effect}</p>
-          </Fact>
-        ) : null}
-      </Uno2Section>
+  return (
+    <CanonScreen testId="canon-step-start">
+      <CanonFaces bots={props.faces} />
+      <CanonTitle title="Ready when you are." lead={startLead(going, props.startTried === true)} />
 
       {error ? (
         <div
           ref={errorRef}
-          className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-4 py-3 text-[0.8125rem] text-foreground"
+          className="flex items-center justify-between gap-4 rounded-2xl border border-warning/40 bg-warning/8 px-5 py-4 text-sm text-foreground"
           role="alert"
           data-testid="team-apply-error"
         >
@@ -217,6 +136,52 @@ export function CanonStartStep(props: CanonStartStepProps) {
           <QuietButton onClick={props.onLaunch}>Try again</QuietButton>
         </div>
       ) : null}
-    </div>
+
+      <div className="flex flex-col items-center gap-5">
+        {sorted.length > 0 ? (
+          <CanonMore label="Choose projects" testId="start-projects">
+            <div className="mx-auto flex max-w-md flex-col gap-4">
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {sorted.map((row) => (
+                  <AccessChip
+                    key={row.key}
+                    label={row.label}
+                    on={row.on}
+                    disabled={row.offline}
+                    title={row.offline ? "Its computer is offline" : undefined}
+                    testId={`team-cloud-${row.slug}`}
+                    onToggle={(on) => props.onToggleProject(row.key, on)}
+                  />
+                ))}
+              </div>
+              {rows.length - going + more > 0 ? (
+                <p>
+                  {rows.length - going + more === 1
+                    ? "One project stays"
+                    : `${rows.length - going + more} projects stay`}{" "}
+                  only on your computer.
+                </p>
+              ) : null}
+            </div>
+          </CanonMore>
+        ) : null}
+        <CanonMore label="How it works" testId="start-how">
+          <div className="mx-auto flex max-w-md flex-col gap-2">
+            {howBotsLive(props.hasComputer).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+            {going > 0 ? (
+              // The sync writes a project's keys into .env on the person's other computers
+              // (projectSyncCore syncKeys): a bot that works there needs no word for them.
+              <p data-testid="start-keys">
+                Projects stay in sync between your computer and the cloud. Keys from .env files go
+                to your private Uno vault and your other computers, where bots can use them without
+                asking. Temporary computers don’t get them.
+              </p>
+            ) : null}
+          </div>
+        </CanonMore>
+      </div>
+    </CanonScreen>
   );
 }

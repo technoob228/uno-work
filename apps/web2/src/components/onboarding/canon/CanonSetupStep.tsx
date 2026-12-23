@@ -1,212 +1,255 @@
 /**
- * Step 4 · Auto-setup: what the frontier model is doing, with real
- * finds on every line and an honest error + Try again when a read really
- * failed (a computer that can't read the setup yet is skipped calmly), and an
- * offer to connect a subscription the history shows in use. No question: the
- * bots show up by themselves once they are ready.
+ * The space is being set up. First a moment of calm, then a few questions made
+ * from what was just found, one at a time; what goes on meanwhile is a quiet
+ * line under the button. A read that really failed says so, with Try again.
  *
  * @module components/onboarding/canon/CanonSetupStep
  */
-import {
-  AlertCircleIcon,
-  CheckIcon,
-  CircleIcon,
-  Loader2Icon,
-  RotateCcwIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
+import { ArrowRightIcon, RotateCcwIcon } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../../lib/utils";
 import {
-  type CanonAiFamily,
-  type CanonPhase,
-  type CanonReadChipState,
-  type SubscriptionNudge,
-  WHAT_SETUP_READS,
-} from "../../../uno2/onboarding/canon/canonFlow";
-import { ProviderLogo } from "../../uno2/AISourcesView";
-import { PrimaryButton, QuietButton, TextAction, Uno2Section } from "../../uno2/uno2Layout";
-import { CanonStepTitle } from "./CanonShell";
+  type CanonQuestion,
+  type CanonQuestionId,
+  SKIP,
+  type SetupFinds,
+  type SetupScreen,
+} from "../../../uno2/onboarding/canon/canonQuestions";
+import { Kbd } from "../../ui/kbd";
+import { PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
+import { CanonScreen, CanonTitle } from "./CanonShell";
 
-function PhaseIcon(props: { readonly state: CanonPhase["state"] }) {
-  if (props.state === "running") {
-    return <Loader2Icon className="size-4 animate-spin text-primary" aria-label="In progress" />;
-  }
-  if (props.state === "done") {
-    return (
-      <span
-        className="grid size-4 place-items-center rounded-full bg-success/15 text-success"
-        aria-label="Done"
-      >
-        <CheckIcon className="size-3" strokeWidth={3} />
-      </span>
-    );
-  }
-  if (props.state === "attention") {
-    return <AlertCircleIcon className="size-4 text-warning" aria-label="Needs attention" />;
-  }
-  return <CircleIcon className="size-4 text-muted-foreground/40" aria-label="Waiting" />;
-}
-
-export interface CanonComputerChip {
-  readonly id: string;
-  readonly label: string;
-  readonly state: CanonReadChipState;
-}
-
-function NudgeCard(props: {
-  readonly nudge: SubscriptionNudge;
-  readonly onConnect: (family: CanonAiFamily) => void;
-  readonly onDismiss: (family: CanonAiFamily) => void;
-}) {
+function Breath() {
   return (
-    <div
-      className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3.5"
-      data-testid={`canon-nudge-${props.nudge.family}`}
-    >
-      <div className="flex items-start gap-3">
-        <ProviderLogo family={props.nudge.family} />
-        <p className="text-[0.8125rem] leading-snug text-foreground">{props.nudge.text}</p>
-      </div>
-      <div className="flex items-center justify-end gap-3">
-        <TextAction onClick={() => props.onDismiss(props.nudge.family)}>Not now</TextAction>
-        <PrimaryButton onClick={() => props.onConnect(props.nudge.family)}>Connect</PrimaryButton>
-      </div>
-    </div>
+    <span
+      className="uno-onb-breathe mx-auto block size-2.5 rounded-full bg-primary"
+      aria-hidden
+    />
   );
 }
 
-export function CanonSetupStep(props: {
-  readonly phases: readonly CanonPhase[];
-  readonly computers: readonly CanonComputerChip[];
+/** What was found and what goes on now: a line, never a list to watch. */
+export function CanonFinds(props: { readonly finds: SetupFinds }) {
+  const { found, now } = props.finds;
+  if (found.length === 0 && !now) return null;
+  return (
+    <span
+      className="flex flex-wrap items-center justify-center gap-x-2 tabular-nums"
+      aria-live="polite"
+      data-testid="canon-finds"
+    >
+      {found.map((one) => (
+        <span key={one} className="uno-onb-enter after:ml-2 after:content-['·'] last:after:hidden">
+          {one}
+        </span>
+      ))}
+      {now ? (
+        <span key={now} className="uno-onb-enter">
+          {now}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function CanonQuestionScreen(props: {
+  readonly question: CanonQuestion;
+  readonly onAnswer: (id: CanonQuestionId, value: string) => void;
+}) {
+  const { question } = props;
+  const [picked, setPicked] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const answered = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => inputRef.current?.focus({ preventScroll: true }), []);
+
+  const answer = (value: string) => {
+    if (answered.current) return;
+    answered.current = true;
+    setPicked(value);
+    props.onAnswer(question.id, value);
+  };
+  // 1…9 answer without the mouse.
+  const answerRef = useRef(answer);
+  answerRef.current = answer;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable], [role=dialog]")) return;
+      const option = question.options[Number.parseInt(event.key, 10) - 1];
+      if (!option) return;
+      event.preventDefault();
+      answerRef.current(option.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [question]);
+
+  return (
+    <CanonScreen testId={`canon-question-${question.id}`}>
+      <CanonTitle title={question.prompt} lead={question.why} />
+      {question.text ? (
+        <form
+          className="mx-auto flex w-full max-w-md items-center gap-2 rounded-2xl border border-border bg-card py-2 pr-2 pl-5 transition-colors focus-within:border-primary/60"
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            if (text.trim()) answer(text);
+          }}
+        >
+          <input
+            ref={inputRef}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder={question.text.placeholder}
+            aria-label={question.prompt}
+            maxLength={120}
+            className="h-10 min-w-0 flex-1 bg-transparent text-base text-foreground caret-primary outline-none placeholder:text-muted-foreground"
+            data-testid="canon-answer-text"
+          />
+          <PrimaryButton
+            type="submit"
+            disabled={!text.trim()}
+            aria-label="Answer"
+            className="size-10 rounded-xl px-0 [&_svg]:size-4"
+            data-testid="canon-answer-send"
+          >
+            <ArrowRightIcon />
+          </PrimaryButton>
+        </form>
+      ) : (
+        <div
+          className="mx-auto flex w-full max-w-md flex-col gap-2.5"
+          role="group"
+          aria-label={question.prompt}
+        >
+          {question.options.map((option, idx) => (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => answer(option.id)}
+              data-testid={`canon-answer-${option.id}`}
+              className={cn(
+                "group flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-2xl border px-5 py-3.5 text-left text-base transition-[background-color,border-color,scale] duration-200 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                picked === option.id
+                  ? "border-primary bg-primary/10"
+                  : "border-border bg-card hover:border-foreground/25",
+              )}
+            >
+              <span className="min-w-0 flex-1 text-pretty">{option.label}</span>
+              {option.hint ? (
+                <span className="shrink-0 text-[0.8125rem] text-muted-foreground tabular-nums">
+                  {option.hint}
+                </span>
+              ) : null}
+              {question.options.length > 1 ? (
+                <Kbd className="hidden shrink-0 sm:inline-flex">{idx + 1}</Kbd>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      )}
+      <TextAction
+        className="mx-auto px-3 py-1 text-[0.8125rem]"
+        onClick={() => answer(SKIP)}
+        data-testid="canon-answer-skip"
+      >
+        Skip
+      </TextAction>
+    </CanonScreen>
+  );
+}
+
+export interface CanonSetupStepProps {
+  readonly screen: SetupScreen;
+  readonly finds: SetupFinds;
+  /** Bots of their own: the space is there already, setup adds to it. */
+  readonly hadBots: boolean;
   /** Human sentences for every computer whose read really failed. */
   readonly failures: readonly string[];
-  /** Nothing was read and a read failed: the run waits for Try again or Continue without it. */
-  readonly blocked: boolean;
   readonly designError: string | null;
-  readonly nudges: readonly SubscriptionNudge[];
+  readonly onAnswer: (id: CanonQuestionId, value: string) => void;
   readonly onRetry: () => void;
-  readonly onContinueWithout: () => void;
-  readonly onConnectNudge: (family: CanonAiFamily) => void;
-  readonly onDismissNudge: (family: CanonAiFamily) => void;
-}) {
-  // A computer that can't be read yet is not news: it just isn't in the line.
-  const computers = props.computers.filter((c) => c.state !== "skipped");
-  const problem = props.failures.length > 0 || props.designError !== null;
-  return (
-    <div className="flex flex-col gap-7" data-testid="canon-step-setup">
-      <CanonStepTitle
-        title="Picking your bots"
-        lead="Uno looks at your projects and chats to see which bots would help you."
-      />
-      <div className="flex flex-col gap-4">
-          <Uno2Section label="Progress" testId="canon-setup-progress">
-            {props.phases.map((phase) => (
-              <div
-                key={phase.id}
-                className="flex items-start gap-3 px-5 py-3.5"
-                data-testid={`canon-phase-${phase.id}`}
-              >
-                <span className="mt-0.5 grid size-4 shrink-0 place-items-center">
-                  <PhaseIcon state={phase.state} />
-                </span>
-                <div className="min-w-0">
-                  <div
-                    className={cn(
-                      "text-sm font-medium",
-                      phase.state === "waiting" ? "text-muted-foreground" : "text-foreground",
-                    )}
-                  >
-                    {phase.title}
-                  </div>
-                  <div className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
-                    {phase.detail}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </Uno2Section>
-
-          {problem ? (
-            <div
-              className="flex flex-col gap-3 rounded-xl border border-warning/40 bg-warning/8 px-4 py-3.5"
-              role="alert"
-              data-testid="canon-setup-error"
-            >
-              <div className="flex items-start gap-2.5">
-                <AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-                <div className="flex flex-col gap-1 text-[0.8125rem] leading-snug text-foreground">
-                  {props.blocked ? (
-                    <span className="font-medium">
-                      Your setup isn’t empty, Uno just couldn’t read it yet.
-                    </span>
-                  ) : null}
-                  {props.failures.map((line) => (
-                    <span key={line}>{line}</span>
-                  ))}
-                  {props.designError ? <span>{props.designError}</span> : null}
-                </div>
-              </div>
-              <div className="flex items-center justify-end gap-3">
-                {props.blocked ? (
-                  <TextAction
-                    onClick={props.onContinueWithout}
-                    data-testid="canon-continue-without"
-                  >
-                    Continue without it
-                  </TextAction>
-                ) : null}
-                <QuietButton onClick={props.onRetry} data-testid="canon-retry">
-                  <RotateCcwIcon />
-                  Try again
-                </QuietButton>
-              </div>
-            </div>
-          ) : null}
-
-          {computers.length > 0 ? (
-            <div
-              className="flex flex-wrap items-center gap-1.5 px-1 text-xs text-muted-foreground"
-              data-testid="canon-read-from"
-            >
-              <span>Reading from</span>
-              {computers.map((c) => (
-                <span
-                  key={c.id}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5",
-                    c.state === "failed"
-                      ? "border-warning/40 text-foreground"
-                      : "border-border",
-                  )}
-                  data-testid={`canon-read-chip-${c.state}`}
-                >
-                  {c.state === "reading" ? (
-                    <Loader2Icon className="size-3 animate-spin" />
-                  ) : c.state === "read" ? (
-                    <CheckIcon className="size-3 text-success" />
-                  ) : c.state === "failed" ? (
-                    <AlertCircleIcon className="size-3 text-warning" />
-                  ) : null}
-                  {c.label}
-                </span>
-              ))}
-            </div>
-          ) : null}
-
-          <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-muted-foreground">
-            <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
-            <span data-testid="canon-what-it-reads">{WHAT_SETUP_READS}</span>
-          </p>
-        {props.nudges.map((nudge) => (
-          <NudgeCard
-            key={nudge.family}
-            nudge={nudge}
-            onConnect={props.onConnectNudge}
-            onDismiss={props.onDismissNudge}
-          />
-        ))}
-      </div>
-    </div>
-  );
+  /** null when there is nothing to go on without: only Try again helps. */
+  readonly onContinueWithout: (() => void) | null;
 }
+
+export function CanonSetupStep(props: CanonSetupStepProps) {
+  const { screen } = props;
+  switch (screen.kind) {
+    case "question":
+      return <CanonQuestionScreen question={screen.question} onAnswer={props.onAnswer} />;
+    case "problem":
+      return (
+        <CanonScreen testId="canon-setup-error">
+          <CanonTitle
+            title={
+              props.failures.length > 0
+                ? "Uno couldn’t look at your work."
+                : "Your bots didn’t come together."
+            }
+            lead={props.failures.length > 0 ? props.failures.join(" ") : props.designError}
+          />
+          <div className="flex flex-col items-center gap-5" role="alert">
+            <QuietButton
+              onClick={props.onRetry}
+              className="h-11 min-w-60 rounded-xl text-[0.9375rem]"
+              data-testid="canon-retry"
+            >
+              <RotateCcwIcon />
+              Try again
+            </QuietButton>
+            {props.onContinueWithout ? (
+              <TextAction
+                onClick={props.onContinueWithout}
+                className="text-[0.8125rem]"
+                data-testid="canon-continue-without"
+              >
+                Continue without it
+              </TextAction>
+            ) : null}
+          </div>
+        </CanonScreen>
+      );
+    case "ready":
+      return (
+        <CanonScreen testId="canon-setup-ready">
+          <CanonTitle
+            title={props.hadBots ? "All set." : "Your space is ready."}
+            lead={props.failures.length > 0 ? props.failures.join(" ") : null}
+          />
+          {props.failures.length > 0 ? (
+            <TextAction
+              onClick={props.onRetry}
+              className="mx-auto text-[0.8125rem]"
+              data-testid="canon-retry"
+            >
+              Try again
+            </TextAction>
+          ) : null}
+        </CanonScreen>
+      );
+    case "waiting":
+      return (
+        <CanonScreen testId="canon-setup-waiting">
+          <Breath />
+          <CanonTitle title="Almost there." lead="Uno is putting your bots together." />
+        </CanonScreen>
+      );
+    case "intro":
+      return (
+        <CanonScreen testId="canon-setup-intro">
+          <Breath />
+          <CanonTitle
+            title={props.hadBots ? "Looking at what’s new." : "Setting up your space."}
+            lead="Give it a minute. A few quick questions meanwhile, so it fits you better."
+          />
+        </CanonScreen>
+      );
+  }
+}
+
+/** The id of what is on the screen: a new one slides in. */
+export const setupScreenId = (screen: SetupScreen): string =>
+  screen.kind === "question" ? `setup:${screen.question.id}` : `setup:${screen.kind}`;

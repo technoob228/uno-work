@@ -31,7 +31,6 @@ import {
   mergeSetupScans,
   missingAiFamilies,
   plansSettling,
-  readChipState,
   readFailureText,
   readsNeedAttention,
   setupRunKey,
@@ -357,8 +356,12 @@ describe("subscription nudge", () => {
       dismissed: new Set(),
     });
     expect(nudges).toHaveLength(1);
-    expect(nudges[0]).toMatchObject({ family: "chatgpt", sessions30d: 38 });
-    expect(nudges[0]!.text).toMatch(/Codex 38 times/);
+    expect(nudges[0]).toEqual({
+      family: "chatgpt",
+      title: "ChatGPT",
+      agentName: "Codex",
+      sessions30d: 38,
+    });
     expect(
       subscriptionNudges({ usage, connected: new Set(["chatgpt"]), dismissed: new Set() }),
     ).toEqual([]);
@@ -409,6 +412,25 @@ describe("this week’s project", () => {
       lang: "ru",
     });
     expect(canonQuizAnswers(base, null, undefined)).toMatchObject({ weekly_goal: "", lang: "en" });
+  });
+
+  it("the answers given during the setup win over the defaults", () => {
+    const base = createDefaultQuizAnswers();
+    const quiz = canonQuizAnswers(base, projects[0]!, "en", {
+      first: "Speed up product search",
+      morning: "off",
+      replies: "detailed",
+    });
+    expect(quiz).toMatchObject({
+      communication_style: "detailed",
+      enable_morning_brief: false,
+      morning_brief_time: "off",
+    });
+    expect(quiz.weekly_goal).toContain("Speed up product search");
+    expect(canonQuizAnswers(base, null, "en", { goal: "Answer my mail" }).weekly_goal).toBe(
+      "Answer my mail",
+    );
+    expect(canonWorkingStyle(null, "English", { replies: "detailed" }).replies).toBe("detailed");
   });
 
   it("bots always do the work and ask only at real forks", () => {
@@ -516,7 +538,7 @@ describe("when setup starts and moves on", () => {
     });
     const ready = {
       proposalReady: true,
-      nudges: 0,
+      asking: false,
       reads: [read("ok")],
       designing: false,
       designError: null,
@@ -527,21 +549,7 @@ describe("when setup starts and moves on", () => {
     expect(canShowBotsByItself({ ...ready, reads: [read("reading")] })).toBe(false);
     expect(canShowBotsByItself({ ...ready, designing: true })).toBe(false);
     expect(canShowBotsByItself({ ...ready, designError: "Couldn’t design the bots." })).toBe(false);
-    expect(canShowBotsByItself({ ...ready, nudges: 1 })).toBe(false);
-  });
-});
-
-describe("setup step view models", () => {
-  it("marks a computer chip failed only for a real failure, skipped when it can't read yet", () => {
-    const base = { computerId: "a", label: "Mac" };
-    expect(readChipState({ ...base, setup: "ok", projects: "reading" })).toBe("reading");
-    expect(readChipState({ ...base, setup: "ok", projects: "ok" })).toBe("read");
-    expect(readChipState({ ...base, setup: "unsupported", projects: "ok" })).toBe("read");
-    expect(readChipState({ ...base, setup: "unsupported", projects: "unsupported" })).toBe(
-      "skipped",
-    );
-    expect(readChipState({ ...base, setup: "ok", projects: "timeout" })).toBe("failed");
-    expect(readChipState({ ...base, setup: "unsupported", projects: "error" })).toBe("failed");
+    expect(canShowBotsByItself({ ...ready, asking: true })).toBe(false);
   });
 });
 

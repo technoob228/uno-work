@@ -11,7 +11,7 @@
  */
 import type { OnboardingBotReviewOverride, OnboardingReviewSelections } from "../onboardingApply";
 import type { OnboardingProposalV1 } from "../onboardingContract";
-import { CANON_STEPS, type CanonStepId } from "./canonFlow";
+import { CANON_STEPS, type CanonAnswers, type CanonStepId } from "./canonFlow";
 import { ownStorage } from "../../ownStorage";
 
 const KEY = "uno2.setup-draft.v1";
@@ -32,7 +32,9 @@ export interface CanonDraft {
   /** Whose it is (see `canonAccountKey`). */
   readonly account: string;
   readonly step: CanonStepId;
-  readonly focus?: string | undefined;
+  readonly answers?: CanonAnswers | undefined;
+  /** Questions already answered or skipped: coming back doesn't ask them again. */
+  readonly asked?: readonly string[] | undefined;
   readonly edits: CanonEdits;
   /** Start was pressed and hasn't finished: some of it may be done already. */
   readonly startTried?: boolean | undefined;
@@ -69,6 +71,23 @@ export function readCanonDraft(
   return draft !== null && draft.account === account ? draft : null;
 }
 
+/** Only known answers of the right kind come back; `focus` alone is how older builds kept it. */
+function keptAnswers(value: unknown, oldFocus: unknown): CanonAnswers {
+  const raw = isRecord(value) ? value : { focus: oldFocus };
+  const text = (key: string) =>
+    typeof raw[key] === "string" && raw[key] ? { [key]: raw[key] as string } : {};
+  const { morning, replies } = raw;
+  return {
+    ...text("focus"),
+    ...text("first"),
+    ...text("goal"),
+    ...(morning === "08:00" || morning === "09:00" || morning === "10:00" || morning === "off"
+      ? { morning }
+      : {}),
+    ...(replies === "brief" || replies === "detailed" ? { replies } : {}),
+  };
+}
+
 function keptDraft(store: Store | null, now: number): CanonDraft | null {
   try {
     const raw: unknown = JSON.parse(store?.getItem(KEY) ?? "null");
@@ -82,7 +101,10 @@ function keptDraft(store: Store | null, now: number): CanonDraft | null {
       at: raw["at"],
       account: raw["account"],
       step,
-      ...(typeof raw["focus"] === "string" ? { focus: raw["focus"] } : {}),
+      answers: keptAnswers(raw["answers"], raw["focus"]),
+      asked: Array.isArray(raw["asked"])
+        ? raw["asked"].filter((id): id is string => typeof id === "string")
+        : [],
       edits: edits as unknown as CanonEdits,
       ...(raw["startTried"] === true ? { startTried: true } : {}),
     };

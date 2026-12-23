@@ -25,11 +25,17 @@ import {
   type CanonStepId,
   failedReads,
   focusCandidates,
-  readChipState,
   readFailureText,
   subscriptionNudges,
 } from "../../../uno2/onboarding/canon/canonFlow";
+import { keyBots } from "../../../uno2/onboarding/canon/canonKeys";
 import { withDefaultModelPicks } from "../../../uno2/onboarding/canon/canonModelDefaults";
+import {
+  type CanonQuestionId,
+  canonQuestions,
+  setupFinds,
+  type SetupScreen,
+} from "../../../uno2/onboarding/canon/canonQuestions";
 import type { SetupScanV1 } from "../../../uno2/onboarding/magic/setupScanTypes";
 import { buildInitialReviewSelections } from "../../../uno2/onboarding/onboardingApply";
 import {
@@ -39,45 +45,53 @@ import {
   type OnboardingScanManifestV1,
   type OnboardingScannedProject,
 } from "../../../uno2/onboarding/onboardingContract";
-import type { ExistingBotRef } from "../../../uno2/onboarding/teamDesign";
+import { type ExistingBotRef, newBotsIn } from "../../../uno2/onboarding/teamDesign";
 import type { CanonOnboardingViewProps } from "./CanonOnboardingView";
+import type { CanonFace } from "./CanonStartStep";
+import type { CanonKeysLesson } from "./useCanonKeys";
 
-export type CanonFixtureScreen =
-  | "ai"
-  | "computers"
-  | "computers-add"
-  | "connectors"
-  | "setup-running"
-  | "setup-error"
-  | "setup-skipped"
-  | "setup-done"
-  | "review"
-  | "review-rerun"
-  | "start"
-  | "start-rerun";
-
-export const CANON_FIXTURE_SCREENS: readonly CanonFixtureScreen[] = [
+export const CANON_FIXTURE_SCREENS = [
+  "hello",
   "ai",
   "computers",
   "computers-add",
   "connectors",
-  "setup-running",
+  "setup-intro",
+  "setup-focus",
+  "setup-first",
+  "setup-connect",
+  "setup-morning",
+  "setup-goal",
+  "setup-waiting",
+  "setup-ready",
   "setup-error",
-  "setup-skipped",
-  "setup-done",
   "review",
   "review-rerun",
   "start",
   "start-rerun",
-];
+  "starting",
+  "keys-bots",
+  "keys-summon",
+  "keys-permission",
+] as const;
+
+export type CanonFixtureScreen = (typeof CANON_FIXTURE_SCREENS)[number];
 
 const noop = () => undefined;
+
+const STARTING = {
+  stage: "bots",
+  label: "Creating your bots…",
+  completedSteps: 1,
+  totalSteps: 6,
+} as const;
 
 const project = (
   slug: string,
   name: string,
   sessions: number,
   stack: readonly string[],
+  titles: readonly string[],
 ): OnboardingScannedProject => ({
   slug,
   name,
@@ -85,7 +99,7 @@ const project = (
   auto_sync_eligible: true,
   session_count_30d: sessions,
   session_count_14d: Math.ceil(sessions / 2),
-  recent_titles: [`Fix the header in ${name}`],
+  recent_titles: [...titles],
   git_remote: `github.com/acme/${slug}`,
   stack_hints: stack,
   recent_commits: [],
@@ -116,10 +130,22 @@ const MAC_MANIFEST: OnboardingScanManifestV1 = {
   ],
   recent_sessions: [],
   projects: [
-    project("storefront", "storefront", 41, ["TypeScript", "Next.js"]),
-    project("billing-api", "billing-api", 23, ["Go", "Postgres"]),
-    project("mobile-app", "mobile-app", 9, ["Swift"]),
-    project("old-notes", "old-notes", 0, []),
+    project(
+      "storefront",
+      "storefront",
+      41,
+      ["TypeScript", "Next.js"],
+      ["Finish the new checkout page", "Speed up product search", "Fix the header on phones"],
+    ),
+    project(
+      "billing-api",
+      "billing-api",
+      23,
+      ["Go", "Postgres"],
+      ["Retry failed invoices", "Add yearly plans"],
+    ),
+    project("mobile-app", "mobile-app", 9, ["Swift"], ["Sign in with a passkey"]),
+    project("old-notes", "old-notes", 0, [], []),
   ],
   scan_audit: {
     roots_checked: ["~/projects", "~/.claude/projects", "~/.codex/sessions"],
@@ -145,7 +171,9 @@ const CLOUD_MANIFEST: OnboardingScanManifestV1 = {
       last_active_at: "2026-12-21T08:00:00Z",
     },
   ],
-  projects: [project("growth-site", "growth-site", 17, ["Astro"])],
+  projects: [
+    project("growth-site", "growth-site", 17, ["Astro"], ["Rewrite the pricing page"]),
+  ],
   scan_audit: {
     ...MAC_MANIFEST.scan_audit,
     session_files_peeked: 64,
@@ -284,60 +312,119 @@ function proposalFor(
   });
 }
 
-function setupProps(input: {
-  readonly reads: readonly CanonComputerRead[];
-  readonly manifests: readonly OnboardingScanManifestV1[];
-  readonly scans: readonly SetupScanV1[];
-  readonly blocked: boolean;
-  readonly designing: boolean;
-  readonly proposal: OnboardingProposalV1 | null;
-}): CanonOnboardingViewProps["setup"] {
-  const scan = input.scans[0] ?? null;
+const WHEN_ASKED: Readonly<Partial<Record<CanonFixtureScreen, CanonQuestionId>>> = {
+  "setup-focus": "focus",
+  "setup-first": "first",
+  "setup-connect": "connect:chatgpt",
+  "setup-morning": "morning",
+  "setup-goal": "goal",
+};
+
+function setupProps(
+  screen: CanonFixtureScreen,
+  full: readonly OnboardingScanManifestV1[],
+  proposal: OnboardingProposalV1,
+): CanonOnboardingViewProps["setup"] {
+  const failed = screen === "setup-error";
+  const early = screen === "setup-intro";
+  const ready = screen === "setup-ready";
+  const manifests =
+    failed || screen === "setup-goal" ? [] : early ? [CLOUD_MANIFEST] : full;
+  const reads = READ_FROM.map(
+    (one, idx): CanonComputerRead => ({
+      ...one,
+      setup: failed ? "timeout" : "ok",
+      projects: failed ? "error" : early && idx === 0 ? "reading" : "ok",
+    }),
+  );
+  const usage = agentUsage(failed ? null : SCAN, manifests);
+  const id = WHEN_ASKED[screen];
+  const question = id
+    ? canonQuestions({
+        answers: {},
+        asked: new Set(id === "first" ? ["focus"] : []),
+        manifests,
+        projects: focusCandidates(manifests, 3),
+        readingDone: true,
+        nudges: subscriptionNudges({
+          usage,
+          connected: new Set(["claude"]),
+          dismissed: new Set(),
+        }),
+        hadBots: false,
+      }).find((one) => one.id === id)
+    : undefined;
+  const shown: SetupScreen = failed
+    ? { kind: "problem" }
+    : question
+      ? { kind: "question", question }
+      : { kind: early ? "intro" : ready ? "ready" : "waiting" };
   return {
-    phases: buildCanonPhases({
-      reads: input.reads,
-      scan,
-      manifests: input.manifests,
-      designing: input.designing,
-      proposal: input.proposal,
-      designError: null,
-      nothingToRead: false,
+    screen: shown,
+    finds: setupFinds({
+      manifests,
+      phases: buildCanonPhases({
+        reads,
+        scan: failed ? null : SCAN,
+        manifests,
+        designing: !failed && !early && !ready,
+        proposal: ready ? proposal : null,
+        designError: null,
+        nothingToRead: false,
+      }),
     }),
-    computers: input.reads.map((r) => ({
-      id: r.computerId,
-      label: r.label,
-      state: readChipState(r),
-    })),
-    failures: failedReads(input.reads).flatMap((r) => readFailureText(r) ?? []),
-    blocked: input.blocked,
+    hadBots: false,
+    failures: failedReads(reads).flatMap((r) => readFailureText(r) ?? []),
     designError: null,
-    designing: input.designing,
-    nudges: subscriptionNudges({
-      usage: agentUsage(scan, input.manifests),
-      connected: new Set(["claude"]),
-      dismissed: new Set(),
-    }),
+    goesOn: ready,
+    onAnswer: noop,
     onRetry: noop,
     onContinueWithout: noop,
-    onConnectNudge: noop,
-    onDismissNudge: noop,
   };
 }
 
-const STEP: Readonly<Record<CanonFixtureScreen, CanonStepId>> = {
-  ai: "ai",
-  computers: "computers",
-  "computers-add": "computers",
-  connectors: "connectors",
-  "setup-running": "setup",
-  "setup-error": "setup",
-  "setup-skipped": "setup",
-  "setup-done": "setup",
-  review: "review",
-  "review-rerun": "review",
-  start: "start",
-  "start-rerun": "start",
-};
+function keysFor(
+  screen: CanonFixtureScreen,
+  faces: readonly CanonFace[],
+  desktop: boolean,
+): CanonKeysLesson | null {
+  const button = { label: "Open Uno", onPress: noop };
+  if (screen === "keys-bots") {
+      return {
+      step: {
+        kind: "bots",
+        bots: keyBots({
+          bots: faces,
+          ownKey: (id) =>
+            desktop ? `⌥${faces.findIndex((face) => face.id === id) + 1}` : null,
+          jumpKey: (index) => `⌃${index + 1}`,
+          fresh: new Set(faces.map((face) => face.id)),
+        }),
+        litId: null,
+        more: desktop,
+        onPick: noop,
+      },
+      button: desktop ? { label: "Continue", onPress: noop } : button,
+    };
+  }
+  if (screen !== "keys-summon" && screen !== "keys-permission") return null;
+  return {
+    step: {
+      kind: "summon",
+      keyLabel: "Right ⌥",
+      pressed: false,
+      needsPermission: screen === "keys-permission",
+      onAllow: noop,
+    },
+    button,
+  };
+}
+
+function stepOf(screen: CanonFixtureScreen): CanonStepId {
+  if (screen.startsWith("setup-")) return "setup";
+  if (screen.startsWith("keys-") || screen === "starting") return "start";
+  return screen.split("-")[0] as CanonStepId;
+}
 
 /**
  * One screen of the setup on mocks. `advanced` is the collapsed SSH block
@@ -349,7 +436,8 @@ export function canonFixture(
 ): CanonOnboardingViewProps {
   const full = [MAC_MANIFEST, CLOUD_MANIFEST];
   const rerun = screen === "review-rerun" || screen === "start-rerun";
-  const reviewing = rerun || screen === "review" || screen === "start";
+  const step = stepOf(screen);
+  const reviewing = step === "review" || step === "start";
   const proposal = proposalFor(full, rerun ? EXISTING_BOTS : []);
   const selections = withDefaultModelPicks(
     buildInitialReviewSelections(proposal),
@@ -357,52 +445,14 @@ export function canonFixture(
     [CLAUDE_PLAN],
     new Set(),
   );
-  const ok = READ_FROM.map((r): CanonComputerRead => ({ ...r, setup: "ok", projects: "ok" }));
-
-  const setup =
-    screen === "setup-running"
-      ? setupProps({
-          reads: [
-            { ...READ_FROM[0], setup: "ok", projects: "reading" },
-            { ...READ_FROM[1], setup: "ok", projects: "ok" },
-          ],
-          manifests: [CLOUD_MANIFEST],
-          scans: [SCAN],
-          blocked: false,
-          designing: false,
-          proposal: null,
-        })
-      : screen === "setup-error"
-        ? setupProps({
-            reads: READ_FROM.map((r) => ({ ...r, setup: "timeout", projects: "error" })),
-            manifests: [],
-            scans: [],
-            blocked: true,
-            designing: false,
-            proposal: null,
-          })
-        : screen === "setup-skipped"
-          ? // Every computer's service can't read the setup yet: a calm fresh start.
-            setupProps({
-              reads: READ_FROM.map((r) => ({
-                ...r,
-                setup: "unsupported",
-                projects: "unsupported",
-              })),
-              manifests: [],
-              scans: [],
-              blocked: false,
-              designing: true,
-              proposal: null,
-            })
-          : setupProps({
-              reads: ok,
-              manifests: full,
-              scans: [SCAN],
-              blocked: false,
-              designing: false,
-              proposal,
-            });
+  const existing = rerun ? EXISTING_BOTS : [];
+  const faces: readonly CanonFace[] = [
+    ...newBotsIn(
+      proposal.bots,
+      existing.map((bot) => bot.name),
+    ).map((bot) => ({ id: bot.temp_id, name: bot.name, emoji: bot.emoji })),
+    ...existing,
+  ];
 
   // In the desktop app this Mac is offered in one click; "computers-add" is the
   // browser before the person's own computer is in: one command for it.
@@ -411,12 +461,14 @@ export function canonFixture(
     options.desktop || adding ? COMPUTERS.filter((c) => c.kind !== "mac") : COMPUTERS;
 
   return {
-    step: STEP[screen],
+    step,
     desktop: options.desktop,
     rerun,
-    gate: { aiReady: true, proposalReady: screen === "setup-done" || reviewing },
+    gate: { aiReady: true, proposalReady: screen === "setup-ready" || reviewing },
     onGo: noop,
     onLater: noop,
+    name: "Alex",
+    keys: keysFor(screen, faces, options.desktop),
     ai: {
       unoAi: { state: "ready", line: "Included in your plan · 40 h left this month" },
       onRecheck: noop,
@@ -461,7 +513,7 @@ export function canonFixture(
       busy: null,
       onConnect: noop,
     },
-    setup,
+    setup: setupProps(screen, full, proposal),
     review:
       reviewing
         ? {
@@ -470,8 +522,7 @@ export function canonFixture(
             manifests: full,
             computerLabels: COMPUTER_LABELS,
             connectorAccounts: { gmail: ["alex@acme.com", "alex.home@example.com"] },
-            existingBots: rerun ? EXISTING_BOTS : [],
-            existingShortcuts: options.desktop ? { "bot-growth": "⌘⇧G" } : {},
+            existingBots: existing,
             accountSetup: autoSetup([CLAUDE_PLAN], DEFAULT_ACCOUNT_AI_PREFS),
             aiPlans: [CLAUDE_PLAN],
             shortcutConflicts: {},
@@ -486,21 +537,14 @@ export function canonFixture(
           proposal,
           selections,
           manifests: full,
+          faces,
           computerLabels: COMPUTER_LABELS,
           unavailableSyncProjects: [],
           hasComputer: true,
-          focus: {
-            options: focusCandidates(full, 3),
-            picked: "storefront",
-            effect: rerun
-              ? "Shop has it. Its chat opens as soon as setup is done."
-              : "Uno’s plan for your first week starts with it.",
-          },
-          launching: false,
-          applyProgress: null,
+          launching: screen === "starting",
+          applyProgress: screen === "starting" ? STARTING : null,
           applyError: null,
           onToggleProject: noop,
-          onPickFocus: noop,
           onLaunch: noop,
         }
       : null,

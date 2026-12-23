@@ -20,6 +20,7 @@ import {
   resolveWorkBotTarget,
   shouldIgnoreWorkHotkeyTarget,
   workBotOrderStore,
+  workKeyLessonStore,
 } from "../../uno2/workHotkeys";
 import { selectBotOrder, useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 
@@ -58,6 +59,11 @@ export function WorkHotkeysBridge() {
     const summon = window.desktopBridge?.summon;
     if (!summon?.onWorkDictation) return;
     return summon.onWorkDictation((command) => {
+      const lesson = workKeyLessonStore.get();
+      if (lesson) {
+        lesson(command);
+        return;
+      }
       const { pathname: path, bots: list } = live.current;
       const botId =
         command.botId ?? botIdFromPathname(path) ?? resolveDefaultBotId(list, readLastBotId());
@@ -81,6 +87,7 @@ export function WorkHotkeysBridge() {
       botJumpBadgesStore.set(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (workKeyLessonStore.get()) return;
       if (isBadgeModifierPress(event)) {
         if (!event.repeat && badgeTimer === null) {
           badgeTimer = setTimeout(() => botJumpBadgesStore.set(true), BOT_JUMP_BADGE_DELAY_MS);
