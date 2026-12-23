@@ -17,6 +17,7 @@ import {
   resolveInitialServerAuthGateState,
   updatePrimaryEnvironmentDescriptor,
 } from "../environments/primary";
+import { isTransientBootstrapError } from "../environments/primary/auth";
 import { handsReady, isWindowFirst, whenHandsReady } from "./hands";
 
 const MEMORY_KEY = "uno:window-first:computer";
@@ -87,13 +88,15 @@ async function ask(
         readDescriptor(),
         resolveInitialServerAuthGateState(),
       ]);
-      if (opened && authGateState.status === "requires-auth" && authGateState.unanswered) {
-        throw new Error(authGateState.errorMessage);
+      if (isWindowFirst() && authGateState.status === "requires-auth" && authGateState.unanswered) {
+        throw new TypeError(authGateState.errorMessage);
       }
       return { descriptor, authGateState };
     } catch (error) {
-      // It is here and still fails: that is for the error screen to say.
-      if (!isWindowFirst() || (handsReady() && opened === null)) throw error;
+      // It is here and refuses: that is for the error screen to say. No answer is not a refusal:
+      // it may hang, the shell finds out in a while and starts another.
+      const refused = handsReady() && opened === null && !isTransientBootstrapError(error);
+      if (!isWindowFirst() || refused) throw error;
       console.warn("[window-first] the computer did not answer yet", { error });
       await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS));
     }

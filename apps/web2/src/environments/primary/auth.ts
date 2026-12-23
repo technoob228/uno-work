@@ -225,7 +225,8 @@ function waitForBootstrapRetry(delayMs: number): Promise<void> {
   });
 }
 
-function isTransientBootstrapError(error: unknown): boolean {
+/** The server gave no answer (as opposed to a refusal). */
+export function isTransientBootstrapError(error: unknown): boolean {
   if (isBootstrapHttpError(error)) {
     return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status);
   }

@@ -242,6 +242,48 @@ describe("opening the computer", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  // The Quick Bar opened just before the server hung kept "Something went wrong" for good.
+  it.each([
+    ["does not answer", async () => Promise.reject(new DOMException("", "TimeoutError"))],
+    ["is cut off", async () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["is not there yet", async () => new Response("", { status: 503 })],
+  ])("the first time, a server that %s is waited for", async (_name, answer) => {
+    openPage(state("ready"));
+    const working = send.getMockImplementation()!;
+    send.mockImplementation(answer);
+    const opening = openPrimaryComputer();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await settled(opening)).toBe(false);
+    tellHands(state("restarting"));
+    send.mockImplementation(working);
+    tellHands(state("ready"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(opening).resolves.toMatchObject({ descriptor: { environmentId: "mac" } });
+  });
+
+  it("the first time, a sign-in that got no answer is not a refusal", async () => {
+    openPage(state("ready"));
+    credential = "from-the-shell";
+    server.authenticated = false;
+    const working = send.getMockImplementation()!;
+    send.mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/auth/bootstrap")) throw new TypeError("Failed to fetch");
+      return working(input, init);
+    });
+    const opening = openPrimaryComputer();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(await settled(opening)).toBe(false);
+    server.authenticated = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(opening).resolves.toMatchObject({ authGateState: { status: "authenticated" } });
+  });
+
+  it("the first time, a server that is broken says so", async () => {
+    openPage(state("ready"));
+    send.mockImplementation(async () => new Response("", { status: 500 }));
+    await expect(openPrimaryComputer()).rejects.toThrow("500");
+  });
+
   it("a memory that can't be read is no memory", async () => {
     openPage(state("starting"));
     stored.set(MEMORY, '{"environmentId":');

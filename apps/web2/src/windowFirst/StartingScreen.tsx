@@ -23,7 +23,8 @@ export function StartingScreen() {
     markInterfaceShown();
   }, []);
   const down = hands?.status === "down";
-  const waitingSince = hands && !down && hands.status !== "ready" ? hands.since : null;
+  // Also when it is "ready": this screen is still here, so it has not answered.
+  const waitingSince = hands && !down ? hands.since : null;
   const sayStarting = useWaitedFor(SAY_STARTING_AFTER_MS, waitingSince);
   const slow = useWaitedFor(HANDS_SLOW_AFTER_MS, waitingSince);
 
