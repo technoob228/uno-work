@@ -1,5 +1,5 @@
 /**
- * Frame of the canonical first-run setup: the Uno mark and a five-step
+ * Frame of the canonical first-run setup: the Uno mark and the
  * stepper in a title bar that keeps clear of the macOS window buttons
  * (same safe area as the sidebar), the step in the middle, Back / Continue
  * at the bottom.
@@ -88,7 +88,6 @@ export function CanonShell(props: {
   readonly primary: ReactNode;
   /** One quiet line next to the primary action (why it's disabled, what happens next). */
   readonly hint?: ReactNode;
-  readonly wide?: boolean;
   readonly children: ReactNode;
 }) {
   // A new step starts at its title, not where the previous one was scrolled to,
@@ -141,7 +140,7 @@ export function CanonShell(props: {
         <div
           className={cn(
             "mx-auto flex w-full flex-col px-6 pt-10 pb-12",
-            props.wide ? "max-w-5xl" : "max-w-2xl",
+            "max-w-2xl",
           )}
         >
           {props.children}
@@ -152,7 +151,7 @@ export function CanonShell(props: {
         <div
           className={cn(
             "mx-auto flex h-16 w-full items-center justify-between gap-3 px-6",
-            props.wide ? "max-w-5xl" : "max-w-2xl",
+            "max-w-2xl",
           )}
         >
           <div>

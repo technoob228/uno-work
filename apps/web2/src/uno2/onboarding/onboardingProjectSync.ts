@@ -25,6 +25,13 @@ export {
   onboardingProjectComparisonPath,
 };
 
+/**
+ * How long setup waits for one project's first copy. Turning sync on is saved
+ * before the copy starts, so a big folder keeps going up behind the desk
+ * instead of holding the person on the last screen. A refusal comes sooner.
+ */
+export const FIRST_COPY_WAIT_MS = 1_500;
+
 export interface OnboardingLocalProjectRecord {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
@@ -63,6 +70,8 @@ export interface CreateOnboardingProjectSyncDepsInput {
   readonly readEnvApi: (environmentId: EnvironmentId) => OnboardingSyncEnvironmentApi | undefined;
   readonly createProjectId: () => ProjectId;
   readonly createCommandId: () => CommandId;
+  /** Test seam: FIRST_COPY_WAIT_MS by default. */
+  readonly firstCopyWaitMs?: number | undefined;
 }
 
 export function buildComputerEnvironmentMap(
@@ -208,7 +217,18 @@ export function createOnboardingProjectSyncDeps(
       if (!envId) return false;
       const envApi = input.readEnvApi(envId);
       if (!envApi) return false;
-      await envApi.projectSync.setEnabled({ projectId, enabled: true });
+      const turnedOn = envApi.projectSync.setEnabled({ projectId, enabled: true });
+      // A copy that fails later shows on the project itself, with its own Try again.
+      turnedOn.catch(() => undefined);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const longEnough = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, input.firstCopyWaitMs ?? FIRST_COPY_WAIT_MS);
+      });
+      try {
+        await Promise.race([turnedOn, longEnough]);
+      } finally {
+        clearTimeout(timer);
+      }
       return true;
     },
   };

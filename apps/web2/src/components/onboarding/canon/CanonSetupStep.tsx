@@ -1,8 +1,9 @@
 /**
- * Step 4 · Auto-setup. Left: what the frontier model is doing, with real
+ * Step 4 · Auto-setup: what the frontier model is doing, with real
  * finds on every line and an honest error + Try again when a read really
- * failed (a computer that can't read the setup yet is skipped calmly). Right: one question that shapes the team meanwhile (and a
- * nudge to connect a subscription the history shows in use).
+ * failed (a computer that can't read the setup yet is skipped calmly), and an
+ * offer to connect a subscription the history shows in use. No question: the
+ * bots show up by themselves once they are ready.
  *
  * @module components/onboarding/canon/CanonSetupStep
  */
@@ -14,19 +15,15 @@ import {
   RotateCcwIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
 
 import { cn } from "../../../lib/utils";
 import {
   type CanonAiFamily,
   type CanonPhase,
-  type CanonQuizId,
-  type CanonQuizQuestion,
   type CanonReadChipState,
   type SubscriptionNudge,
   WHAT_SETUP_READS,
 } from "../../../uno2/onboarding/canon/canonFlow";
-import { Input } from "../../ui/input";
 import { ProviderLogo } from "../../uno2/AISourcesView";
 import { PrimaryButton, QuietButton, TextAction, Uno2Section } from "../../uno2/uno2Layout";
 import { CanonStepTitle } from "./CanonShell";
@@ -55,91 +52,6 @@ export interface CanonComputerChip {
   readonly id: string;
   readonly label: string;
   readonly state: CanonReadChipState;
-}
-
-export interface CanonQuizView {
-  /** null = answered. */
-  readonly question: CanonQuizQuestion | null;
-  /** The answer in words, once there is one. */
-  readonly answer: string | null;
-  /** The option currently picked for the shown question. */
-  readonly picked: string | null;
-}
-
-function QuizCard(props: {
-  readonly quiz: CanonQuizView;
-  readonly onAnswer: (id: CanonQuizId, optionId: string | null, text?: string) => void;
-  readonly onChange: (id: CanonQuizId) => void;
-}) {
-  const q = props.quiz.question;
-  const [text, setText] = useState("");
-  useEffect(() => setText(""), [q?.id]);
-
-  if (!q) {
-    return (
-      <div
-        className="flex items-center justify-between gap-3 px-5 py-4 text-[0.8125rem]"
-        data-testid="canon-quiz-done"
-      >
-        <span className="min-w-0 truncate font-medium text-foreground">{props.quiz.answer}</span>
-        <TextAction onClick={() => props.onChange("focus")}>Change</TextAction>
-      </div>
-    );
-  }
-
-  const submitText = (event: FormEvent) => {
-    event.preventDefault();
-    if (!text.trim()) return;
-    props.onAnswer(q.id, null, text.trim());
-  };
-
-  return (
-    <div className="flex flex-col gap-3.5 px-5 py-4" data-testid={`canon-quiz-${q.id}`}>
-      <div className="text-base font-semibold tracking-tight text-foreground">{q.title}</div>
-      <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={q.title}>
-        {q.options.map((option) => {
-          const on = props.quiz.picked === option.id;
-          return (
-            <button
-              key={option.id}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => props.onAnswer(q.id, option.id)}
-              data-testid={`canon-quiz-option-${option.id}`}
-              className={cn(
-                "flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors",
-                on
-                  ? "border-primary/60 bg-primary/8 text-foreground"
-                  : "border-border bg-background hover:border-foreground/20 hover:bg-muted/40",
-              )}
-            >
-              <span className="text-[0.8125rem] font-medium text-foreground">{option.label}</span>
-              {option.hint ? (
-                <span className="text-xs text-muted-foreground">{option.hint}</span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-      {q.allowText ? (
-        <form onSubmit={submitText} className="flex items-center gap-2">
-          <Input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={
-              q.options.length > 0 ? "Something else…" : "e.g. Launch the new pricing page"
-            }
-            aria-label="Your answer"
-            data-testid="canon-quiz-text"
-          />
-          <QuietButton type="submit" disabled={!text.trim()}>
-            Save
-          </QuietButton>
-        </form>
-      ) : null}
-    </div>
-  );
 }
 
 function NudgeCard(props: {
@@ -173,9 +85,6 @@ export function CanonSetupStep(props: {
   readonly blocked: boolean;
   readonly designError: string | null;
   readonly nudges: readonly SubscriptionNudge[];
-  readonly quiz: CanonQuizView;
-  readonly onAnswer: (id: CanonQuizId, optionId: string | null, text?: string) => void;
-  readonly onChangeAnswer: (id: CanonQuizId) => void;
   readonly onRetry: () => void;
   readonly onContinueWithout: () => void;
   readonly onConnectNudge: (family: CanonAiFamily) => void;
@@ -190,8 +99,7 @@ export function CanonSetupStep(props: {
         title="Picking your bots"
         lead="Uno looks at your projects and chats to see which bots would help you."
       />
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4">
           <Uno2Section label="Progress" testId="canon-setup-progress">
             {props.phases.map((phase) => (
               <div
@@ -290,26 +198,14 @@ export function CanonSetupStep(props: {
             <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
             <span data-testid="canon-what-it-reads">{WHAT_SETUP_READS}</span>
           </p>
-        </div>
-
-        {/* The question comes first where the columns stack: the setup waits for it.
-            Offers show up later, so they go under it and never move an option away. */}
-        <div className="flex flex-col gap-4 max-lg:order-first">
-          <Uno2Section
-            label={props.quiz.question ? "While you wait" : "This week"}
-            testId="canon-quiz"
-          >
-            <QuizCard quiz={props.quiz} onAnswer={props.onAnswer} onChange={props.onChangeAnswer} />
-          </Uno2Section>
-          {props.nudges.map((nudge) => (
-            <NudgeCard
-              key={nudge.family}
-              nudge={nudge}
-              onConnect={props.onConnectNudge}
-              onDismiss={props.onDismissNudge}
-            />
-          ))}
-        </div>
+        {props.nudges.map((nudge) => (
+          <NudgeCard
+            key={nudge.family}
+            nudge={nudge}
+            onConnect={props.onConnectNudge}
+            onDismiss={props.onDismissNudge}
+          />
+        ))}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 /**
  * Realistic mock screens of the canonical setup, built with the same pure
- * logic the app uses (rows, phases, nudges, quiz). Shared by the view test
+ * logic the app uses (rows, phases, nudges, bots). Shared by the view test
  * and the before/after screenshots, so both show exactly what ships.
  *
  * @module components/onboarding/canon/canonFixtures
@@ -16,21 +16,15 @@ import {
 } from "../../../uno2/aiSetup.logic";
 import {
   agentUsage,
-  applyQuizAnswer,
   buildCanonPhases,
   buildComputerRows,
   buildConnectorRows,
-  buildQuizQuestion,
   type CanonAccountBoxInput,
   type CanonComputerInput,
   type CanonComputerRead,
-  type CanonQuizAnswers,
   type CanonStepId,
   failedReads,
   focusCandidates,
-  focusName,
-  nextQuizQuestion,
-  quizPicked,
   readChipState,
   readFailureText,
   subscriptionNudges,
@@ -58,7 +52,9 @@ export type CanonFixtureScreen =
   | "setup-skipped"
   | "setup-done"
   | "review"
-  | "review-rerun";
+  | "review-rerun"
+  | "start"
+  | "start-rerun";
 
 export const CANON_FIXTURE_SCREENS: readonly CanonFixtureScreen[] = [
   "ai",
@@ -71,6 +67,8 @@ export const CANON_FIXTURE_SCREENS: readonly CanonFixtureScreen[] = [
   "setup-done",
   "review",
   "review-rerun",
+  "start",
+  "start-rerun",
 ];
 
 const noop = () => undefined;
@@ -86,6 +84,8 @@ const project = (
   path: `~/projects/${slug}`,
   auto_sync_eligible: true,
   session_count_30d: sessions,
+  session_count_14d: Math.ceil(sessions / 2),
+  recent_titles: [`Fix the header in ${name}`],
   git_remote: `github.com/acme/${slug}`,
   stack_hints: stack,
   recent_commits: [],
@@ -94,7 +94,7 @@ const project = (
 
 const MAC_MANIFEST: OnboardingScanManifestV1 = {
   schema_version: 1,
-  environment_id: "env-mac",
+  environment_id: "mac",
   environment_label: "MacBook Pro",
   environment_kind: "mac",
   home_dir: "/Users/alex",
@@ -119,6 +119,7 @@ const MAC_MANIFEST: OnboardingScanManifestV1 = {
     project("storefront", "storefront", 41, ["TypeScript", "Next.js"]),
     project("billing-api", "billing-api", 23, ["Go", "Postgres"]),
     project("mobile-app", "mobile-app", 9, ["Swift"]),
+    project("old-notes", "old-notes", 0, []),
   ],
   scan_audit: {
     roots_checked: ["~/projects", "~/.claude/projects", "~/.codex/sessions"],
@@ -132,7 +133,7 @@ const MAC_MANIFEST: OnboardingScanManifestV1 = {
 
 const CLOUD_MANIFEST: OnboardingScanManifestV1 = {
   ...MAC_MANIFEST,
-  environment_id: "env-cloud",
+  environment_id: "cloud",
   environment_label: "work-box",
   environment_kind: "cloud_vm",
   home_dir: "/home/uno",
@@ -246,8 +247,9 @@ const CLAUDE_PLAN: YourAiPlan = {
 
 /** Setup opened again by someone who already has bots. */
 const EXISTING_BOTS: readonly ExistingBotRef[] = [
-  { id: "bot-uno", name: "Uno", projects: ["*"] },
-  { id: "bot-shop", name: "Shop", projects: ["storefront"] },
+  { id: "bot-uno", name: "Uno", emoji: "🧭", projects: ["home"] },
+  { id: "bot-shop", name: "Shop", emoji: "🛍️", projects: ["storefront"] },
+  { id: "bot-growth", name: "Growth", emoji: "🌱", projects: ["growth-blog"] },
 ];
 
 function proposalFor(
@@ -289,11 +291,8 @@ function setupProps(input: {
   readonly blocked: boolean;
   readonly designing: boolean;
   readonly proposal: OnboardingProposalV1 | null;
-  readonly answers: CanonQuizAnswers;
 }): CanonOnboardingViewProps["setup"] {
   const scan = input.scans[0] ?? null;
-  const projects = focusCandidates(input.manifests, 3);
-  const id = nextQuizQuestion(input.answers);
   return {
     phases: buildCanonPhases({
       reads: input.reads,
@@ -318,13 +317,6 @@ function setupProps(input: {
       connected: new Set(["claude"]),
       dismissed: new Set(),
     }),
-    quiz: {
-      question: id ? buildQuizQuestion(id, projects) : null,
-      answer: focusName(input.answers, projects) ?? null,
-      picked: id ? quizPicked(id, input.answers) : null,
-    },
-    onAnswer: noop,
-    onChangeAnswer: noop,
     onRetry: noop,
     onContinueWithout: noop,
     onConnectNudge: noop,
@@ -343,6 +335,8 @@ const STEP: Readonly<Record<CanonFixtureScreen, CanonStepId>> = {
   "setup-done": "setup",
   review: "review",
   "review-rerun": "review",
+  start: "start",
+  "start-rerun": "start",
 };
 
 /**
@@ -354,8 +348,8 @@ export function canonFixture(
   options: { readonly desktop: boolean; readonly advanced: ReactNode },
 ): CanonOnboardingViewProps {
   const full = [MAC_MANIFEST, CLOUD_MANIFEST];
-  const rerun = screen === "review-rerun";
-  const reviewing = rerun || screen === "review";
+  const rerun = screen === "review-rerun" || screen === "start-rerun";
+  const reviewing = rerun || screen === "review" || screen === "start";
   const proposal = proposalFor(full, rerun ? EXISTING_BOTS : []);
   const selections = withDefaultModelPicks(
     buildInitialReviewSelections(proposal),
@@ -364,7 +358,6 @@ export function canonFixture(
     new Set(),
   );
   const ok = READ_FROM.map((r): CanonComputerRead => ({ ...r, setup: "ok", projects: "ok" }));
-  const allAnswered = applyQuizAnswer({}, "focus", "project:storefront");
 
   const setup =
     screen === "setup-running"
@@ -378,7 +371,6 @@ export function canonFixture(
           blocked: false,
           designing: false,
           proposal: null,
-          answers: {},
         })
       : screen === "setup-error"
         ? setupProps({
@@ -388,7 +380,6 @@ export function canonFixture(
             blocked: true,
             designing: false,
             proposal: null,
-            answers: applyQuizAnswer({}, "focus", null, "Launch the new pricing page"),
           })
         : screen === "setup-skipped"
           ? // Every computer's service can't read the setup yet: a calm fresh start.
@@ -403,7 +394,6 @@ export function canonFixture(
               blocked: false,
               designing: true,
               proposal: null,
-              answers: {},
             })
           : setupProps({
               reads: ok,
@@ -412,7 +402,6 @@ export function canonFixture(
               blocked: false,
               designing: false,
               proposal,
-              answers: allAnswered,
             });
 
   // In the desktop app this Mac is offered in one click; "computers-add" is the
@@ -479,20 +468,39 @@ export function canonFixture(
             selections,
             manifests: full,
             computerLabels: COMPUTER_LABELS,
-            unavailableSyncProjects: [],
-            existingBotNames: rerun ? EXISTING_BOTS.map((b) => b.name) : [],
+            existingBots: rerun ? EXISTING_BOTS : [],
+            existingShortcuts: options.desktop ? { "bot-growth": "⌘⇧G" } : {},
             accountSetup: autoSetup([CLAUDE_PLAN], DEFAULT_ACCOUNT_AI_PREFS),
             aiPlans: [CLAUDE_PLAN],
             shortcutConflicts: {},
             showDesktopShortcuts: options.desktop,
-            launching: false,
-            applyProgress: null,
-            applyError: null,
             onUpdateBot: noop,
             onPickBotModel: noop,
-            onToggleProject: noop,
-            onLaunch: noop,
+            onExtendBot: noop,
           }
         : null,
+    start: reviewing
+      ? {
+          proposal,
+          selections,
+          manifests: full,
+          computerLabels: COMPUTER_LABELS,
+          unavailableSyncProjects: [],
+          hasComputer: true,
+          focus: {
+            options: focusCandidates(full, 3),
+            picked: "storefront",
+            effect: rerun
+              ? "Shop has it. Its chat opens as soon as setup is done."
+              : "Uno’s plan for your first week starts with it.",
+          },
+          launching: false,
+          applyProgress: null,
+          applyError: null,
+          onToggleProject: noop,
+          onPickFocus: noop,
+          onLaunch: noop,
+        }
+      : null,
   };
 }

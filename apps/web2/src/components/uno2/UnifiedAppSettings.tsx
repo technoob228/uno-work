@@ -24,6 +24,7 @@ import { KeyboardSettings } from "../settings/KeyboardSettings";
 import { GeneralSettingsPanel } from "../settings/SettingsPanels";
 import { SettingsPageContainer } from "../settings/settingsLayout";
 import { cn } from "../../lib/utils";
+import { readCanonDraft } from "../../uno2/onboarding/canon/canonDraft";
 import { MagicImportUndoRow } from "../onboarding/magic/MagicImportUndoRow";
 import { ProactivitySettingsSection } from "./ProactivitySettingsSection";
 import { SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
@@ -99,6 +100,7 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
   const browserCompanion = useFeatureFlag("browserCompanion");
   // Waits for the uno-proactive service (Misha 17.12: off until it is live).
   const proactivity = useFeatureFlag("proactivity");
+  const [setupStarted] = useState(() => readCanonDraft() !== null);
   const tabs = appSettingsTabs({ plugins, browserCompanion });
   const tab = tabs.some((candidate) => candidate.id === props.tab) ? props.tab : "general";
 
@@ -137,15 +139,19 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
           <Uno2Section label="Workspace setup" testId="settings-app-workspace-setup">
             <Uno2Row
               variant="setting"
-              title="Bring in your setup"
-              description="Rules, skills, connections and work in progress from your agents. Added to Uno, nothing overwritten."
+              title={setupStarted ? "Finish your setup" : "Bring in your setup"}
+              description={
+                setupStarted
+                  ? "You stopped partway. Your choices are saved, and nothing has changed yet."
+                  : "Bots for your projects, plus rules, skills and connections from your agents. Added to Uno, nothing overwritten."
+              }
               trailing={
                 <QuietButton
                   data-testid="settings-rerun-onboarding"
                   onClick={() => void navigate({ to: "/onboarding", search: { rerun: "1" } })}
                 >
                   <SparklesIcon />
-                  Start
+                  {setupStarted ? "Continue" : "Start"}
                 </QuietButton>
               }
             />

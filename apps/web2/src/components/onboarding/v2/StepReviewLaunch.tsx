@@ -59,6 +59,7 @@ import { Kbd } from "../../ui/kbd";
 import { Skeleton } from "../../ui/skeleton";
 import { Switch } from "../../ui/switch";
 import { AiRolePicker } from "../../uno2/AiModelPicker";
+import { formatSummonShortcutLabel } from "../../uno2/summonBar.logic";
 import {
   BotMonogram,
   PrimaryButton,
@@ -129,7 +130,7 @@ export function ShortcutCapturePill(props: {
         {recording ? (
           <span>Press keys…</span>
         ) : props.value ? (
-          <Kbd>{props.value}</Kbd>
+          <Kbd>{formatSummonShortcutLabel(props.value)}</Kbd>
         ) : (
           <span>None</span>
         )}

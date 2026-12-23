@@ -101,7 +101,7 @@ describe("canonical setup screens", () => {
     // It isn't listed at all: nothing was read there and nothing went wrong.
     expect(html).not.toContain("canon-read-chip");
     expect(html).not.toMatch(/Couldn’t|didn’t answer|Continue without it/);
-    expect(html).toContain("Setup uses your answers and connected apps");
+    expect(html).toContain("Setup uses your connected apps");
   });
 
   it("review starts every bot on the person's own subscription", () => {
@@ -113,39 +113,58 @@ describe("canonical setup screens", () => {
 
   it("each bot says why this person gets it, what it sees and what it can use", () => {
     const html = screen("review");
-    expect(html).toContain("You had 41 chats in storefront this month.");
-    expect(html).toContain("You connected Gmail &amp; Calendar.");
+    expect(html).toContain("21 chats in 2 weeks. Latest: “Fix the header in storefront”.");
+    expect(html).toContain("You connected Gmail &amp; Calendar, and no bot reads it yet.");
     expect(html).toContain('data-testid="team-project-bot-storefront-storefront"');
     expect(html).toContain('data-testid="team-app-bot-storefront-github"');
-    expect(html).toContain('data-testid="team-computers-bot-storefront"');
+    // Its own computer by name; the temporary ones are never listed.
+    expect(html).toContain('data-testid="team-computer-bot-storefront-computer:mac"');
+    expect(html).toContain("MacBook Pro");
+    expect(html).not.toMatch(/ephemeral|temporary/i);
     // No stock roles, no plumbing words.
     expect(html).not.toMatch(/Engineer|Analyst|specialist|sync skipped|\.env|VMs?\b|Unigit/i);
   });
 
-  it("says once how bots live and that projects move to the cloud, with a way out", () => {
-    const html = screen("review");
-    expect(html.match(/Bots are always on/g)).toHaveLength(1);
-    expect(html).toContain("move to the cloud and stay in sync");
-    expect(html).toContain('data-testid="team-cloud-billing-api"');
-    expect(html).toContain("Create 5 bots");
-  });
-
-  it("setup opened again keeps the person's bots and offers only new ones", () => {
+  it("setup opened again gives the person's bots more projects instead of a second team", () => {
     const html = screen("review-rerun");
-    expect(html).toContain("You keep Uno and Shop.");
+    // Growth already has a neighbour of growth-site; the small app goes to the main bot.
+    expect(html).toContain('data-testid="team-extend-bot-growth-growth-site"');
+    expect(html).toContain('data-testid="team-extend-bot-uno-mobile-app"');
+    expect(html).toContain("next to growth-blog");
+    expect(html).toContain("too few for a bot of its own");
+    expect(html).toContain("Shop stays as it is.");
     // Shop already covers storefront; Uno is theirs.
     expect(html).not.toContain('data-testid="team-bot-bot-storefront"');
     expect(html).not.toContain('data-testid="team-bot-uno-main"');
+    expect(html).not.toContain('data-testid="team-bot-bot-growth-site"');
     expect(html).toContain('data-testid="team-bot-bot-billing-api"');
-    expect(html).toContain("Create 4 bots");
   });
 
-  it("the quiz is personal only: no autonomy question", () => {
+  it("their shortcuts show next to the bots in the desktop app only", () => {
+    expect(screen("review-rerun", true)).toContain("⌘⇧G");
+    expect(screen("review-rerun", false)).not.toContain("⌘⇧G");
+  });
+
+  it("the last screen says what happens: what moves, what stays, keys, how bots live", () => {
+    const html = screen("start");
+    expect(html).toContain("4 projects go to your cloud");
+    expect(html).toContain('data-testid="team-cloud-billing-api"');
+    expect(html).toMatch(/aria-pressed="false"[^>]*data-testid="team-cloud-old-notes"/);
+    expect(html).toContain("Stays only on your computer");
+    // Honest: the files leave without keys, the keys go to the vault.
+    expect(html).toContain("Keys from .env files go to your private Uno vault.");
+    expect(html.match(/Bots are always on/g)).toHaveLength(1);
+    expect(html).toContain("They work on your computer while it’s on.");
+    expect(html).toContain('data-testid="canon-launch"');
+  });
+
+  it("nothing is asked: this week’s project is picked, and says what it changes", () => {
+    expect(screen("start")).toMatch(/aria-checked="true"[^>]*data-testid="start-focus-storefront"/);
+    expect(screen("start")).toContain("Uno’s plan for your first week starts with it.");
+    expect(screen("start-rerun")).toContain("Its chat opens as soon as setup is done.");
     for (const name of ["setup-running", "setup-error", "setup-done"] as const) {
-      expect(screen(name)).not.toMatch(/on their own|Ask before changing/);
+      expect(screen(name)).not.toMatch(/\?</);
     }
-    expect(screen("setup-running")).toContain("What matters most this week?");
-    expect(screen("setup-done")).not.toMatch(/How should your bots reply|When does your day start/);
     expect(screen("setup-running")).toContain('data-testid="canon-nudge-chatgpt"');
   });
 });

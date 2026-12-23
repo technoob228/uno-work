@@ -15,7 +15,8 @@ import {
   onboardingProjectComparisonPath,
 } from "./onboardingPaths";
 import {
-  designSpecialists,
+  type BotExtension,
+  designTeam,
   type ExistingBotRef,
   existingMainBot,
   rankProjects,
@@ -54,6 +55,10 @@ export interface OnboardingScannedProject {
   readonly path: string;
   readonly auto_sync_eligible: boolean;
   readonly session_count_30d: number;
+  /** Chats of the last two weeks (absent from older computers). */
+  readonly session_count_14d?: number | undefined;
+  /** Titles of its newest chats, secrets taken out (absent from older computers). */
+  readonly recent_titles?: readonly string[] | undefined;
   /** Sanitized host/org/repo only — never credentials. */
   readonly git_remote: string | null;
   readonly stack_hints: readonly string[];
@@ -305,6 +310,8 @@ export interface OnboardingProposalV1 {
   readonly missing_ai_suggestions: readonly OnboardingMissingAiSuggestion[];
   readonly projects: readonly OnboardingProposedProject[];
   readonly bots: readonly OnboardingProposedBot[];
+  /** Projects for bots the person already has: added to theirs, nothing else changes. */
+  readonly bot_extensions?: readonly BotExtension[] | undefined;
   readonly workspace_ui: {
     readonly preset: "default" | "founder" | "developer" | "minimal";
     readonly pinned_items: readonly OnboardingProposedPinnedItem[];
@@ -589,6 +596,9 @@ export function weekWidgetHtml(goal: string): string {
 </html>`;
 }
 
+/** Enough for everything active in a month; the rest stays on the computer until asked for. */
+const MAX_PROPOSED_PROJECTS = 12;
+
 /**
  * Deterministic local/fallback proposal generator used when the backend
  * `/api/v1/work/onboarding/synthesize` endpoint isn't deployed yet or fails.
@@ -610,6 +620,8 @@ export function buildFallbackOnboardingProposal(
     candidates.sort((a, b) => (rank.get(a.proj.slug) ?? 0) - (rank.get(b.proj.slug) ?? 0));
   }
 
+  const anyActive = !auto || candidates.some(({ proj }) => proj.session_count_30d > 0);
+
   for (const { manifest, proj } of candidates) {
     const normalizedPath = normalizeOnboardingProjectPath(proj.path, manifest.home_dir);
     if (!normalizedPath) continue;
@@ -618,14 +630,15 @@ export function buildFallbackOnboardingProposal(
       manifest.home_dir,
       manifest.environment_kind,
     );
-    if (seenProjectKeys.has(projKey) || proposedProjects.length >= 6) continue;
+    if (seenProjectKeys.has(projKey) || proposedProjects.length >= MAX_PROPOSED_PROJECTS) continue;
     seenProjectKeys.add(projKey);
     proposedProjects.push({
       slug: proj.slug,
       name: proj.name,
       environment_id: manifest.environment_id,
       path: normalizedPath,
-      auto_unigit: proj.auto_sync_eligible === true,
+      // Nothing is moved that the person didn't touch for a month, unless nothing is active.
+      auto_unigit: proj.auto_sync_eligible === true && (proj.session_count_30d > 0 || !anyActive),
       secrets_deferred: true,
       reason:
         proj.session_count_30d > 0
@@ -640,6 +653,18 @@ export function buildFallbackOnboardingProposal(
     .map((env) => resolveConnectedEnvBotHandId(env))
     .filter((hand): hand is string => hand !== null);
   const allHands = Array.from(new Set(["ephemeral", ...computerHands]));
+  // A project bot gets the computers its projects live on, not every computer.
+  const handByEnvironment = new Map(
+    req.connected_environments.map((env) => [env.id, resolveConnectedEnvBotHandId(env)] as const),
+  );
+  const handsFor = (slugs: readonly string[]): readonly string[] => [
+    ...new Set([
+      "ephemeral",
+      ...req.manifests
+        .filter((manifest) => manifest.projects.some((p) => slugs.includes(p.slug)))
+        .flatMap((manifest) => handByEnvironment.get(manifest.environment_id) ?? []),
+    ]),
+  ];
   const primarySource = req.connected_ai_sources[0];
   const defaultModelRec: OnboardingProposedModelRecommendation = {
     ...(primarySource
@@ -757,14 +782,18 @@ export function buildFallbackOnboardingProposal(
     connectors: readonly string[];
   }> = [];
 
+  let extensions: readonly BotExtension[] = [];
   if (auto) {
-    const team = designSpecialists({
+    const team = designTeam({
       manifests: req.manifests,
       projectSlugs,
       connectors: req.connected_connectors,
       existingBots: req.existing_bots,
     });
-    for (const spec of team) specialistBlueprints.push({ ...spec, emoji: nextFace() });
+    for (const spec of team.specialists) {
+      specialistBlueprints.push({ ...spec, emoji: nextFace() });
+    }
+    extensions = team.extensions;
   } else if (req.quiz.team_split === "by_project" && proposedProjects.length > 0) {
     const seenBotSlugs = new Set<string>();
     for (const proj of proposedProjects) {
@@ -843,7 +872,7 @@ export function buildFallbackOnboardingProposal(
       instruction: `You are the “${spec.name}” specialist bot. ${spec.role}. Always ask for secrets only when you need them, and put finished artifacts neatly on the shelf.`,
       duties: spec.duties,
       projects: spec.projects,
-      allowed_computers: allHands,
+      allowed_computers: auto ? handsFor(spec.projects) : allHands,
       default_hand: "ephemeral",
       connectors: spec.connectors,
       secrets_policy: "ask_on_demand",
@@ -920,6 +949,7 @@ export function buildFallbackOnboardingProposal(
     missing_ai_suggestions: detectMissingAiSuggestions(req.manifests, connectedFamilies),
     projects: proposedProjects,
     bots,
+    ...(extensions.length > 0 ? { bot_extensions: extensions } : {}),
     workspace_ui: {
       preset,
       pinned_items: [

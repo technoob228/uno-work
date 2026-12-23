@@ -672,6 +672,72 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect((await demo.getWorkspaceUI()).pinned_items?.length).toBeGreaterThan(0);
   });
 
+  it("a bot the person has gets the projects they agreed to, and nothing else", async () => {
+    const demo = createDemoFluidBotsStore();
+    for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);
+    const seed = (name: string, projects: string[]) =>
+      demo.createBot({
+        name,
+        role: `${name} role`,
+        projects,
+        allowed_computers: ["computer:mine"],
+        allowed_secrets: { shop: ["STRIPE_KEY"] },
+      });
+    const pilot = await seed("Pilot", ["home"]);
+    const shop = await seed("Shop", ["shop"]);
+    const row = (slug: string, sessions: number) => ({
+      ...MANIFEST.projects[0]!,
+      slug,
+      name: slug,
+      path: `/Users/me/${slug}`,
+      session_count_30d: sessions,
+    });
+    const manifest = { ...MANIFEST, projects: [row("shop-api", 20), row("garden", 5)] };
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [manifest],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [pilot.id, shop.id],
+      existing_bots: [pilot, shop],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+    expect(selections.extensions).toEqual({ [shop.id]: ["shop-api"], [pilot.id]: ["garden"] });
+    const run = () =>
+      applyOnboardingProposal({
+        proposal,
+        // The person took garden away from Pilot.
+        selections: { ...selections, extensions: { ...selections.extensions, [pilot.id]: [] } },
+        quiz,
+        manifests: [manifest],
+        rerun: true,
+        keepBotIds: new Set([pilot.id, shop.id]),
+        deps: { botsClient: demo },
+      });
+    const result = await run();
+    expect(result.completed).toBe(true);
+    expect(result.extendedBotIds).toEqual([shop.id]);
+
+    const after = await demo.listBots();
+    expect(after).toHaveLength(2);
+    expect(after.find((bot) => bot.id === pilot.id)?.projects).toEqual(["home"]);
+    expect(after.find((bot) => bot.id === shop.id)).toMatchObject({
+      role: "Shop role",
+      projects: ["shop", "shop-api"],
+      workspace_paths: { "shop-api": "/Users/me/shop-api" },
+      allowed_computers: ["computer:mine"],
+      allowed_secrets: { shop: ["STRIPE_KEY"] },
+    });
+
+    // Pressed again: the same bots, nothing twice.
+    await run();
+    const again = await demo.listBots();
+    expect(again).toHaveLength(2);
+    expect(again.find((bot) => bot.id === shop.id)?.projects).toEqual(["shop", "shop-api"]);
+  });
+
   it("a computer the person took away is not the one the bot works on", async () => {
     const demo = createDemoFluidBotsStore();
     for (const seeded of await demo.listBots()) await demo.deleteBot(seeded.id);
