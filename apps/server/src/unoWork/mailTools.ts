@@ -38,6 +38,8 @@ export interface MailToolKit {
   readonly resolvePath: (raw: string, deps: Deps) => string;
   readonly displayPath: (absolute: string, home: string) => string;
   readonly fail: (message: string) => UnoWorkToolError;
+  /** The chat is about to get someone's letter: from here on its mail out asks first. */
+  readonly noteLetterRead: (deps: Deps) => Effect.Effect<void, UnoWorkToolError>;
 }
 
 /**
@@ -625,6 +627,8 @@ export function mailTools(kit: MailToolKit): ReadonlyArray<UnoWorkTool> {
             listed = listed.filter((entry) => mailBelongsTo(entry, own)).slice(0, limit);
           }
           const messages = listed;
+          // A subject and a preview are the letter's words too.
+          if (messages.some((entry) => entry.direction !== "out")) yield* kit.noteLetterRead(deps);
           return {
             messages,
             nextBefore: idOf(body.next_before),
@@ -669,6 +673,7 @@ export function mailTools(kit: MailToolKit): ReadonlyArray<UnoWorkTool> {
             `There is no letter "${id}" in your mailbox. Take the id from mail_list.`,
           );
           yield* ensureOwn(deps, owner, body);
+          if (body.direction !== "out") yield* kit.noteLetterRead(deps);
           const text = truncate(
             typeof body.text === "string" ? body.text : "",
             MAIL_READ_MAX_CHARS,
@@ -760,6 +765,7 @@ export function mailTools(kit: MailToolKit): ReadonlyArray<UnoWorkTool> {
           );
           const bytes = reply.bytes;
           if (!bytes) return yield* kit.fail("The console sent no file for this attachment.");
+          yield* kit.noteLetterRead(deps);
           const name = safeAttachmentName(
             fileNameFromContentDisposition(reply.contentDisposition),
             index,

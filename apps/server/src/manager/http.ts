@@ -148,7 +148,7 @@ import { AgentMailService } from "../setupTools/AgentMailService.ts";
 import { UnoCloudService } from "../workspaceRegistry/UnoCloudService.ts";
 import { AssistantSchedules, assistantProjectOfCaller } from "../assistants/schedules.ts";
 import { AutomationsService } from "../automations/AutomationsService.ts";
-import { OutsideThreads } from "../automations/outsideThreads.ts";
+import { carryLetters, OutsideThreads } from "../automations/outsideThreads.ts";
 import {
   AssistantTeam,
   type AssistantTeamError,
@@ -367,7 +367,10 @@ export const managerMcpRouteLayer = HttpRouter.add(
         // By the header as it came: a conversation that couldn't be looked up
         // just now (or isn't one of the assistant's own) keeps its mark.
         ...(outsideThreads && callerHeader !== undefined
-          ? { outsideText: outsideThreads.has(callerHeader) }
+          ? {
+              outsideText: outsideThreads.has(callerHeader),
+              carryLetters: (to: string) => carryLetters(outsideThreads, callerHeader, to),
+            }
           : {}),
       },
       { assistantsEnabled },

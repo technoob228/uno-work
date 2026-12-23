@@ -20,6 +20,7 @@ import { Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
 import { assistantOfThread } from "../assistants/assistantAccess.ts";
+import { carryLetters, OutsideThreads } from "../automations/outsideThreads.ts";
 import { authorizeLocalBridgeRequest, BrowserBridge } from "../browserBridge.ts";
 import { ServerConfig } from "../config.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
@@ -51,6 +52,7 @@ const makeRequestContext = Effect.gen(function* () {
   const remoteComputers = yield* remoteComputersOption;
   const push = Option.getOrNull(yield* Effect.serviceOption(AssistantPushService));
   const accountDefaultAi = Option.getOrNull(yield* Effect.serviceOption(ManagerAccountDefaultAi));
+  const outsideThreads = Option.getOrNull(yield* Effect.serviceOption(OutsideThreads));
   const handedHost = yield* makeHandedHostLive;
   const handlers = makeAgentThreadsHandlers({
     engine,
@@ -59,6 +61,9 @@ const makeRequestContext = Effect.gen(function* () {
       send: handedHost.sendFromHandler,
       status: handedHost.statusForHandler,
     },
+    ...(outsideThreads
+      ? { carryLetters: (from, to) => carryLetters(outsideThreads, from, to) }
+      : {}),
     outcomesComeBack: push !== null && push.enabled,
     // Not waited for: the push may be busy with another computer.
     ...(push?.noteRead
