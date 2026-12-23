@@ -665,7 +665,11 @@ describe("a cd that may not move the rest of the line: both folders count", () =
     for (let at = 0; at < 4; at += 1) nested = `${cds}echo $(${nested}) $(${nested})`;
     const started = performance.now();
     expect(tier(nested)).toBe("always");
-    expect(performance.now() - started).toBeLessThan(3000);
+    const folders = Array.from({ length: 8 }, (_, at) => `cd d${at} & `).join("");
+    expect(tier(`${folders}cat ${"x ".repeat(20_000)}`)).toBe("always");
+    expect(performance.now() - started).toBeLessThan(5000);
+    // What was found before the limit still counts.
+    expect(tier(`ssh box; ${"ls;".repeat(20_000)}`)).toBe("blocked");
   });
 });
 
@@ -693,6 +697,7 @@ describe("a script given to a shell as text", () => {
     expect(tier("bash <<EOF\nls\nEOF")).toBe("free");
     // More than the text on the line.
     expect(tier("bash <<EOF < evil.sh\nls\nEOF")).toBe("ask");
+    expect(tier("{ bash 3<<< ls; } < evil.sh")).toBe("ask");
     expect(tier("X='; rm -rf src'; bash <<EOF\necho $X\nEOF")).toBe("ask");
     // Escaped: it stays text for whoever reads the file.
     expect(tier("cat > run.sh <<EOF\nIP=\\$(ssh box hostname)\nEOF")).toBe("chat");

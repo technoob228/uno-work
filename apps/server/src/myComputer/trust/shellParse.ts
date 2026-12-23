@@ -35,6 +35,8 @@ export interface Redirect {
   readonly body?: string | undefined;
   /** The shell puts something of its own into that text first. */
   readonly filledIn?: boolean;
+  /** The number before it: `3<`; none: the usual one. */
+  readonly fd?: string | undefined;
 }
 
 export interface Segment {
@@ -106,7 +108,7 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 type Token =
   | { readonly kind: "word"; readonly word: Word }
-  | { readonly kind: "op"; readonly op: string };
+  | { readonly kind: "op"; readonly op: string; readonly fd?: string | undefined };
 
 interface Pending {
   readonly delimiter: string;
@@ -487,7 +489,7 @@ export function parseShell(source: string, home: string): ParsedShell {
     }
     const op = OPERATORS.find((candidate) => source.startsWith(candidate, i));
     if (op !== undefined) {
-      tokens.push({ kind: "op", op });
+      tokens.push({ kind: "op", op, fd: fd?.[0] });
       i += op.length;
       if (op === "(" || op === ")") parens = true;
       if (op === "<<" || op === "<<-") delimiterNext = { stripTabs: op === "<<-" };
@@ -562,6 +564,7 @@ export function parseShell(source: string, home: string): ParsedShell {
           target: target.word,
           body: bodies.get(target.word),
           filledIn: filledIn.has(target.word),
+          fd: token.fd,
         });
         t += 1;
       } else {

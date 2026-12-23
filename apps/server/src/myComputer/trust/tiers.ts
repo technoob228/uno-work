@@ -737,7 +737,9 @@ function segmentsTier(
     const fed = fedBy(segment, shells);
     const next = new Map<string | null, string | null>();
     for (const cwd of together(real, [last])) {
-      if (spent(ctx, 20)) return { result: TOO_MUCH, seen };
+      if (spent(ctx, 20 + segment.words.length * 5)) {
+        return { result: higher(result, TOO_MUCH), seen };
+      }
       const state: State = { cwd, fed };
       result = higher(result, segmentTier(segment, state, ctx, depth));
       next.set(cwd, state.cwd);
@@ -791,7 +793,10 @@ function fedBy(segment: Segment, shells: boolean): State["fed"] {
   if (!shell) return undefined;
   const whole =
     !segment.redirects.some(({ op }) => op === "<" || op === "<&" || op === "<>") &&
-    given.every(({ op, target, filledIn }) => (op === "<<<" ? literal([target]) : !filledIn));
+    given.every(
+      ({ op, target, filledIn, fd }) =>
+        (fd === undefined || fd === "0") && (op === "<<<" ? literal([target]) : !filledIn),
+    );
   return whole ? "whole" : "part";
 }
 
@@ -827,7 +832,7 @@ export function commandTier(command: string, ctx: TierContext, depth = 0): TierR
   const line = segmentsTier(parsed.segments, ctx, depth);
   for (const inner of parsed.substitutions) {
     for (const cwd of line.seen) {
-      if (ctx.checked.left < 0) return TOO_MUCH;
+      if (ctx.checked.left < 0) return higher(higher(result, line.result), TOO_MUCH);
       result = higher(result, commandTier(inner, { ...ctx, cwd: cwd ?? ctx.cwd }, depth + 1));
     }
   }
