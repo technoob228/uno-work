@@ -43,6 +43,11 @@ export interface Ticker {
   stop(): void;
 }
 
+export interface QuietMeter {
+  readonly quiet: () => boolean;
+  close(): void;
+}
+
 export interface RecorderEnv {
   readonly mediaDevices: Pick<MediaDevices, "getDisplayMedia" | "getUserMedia">;
   readonly MediaRecorder: {
@@ -60,6 +65,8 @@ export interface RecorderEnv {
   readonly mixAudio: (
     tracks: MediaStreamTrack[],
   ) => { track: MediaStreamTrack; close(): void } | null;
+  /** Is the person silent right now: where a part may be cut without splitting a word. */
+  readonly listenForQuiet?: (track: MediaStreamTrack) => QuietMeter | null;
   readonly platform?: { readonly mac: boolean; readonly desktopApp: boolean };
   /**
    * Clicks and moves of the pointer inside Work (its tab or window); returns
@@ -151,9 +158,11 @@ export interface LiveAgentPart extends AgentPart {
 export const AGENT_PART_MS = 5 * 60 * 1000;
 /**
  * Sending while recording: the last part is what the person waits for after
- * Done, so parts are shorter. Not shorter than this: each cut may split a word.
+ * Done, so parts are short. A part is cut in the first pause of the speech
+ * after LIVE_AGENT_PART_MS, and at LIVE_AGENT_PART_MAX_MS if there is none.
  */
-export const LIVE_AGENT_PART_MS = 90 * 1000;
+export const LIVE_AGENT_PART_MS = 25 * 1000;
+export const LIVE_AGENT_PART_MAX_MS = 45 * 1000;
 
 export interface RecorderEvents {
   /** The screen share ended from outside (the browser's "Stop sharing", window closed). */
@@ -457,6 +466,16 @@ class AgentViewTracker {
   }
 }
 
+function quietMeterFor(env: RecorderEnv, microphone: MediaStream | null): QuietMeter | null {
+  const track = microphone?.getAudioTracks()[0];
+  if (!track) return null;
+  try {
+    return env.listenForQuiet?.(track) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export class ScreenRecorder {
   private stateValue: RecorderState = "recording";
   private startedAt: number;
@@ -493,6 +512,8 @@ export class ScreenRecorder {
       /** Set right after construction (it needs the recorder's clock). */
       tracker: AgentViewTracker | null;
       readonly agentPartMs: number;
+      /** Null: a part is cut on time, whatever is being said. */
+      readonly quietMeter: QuietMeter | null;
       readonly events: RecorderEvents;
     },
   ) {
@@ -531,7 +552,10 @@ export class ScreenRecorder {
     const current = this.agentParts.at(-1);
     if (!current) return;
     const now = this.elapsedMs();
-    if (now - current.startMs < this.parts.agentPartMs) return;
+    const length = now - current.startMs;
+    if (length < this.parts.agentPartMs) return;
+    const { quietMeter } = this.parts;
+    if (quietMeter && length < LIVE_AGENT_PART_MAX_MS && !quietMeter.quiet()) return;
     current.endMs = now;
     this.handOverWhenClosed(current.capture, current.startMs, now);
     try {
@@ -719,6 +743,7 @@ export class ScreenRecorder {
     this.parts.tracker?.detach();
     this.parts.ticker?.stop();
     this.parts.mixer?.close();
+    this.parts.quietMeter?.close();
     stopAll(this.parts.display);
     stopAll(this.parts.camera);
     stopAll(this.parts.microphone);
@@ -987,6 +1012,7 @@ export class ScreenRecorder {
         hasVoice: audioTrack !== null,
         tracker: null,
         agentPartMs: options.sendWhileRecording ? LIVE_AGENT_PART_MS : AGENT_PART_MS,
+        quietMeter: options.sendWhileRecording ? quietMeterFor(env, microphone) : null,
         events,
       });
       if (makeTracker) {
@@ -1106,6 +1132,7 @@ export class ScreenRecorder {
         hasVoice: audioTrack !== null,
         tracker: null,
         agentPartMs: options.sendWhileRecording ? LIVE_AGENT_PART_MS : AGENT_PART_MS,
+        quietMeter: options.sendWhileRecording ? quietMeterFor(env, microphone) : null,
         events,
       });
       cameraTrack.addEventListener("ended", () => {
@@ -1184,6 +1211,36 @@ function webAudioMix(tracks: MediaStreamTrack[]) {
   return { track, close: () => void context.close().catch(() => undefined) };
 }
 
+/** Speech is loud against its own recent peak, a pause is not. */
+const QUIET_SHARE_OF_PEAK = 0.12;
+const QUIET_LEVEL = 0.006;
+
+function webAudioQuietMeter(track: MediaStreamTrack): QuietMeter | null {
+  if (typeof AudioContext === "undefined") return null;
+  const context = new AudioContext();
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 8192;
+  context.createMediaStreamSource(new MediaStream([track])).connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  let peak = 0;
+  const level = () => {
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (const sample of samples) sum += sample * sample;
+    return Math.sqrt(sum / samples.length);
+  };
+  const timer = setInterval(() => {
+    peak = Math.max(level(), peak * 0.98);
+  }, 250);
+  return {
+    quiet: () => level() < Math.max(QUIET_LEVEL, peak * QUIET_SHARE_OF_PEAK),
+    close: () => {
+      clearInterval(timer);
+      void context.close().catch(() => undefined);
+    },
+  };
+}
+
 /** Clicks and moves anywhere in Work's page (capture phase: nothing hides them). */
 function documentPointer(onSample: (sample: PointerSample) => void): () => void {
   if (typeof document === "undefined") return () => undefined;
@@ -1257,6 +1314,7 @@ export function browserRecorderEnv(platform: { mac: boolean; desktopApp: boolean
     createVideo: playingVideo,
     createTicker: workerTicker,
     mixAudio: webAudioMix,
+    listenForQuiet: webAudioQuietMeter,
     platform,
   };
 }

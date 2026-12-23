@@ -118,6 +118,11 @@ export interface RecordingItem {
   /** The words were put into the box once (not again after the person edits). */
   readonly prefilled: boolean;
   /**
+   * "With the agent": the recording goes to the bot by itself once watched
+   * (homeRecording.ts recordingGoesNow). Cleared when it went or must wait.
+   */
+  readonly sendWhenReady?: boolean;
+  /**
    * Also in Notetaker's library (`Meetings/<folder>`), once saved and watched:
    * undefined until tried, "" while writing, null when not there (no Notetaker).
    */

@@ -59,7 +59,12 @@ import {
   type OutgoingBotMessage,
   previewWithFiles,
 } from "../../uno2/outgoingBotMessage";
-import { homeRecordingPrefill, homeSendCheck } from "../../screenRecording/homeRecording";
+import {
+  homeRecordingPrefill,
+  homeSendCheck,
+  recordingGoesNow,
+} from "../../screenRecording/homeRecording";
+import { useRecordingBox } from "../../screenRecording/RecordingAutoSend";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { appendRecordingToPrompt } from "../../screenRecording/recordingLogic";
@@ -325,6 +330,7 @@ export function BotComposer(props: {
     (state) => state.items[recordingKey] ?? EMPTY_VOICE_CLIPS,
   );
   const markRecordingPrefilled = useScreenRecordingStore((state) => state.markPrefilled);
+  const keepRecordingForPerson = useScreenRecordingStore((state) => state.keepForPerson);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const draftRef = useRef(props.draft);
@@ -342,13 +348,6 @@ export function BotComposer(props: {
     setDictationSupported(isDictationSupported());
     setRecordingSupported(screenRecordingAvailable());
   }, []);
-
-  useEffect(() => {
-    const prefill = homeRecordingPrefill(recording, draftRef.current);
-    if (!recording || !prefill.mark) return;
-    markRecordingPrefilled(recording.threadKey);
-    if (prefill.text !== null) onDraftChangeRef.current(prefill.text);
-  }, [recording, markRecordingPrefilled]);
 
   const syncTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
@@ -485,12 +484,12 @@ export function BotComposer(props: {
   useLayoutEffect(() => {
     boxTakenRef.current = false;
   });
-  const send = async (event?: FormEvent) => {
+  const send = async (event?: FormEvent, words: string = props.draft) => {
     event?.preventDefault();
     if (!canSend || boxTakenRef.current) return;
     if (recording) {
       const check = homeSendCheck({
-        text: props.draft,
+        text: words,
         attachments: attachments.length + images.length + quotes.length + voiceClips.length,
         recording,
       });
@@ -502,7 +501,7 @@ export function BotComposer(props: {
     historyPosRef.current = null;
     const sentImages = images;
     const sentAttachments = attachments;
-    const text = composeMessageWithAttachments(props.draft, attachments);
+    const text = composeMessageWithAttachments(words, attachments);
     const takenRecording = recording ? useScreenRecordingStore.getState().take(recordingKey) : null;
     const compose = (
       savedImages: readonly SavedBotImage[],
@@ -551,7 +550,7 @@ export function BotComposer(props: {
               saving: sentImages,
               voiceClips: voiceClips.length,
             }),
-            typed: props.draft,
+            typed: words,
             text: queue.add(prepare),
           }
         : compose([], []);
@@ -576,6 +575,24 @@ export function BotComposer(props: {
     hotkeyAutoSendAtRef.current = null;
     if (Date.now() - at < 2_000) void sendRef.current();
   }, [props.draft]);
+
+  // The recording is watched: "With the agent" sends it, otherwise its words go into the box.
+  useRecordingBox(recordingKey);
+  const otherContent = attachments.length + images.length + quotes.length + voiceClips.length;
+  useEffect(() => {
+    if (!recording) return;
+    const next = recordingGoesNow(recording, { text: draftRef.current, attachments: otherContent });
+    if (next.kind === "wait") return;
+    if (next.kind === "send") {
+      void sendRef.current(undefined, next.text);
+      return;
+    }
+    if (next.kind === "stay") keepRecordingForPerson(recording.threadKey);
+    const prefill = homeRecordingPrefill(recording, draftRef.current);
+    if (!prefill.mark) return;
+    markRecordingPrefilled(recording.threadKey);
+    if (prefill.text !== null) onDraftChangeRef.current(prefill.text);
+  }, [recording, otherContent, markRecordingPrefilled, keepRecordingForPerson]);
 
   // Pictures, and files that can't go inline, are saved on the chat's computer
   // right away (Send waits for it): a bot message is text, so it carries where they are.

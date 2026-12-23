@@ -1,3 +1,4 @@
+import { RecordingAutoSend } from "../screenRecording/RecordingAutoSend";
 import { ScreenRecordingBar } from "../screenRecording/ScreenRecordingBar";
 import { AppCommandRuntime } from "../appCommands/AppCommandRuntime";
 import { DocumentDictationHost } from "../appCommands/DocumentDictationHost";
@@ -374,6 +375,7 @@ function RootRouteScreens() {
         <ImportProgress />
         <ProjectUploadsPanel />
         <ScreenRecordingBar />
+        <RecordingAutoSend />
         <WorkIntentBridge />
         <SetupTourCoach />
         {isElectron ? <SummonMainWindowBridge /> : null}

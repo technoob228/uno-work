@@ -82,6 +82,8 @@ interface StoreState {
   retryWatch: (threadKey: string) => void;
   remove: (threadKey: string) => void;
   markPrefilled: (threadKey: string) => void;
+  /** It went out, or the person has something else in the box: Send is theirs. */
+  keepForPerson: (threadKey: string) => void;
   /** For the message: the agent's block; removes the card (the file stays in Drive). */
   take: (threadKey: string) => { forAgent: RecordingForAgent; item: RecordingItem } | null;
   /** The send failed: the card comes back. */
@@ -387,6 +389,7 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
         save: { ...INITIAL_SAVE },
         watch: { ...INITIAL_WATCH },
         prefilled: false,
+        sendWhenReady: get().options.sendWhileRecording !== false,
         streamed,
       };
       set((state) => ({ items: { ...state.items, [threadKey]: item } }));
@@ -467,6 +470,14 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       });
     },
 
+    keepForPerson: (threadKey) => {
+      set((state) => {
+        const item = state.items[threadKey];
+        if (!item?.sendWhenReady) return state;
+        return { items: { ...state.items, [threadKey]: { ...item, sendWhenReady: false } } };
+      });
+    },
+
     take: (threadKey) => {
       const item = get().items[threadKey];
       if (!item || !recordingReadiness(item).ready) return null;
@@ -505,7 +516,9 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
 
     restore: (item) => {
       sentRecordingUrls.delete(item.name);
-      set((state) => ({ items: { ...state.items, [item.threadKey]: item } }));
+      // It was sent and didn't arrive: the next Send is the person's.
+      const waiting = { ...item, sendWhenReady: false };
+      set((state) => ({ items: { ...state.items, [item.threadKey]: waiting } }));
     },
 
     moveTo: (fromKey, toKey) => {
@@ -517,7 +530,7 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
         const items = { ...state.items };
         delete items[fromKey];
         // The person already had the words put in the box where they recorded.
-        items[toKey] = { ...item, threadKey: toKey, prefilled: true };
+        items[toKey] = { ...item, threadKey: toKey, prefilled: true, sendWhenReady: false };
         return { items };
       });
       return true;

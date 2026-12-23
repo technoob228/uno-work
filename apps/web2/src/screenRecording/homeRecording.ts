@@ -29,6 +29,30 @@ export function homeRecordingPrefill(
   };
 }
 
+/**
+ * "With the agent": after Done the recording goes to the bot by itself, with
+ * the person's own words as the message. `wait` = still being watched;
+ * `stay` = Send is the person's: something else is in the box already, or the
+ * agent didn't see or hear all of it.
+ */
+export function recordingGoesNow(
+  item: RecordingItem | null,
+  box: { readonly text: string; readonly attachments: number },
+):
+  | { readonly kind: "none" }
+  | { readonly kind: "wait" }
+  | { readonly kind: "stay" }
+  | { readonly kind: "send"; readonly text: string } {
+  if (!item?.sendWhenReady) return { kind: "none" };
+  if (item.watch.status === "waiting" || item.watch.status === "running") return { kind: "wait" };
+  if (item.watch.status !== "done" || (item.watch.missed?.length ?? 0) > 0) return { kind: "stay" };
+  if (box.text.trim().length > 0 || box.attachments > 0) return { kind: "stay" };
+  const readiness = recordingReadiness(item);
+  if (readiness.busy) return { kind: "wait" };
+  if (!readiness.ready) return { kind: "stay" };
+  return { kind: "send", text: prefilledInstruction(item.watch.speech) };
+}
+
 /** Can Home start the chat now: nothing to send, wait for the recording, or go. */
 export function homeSendCheck(input: {
   readonly text: string;
