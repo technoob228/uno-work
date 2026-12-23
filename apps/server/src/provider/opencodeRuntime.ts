@@ -32,6 +32,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import { isWindowsCommandNotFound } from "../processRunner.ts";
 import { withBunScratchDir } from "./bunScratchDir.ts";
 import { withHarnessLeftoverSweep } from "./harnessLeftovers.ts";
+import { closeHarnessOrphans, noteHarnessServer } from "./harnessOrphans.ts";
 import { collectStreamAsString } from "./providerSnapshot.ts";
 import { NetService } from "@t3tools/shared/Net";
 
@@ -414,6 +415,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       yield* withHarnessLeftoverSweep(baseEnv).pipe(
         Effect.provideService(Scope.Scope, runtimeScope),
       );
+      // Servers of a daemon that was killed: nobody else will ever stop them.
+      yield* closeHarnessOrphans();
       const child = yield* spawner
         .spawn(
           ChildProcess.make(input.binaryPath, args, {
@@ -436,6 +439,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
               }),
           ),
         );
+
+      noteHarnessServer(baseEnv.BUN_TMPDIR, { pid: Number(child.pid), args });
 
       const killOpenCodeProcessGroup = (signal: NodeJS.Signals) =>
         process.platform === "win32"
