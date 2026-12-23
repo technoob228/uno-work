@@ -223,7 +223,17 @@ export function parseShell(source: string, home: string): ParsedShell {
       if (!closed) broken = true;
       const text = body.join("\n");
       if (doc.word !== undefined) bodies.set(doc.word, text);
-      if (!doc.quoted && (text.includes("$(") || text.includes("`"))) hiddenCode = true;
+      if (doc.quoted) continue;
+      // The shell runs `$( )` in an unquoted text before anyone reads it.
+      for (let at = text.indexOf("$("); at >= 0; at = text.indexOf("$(", at + 2)) {
+        const end = matchParen(text, at + 2);
+        hiddenCode = true;
+        if (end < 0) break;
+        substitutions.push(text.slice(at + 2, end));
+        at = end - 1;
+      }
+      for (const tick of text.matchAll(/`([^`]*)`/g)) substitutions.push(tick[1]!);
+      if (text.includes("`")) hiddenCode = true;
     }
   };
 

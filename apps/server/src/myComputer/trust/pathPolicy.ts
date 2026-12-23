@@ -206,7 +206,8 @@ export function absoluteRaw(
 const underHome = (entry: string, home: string) =>
   entry.startsWith("/") ? entry : `${trimSlash(home)}/${entry}`;
 
-function sensitive(real: string, op: PathOp, ctx: PathJudgeContext): string | null {
+/** What makes `real` never free: "~/.ssh", ".env"; null: nothing. */
+export function sensitivePath(real: string, op: PathOp, ctx: PathJudgeContext): string | null {
   for (const entry of SENSITIVE_ANY) {
     if (isInside(real, underHome(entry, ctx.home), ctx.caseInsensitive)) {
       return entry.startsWith("/") ? entry : `~/${entry}`;
@@ -268,7 +269,7 @@ export function judgePath(real: string | null, op: PathOp, ctx: PathJudgeContext
   if (DEVICE_FREE.has(path) || path.startsWith("/dev/fd/")) {
     return { tier: "free", reason: "a device" };
   }
-  const secret = sensitive(path, op, ctx);
+  const secret = sensitivePath(path, op, ctx);
   if (secret !== null) {
     return {
       tier: "always",
