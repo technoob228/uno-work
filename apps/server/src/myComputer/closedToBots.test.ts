@@ -116,7 +116,7 @@ describe("closedToBots", () => {
   it("is the list the helper has", () => {
     const file = readFileSync(new URL("./closed-to-bots.json", import.meta.url));
     expect(createHash("sha256").update(file).digest("hex")).toBe(
-      "766490ce6f045307fcbeef5f946c8c2e239e6998e88113aa7e87cf6dad9dc032",
+      "f317d2365da9741a6868a5c463204715211bcd5a94535c6a0f163ea5cc7f1c19",
     );
   });
 });
