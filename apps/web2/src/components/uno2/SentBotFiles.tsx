@@ -7,6 +7,7 @@
 import { FileTextIcon, ImageIcon, MessageSquareTextIcon } from "lucide-react";
 import { useState } from "react";
 
+import { cn } from "../../lib/utils";
 import { drivePictureUrl, type SentBotFile } from "../../uno2/botMessageFiles";
 import { localPictureUrl } from "../../uno2/localPictures";
 import { BotImagePreview } from "./BotArtifactImage";
@@ -36,6 +37,7 @@ export function sentPictureUrl(file: SentBotFile): string | null {
 function SentPicture(props: {
   readonly file: SentBotFile;
   readonly url: string;
+  readonly small: boolean;
   readonly onOpen: () => void;
 }) {
   const [broken, setBroken] = useState(false);
@@ -54,13 +56,17 @@ function SentPicture(props: {
         alt={props.file.name}
         referrerPolicy="no-referrer"
         onError={() => setBroken(true)}
-        className="block max-h-56 max-w-full object-contain"
+        className={cn("block max-w-full object-contain", props.small ? "max-h-16" : "max-h-56")}
       />
     </button>
   );
 }
 
-export function SentBotFiles(props: { readonly files: readonly SentBotFile[] }) {
+export function SentBotFiles(props: {
+  readonly files: readonly SentBotFile[];
+  /** The quick bar has room for a glimpse only: the answer matters more there. */
+  readonly small?: boolean;
+}) {
   const [open, setOpen] = useState<number | null>(null);
   const shown = props.files.map((file) => ({
     file,
@@ -76,6 +82,7 @@ export function SentBotFiles(props: { readonly files: readonly SentBotFile[] }) 
               key={key}
               file={file}
               url={url}
+              small={props.small === true}
               onOpen={() => setOpen(pictures.findIndex((picture) => picture.src === url))}
             />
           ) : (

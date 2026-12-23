@@ -128,7 +128,9 @@ import { CloudVersionsButton } from "./CloudVersionsButton";
 import { FinderItemViewer } from "./FinderItemViewer";
 import { FinderNewProjectButton } from "./FinderNewProjectButton";
 import { QuickLook } from "./FinderPreview";
-import { moveDraggedFile } from "./moveByDrag";
+import { FinderColumnSlot } from "./FinderColumnSlot";
+import { MarkedItemsBar, markedActions, selectAction } from "./MarkedItemsBar";
+import { moveDraggedFiles } from "./moveByDrag";
 import { Uno2FilesDialogs, type Files2Dialog } from "./Uno2FilesDialogs";
 import { Uno2FilesOfflineState } from "./Uno2FilesOfflineState";
 import {
@@ -170,6 +172,7 @@ import {
   type FolderListing,
   type WhereNames,
 } from "./useFinderData";
+import { useMarkedItems } from "./useMarkedItems";
 import type { FilesRouteSearch } from "../files/filesRouteSearch";
 import { visitPlace } from "../files/filesHistory";
 
@@ -412,6 +415,8 @@ export function Uno2FilesView() {
     (id: string | null) => setSelection({ key: currentKey, id }),
     [currentKey],
   );
+  /** Several at once (⌘-click): moved, downloaded or deleted together. */
+  const marks = useMarkedItems(currentKey);
   const goAndSelect = (next: FinderLocation, id: string | null) => {
     setSelection({ key: locationKey(next), id });
     go(next);
@@ -782,7 +787,13 @@ export function Uno2FilesView() {
   // ── Dialogs, menus, Quick Look ──
   const [dialog, setDialog] = useState<Files2Dialog>({ type: "none" });
   const closeDialog = useCallback(() => setDialog({ type: "none" }), []);
-  const [menu, setMenu] = useState<{ item: FinderItem; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{
+    readonly item: FinderItem;
+    /** The column it is in; null in Icons and List. */
+    readonly column: number | null;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
   const [quickLook, setQuickLook] = useState<FinderItem | null>(null);
 
   const itemActions = (
@@ -812,6 +823,9 @@ export function Uno2FilesView() {
     }
     if (target.type === "fs") {
       const env = target.environmentId;
+      if (!hasOpenPreview) {
+        actions.push(selectAction(() => marks.mark(item, menu?.column ?? null)));
+      }
       actions.push({
         id: "share",
         label: "Share link…",
@@ -837,7 +851,7 @@ export function Uno2FilesView() {
           id: "move",
           label: "Move to…",
           icon: <FolderInputIcon />,
-          run: () => setDialog({ type: "move", environmentId: env, entry: target.entry }),
+          run: () => setDialog({ type: "move", environmentId: env, entries: [target.entry] }),
         },
         {
           id: "copyPath",
@@ -853,7 +867,7 @@ export function Uno2FilesView() {
           label: "Delete…",
           icon: <Trash2Icon />,
           destructive: true,
-          run: () => setDialog({ type: "delete", environmentId: env, entry: target.entry }),
+          run: () => setDialog({ type: "delete", environmentId: env, entries: [target.entry] }),
         },
       );
     }
@@ -900,15 +914,35 @@ export function Uno2FilesView() {
     return actions;
   };
 
+  const moveInto: NonNullable<ItemHandlers["onMoveInto"]> = async (moved, folder) => {
+    flushOpenFile();
+    const to = await moveDraggedFiles(queryClient, moved, folder);
+    if (to === null) return;
+    marks.clear();
+    const openNow = search.file ? to.paths.get(search.file) : undefined;
+    if (!openNow) return;
+    setPlace(searchFromLocation(locationOfFsPath(to.environmentId, to.folder), openNow));
+  };
+  const actionsForMarked = () =>
+    markedActions(marks.entries, {
+      move: () =>
+        marks.environmentId &&
+        setDialog({ type: "move", environmentId: marks.environmentId, entries: marks.entries }),
+      download: () => [...marks.items.values()].forEach(downloadItem),
+      delete: () =>
+        marks.environmentId &&
+        setDialog({ type: "delete", environmentId: marks.environmentId, entries: marks.entries }),
+    });
+  const menuActions = (item: FinderItem) =>
+    marks.items.size > 1 && marks.items.has(item.id) ? actionsForMarked() : itemActions(item);
+
   const handlersFor = (column: number | null): ItemHandlers => ({
-    onMoveInto: async (moved, folder) => {
-      flushOpenFile();
-      const to = await moveDraggedFile(queryClient, moved, folder);
-      if (to === null || search.file !== moved.path) return;
-      setPlace(searchFromLocation(locationOfFsPath(to.environmentId, to.folder), to.path));
-    },
+    onMoveInto: moveInto,
+    marked: marks.items,
     onPrefetch: prefetchItem,
-    onPick: (item) => {
+    onPick: (item, event) => {
+      const ordered = orderedItems(column);
+      if (marks.click(item, event, { list: column, ordered, picked: selectedId })) return;
       if (column === null) {
         select(item.id);
         // Single click on a file opens the rendered preview right away (Misha 15.12).
@@ -931,11 +965,13 @@ export function Uno2FilesView() {
       }
       openItem(item);
     },
-    onOpen: openItem,
+    onOpen: (item) => {
+      if (!marks.on) openItem(item);
+    },
     onMenu: (item, event: ReactMouseEvent) => {
       event.preventDefault();
-      if (column === null) select(item.id);
-      setMenu({ item, x: event.clientX, y: event.clientY });
+      if (column === null && !marks.on) select(item.id);
+      setMenu({ item, column, x: event.clientX, y: event.clientY });
     },
   });
 
@@ -983,12 +1019,13 @@ export function Uno2FilesView() {
     if (item.id !== openFile && item.id !== openNonFsItem?.id) openItem(item);
   };
   const openListHandlers: ItemHandlers = {
+    onMoveInto: moveInto,
     onPrefetch: prefetchItem,
     onPick: pickInOpenList,
     onOpen: pickInOpenList,
     onMenu: (item, event: ReactMouseEvent) => {
       event.preventDefault();
-      setMenu({ item, x: event.clientX, y: event.clientY });
+      setMenu({ item, column: null, x: event.clientX, y: event.clientY });
     },
   };
   // Opened by a click on a row: keep keyboard focus on the list so ↑ ↓ step through files.
@@ -1028,6 +1065,13 @@ export function Uno2FilesView() {
       if (found) return found;
     }
     return null;
+  };
+
+  /** What is on screen in a column (or in Icons and List: null), top to bottom. */
+  const orderedItems = (column: number | null): ReadonlyArray<FinderItem> => {
+    if (column !== null) return columnItems.current.get(column) ?? [];
+    const byId = new Map(shownItems.map((item) => [item.id, item]));
+    return gridLayout.current.ids.flatMap((id) => byId.get(id) ?? []);
   };
 
   const apply = (action: FinderKeyAction) => {
@@ -1078,6 +1122,18 @@ export function Uno2FilesView() {
     if (isEditableFocused(event.target) || target.closest("[role='dialog']")) return;
     if (event.key === "." && event.shiftKey && (event.metaKey || event.ctrlKey)) {
       setShowHidden((value) => !value);
+      event.preventDefault();
+      return;
+    }
+    if (!hasOpenPreview && event.key.toLowerCase() === "a" && (event.metaKey || event.ctrlKey)) {
+      const column = effectiveMode === "columns" && !flat ? chain.folders.length - 1 : null;
+      marks.markAll(column, orderedItems(column));
+      event.preventDefault();
+      return;
+    }
+    if (marks.on && event.key === "Escape") {
+      if (document.querySelector('[role="menu"], [data-popup][data-open]')) return;
+      marks.clear();
       event.preventDefault();
       return;
     }
@@ -1575,8 +1631,8 @@ export function Uno2FilesView() {
       onUnsavedChange={setFileUnsaved}
       onShare={(entry) => setDialog({ type: "share", environmentId, entry })}
       onRename={(entry) => setDialog({ type: "rename", environmentId, entry })}
-      onMove={(entry) => setDialog({ type: "move", environmentId, entry })}
-      onDelete={(entry) => setDialog({ type: "delete", environmentId, entry })}
+      onMove={(entry) => setDialog({ type: "move", environmentId, entries: [entry] })}
+      onDelete={(entry) => setDialog({ type: "delete", environmentId, entries: [entry] })}
       onCopyPath={(copied) =>
         void navigator.clipboard
           ?.writeText(copied)
@@ -1713,7 +1769,7 @@ export function Uno2FilesView() {
               columnWidth={columnWidth}
             >
               {chain.folders.map((folder, index) => (
-                <ColumnSlot
+                <FinderColumnSlot
                   key={folderRefKey(folder)}
                   folder={folder}
                   listingInput={listingInput}
@@ -1857,7 +1913,13 @@ export function Uno2FilesView() {
             }}
           >
             <div className="min-h-0 flex-1">{content}</div>
-            {status ? (
+            {marks.on ? (
+              <MarkedItemsBar
+                count={marks.items.size}
+                actions={actionsForMarked()}
+                onClear={marks.clear}
+              />
+            ) : status ? (
               <footer
                 className="flex h-7 shrink-0 items-center border-t border-border px-4 text-2xs text-muted-foreground"
                 data-testid="files2-status"
@@ -1891,7 +1953,7 @@ export function Uno2FilesView() {
             }}
             data-testid="files2-menu"
           >
-            {itemActions(menu.item).map((action) => (
+            {menuActions(menu.item).map((action) => (
               <MenuItem
                 key={action.id}
                 variant={action.destructive ? "destructive" : "default"}
@@ -1927,44 +1989,8 @@ export function Uno2FilesView() {
         setPlace={setPlace}
         select={select}
         locationOfFsPath={locationOfFsPath}
+        onGone={marks.clear}
       />
     </SidebarInset>
-  );
-}
-
-/** One column of the Columns view: its folder's listing, reported up for the keys. */
-function ColumnSlot(props: {
-  readonly folder: FolderRef;
-  readonly listingInput: Parameters<typeof useFolderListing>[1];
-  readonly picked: string | null;
-  readonly focused: boolean;
-  readonly width: number;
-  readonly onWidth: (next: number) => void;
-  readonly onResetWidth: () => void;
-  readonly resizeCssVar: ResizeCssVarTarget;
-  readonly handlers: ItemHandlers;
-  readonly onItems: (items: ReadonlyArray<FinderItem>) => void;
-  readonly empty: string;
-  readonly testId: string;
-}) {
-  const listing = useFolderListing(props.folder, props.listingInput);
-  const { onItems } = props;
-  return (
-    <FinderColumn
-      listing={listing}
-      picked={props.picked}
-      focused={props.focused}
-      width={props.width}
-      onWidth={props.onWidth}
-      onResetWidth={props.onResetWidth}
-      resizeCssVar={props.resizeCssVar}
-      handlers={props.handlers}
-      onLayout={(layout) => {
-        const byId = new Map(listing.items.map((item) => [item.id, item]));
-        onItems(layout.ids.flatMap((id) => byId.get(id) ?? []));
-      }}
-      empty={props.empty}
-      testId={props.testId}
-    />
   );
 }

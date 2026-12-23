@@ -130,6 +130,7 @@ import {
   DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
   DesktopSignInGate,
 } from "../components/uno2/DesktopSignInGate";
+import { UnsentMessagesResender } from "../components/uno2/UnsentMessagesResender";
 import { pushSummonVisual, summonVisualToPreviewFile } from "../components/uno2/summonVisualStore";
 import { WorkHotkeysBridge } from "../components/uno2/WorkHotkeysBridge";
 import { botPanelThreadId } from "../components/uno2/useBotWorkspacePanel";
@@ -422,6 +423,7 @@ function RootRouteScreens() {
         {primaryEnvironmentAuthenticated ? <SlowRpcAckToastCoordinator /> : null}
         {primaryEnvironmentAuthenticated ? <StaleBundleNotice /> : null}
         <UiUpdatedNotice />
+        <UnsentMessagesResender />
         {primaryEnvironmentAuthenticated ? (
           <WebSocketConnectionSurface>{appShell}</WebSocketConnectionSurface>
         ) : (

@@ -10,7 +10,14 @@
  *
  * @module components/files2/FinderBrowsers
  */
-import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, Loader2Icon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+  CircleIcon,
+  Loader2Icon,
+} from "lucide-react";
 import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -34,18 +41,21 @@ import {
   type ResizeCssVarTarget,
 } from "./FinderChrome";
 import { kindLabel } from "./FinderPreview";
-import { FILE_DRAG_TYPE, readFileDrag, type DraggedFile } from "./moveByDrag";
+import { FILE_DRAG_TYPE, readFileDrag, writeFileDrag, type DraggedFiles } from "./moveByDrag";
 import { sortItems, type SortKey } from "./finderModel";
 import type { FinderItem, FolderListing } from "./useFinderData";
+import type { MarkedMap } from "./useMarkedItems";
 
 export interface ItemHandlers {
-  readonly onPick: (item: FinderItem) => void;
+  readonly onPick: (item: FinderItem, event: ReactMouseEvent) => void;
   readonly onOpen: (item: FinderItem) => void;
   readonly onMenu: (item: FinderItem, event: ReactMouseEvent) => void;
   /** Pointer hover / down / focus prefetch so opening a file feels instant. */
   readonly onPrefetch?: (item: FinderItem) => void;
-  /** An item dragged onto a folder of the same computer. */
-  readonly onMoveInto?: (moved: DraggedFile, folder: FinderItem) => void;
+  /** Items dragged onto a folder of the same computer. */
+  readonly onMoveInto?: (moved: DraggedFiles, folder: FinderItem) => void;
+  /** Several picked at once (⌘-click): they are dragged together. */
+  readonly marked?: MarkedMap;
 }
 
 /** Files and folders on a computer are picked up with the mouse and dropped onto a folder. */
@@ -57,9 +67,13 @@ function dragProps(item: FinderItem, handlers: ItemHandlers) {
   return {
     draggable: true,
     onDragStart: (event: DragEvent<HTMLElement>) => {
-      const dragged: DraggedFile = { environmentId: target.environmentId, path: target.path };
-      event.dataTransfer.setData(FILE_DRAG_TYPE, JSON.stringify(dragged));
-      event.dataTransfer.effectAllowed = "move";
+      const together = handlers.marked?.has(item.id) ? [...handlers.marked.values()] : [item];
+      const pathOf = (one: FinderItem) => (one.target.type === "fs" ? [one.target.path] : []);
+      writeFileDrag(event.dataTransfer, {
+        environmentId: target.environmentId,
+        paths: together.flatMap(pathOf),
+        folders: together.filter((one) => one.isFolder).flatMap(pathOf),
+      });
     },
     ...(item.isFolder
       ? {
@@ -84,6 +98,18 @@ function dragProps(item: FinderItem, handlers: ItemHandlers) {
 }
 
 const DROP_TARGET_CLASS = "data-drop-target:bg-primary/15 data-drop-target:ring-1 data-drop-target:ring-primary/60";
+
+/** Marked or not, shown only while something is marked. */
+function MarkIcon(props: { readonly item: FinderItem; readonly marked: MarkedMap | undefined }) {
+  if (!props.marked || props.marked.size === 0 || props.item.target.type !== "fs") return null;
+  return props.marked.has(props.item.id) ? (
+    <CircleCheckIcon className="size-4 shrink-0 text-primary" data-testid="files2-mark-on" />
+  ) : (
+    <CircleIcon className="size-4 shrink-0 text-muted-foreground/50" />
+  );
+}
+
+const MARKED_CLASS = "bg-primary/10";
 
 export interface GridLayout {
   readonly ids: ReadonlyArray<string>;
@@ -228,27 +254,32 @@ export function IconsView(props: {
         }}
       >
         {visibleItems.map((item) => {
-          const selected = item.id === props.selected;
+          const marked = props.handlers.marked?.has(item.id) === true;
+          const selected = item.id === props.selected && !props.handlers.marked?.size;
           return (
             <button
               key={item.id}
               type="button"
               role="option"
-              aria-selected={selected}
+              aria-selected={selected || marked}
               data-item-id={item.id}
               {...dragProps(item, props.handlers)}
               onPointerEnter={() => props.handlers.onPrefetch?.(item)}
               onPointerDown={() => props.handlers.onPrefetch?.(item)}
               onFocus={() => props.handlers.onPrefetch?.(item)}
-              onClick={() => props.handlers.onPick(item)}
+              onClick={(event) => props.handlers.onPick(item, event)}
               onDoubleClick={() => props.handlers.onOpen(item)}
               onContextMenu={(event) => props.handlers.onMenu(item, event)}
               className={cn(
-                "group/tile flex h-[104px] min-w-0 cursor-default flex-col items-center gap-1 rounded-lg p-1.5 outline-none",
+                "group/tile relative flex h-[104px] min-w-0 cursor-default flex-col items-center gap-1 rounded-lg p-1.5 outline-none",
+                marked && MARKED_CLASS,
                 DROP_TARGET_CLASS,
               )}
               title={item.where ? `${item.name} — ${item.where}` : item.name}
             >
+              <span className="absolute top-1 left-1">
+                <MarkIcon item={item} marked={props.handlers.marked} />
+              </span>
               <span
                 className={cn(
                   "flex size-14 shrink-0 items-center justify-center rounded-lg transition-colors",
@@ -410,16 +441,17 @@ export function ListView(props: {
           ) : null}
           {visibleItems.map((item, offset) => {
             const index = virtual.start + offset;
-            const selected = item.id === props.selected;
+            const marked = props.handlers.marked?.has(item.id) === true;
+            const selected = item.id === props.selected && !props.handlers.marked?.size;
             return (
               <tr
                 key={item.id}
                 data-item-id={item.id}
                 {...dragProps(item, props.handlers)}
-                aria-selected={selected}
+                aria-selected={selected || marked}
                 onPointerEnter={() => props.handlers.onPrefetch?.(item)}
                 onPointerDown={() => props.handlers.onPrefetch?.(item)}
-                onClick={() => props.handlers.onPick(item)}
+                onClick={(event) => props.handlers.onPick(item, event)}
                 onDoubleClick={() => props.handlers.onOpen(item)}
                 onContextMenu={(event) => props.handlers.onMenu(item, event)}
                 className={cn(
@@ -427,13 +459,16 @@ export function ListView(props: {
                   DROP_TARGET_CLASS,
                   selected
                     ? "bg-muted group-focus-within/finder:bg-primary group-focus-within/finder:text-primary-foreground group-focus-within/finder:[&_svg]:text-primary-foreground"
-                    : index % 2 === 0
-                      ? "bg-muted/25 hover:bg-muted/50"
-                      : "hover:bg-muted/50",
+                    : marked
+                      ? MARKED_CLASS
+                      : index % 2 === 0
+                        ? "bg-muted/25 hover:bg-muted/50"
+                        : "hover:bg-muted/50",
                 )}
               >
                 <td className="overflow-hidden pr-3 pl-3">
                   <span className="flex min-w-0 items-center gap-2">
+                    <MarkIcon item={item} marked={props.handlers.marked} />
                     <FinderItemIcon item={item} />
                     <span
                       className={cn("min-w-0 truncate", item.hidden && "opacity-60")}
@@ -563,19 +598,20 @@ export function FinderColumn(props: {
         ) : (
           <div style={{ paddingTop: virtual.topPadding, paddingBottom: virtual.bottomPadding }}>
             {visibleItems.map((item) => {
+              const marked = props.handlers.marked?.has(item.id) === true;
               const picked = item.id === props.picked;
               return (
                 <button
                   key={item.id}
                   type="button"
                   role="option"
-                  aria-selected={picked}
+                  aria-selected={picked || marked}
                   data-item-id={item.id}
                   {...dragProps(item, props.handlers)}
                   onPointerEnter={() => props.handlers.onPrefetch?.(item)}
                   onPointerDown={() => props.handlers.onPrefetch?.(item)}
                   onFocus={() => props.handlers.onPrefetch?.(item)}
-                  onClick={() => props.handlers.onPick(item)}
+                  onClick={(event) => props.handlers.onPick(item, event)}
                   onDoubleClick={() => props.handlers.onOpen(item)}
                   onContextMenu={(event) => props.handlers.onMenu(item, event)}
                   title={item.name}
@@ -586,9 +622,12 @@ export function FinderColumn(props: {
                       ? props.focused
                         ? "bg-muted group-focus-within/finder:bg-primary group-focus-within/finder:text-primary-foreground group-focus-within/finder:[&_svg]:text-primary-foreground"
                         : "bg-muted"
-                      : "hover:bg-muted/50",
+                      : marked
+                        ? MARKED_CLASS
+                        : "hover:bg-muted/50",
                   )}
                 >
+                  <MarkIcon item={item} marked={props.handlers.marked} />
                   <FinderItemIcon item={item} />
                   <span className={cn("min-w-0 flex-1 truncate", item.hidden && "opacity-60")}>
                     {item.name}

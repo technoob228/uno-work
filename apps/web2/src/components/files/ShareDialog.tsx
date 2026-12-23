@@ -26,6 +26,8 @@ import {
 import { useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { FileShareForm } from "../preview/FileSharePopover";
+import { ShareAudienceToggle, type ShareAudience } from "../share/SharePeopleField";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -342,8 +344,11 @@ export function ShareDialog({
   // The last link made with a password, so both can be copied together —
   // the password isn't kept anywhere else once the form resets.
   const [justCreated, setJustCreated] = useState<{ url: string; password: string } | null>(null);
+  // "Only specific people" goes through Uno Drive (a copy, as in the panel's share popover, 18.12).
+  const [audience, setAudience] = useState<ShareAudience>("link");
   useEffect(() => {
     if (open) {
+      setAudience("link");
       setAccess("view");
       setExpiry(null);
       setWithPassword(false);
@@ -387,6 +392,7 @@ export function ShareDialog({
   const canPublish = isFolder || kind === "html";
   const passwordTooShort = withPassword && password.length < 4;
   const liveShares = shares.data?.shares ?? [];
+  const forPeople = !isFolder && audience === "people";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -397,15 +403,17 @@ export function ShareDialog({
             <span className="truncate">Share “{entry.name}”</span>
           </DialogTitle>
           <DialogDescription>
-            {isFolder
-              ? "Anyone with the link can browse and download what's in this folder — nothing else on your computer. If the folder has an index.html, the link opens it as a website."
-              : editable
-                ? "Anyone with the link opens this file right in their browser — no Uno account needed. Choose whether they can only view it, comment, or edit. The link reaches this one file and nothing else on your computer."
-                : "Anyone with the link can view and download this file — nothing else on your computer. They don't need an Uno account."}
+            {forPeople
+              ? "Only the people you list can open this file."
+              : isFolder
+                ? "Anyone with the link can browse and download what's in this folder — nothing else on your computer. If the folder has an index.html, the link opens it as a website."
+                : editable
+                  ? "Anyone with the link opens this file right in their browser — no Uno account needed. Choose whether they can only view it, comment, or edit. The link reaches this one file and nothing else on your computer."
+                  : "Anyone with the link can view and download this file — nothing else on your computer. They don't need an Uno account."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-4">
-          <AddressNote base={base} />
+          {forPeople ? null : <AddressNote base={base} />}
           {liveShares.length > 0 ? (
             <section className="flex flex-col gap-2">
               <div className="text-xs font-medium text-muted-foreground">
@@ -442,20 +450,39 @@ export function ShareDialog({
             </section>
           ) : null}
 
-          <section className="flex flex-col gap-3 rounded-xl border border-border p-3">
-            <div className="text-sm font-medium">
-              {liveShares.length > 0 ? "Create another link" : "Create a link"}
+          {isFolder ? null : (
+            <div className="self-start">
+              <ShareAudienceToggle value={audience} onChange={setAudience} />
             </div>
-            {editable ? (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs text-muted-foreground">Anyone with the link</span>
-                <div
-                  className={cn("grid gap-1.5", commentable ? "grid-cols-3" : "grid-cols-2")}
-                  role="radiogroup"
-                  aria-label="What people with the link can do"
-                >
-                  {ACCESS_OPTIONS.filter((option) => option.value !== "comment" || commentable).map(
-                    (option) => (
+          )}
+          {forPeople ? (
+            <section className="rounded-xl border border-border p-3">
+              <FileShareForm
+                key={entry.path}
+                peopleOnly
+                environmentId={environmentId}
+                path={entry.path}
+                name={entry.name}
+                route="cloud-copy"
+                computerName="The computer"
+              />
+            </section>
+          ) : (
+            <section className="flex flex-col gap-3 rounded-xl border border-border p-3">
+              <div className="text-sm font-medium">
+                {liveShares.length > 0 ? "Create another link" : "Create a link"}
+              </div>
+              {editable ? (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs text-muted-foreground">Anyone with the link</span>
+                  <div
+                    className={cn("grid gap-1.5", commentable ? "grid-cols-3" : "grid-cols-2")}
+                    role="radiogroup"
+                    aria-label="What people with the link can do"
+                  >
+                    {ACCESS_OPTIONS.filter(
+                      (option) => option.value !== "comment" || commentable,
+                    ).map((option) => (
                       <button
                         key={option.value}
                         type="button"
@@ -475,70 +502,72 @@ export function ShareDialog({
                           {option.hint}
                         </span>
                       </button>
-                    ),
-                  )}
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs text-muted-foreground">Link stops working</span>
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Link expiry">
+                  {EXPIRY_OPTIONS.map((option) => (
+                    <button
+                      key={option.label}
+                      type="button"
+                      role="radio"
+                      aria-checked={expiry === option.seconds}
+                      onClick={() => setExpiry(option.seconds)}
+                      className={cn(
+                        "h-7 rounded-full border px-3 text-xs transition-colors",
+                        expiry === option.seconds
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border text-muted-foreground hover:bg-accent",
+                      )}
+                    >
+                      {option.label === "Never" ? "Never" : `After ${option.label}`}
+                    </button>
+                  ))}
                 </div>
               </div>
-            ) : null}
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs text-muted-foreground">Link stops working</span>
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Link expiry">
-                {EXPIRY_OPTIONS.map((option) => (
-                  <button
-                    key={option.label}
-                    type="button"
-                    role="radio"
-                    aria-checked={expiry === option.seconds}
-                    onClick={() => setExpiry(option.seconds)}
-                    className={cn(
-                      "h-7 rounded-full border px-3 text-xs transition-colors",
-                      expiry === option.seconds
-                        ? "border-primary bg-primary/10 text-foreground"
-                        : "border-border text-muted-foreground hover:bg-accent",
-                    )}
-                  >
-                    {option.label === "Never" ? "Never" : `After ${option.label}`}
-                  </button>
-                ))}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="files-share-password"
+                    checked={withPassword}
+                    onCheckedChange={(checked) => setWithPassword(checked === true)}
+                  />
+                  <Label htmlFor="files-share-password" className="text-sm">
+                    Require a password
+                  </Label>
+                </div>
+                {withPassword ? (
+                  <PasswordGenerateControls
+                    password={password}
+                    onPasswordChange={setPassword}
+                    link={null}
+                  />
+                ) : null}
               </div>
-            </div>
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="files-share-password"
-                  checked={withPassword}
-                  onCheckedChange={(checked) => setWithPassword(checked === true)}
-                />
-                <Label htmlFor="files-share-password" className="text-sm">
-                  Require a password
-                </Label>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">
+                  The link is copied as soon as it's made.
+                </span>
+                <Button
+                  onClick={() => create.mutate(withPassword ? password : null)}
+                  disabled={create.isPending || passwordTooShort}
+                >
+                  {create.isPending ? <Loader2Icon className="animate-spin" /> : <LinkIcon />}
+                  Create link
+                </Button>
               </div>
-              {withPassword ? (
-                <PasswordGenerateControls
-                  password={password}
-                  onPasswordChange={setPassword}
-                  link={null}
-                />
+              {create.error ? (
+                <p className="text-xs text-destructive">{errorText(create.error)}</p>
               ) : null}
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">
-                The link is copied as soon as it's made.
-              </span>
-              <Button
-                onClick={() => create.mutate(withPassword ? password : null)}
-                disabled={create.isPending || passwordTooShort}
-              >
-                {create.isPending ? <Loader2Icon className="animate-spin" /> : <LinkIcon />}
-                Create link
-              </Button>
-            </div>
-            {create.error ? (
-              <p className="text-xs text-destructive">{errorText(create.error)}</p>
-            ) : null}
-          </section>
+            </section>
+          )}
 
-          {canPublish ? <PublishSection environmentId={environmentId} entry={entry} /> : null}
+          {canPublish && !forPeople ? (
+            <PublishSection environmentId={environmentId} entry={entry} />
+          ) : null}
         </DialogPanel>
       </DialogPopup>
     </Dialog>

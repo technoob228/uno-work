@@ -32,7 +32,7 @@ import { cn } from "../../lib/utils";
 import { appPrimaryAction } from "../computer/appPrimaryAction";
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useProgramTiles } from "../computer/useProgramTiles";
-import { siteRows } from "../sites/sitesModel";
+import { siteRows, siteStatus, siteStatusTitle } from "../sites/sitesModel";
 import { useWorkSites } from "../sites/useWorkSites";
 import { Skeleton } from "../ui/skeleton";
 import { useChatPanelActions } from "./chatPanelActions";
@@ -294,7 +294,7 @@ export function LegacyPanelLauncher({
                   key={site.slug}
                   icon={<AppWindowIcon className="size-4 text-muted-foreground" />}
                   title={site.host}
-                  subtitle={site.hasPassword ? "Opens with its password" : null}
+                  subtitle={siteStatus(site).locked ? siteStatusTitle(site) : null}
                   onClick={() => {
                     openAppTab(makeAppFile({ url: site.url, name: site.host }));
                     onOpenedTab();

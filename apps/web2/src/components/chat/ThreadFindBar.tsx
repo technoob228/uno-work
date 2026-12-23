@@ -47,11 +47,14 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
       event.stopPropagation();
       if (event.shiftKey) props.onNewer();
       else props.onOlder();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      props.onClose();
     }
+  };
+  // From its arrows too, not only from the words being typed.
+  const closeOnEscape = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    props.onClose();
   };
 
   return (
@@ -60,6 +63,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
       role="search"
       aria-label="Find in chat"
       aria-busy={props.status === "loading"}
+      onKeyDown={closeOnEscape}
       className="absolute top-3 right-3 z-40 flex h-9 w-[min(24rem,calc(100%-1.5rem))] items-center gap-1 rounded-lg border border-border bg-popover pr-1 pl-3 shadow-md"
     >
       <input

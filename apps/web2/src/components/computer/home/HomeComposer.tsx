@@ -106,6 +106,7 @@ import { useRecordingBox } from "../../../screenRecording/RecordingAutoSend";
 import { useScreenRecordingStore } from "../../../screenRecording/recordingStore";
 import { type DictationDraft, resolveDictationInsert } from "../../../hooks/dictationDraft";
 import { isDictationSupported, useDictation } from "../../../hooks/useDictation";
+import { useLiveDictationDraft } from "../../../hooks/useLiveDictationDraft";
 import { VoiceRecordingChips } from "../../../mediaCapture/VoiceRecordingChips";
 import {
   EMPTY_VOICE_CLIPS,
@@ -390,8 +391,22 @@ export function HomeComposer({
     text: textRef.current,
     cursor: ref.current?.selectionStart ?? textRef.current.length,
   });
+  const liveWords = useLiveDictationDraft({
+    capture: captureDictationDraft,
+    write: (next, caret) => {
+      textRef.current = next;
+      setText(next);
+      requestAnimationFrame(() => {
+        const box = ref.current;
+        if (box && document.activeElement === box) box.setSelectionRange(caret, caret);
+      });
+    },
+  });
   const dictation = useDictation({
     captureDraft: captureDictationDraft,
+    onLiveStart: liveWords.start,
+    onLiveUpdate: liveWords.show,
+    onLiveCancel: liveWords.drop,
     onRecordedClip: (clip) => {
       if (!voiceKey) return;
       ensureVoiceRecordingRuntime();
@@ -403,6 +418,10 @@ export function HomeComposer({
       });
     },
     onTranscript: (words, captured) => {
+      if (liveWords.settle(words)) {
+        ref.current?.focus();
+        return;
+      }
       const result = resolveDictationInsert(captured, captureDictationDraft(), words);
       if (result.kind !== "insert") return;
       const current = textRef.current;

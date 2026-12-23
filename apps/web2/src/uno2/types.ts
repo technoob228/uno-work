@@ -752,6 +752,8 @@ export interface SendBotMessageInput {
   readonly ui_can?: readonly string[];
   readonly surface?: "quick" | "chat";
   readonly stream?: boolean;
+  /** This message's own mark: sent again with it, it stays one message for the bot. */
+  readonly sent_id?: string;
 }
 
 export interface RecordBotMessageItem {

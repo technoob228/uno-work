@@ -13,6 +13,7 @@
  * against recorded payloads.
  */
 import type { UnoMachineClass } from "@t3tools/contracts";
+import { parseSiteAccessSummary, type ShareAccessMode } from "@t3tools/shared/sharePeople";
 import {
   ControlPlaneHttpError,
   controlPlaneErrorStatus,
@@ -872,6 +873,15 @@ export interface HostedSite {
   readonly filesCount: number;
   readonly customDomain: string | null;
   readonly hasPassword: boolean;
+  /**
+   * Who can open it (18.12): everyone, by password, or only the listed people.
+   * Absent: an older console — then `hasPassword` says it.
+   */
+  readonly access?: {
+    readonly mode: ShareAccessMode;
+    readonly emailsCount: number;
+    readonly domains: ReadonlyArray<string>;
+  };
   readonly updatedAt: string | null;
   readonly expiresAt: string | null;
 }
@@ -889,6 +899,7 @@ export function parseSites(raw: unknown): SitesState {
     const slug = str(d?.["slug"]);
     if (!d || !slug) return [];
     const domain = strOrNull(d["custom_domain"]);
+    const access = parseSiteAccessSummary(d["access"]);
     return [
       {
         slug,
@@ -897,6 +908,7 @@ export function parseSites(raw: unknown): SitesState {
         filesCount: num(d["files_count"]),
         customDomain: domain,
         hasPassword: d["has_password"] === true,
+        ...(access ? { access } : {}),
         updatedAt: strOrNull(d["updated_at"]) ?? strOrNull(d["created_at"]),
         expiresAt: strOrNull(d["expires_at"]),
       },

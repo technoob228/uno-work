@@ -1,6 +1,8 @@
 /**
  * Messages to a bot that didn't go out: they stay in the chat as "Not sent"
- * with Send again, also after a look at another bot or a reload of the tab.
+ * with Send again, also after a look at another bot, a reload of the tab or a
+ * restart of the app. When it was the connection, they go out by themselves
+ * (`resendUnsentMessages.ts`).
  *
  * @module uno2/unsentBotMessages
  */
@@ -12,10 +14,14 @@ export interface UnsentBotMessage extends OptimisticUserMessage {
 
 type Listener = (message: UnsentBotMessage) => void;
 const listeners = new Map<string, Set<Listener>>();
+/** Hears that something waits to be sent again (`resendUnsentMessages.ts`). */
+const waitingListeners = new Set<() => void>();
 /** Still on their way in this tab: written down for a reload, not "Not sent" yet. */
 const onTheWay = new Set<string>();
 
 const KEY_PREFIX = "uno2:unsent-messages:";
+/** Left by a window that closed; the next one to open takes them. */
+const LEFT_KEY = "uno2:unsent-left";
 
 function isUnsent(value: unknown): value is UnsentBotMessage {
   if (typeof value !== "object" || value === null) return false;
@@ -34,6 +40,29 @@ export function watchUnsentMessages(botId: string, listener: Listener): () => vo
   const watching = listeners.get(botId) ?? new Set();
   listeners.set(botId, watching.add(listener));
   return () => void watching.delete(listener);
+}
+
+/** Tells when a message starts to wait for the connection. */
+export function watchWaitingMessages(listener: () => void): () => void {
+  waitingListeners.add(listener);
+  return () => void waitingListeners.delete(listener);
+}
+
+/**
+ * It was the road, not the message: the connection, a busy or restarting
+ * service. What the service refused in words would be refused again.
+ */
+export function isWorthResending(error: unknown): boolean {
+  if (!(error instanceof Error || error instanceof DOMException)) return false;
+  const http = /^HTTP (\d+)/.exec(error.message);
+  if (http) return Number(http[1]) >= 500 || http[1] === "408" || http[1] === "429";
+  // "Can't reach bot service", "timed out": the client's words over what the network said.
+  if (error.cause !== undefined && isWorthResending(error.cause)) return true;
+  return (
+    error instanceof TypeError ||
+    ["FluidBotsConnectingError", "AbortError", "TimeoutError"].includes(error.name) ||
+    error.message === "Bot stream ended without a reply."
+  );
 }
 
 /** Why it didn't go out, when the service said it in words; its codes are no help. */
@@ -58,6 +87,27 @@ export function readUnsentMessages(botId: string | null): readonly UnsentBotMess
   return stored(botId).filter((entry) => !onTheWay.has(entry.id));
 }
 
+/** Everything that waits for the connection, by bot, in the order it was written. */
+export function readWaitingMessages(): readonly {
+  readonly botId: string;
+  readonly message: UnsentBotMessage;
+}[] {
+  return botsWithUnsent().flatMap((botId) =>
+    readUnsentMessages(botId).flatMap((message) => (message.retry ? [{ botId, message }] : [])),
+  );
+}
+
+function botsWithUnsent(): readonly string[] {
+  try {
+    const storage = globalThis.sessionStorage;
+    return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "")
+      .filter((key) => key.startsWith(KEY_PREFIX))
+      .map((key) => key.slice(KEY_PREFIX.length));
+  } catch {
+    return [];
+  }
+}
+
 function write(botId: string, messages: readonly UnsentBotMessage[]) {
   try {
     if (messages.length === 0) globalThis.sessionStorage?.removeItem(KEY_PREFIX + botId);
@@ -67,10 +117,18 @@ function write(botId: string, messages: readonly UnsentBotMessage[]) {
   }
 }
 
+function parse(raw: string | null | undefined): readonly UnsentBotMessage[] {
+  try {
+    const value: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(value) ? value.filter(isUnsent) : [];
+  } catch {
+    return [];
+  }
+}
+
 function stored(botId: string): readonly UnsentBotMessage[] {
   try {
-    const raw: unknown = JSON.parse(globalThis.sessionStorage?.getItem(KEY_PREFIX + botId) ?? "[]");
-    return Array.isArray(raw) ? raw.filter(isUnsent) : [];
+    return parse(globalThis.sessionStorage?.getItem(KEY_PREFIX + botId));
   } catch {
     return [];
   }
@@ -83,16 +141,21 @@ function put(botId: string, message: UnsentBotMessage) {
 /** True when the bot's chat is on screen and shows it. */
 export function keepUnsentMessage(botId: string, message: UnsentBotMessage): boolean {
   onTheWay.delete(message.id);
-  put(botId, message);
+  const { leftAt: _leftAt, ...kept } = message;
+  put(botId, kept);
   const watching = listeners.get(botId);
-  for (const listener of watching ?? []) listener(message);
+  for (const listener of watching ?? []) listener(kept);
+  if (message.retry) for (const listener of waitingListeners) listener();
   return (watching?.size ?? 0) > 0;
 }
 
-/** Its files are being saved: a reload of the tab must not lose the words. */
-export function keepWhileSaving(botId: string, message: OptimisticUserMessage): void {
+/**
+ * Written down until the bot has it: a reload or a closed window must not lose
+ * the words. `retry` only when the text is whole (its files are saved).
+ */
+export function keepWhileSending(botId: string, message: OptimisticUserMessage): void {
   onTheWay.add(message.id);
-  put(botId, { ...message, notSent: true });
+  put(botId, { ...message, notSent: true, leftAt: Date.now() });
 }
 
 export function dropUnsentMessage(botId: string, id: string): void {
@@ -100,4 +163,38 @@ export function dropUnsentMessage(botId: string, id: string): void {
   const before = stored(botId);
   const after = before.filter((entry) => entry.id !== id);
   if (after.length !== before.length) write(botId, after);
+}
+
+/** The window closes (or the app restarts to update): what waits is left for the next one. */
+export function leaveUnsentMessages(): void {
+  try {
+    const left = Object.fromEntries(
+      botsWithUnsent()
+        .map((botId) => [botId, stored(botId)] as const)
+        .filter(([, messages]) => messages.length > 0),
+    );
+    if (Object.keys(left).length > 0) {
+      globalThis.localStorage?.setItem(LEFT_KEY, JSON.stringify(left));
+    }
+  } catch {
+    // Private mode or a full disk: this window's own memory of them is what there is.
+  }
+}
+
+/** What a closed window left: from now on this window's. */
+export function takeLeftUnsentMessages(): void {
+  try {
+    const raw = globalThis.localStorage?.getItem(LEFT_KEY);
+    if (!raw) return;
+    globalThis.localStorage.removeItem(LEFT_KEY);
+    const left = JSON.parse(raw) as Record<string, unknown>;
+    for (const [botId, messages] of Object.entries(left)) {
+      const known = new Set(stored(botId).map((entry) => entry.id));
+      for (const message of parse(JSON.stringify(messages))) {
+        if (!known.has(message.id)) put(botId, message);
+      }
+    }
+  } catch {
+    // Not readable: nothing to take.
+  }
 }

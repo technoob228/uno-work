@@ -52,6 +52,7 @@ it("a file dragged onto a folder moves there, onto a file or another computer do
   expect(onMoveInto).toHaveBeenCalledOnce();
   expect(onMoveInto.mock.calls[0]?.[0]).toEqual({
     environmentId: "env-1",
-    path: "/home/me/a.txt",
+    paths: ["/home/me/a.txt"],
+    folders: [],
   });
 });

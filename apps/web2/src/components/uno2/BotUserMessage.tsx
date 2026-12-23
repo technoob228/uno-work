@@ -69,7 +69,11 @@ function UserAttachmentChip(props: { readonly file: ParsedUserAttachment }) {
 }
 
 export interface UnsentActions {
+  /** A reload cut the wait: it may have arrived, so there is nothing to press yet. */
+  readonly onItsWay?: boolean | undefined;
   readonly reason?: string | undefined;
+  /** It waits for the connection and goes out by itself. */
+  readonly retrying: boolean;
   readonly onSendAgain: () => void;
   readonly onDiscard: () => void;
 }
@@ -116,7 +120,7 @@ export function UserMessageBubble(props: {
   const time = formatTime(message.created_at);
 
   return (
-    <div className="group flex flex-col items-end" data-testid={`user-message-${message.id}`}>
+    <div className="group flex flex-col items-end" data-testid={`user-message-${message.id}`} data-message-id={message.id}>
       <div className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[0.9375rem] leading-relaxed text-foreground [overflow-wrap:anywhere]">
         {quotes.length > 0 ? <SentQuotes quotes={quotes} /> : null}
         {recordingPart.recording ? (
@@ -134,7 +138,7 @@ export function UserMessageBubble(props: {
             <SentBotFiles files={files} />
           </div>
         ) : null}
-        {parsed.text ? <div className="whitespace-pre-wrap">{parsed.text}</div> : null}
+        {parsed.text ? <div className="whitespace-pre-wrap" data-thread-find-text>{parsed.text}</div> : null}
         {keyedAttachments.length > 0 ? (
           <div className={cn("flex flex-col gap-1.5", parsed.text && "mt-2.5")}>
             {keyedAttachments.map(({ key, item: file }) => (
@@ -143,16 +147,24 @@ export function UserMessageBubble(props: {
           </div>
         ) : null}
       </div>
-      {props.notSent ? (
+      {props.notSent?.onItsWay ? (
+        <div className="mt-1 text-xs text-muted-foreground" role="status" data-testid="on-its-way">
+          Sending…
+        </div>
+      ) : props.notSent ? (
         <div className="mt-1 flex items-center gap-2.5 text-xs" role="alert" data-testid="not-sent">
-          <span className="shrink-0 text-destructive">Not sent</span>
+          {props.notSent.retrying ? (
+            <span className="shrink-0 text-muted-foreground">Not sent yet, trying again</span>
+          ) : (
+            <span className="shrink-0 text-destructive">Not sent</span>
+          )}
           {props.notSent.reason ? (
             <span className="min-w-0 max-w-80 truncate text-muted-foreground" title={props.notSent.reason}>
               {props.notSent.reason}
             </span>
           ) : null}
           <TextAction onClick={props.notSent.onSendAgain} data-testid="send-again">
-            Send again
+            {props.notSent.retrying ? "Send now" : "Send again"}
           </TextAction>
           <TextAction onClick={props.notSent.onDiscard} data-testid="discard-unsent">
             Remove

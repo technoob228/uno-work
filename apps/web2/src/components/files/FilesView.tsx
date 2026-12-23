@@ -66,6 +66,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
+import { writeFileDrag } from "../files2/moveByDrag";
 import { DeleteDialog, MoveDialog, NameDialog } from "./FilesDialogs";
 import { FileViewer } from "./FileViewer";
 import { FilesNavButtons, useFilesHistory, type FilesHistory } from "./filesHistory";
@@ -1044,6 +1045,11 @@ function FolderBrowser({
       }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        // Let go over this list, a file stays where it was: the chat is not the target here.
+        if (event.dataTransfer.types.includes(INTERNAL_DRAG_TYPE) && !event.defaultPrevented) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "none";
+        }
       }}
       onDrop={(event) => currentPath && onDropInto(event, currentPath)}
     >
@@ -1348,7 +1354,15 @@ function FolderBrowser({
                   onDragStart={(event) => {
                     const paths = selected.has(entry.path) ? [...selected] : [entry.path];
                     event.dataTransfer.setData(INTERNAL_DRAG_TYPE, JSON.stringify(paths));
-                    event.dataTransfer.effectAllowed = "move";
+                    if (!environmentId) return;
+                    // The chat beside the panel takes them as attachments.
+                    writeFileDrag(event.dataTransfer, {
+                      environmentId,
+                      paths,
+                      folders: entries
+                        .filter((one) => one.kind === "directory" && paths.includes(one.path))
+                        .map((one) => one.path),
+                    });
                   }}
                   onDragOverFolder={(event) => {
                     if (entry.kind !== "directory") return;

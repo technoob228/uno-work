@@ -15,7 +15,7 @@ import {
 const FIND_DEBOUNCE_MS = 150;
 
 /** Messages on screen right now, for where a new search starts. */
-function readVisibleMessageIds(container: HTMLElement | null): ReadonlySet<string> {
+export function readVisibleMessageIds(container: HTMLElement | null): ReadonlySet<string> {
   const visible = new Set<string>();
   if (!container) return visible;
   const viewport = container.getBoundingClientRect();

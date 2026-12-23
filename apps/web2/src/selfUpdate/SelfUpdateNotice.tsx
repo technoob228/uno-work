@@ -37,6 +37,8 @@ import {
   selfUpdateQueryOptions,
   type SelfUpdateStatus,
   type SelfUpdateView,
+  type SelfUpdateWhen,
+  workingAgentsOf,
 } from "./selfUpdate";
 import { UpdateEverythingDialog } from "../updateEverything/UpdateEverythingDialog";
 
@@ -47,6 +49,8 @@ export interface SelfUpdateController {
   readonly starting: boolean;
   readonly startError: string | null;
   readonly askToUpdate: () => void;
+  /** One click, no question: agents at work finish first, otherwise right away. */
+  readonly start: () => void;
   /** Start right away, no question (the "Update now" of a waiting update). */
   readonly updateNow: () => void;
   /** Call off "Update when they finish". */
@@ -57,7 +61,11 @@ export interface SelfUpdateController {
   readonly dialog: ReactNode;
 }
 
-export function useSelfUpdate(environmentId: EnvironmentId | null): SelfUpdateController {
+export function useSelfUpdate(
+  environmentId: EnvironmentId | null,
+  options?: { readonly offerInCloudBotMode?: boolean },
+): SelfUpdateController {
+  const offerInCloudBotMode = options?.offerInCloudBotMode === true;
   const queryClient = useQueryClient();
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const primaryDescriptor = usePrimaryEnvironmentDescriptor();
@@ -80,9 +88,9 @@ export function useSelfUpdate(environmentId: EnvironmentId | null): SelfUpdateCo
 
   // The "Update now" of a waiting update. Starting one goes through the dialog.
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (when: SelfUpdateWhen) => {
       if (!environmentId) throw new Error("No computer to update.");
-      return requestSelfUpdate(environmentId, "now");
+      return requestSelfUpdate(environmentId, when);
     },
     onMutate: () => setStartError(null),
     onSuccess: (status: SelfUpdateStatus) => {
@@ -126,8 +134,9 @@ export function useSelfUpdate(environmentId: EnvironmentId | null): SelfUpdateCo
         pageLoadedAt: PAGE_LOADED_AT,
         handProtocol,
         cloudBotMode: unoWorkV2,
+        offerInCloudBotMode,
       }),
-    [handProtocol, query.data, unoWorkV2],
+    [handProtocol, offerInCloudBotMode, query.data, unoWorkV2],
   );
   const key = view && "key" in view ? view.key : null;
   const dismissed =
@@ -154,7 +163,8 @@ export function useSelfUpdate(environmentId: EnvironmentId | null): SelfUpdateCo
     starting: mutation.isPending || cancelMutation.isPending,
     startError,
     askToUpdate: () => setDialogOpen(true),
-    updateNow: () => mutation.mutate(),
+    updateNow: () => mutation.mutate("now"),
+    start: () => mutation.mutate(workingAgentsOf(query.data) > 0 ? "after-agents" : "now"),
     cancelWaiting: () => cancelMutation.mutate(),
     dismiss,
     reload,

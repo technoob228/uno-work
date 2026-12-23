@@ -31,6 +31,7 @@ import {
   appendVoiceRecordingsToPrompt,
   type VoiceRecordingForAgent,
 } from "../../mediaCapture/voiceRecording";
+import { extractSentFiles } from "../../uno2/botMessageFiles";
 import { maxMessageSeq, type OptimisticUserMessage } from "../../uno2/botStreamState";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type {
@@ -418,6 +419,11 @@ export function useSummonTurn(deps: {
       setSending(true);
       void summonBridge?.clearAnnotations?.();
       if (!hasAudio) setDraft("");
+      // It didn't go out: the words are back in the box, unless something new is typed there.
+      const wordsBack = () => {
+        if (!typed || input.cardId) return;
+        setDraft((prev) => (prev.trim() ? prev : extractSentFiles(typed).text));
+      };
 
       const commandStartedAt = Date.now();
       const keydownAt = lastKeydownAtRef.current;
@@ -468,6 +474,7 @@ export function useSummonTurn(deps: {
       if (input.cardId || input.forceBotDirect) {
         if (!activeBotId || botsUnavailable) {
           setStatusError(BOTS_UNAVAILABLE_LINE);
+          wordsBack();
           setSending(false);
           return false;
         }
@@ -484,7 +491,9 @@ export function useSummonTurn(deps: {
         } catch {
           setAwaitingSince(null);
           setOptimisticUser(null);
+          setDirectReply(null);
           setStatusError(BOTS_UNAVAILABLE_LINE);
+          wordsBack();
           return false;
         } finally {
           setCapturedScreen(null);
@@ -820,6 +829,7 @@ export function useSummonTurn(deps: {
               setAwaitingSince(null);
               setOptimisticUser(null);
               setStatusError(BOTS_UNAVAILABLE_LINE);
+              wordsBack();
             }),
           );
         }
@@ -1052,6 +1062,7 @@ export function useSummonTurn(deps: {
         setAwaitingSince(null);
         setOptimisticUser(null);
         setStatusError(BOTS_UNAVAILABLE_LINE);
+        wordsBack();
         return false;
       } finally {
         setSending(false);
