@@ -215,10 +215,13 @@ export const Route = createRootRouteWithContext<{
 
 /** Every screen wears the account's look (Lite, onboarding and the app shell alike). */
 function RootRouteView() {
+  // The Quick Bar is a line high: the notice would cover it.
+  const quickBar = useLocation({ select: (location) => location.pathname === "/summon" });
   return (
     <>
       <LookApplier />
       <RootRouteScreens />
+      {quickBar ? null : <HandsDownNotice />}
     </>
   );
 }
@@ -401,7 +404,6 @@ function RootRouteScreens() {
         {primaryEnvironmentAuthenticated ? <SlowRpcAckToastCoordinator /> : null}
         {primaryEnvironmentAuthenticated ? <StaleBundleNotice /> : null}
         <UiUpdatedNotice />
-        <HandsDownNotice />
         {primaryEnvironmentAuthenticated ? (
           <WebSocketConnectionSurface>{appShell}</WebSocketConnectionSurface>
         ) : (

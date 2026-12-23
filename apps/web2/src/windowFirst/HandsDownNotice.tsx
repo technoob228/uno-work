@@ -22,9 +22,7 @@ export function HandsDownNotice() {
       >
         <UnplugIcon />
         <AlertTitle>Uno Work isn't running on your computer</AlertTitle>
-        <AlertDescription>
-          {hands.reason} Messages you send go out once it's back.
-        </AlertDescription>
+        <AlertDescription>{hands.reason} Messages you send go out once it's back.</AlertDescription>
         <AlertAction>
           <Button size="xs" variant="ghost" onClick={openClassicInstead}>
             Open classic

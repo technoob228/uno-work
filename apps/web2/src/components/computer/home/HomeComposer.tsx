@@ -131,6 +131,7 @@ import {
 } from "../../computerSwitcher/useComputerSwitcher";
 import { useSpacesOn } from "../../../spaces";
 import { useStore } from "../../../store";
+import { SendsWhenReady } from "../../../windowFirst/SendsWhenReady";
 import { HomePlanRoomLine } from "../../chat/PlanRoomNotice";
 import { NewChatFolderPicker } from "../../chat/NewChatFolderPicker";
 import { ProviderModelPicker } from "../../chat/ProviderModelPicker";
@@ -619,10 +620,11 @@ export function HomeComposer({
         ...(voiceClips.length > 0 && voiceKey ? { voiceRecordingKey: voiceKey } : {}),
         ...(options?.inBackground ? { inBackground: true } : {}),
       });
-      // The new chat's draft owns the previews now (no revoke).
-      setImages([]);
-      setFiles([]);
-      setText("");
+      // The new chat's draft owns the previews now (no revoke). What was added
+      // while the chat was starting didn't go with it and stays here.
+      setImages((current) => current.filter((image) => !images.includes(image)));
+      setFiles((current) => current.filter((file) => !files.includes(file)));
+      setText((current) => (current === text ? "" : current));
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -958,6 +960,7 @@ export function HomeComposer({
           </button>
         </div>
       </div>
+      {starting ? <SendsWhenReady environmentId={targetEnvironmentId} /> : null}
       {minimal ? null : (
         <HomePlanRoomLine
           environmentId={targetEnvironmentId}

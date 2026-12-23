@@ -91,8 +91,25 @@ export function whenHands(
   });
 }
 
-export const retryHands = (): void => void bridge()?.retry().catch(() => undefined);
-export const openClassicInstead = (): void => void bridge()?.openClassic().catch(() => undefined);
+/**
+ * The start of a wait that has a limit (both in `Date.now`): it doesn't run
+ * out while the server is not there to be waited for.
+ */
+export function countedFrom(startedAt: number): number {
+  if (watchHands() === null) return startedAt;
+  const { readySince } = useHandsStore.getState();
+  if (readySince === null) return Date.now();
+  return Math.max(startedAt, Date.now() - (performance.now() - readySince));
+}
+
+export const retryHands = (): void =>
+  void bridge()
+    ?.retry()
+    .catch(() => undefined);
+export const openClassicInstead = (): void =>
+  void bridge()
+    ?.openClassic()
+    .catch(() => undefined);
 
 const CHECK_EVERY_MS = 15_000;
 let lastCheckAt = Number.NEGATIVE_INFINITY;
@@ -108,7 +125,9 @@ export function useHandsCheckOnLostConnection(): void {
   useEffect(() => {
     if (!lost || performance.now() - lastCheckAt < CHECK_EVERY_MS) return;
     lastCheckAt = performance.now();
-    void bridge()?.check().catch(() => undefined);
+    void bridge()
+      ?.check()
+      .catch(() => undefined);
   }, [lost]);
 }
 

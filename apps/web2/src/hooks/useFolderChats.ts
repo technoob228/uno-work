@@ -32,16 +32,14 @@ import {
   type DraftId,
 } from "../composerDraftStore";
 import { ensureEnvironmentApi } from "../environmentApi";
-import {
-  readEnvironmentServerConfig,
-  useEnvironmentProviders,
-} from "../environments/settings/serverSettings";
+import { readEnvironmentServerConfig } from "../environments/settings/serverSettings";
 import { HOME_FOLDER_TITLE } from "../lib/homeFolder";
 import { findProjectByPath, inferProjectTitleFromPath } from "../lib/projectPaths";
 import { newCommandId, newProjectId } from "../lib/utils";
 import { pickUsableDefaultModelSelection } from "../providerModels";
 import { selectProjectsAcrossEnvironments, useStore } from "../store";
 import { resolveThreadRouteTarget } from "../threadRoutes";
+import { whenComputerKnown } from "../windowFirst/computerKnown";
 import { useNewThreadHandler } from "./useHandleNewThread";
 
 export { HOME_FOLDER_TITLE };
@@ -106,6 +104,7 @@ export async function ensureFolderProjectOn(
   title?: string,
   options?: EnsureFolderProjectOptions & { readonly providers?: ReadonlyArray<ServerProvider> },
 ): Promise<ScopedProjectRef> {
+  await whenComputerKnown(environmentId);
   const existing = findProjectByPath(
     selectProjectsAcrossEnvironments(useStore.getState()).filter(
       (project) => project.environmentId === environmentId && !isAssistantProjectId(project.id),
@@ -202,7 +201,6 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
   const { handleNewThread } = useNewThreadHandler();
   const router = useRouter();
   const composer = useComposerHandleContext();
-  const providers = useEnvironmentProviders(environmentId);
 
   /** The project for `folder` on this machine, created when it isn't one yet. */
   const ensureFolderProject = useCallback(
@@ -212,9 +210,9 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
       options?: EnsureFolderProjectOptions,
     ): Promise<ScopedProjectRef> => {
       if (environmentId === null) throw new Error("No connection to the computer.");
-      return ensureFolderProjectOn(environmentId, folder, title, { ...options, providers });
+      return ensureFolderProjectOn(environmentId, folder, title, options);
     },
-    [environmentId, providers],
+    [environmentId],
   );
 
   /** A new chat in `folder` (a project already, or made one). */

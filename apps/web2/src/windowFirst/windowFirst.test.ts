@@ -6,7 +6,7 @@ import {
   readPrimaryEnvironmentDescriptor,
   resetPrimaryEnvironmentDescriptorForTests,
 } from "../environments/primary";
-import { __resetHandsForTests, handsReady, whenHandsReady } from "./hands";
+import { __resetHandsForTests, countedFrom, handsReady, whenHandsReady } from "./hands";
 import {
   __resetPrimaryComputerForTests,
   isComputerConfirmed,
@@ -34,6 +34,8 @@ let reload: ReturnType<typeof vi.fn>;
 /** The server's side: what it is and whether this window is signed in. */
 let server: { environmentId: string; label?: string; authenticated: boolean };
 let send: ReturnType<typeof vi.fn<typeof fetch>>;
+/** What the shell gives the page to sign in with. */
+let credential: string | null;
 
 function openPage(hands: DesktopHandsState | null): void {
   let current = hands;
@@ -63,7 +65,7 @@ function openPage(hands: DesktopHandsState | null): void {
     history: { replaceState: vi.fn() },
     desktopBridge: hands
       ? {
-          getLocalEnvironmentBootstrap: () => null,
+          getLocalEnvironmentBootstrap: () => credential && { bootstrapToken: credential },
           hands: {
             getState: () => current,
             onState: (listener: (next: DesktopHandsState) => void) => {
@@ -91,6 +93,7 @@ const settled = async (promise: Promise<unknown>) => {
 beforeEach(() => {
   vi.useFakeTimers();
   server = { environmentId: "mac", authenticated: true };
+  credential = null;
 });
 
 afterEach(() => {
@@ -185,6 +188,60 @@ describe("opening the computer", () => {
     expect(isComputerConfirmed()).toBe(true);
   });
 
+  it.each(["restarting", "down"] as const)(
+    "going to another screen asks nothing again while the server is %s",
+    async (status) => {
+      openPage(state("starting"));
+      const opening = openPrimaryComputer();
+      tellHands(state("ready"));
+      await opening;
+      send.mockClear();
+      tellHands(state(status));
+      const again = openPrimaryComputer();
+      expect(await settled(again)).toBe(true);
+      await expect(again).resolves.toMatchObject({ descriptor: { environmentId: "mac" } });
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("someone not signed in is asked about again", async () => {
+    openPage(state("ready"));
+    server.authenticated = false;
+    await expect(openPrimaryComputer()).resolves.toMatchObject({
+      authGateState: { status: "requires-auth" },
+    });
+    server.authenticated = true;
+    await expect(openPrimaryComputer()).resolves.toMatchObject({
+      authGateState: { status: "authenticated" },
+    });
+  });
+
+  it("a sign-in the network cut off is not a lost sign-in", async () => {
+    openPage(state("starting"));
+    credential = "from-the-shell";
+    stored.set(MEMORY, JSON.stringify(computer("mac")));
+    await openPrimaryComputer();
+    let reachable = false;
+    send.mockImplementation(async (input) => {
+      const { pathname } = new URL(String(input), window.location.href);
+      if (pathname === "/.well-known/t3/environment") return Response.json(computer("mac"));
+      if (pathname === "/api/auth/session")
+        return Response.json({ authenticated: server.authenticated, auth: {} });
+      if (!reachable) throw new TypeError("Failed to fetch");
+      server.authenticated = true;
+      return Response.json({});
+    });
+    server.authenticated = false;
+    tellHands(state("ready"));
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(isComputerConfirmed()).toBe(false);
+    reachable = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(isComputerConfirmed()).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it("a memory that can't be read is no memory", async () => {
     openPage(state("starting"));
     stored.set(MEMORY, '{"environmentId":');
@@ -274,6 +331,21 @@ describe("requests to the server while it is away", () => {
     await asked;
     expect(paths()).toContain("/api/apps");
   });
+});
+
+it("a wait with a limit counts from the server being up", () => {
+  openPage(null);
+  const pressed = Date.now();
+  vi.advanceTimersByTime(60_000);
+  expect(countedFrom(pressed)).toBe(pressed);
+
+  openPage(state("starting"));
+  expect(countedFrom(pressed)).toBe(Date.now());
+  tellHands(state("ready"));
+  const up = Date.now();
+  vi.advanceTimersByTime(10_000);
+  expect(countedFrom(pressed)).toBe(up);
+  expect(countedFrom(up + 5_000)).toBe(up + 5_000);
 });
 
 it("whenHandsReady survives a stop for good and a retry", async () => {

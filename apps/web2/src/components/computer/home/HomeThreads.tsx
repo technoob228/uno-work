@@ -59,6 +59,7 @@ import {
   type HomeThread,
 } from "./homeModel";
 import { threadDisplayTitle } from "../../sidebar/threadDisplayTitle";
+import { EmptyOnceKnown } from "../../../windowFirst/EmptyOnceKnown";
 
 /** Every chat summary, with when the person last opened it. */
 export function useHomeThreads(): { threads: HomeThread[]; now: number } {
@@ -197,11 +198,13 @@ export function ContinueCards({
   if (cards.length === 0) {
     if (hideWhenEmpty) return null;
     return (
-      <p className="rounded-2xl border border-dashed border-border/80 px-4 py-3 text-sm text-muted-foreground">
-        {withoutWaiting
-          ? "Nothing in progress yet. Type a task above and it starts here."
-          : "Nothing in progress yet. Type a task above or pick a goal, and Uno starts on it."}
-      </p>
+      <EmptyOnceKnown>
+        <p className="rounded-2xl border border-dashed border-border/80 px-4 py-3 text-sm text-muted-foreground">
+          {withoutWaiting
+            ? "Nothing in progress yet. Type a task above and it starts here."
+            : "Nothing in progress yet. Type a task above or pick a goal, and Uno starts on it."}
+        </p>
+      </EmptyOnceKnown>
     );
   }
   return (
@@ -452,10 +455,12 @@ export function NeedsYouWidget({ threads, now }: { threads: HomeThread[]; now: n
   const chatRequests = useChatRequestsWaitingCount();
   if (waiting.length === 0 && botItems.length === 0 && deployLive === 0 && chatRequests === 0) {
     return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <span className="size-2 rounded-full bg-success" aria-hidden />
-        Nothing waits for you.
-      </p>
+      <EmptyOnceKnown>
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <span className="size-2 rounded-full bg-success" aria-hidden />
+          Nothing waits for you.
+        </p>
+      </EmptyOnceKnown>
     );
   }
   return (
@@ -496,10 +501,12 @@ export function RecentChatsWidget({
   return (
     <div className="flex flex-col gap-0.5">
       {recent.length === 0 ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <MessagesSquareIcon className="size-4" />
-          No chats yet.
-        </p>
+        <EmptyOnceKnown>
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <MessagesSquareIcon className="size-4" />
+            No chats yet.
+          </p>
+        </EmptyOnceKnown>
       ) : null}
       {recent.map((thread) => {
         const pill = homeThreadStatus(thread);

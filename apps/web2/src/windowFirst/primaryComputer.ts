@@ -53,7 +53,10 @@ function remember({ descriptor, authGateState }: PrimaryComputer): void {
 }
 
 let confirmed = false;
-/** The computer the page opened as, while the server is being asked about it. */
+/**
+ * The computer the page opened as: from memory first, then in the server's own
+ * words. Every screen starts by asking for it, also while the server is away.
+ */
 let opened: PrimaryComputer | null = null;
 let settleConfirmed: () => void = () => {};
 let whenConfirmed = new Promise<void>((resolve) => (settleConfirmed = resolve));
@@ -64,7 +67,10 @@ export const whenComputerConfirmed = (): Promise<void> =>
   isComputerConfirmed() ? Promise.resolve() : whenConfirmed;
 
 function confirm(computer: PrimaryComputer): PrimaryComputer {
-  if (isWindowFirst()) remember(computer);
+  if (isWindowFirst()) {
+    remember(computer);
+    opened = computer.authGateState.status === "authenticated" ? computer : null;
+  }
   confirmed = true;
   settleConfirmed();
   return computer;
@@ -81,6 +87,9 @@ async function ask(
         readDescriptor(),
         resolveInitialServerAuthGateState(),
       ]);
+      if (opened && authGateState.status === "requires-auth" && authGateState.unanswered) {
+        throw new Error(authGateState.errorMessage);
+      }
       return { descriptor, authGateState };
     } catch (error) {
       // It is here and still fails: that is for the error screen to say.
@@ -106,8 +115,8 @@ async function confirmOpened(expected: ExecutionEnvironmentDescriptor): Promise<
 }
 
 export async function openPrimaryComputer(): Promise<PrimaryComputer> {
+  if (opened) return opened;
   if (isWindowFirst() && !confirmed) {
-    if (opened) return opened;
     const remembered = handsReady() ? null : recall();
     if (remembered) {
       opened = { descriptor: remembered, authGateState: { status: "authenticated" } };

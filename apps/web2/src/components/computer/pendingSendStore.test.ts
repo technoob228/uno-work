@@ -28,6 +28,16 @@ describe("pendingSendDecision", () => {
     expect(pendingSendDecision(pending, { ...base, composerPrompt: "" })).toBe("wait");
   });
 
+  it("doesn't count the time the server wasn't there", () => {
+    const late = { ...base, now: NOW + 5 * PENDING_SEND_TTL_MS };
+    const upAt = (at: number) => (startedAt: number) => Math.max(startedAt, at);
+    const justUp = { ...late, countedFrom: upAt(late.now - 1_000) };
+    expect(pendingSendDecision(pending, { ...justUp, ready: false })).toBe("wait");
+    expect(pendingSendDecision(pending, justUp)).toBe("send");
+    const upForLong = { ...late, countedFrom: upAt(NOW + 1_000) };
+    expect(pendingSendDecision(pending, { ...upForLong, ready: false })).toBe("drop");
+  });
+
   it("drops a stale request or one the person edited", () => {
     expect(pendingSendDecision(pending, { ...base, now: NOW + PENDING_SEND_TTL_MS + 1 })).toBe(
       "drop",

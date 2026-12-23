@@ -59,6 +59,8 @@ type ServerAuthGateState =
       status: "requires-auth";
       auth: AuthSessionState["auth"];
       errorMessage?: string;
+      /** Nobody refused: the server could not be reached. */
+      unanswered?: boolean;
     };
 
 let bootstrapPromise: Promise<ServerAuthGateState> | null = null;
@@ -260,6 +262,7 @@ async function bootstrapServerAuth(): Promise<ServerAuthGateState> {
       status: "requires-auth",
       auth: currentSession.auth,
       errorMessage: error instanceof Error ? error.message : "Authentication failed.",
+      unanswered: isTransientBootstrapError(error),
     };
   }
 }

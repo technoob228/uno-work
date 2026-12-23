@@ -107,6 +107,7 @@ import {
 import { QuickPinPopover } from "./QuickPinPopover";
 import { SIDEBAR_ROW_CLASS, SIDEBAR_SECTION_LABEL_CLASS, sidebarRowStateClass } from "./sidebarRow";
 import { threadDisplayTitle } from "../components/sidebar/threadDisplayTitle";
+import { EmptyOnceKnown } from "../windowFirst/EmptyOnceKnown";
 
 const MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
 
@@ -219,9 +220,11 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
     <section className="flex flex-col gap-0.5" data-testid="block-needs-you" aria-label="Needs you">
       <BlockHeader label="Needs you" />
       {rows.length === 0 && more === 0 ? (
-        <p className="flex h-[var(--uno-row-h,2rem)] items-center px-2 text-[13px] text-muted-foreground">
-          Nothing waits for you
-        </p>
+        <EmptyOnceKnown>
+          <p className="flex h-[var(--uno-row-h,2rem)] items-center px-2 text-[13px] text-muted-foreground">
+            Nothing waits for you
+          </p>
+        </EmptyOnceKnown>
       ) : (
         <ul role="list" className="flex flex-col gap-px">
           {shown}

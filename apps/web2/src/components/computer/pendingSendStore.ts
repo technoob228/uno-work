@@ -53,12 +53,20 @@ export const usePendingSendStore = create<PendingSendState>((set) => ({
  */
 export function pendingSendDecision(
   pending: PendingSend | null,
-  input: { draftId: DraftId | null; composerPrompt: string; ready: boolean; now: number },
+  input: {
+    draftId: DraftId | null;
+    composerPrompt: string;
+    ready: boolean;
+    now: number;
+    /** Moves the start of the wait to when there was a server to wait for. */
+    countedFrom?: (startedAt: number) => number;
+  },
 ): "send" | "wait" | "drop" | "ignore" {
   if (pending === null || input.draftId === null || pending.draftId !== input.draftId) {
     return "ignore";
   }
-  if (input.now - pending.requestedAt > PENDING_SEND_TTL_MS) return "drop";
+  const since = input.countedFrom?.(pending.requestedAt) ?? pending.requestedAt;
+  if (input.now - since > PENDING_SEND_TTL_MS) return "drop";
   if (!input.ready) return "wait";
   if (input.composerPrompt.trim() !== pending.prompt.trim()) {
     // Not synced into the composer yet, or edited by the person.

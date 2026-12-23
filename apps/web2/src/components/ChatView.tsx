@@ -331,6 +331,8 @@ import {
 import { QueuedMessagesList } from "./chat/QueuedMessagesList";
 import { selfUpdateBannerItem, useSelfUpdate } from "../selfUpdate/SelfUpdateNotice";
 import { threadDisplayTitle } from "./sidebar/threadDisplayTitle";
+import { countedFrom, isWindowFirst } from "../windowFirst/hands";
+import { SendsWhenReady } from "../windowFirst/SendsWhenReady";
 
 const IMAGE_ONLY_BOOTSTRAP_PROMPT =
   "[User attached one or more files or images without additional text. Respond using the conversation context and the attachment(s).]";
@@ -3345,6 +3347,11 @@ export default function ChatView(props: ChatViewProps) {
     ],
   );
 
+  const isLinkDown = () =>
+    !readEnvironmentApi(environmentId) ||
+    activeEnvironmentUnavailable ||
+    isEnvironmentLinkKnownDown(environmentId);
+
   /**
    * `queued`: a message from "Up next" (queuedMessageStore.ts) goes instead of
    * the composer's content — the composer, whatever is typed in it now, stays.
@@ -3367,15 +3374,21 @@ export default function ChatView(props: ChatViewProps) {
     }
     // Offline: a plain message to an existing chat goes to the outbox (below);
     // everything else still needs the link.
-    const linkDown =
-      !api || activeEnvironmentUnavailable || isEnvironmentLinkKnownDown(environmentId);
+    const linkDown = isLinkDown();
     // An "Up next" message never goes to the outbox: it stays first in the
     // queue (held, Send now) - one message is in one place only.
     if (linkDown && queued) {
       keepQueued();
       return;
     }
-    if (linkDown && !isServerThread) return;
+    if (linkDown && !isServerThread) {
+      // "Window first": the server may still be starting. Goes once it is up.
+      if (isWindowFirst() && draftId) {
+        const backToHome = intent === "background-home";
+        usePendingSendStore.getState().request(draftId, promptRef.current, { backToHome });
+      }
+      return;
+    }
     const offlineLabel = activeEnvironmentUnavailableLabel ?? "the computer";
     if (linkDown && activePendingProgress) {
       setThreadError(activeThread.id, `Answer once ${offlineLabel} is back online.`);
@@ -4382,10 +4395,11 @@ export default function ChatView(props: ChatViewProps) {
         activeProject != null &&
         !isSendBusy &&
         !isConnecting &&
-        !activeEnvironmentUnavailable &&
+        !isLinkDown() &&
         !sendInFlightRef.current &&
         composerRef.current?.getSendContext() != null,
       now: Date.now(),
+      countedFrom,
     });
     if (decision === "ignore") return;
     if (decision === "wait") {
@@ -5731,6 +5745,10 @@ export default function ChatView(props: ChatViewProps) {
                       onStop={() => void onStopGoal()}
                       onDismiss={() => setDismissedGoalId(threadGoal.goalId)}
                     />
+                  ) : null}
+                  {pendingSend?.draftId === draftId &&
+                  pendingSend.prompt.trim() === promptRef.current.trim() ? (
+                    <SendsWhenReady environmentId={environmentId} />
                   ) : null}
                   <div className="relative z-10">
                     {importedSource !== null ? (
