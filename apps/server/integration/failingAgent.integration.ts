@@ -25,6 +25,7 @@ import { ServerConfig } from "../src/config.ts";
 import { makeCursorAdapter } from "../src/provider/Layers/CursorAdapter.ts";
 import { makeCustomHarnessAdapter } from "../src/provider/Layers/CustomHarnessAdapter.ts";
 import { makeHermesAdapter } from "../src/provider/Layers/HermesAdapter.ts";
+import type { HarnessSandboxPolicyShape } from "../src/provider/Services/HarnessSandboxPolicy.ts";
 import { ServerSettingsService } from "../src/serverSettings.ts";
 import {
   makeOrchestrationIntegrationHarness,
@@ -87,6 +88,8 @@ interface FailingAgentOptions {
   readonly kind?: Kind;
   /** Every process takes a second to start. */
   readonly slowStart?: boolean;
+  /** The projects the chats' assistant is held to now; null = all of them. */
+  readonly projects?: () => ReadonlyArray<string> | null;
 }
 
 /** The agent on disk, and daemons that run it: one after another on the same files, or just one. */
@@ -117,9 +120,40 @@ export const makeFailingAgent = (options: FailingAgentOptions = {}) =>
             })
           : yield* makeCustomHarnessAdapter(
               Schema.decodeSync(CustomHarnessSettings)({ command: binaryPath, args: [] }),
-              { instanceId: instanceOf(kind), displayName: "Failing", environment },
+              {
+                instanceId: instanceOf(kind),
+                displayName: "Failing",
+                environment,
+                interruptSettleTimeoutMs: 700,
+              },
             );
     });
+
+    // In place of bwrap: runs what it was given to run, and holds it to nothing.
+    const bwrapPath = path.join(directory, "bwrap");
+    yield* fileSystem.writeFileString(
+      bwrapPath,
+      `#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n`,
+    );
+    yield* fileSystem.chmod(bwrapPath, 0o755);
+    const sandboxPolicy: HarnessSandboxPolicyShape = {
+      runtimeCeiling: () => Effect.succeed(null),
+      decide: () =>
+        Effect.sync(() => {
+          const writableDirs = options.projects?.() ?? null;
+          if (writableDirs === null) return { _tag: "none" as const };
+          const plan = {
+            bwrapPath,
+            home: directory,
+            cwd: directory,
+            writableDirs,
+            hiddenDirs: [],
+            tmpDir: directory,
+            assistantProjectId: PROJECT_ID,
+          };
+          return { _tag: "sandbox" as const, plan };
+        }).pipe(Effect.delay("100 millis")),
+    };
 
     const startDaemon = (restartOn?: string) =>
       Effect.gen(function* () {
@@ -130,6 +164,7 @@ export const makeFailingAgent = (options: FailingAgentOptions = {}) =>
             makeOrchestrationIntegrationHarness({
               adapter,
               ...(restartOn === undefined ? {} : { restartOn }),
+              ...(options.projects ? { sandboxPolicy } : {}),
             }),
           ),
         );

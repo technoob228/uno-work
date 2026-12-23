@@ -246,6 +246,12 @@ export interface AcpAgentProfile {
   readonly computerWorkspace?: boolean;
 }
 
+/**
+ * How long an agent may take to end its turn after Stop. Then its process goes:
+ * it held every later message of the chat for ever.
+ */
+const ACP_AGENT_INTERRUPT_SETTLE_TIMEOUT_MS = 10_000;
+
 export interface AcpAgentAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly displayName: string;
@@ -262,6 +268,8 @@ export interface AcpAgentAdapterOptions {
     readonly cwd: string;
   }) => ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly nativeEventLogger?: EventNdjsonLogger;
+  /** Test hook, see ACP_AGENT_INTERRUPT_SETTLE_TIMEOUT_MS. */
+  readonly interruptSettleTimeoutMs?: number;
   /**
    * The Uno Work environment brief. ACP has no system-prompt slot, so it
    * rides as a leading text block on the first prompt of a fresh session
@@ -325,6 +333,8 @@ interface SessionContext {
   replaced: boolean;
   /** Done when `stopped` is set: with the reason when the agent ended by itself. */
   readonly ended: Deferred.Deferred<string | undefined>;
+  /** The turn that runs, if any: done when it is over. */
+  turnOver: Deferred.Deferred<void> | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -416,6 +426,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const serverConfig = yield* Effect.service(ServerConfig);
     const nativeEventLogger = options.nativeEventLogger;
+    const interruptSettleTimeoutMs =
+      options.interruptSettleTimeoutMs ?? ACP_AGENT_INTERRUPT_SETTLE_TIMEOUT_MS;
 
     const sessions = new Map<ThreadId, SessionContext>();
     const threadLocksRef = yield* SynchronizedRef.make(new Map<string, Semaphore.Semaphore>());
@@ -494,7 +506,11 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
       return Effect.succeed(ctx);
     };
 
-    const stopSessionInternal = (ctx: SessionContext, failure?: string) =>
+    const stopSessionInternal = (
+      ctx: SessionContext,
+      failure?: string,
+      exitKind: "graceful" | "error" = failure === undefined ? "graceful" : "error",
+    ) =>
       Effect.gen(function* () {
         if (ctx.stopped) return;
         ctx.stopped = true;
@@ -512,9 +528,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           provider: PROVIDER,
           threadId: ctx.threadId,
           payload:
-            failure === undefined
+            exitKind === "graceful" || failure === undefined
               ? { exitKind: "graceful" }
-              : { exitKind: "error", reason: failure },
+              : { exitKind, reason: failure },
         });
       });
 
@@ -1001,6 +1017,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             stopped: false,
             replaced: false,
             ended: yield* Deferred.make<string | undefined>(),
+            turnOver: undefined,
             pendingHarnessInstructions: joinNotes(
               resumeSessionId !== undefined && started.sessionId === resumeSessionId
                 ? undefined
@@ -1488,6 +1505,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             }
             const session = liveCtx;
             yield* handOver;
+            const turnOver = yield* Deferred.make<void>();
+            session.turnOver = turnOver;
             const withItsSession = whenSessionEnds(session, endAsStopped(session));
             // The prompt ends with its session, or it would hold the lock
             // of this chat for an agent that is gone.
@@ -1501,7 +1520,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                 ),
               ),
               withItsSession,
-            ).pipe(endStartedTurn(emitEnd));
+            ).pipe(endStartedTurn(emitEnd), Effect.ensuring(Deferred.succeed(turnOver, undefined)));
           }),
         );
       });
@@ -1537,7 +1556,25 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         const ctx = yield* requireSession(threadId);
         yield* settleAsCancelled(ctx.pendingApprovals);
         yield* settleUserInputs(ctx.pendingUserInputs);
+        const { turnOver } = ctx;
         yield* Effect.ignore(ctx.acp.cancel);
+        if (turnOver === undefined) return;
+        const over = yield* Deferred.await(turnOver).pipe(
+          Effect.timeoutOption(interruptSettleTimeoutMs),
+        );
+        if (Option.isSome(over)) return;
+        yield* Effect.logWarning("acp agent did not end its turn after Stop; restarting it").pipe(
+          Effect.annotateLogs({
+            provider: PROVIDER,
+            threadId,
+            timeoutMs: interruptSettleTimeoutMs,
+          }),
+        );
+        // The turn reads stopped, and what was sent since goes to the next process.
+        yield* withThreadLock(
+          threadId,
+          stopSessionInternal(ctx, `${options.displayName} did not stop when asked`, "graceful"),
+        );
       });
 
     const respondToRequest: AcpAgentAdapterShape["respondToRequest"] = (
@@ -1596,10 +1633,13 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         return { threadId, turns: ctx.turns };
       });
 
-    const stopSession: AcpAgentAdapterShape["stopSession"] = (threadId) =>
+    const stopSession: AcpAgentAdapterShape["stopSession"] = (threadId, replaced = false) =>
       withThreadLock(
         threadId,
-        Effect.flatMap(requireSession(threadId), (ctx) => stopSessionInternal(ctx)),
+        Effect.flatMap(requireSession(threadId), (ctx) => {
+          ctx.replaced = replaced;
+          return stopSessionInternal(ctx);
+        }),
       );
 
     const listSessions: AcpAgentAdapterShape["listSessions"] = () =>

@@ -145,9 +145,11 @@ export interface ProviderAdapterShape<TError> {
   ) => Effect.Effect<void, TError>;
 
   /**
-   * Stop one provider session.
+   * Stop one provider session. `replaced`: the chat goes on in a new one, so
+   * the turn that runs says it was cut off, and the messages that wait here
+   * (`holdsMessages`) go there.
    */
-  readonly stopSession: (threadId: ThreadId) => Effect.Effect<void, TError>;
+  readonly stopSession: (threadId: ThreadId, replaced?: boolean) => Effect.Effect<void, TError>;
 
   /**
    * List currently active provider sessions for this adapter.

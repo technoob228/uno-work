@@ -342,6 +342,69 @@ it.live("hermes: a message that waited goes to a new agent when the old one igno
   ),
 );
 
+for (const kind of [CUSTOM_HARNESS_DRIVER_KIND, "hermes"] as const) {
+  it.live(`${kind}: an agent that ignores Stop gives way to a new one for the next messages`, () =>
+    withFailingAgent(
+      (harness, notes) =>
+        Effect.gen(function* () {
+          const chat = yield* startedWith(harness, kind, "on stop ignore");
+          yield* pressStop(harness, chat);
+          yield* send(harness, chat, "hello 2", 2);
+          yield* send(harness, chat, "hello 3", 3);
+          const thread = yield* harness.waitForThread(
+            chat,
+            (thread) => answered(thread) && replies(thread).length === 2,
+          );
+          assert.deepEqual(replies(thread), ["All good: hello 2", "All good: hello 3"]);
+          assert.equal(failuresIn(thread), 0);
+          assert.deepEqual(yield* errorsShown(harness, chat), []);
+          const [first, ...rest] = notes("prompts").map((line) => line.split(" ")[0]);
+          assert.equal(rest.length, 2);
+          assert.equal(new Set(rest).size, 1, "one new agent for both");
+          assert.notInclude(rest, first);
+          assert.throws(() => process.kill(Number(first), 0), /ESRCH/);
+        }),
+      { kind },
+    ),
+  );
+}
+
+it.live("hermes: messages that waited when its projects changed are answered, once each", () => {
+  let projects: ReadonlyArray<string> | null = null;
+  return withFailingAgent(
+    (harness, notes) =>
+      Effect.gen(function* () {
+        const chat = yield* startedWith(harness, "hermes", "on stop ignore");
+        yield* send(harness, chat, "hello 2", 2);
+        yield* send(harness, chat, "hello 3", 3);
+        yield* Effect.sleep("300 millis");
+        projects = ["/somewhere"];
+        yield* send(harness, chat, "hello 4", 4);
+        yield* harness.waitForThread(chat, (thread) => replies(thread).length === 3);
+        yield* Effect.sleep("1 second");
+        const thread = yield* harness.waitForThread(chat, answered);
+        assert.deepEqual(replies(thread), [
+          "All good: hello 2",
+          "All good: hello 3",
+          "All good: hello 4",
+        ]);
+        // The one the change cut off says so.
+        assert.deepEqual(
+          thread.activities.flatMap((activity) =>
+            activity.kind === "provider.turn.start.failed" ? [detailOf(activity)] : [],
+          ),
+          ["The agent was restarted before it finished this message."],
+        );
+        assert.deepEqual(yield* errorsShown(harness, chat), []);
+        const [first, ...rest] = notes("prompts").map((line) => line.split(" ")[0]);
+        assert.equal(rest.length, 3);
+        assert.equal(new Set(rest).size, 1, "one new agent for all of them");
+        assert.notInclude(rest, first);
+      }),
+    { kind: "hermes", projects: () => projects },
+  );
+});
+
 it.live("a chat reads failed when the agent exits before it says a word", () =>
   withFailingAgent(
     (harness) =>

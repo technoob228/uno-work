@@ -41,6 +41,10 @@ import { ProviderAdapterRegistry } from "../src/provider/Services/ProviderAdapte
 import { ProviderSessionDirectoryLive } from "../src/provider/Layers/ProviderSessionDirectory.ts";
 import { ServerSettingsService } from "../src/serverSettings.ts";
 import { makeProviderServiceLive } from "../src/provider/Layers/ProviderService.ts";
+import {
+  HarnessSandboxPolicy,
+  type HarnessSandboxPolicyShape,
+} from "../src/provider/Services/HarnessSandboxPolicy.ts";
 import { makeCodexAdapter } from "../src/provider/Layers/CodexAdapter.ts";
 import {
   NoOpProviderEventLoggers,
@@ -238,6 +242,8 @@ interface MakeOrchestrationIntegrationHarnessOptions {
   readonly adapter?: ProviderAdapterShape<ProviderAdapterError>;
   /** The files another daemon left: this one starts on them, as after a restart. */
   readonly restartOn?: string;
+  /** What the chats' agents may see, as an assistant's projects tell it. */
+  readonly sandboxPolicy?: HarnessSandboxPolicyShape;
 }
 
 export const makeOrchestrationIntegrationHarness = (
@@ -309,6 +315,11 @@ export const makeOrchestrationIntegrationHarness = (
           Layer.provide(fakeRegistry!),
           Layer.provide(AnalyticsService.layerTest),
           Layer.provide(providerEventLoggersLayer),
+          Layer.provide(
+            options?.sandboxPolicy
+              ? Layer.succeed(HarnessSandboxPolicy, options.sandboxPolicy)
+              : Layer.empty,
+          ),
         );
 
     const checkpointStoreLayer = CheckpointStoreLive.pipe(Layer.provide(VcsDriverRegistry.layer));

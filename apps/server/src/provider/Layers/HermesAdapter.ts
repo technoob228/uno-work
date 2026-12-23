@@ -1891,11 +1891,12 @@ export function makeHermesAdapter(
         return { threadId, turns: ctx.turns };
       });
 
-    const stopSession: HermesAdapterShape["stopSession"] = (threadId) =>
+    const stopSession: HermesAdapterShape["stopSession"] = (threadId, replaced = false) =>
       withThreadLock(
         threadId,
         Effect.gen(function* () {
           const ctx = yield* requireSession(threadId);
+          ctx.replaced = replaced;
           yield* stopSessionInternal(ctx);
         }),
       );

@@ -976,7 +976,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       from: started === "none" ? "none" : "sandbox",
       to: decision._tag,
     });
-    yield* adapter.stopSession(threadId).pipe(
+    yield* adapter.stopSession(threadId, true).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("provider.session.sandbox-restart-stop-failed", {
           threadId,
@@ -1023,7 +1023,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       from: started,
       to: decision._tag,
     });
-    yield* adapter.stopSession(threadId).pipe(
+    yield* adapter.stopSession(threadId, true).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("provider.session.computer-restart-stop-failed", {
           threadId,
