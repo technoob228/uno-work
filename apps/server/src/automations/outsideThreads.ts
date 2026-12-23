@@ -32,6 +32,8 @@ export const OUTSIDE_THREADS_KEEP = 50_000;
 export interface OutsideThreadsShape {
   readonly has: (threadId: string) => Effect.Effect<boolean>;
   readonly mark: (threadId: string) => Effect.Effect<void>;
+  /** The same, for a chat where a group's members write ({@link OutsideMark}). */
+  readonly markMembers: (threadId: string) => Effect.Effect<void>;
   /**
    * The person trusts the chat again. Same write as `mark`; a write that
    * fails keeps the mark. Nothing changes while the file can't be read.
@@ -86,25 +88,52 @@ export const makeOutsideThreads = (file: string, keep = OUTSIDE_THREADS_KEEP) =>
         set.clear();
         for (const id of next) set.add(id);
       });
+    const add = (marks: ReadonlyArray<string>) =>
+      lock.withPermits(1)(
+        Effect.gen(function* () {
+          const missing = marks.filter((mark) => !set.has(mark));
+          if (missing.length === 0 || unreadable) return;
+          yield* save([...ids, ...missing].slice(-keep));
+        }),
+      );
     const shape: OutsideThreadsShape = {
       has: (threadId) => Effect.sync(() => unreadable || set.has(threadId)),
-      mark: (threadId) =>
-        lock.withPermits(1)(
-          Effect.gen(function* () {
-            if (set.has(threadId) || unreadable) return;
-            yield* save([...ids, threadId].slice(-keep));
-          }),
-        ),
+      mark: (threadId) => add([threadId]),
+      markMembers: (threadId) => add([membersMark(threadId), threadId]),
       unmark: (threadId) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
             if (!set.has(threadId) || unreadable) return;
-            yield* save(ids.filter((id) => id !== threadId));
+            yield* save(ids.filter((id) => id !== threadId && id !== membersMark(threadId)));
           }),
         ),
     };
     return shape;
   });
+
+/** Beside a chat's id in the list: people of a messenger group write in that chat. */
+const membersMark = (threadId: string) => `members:${threadId}`;
+
+/** Who else's words a chat holds: a group's members, some other outside text, nobody's. */
+export type OutsideMark = "members" | "text" | null;
+
+/**
+ * The marks for code built below this service (the harness drivers): the file
+ * as it is now. Fails closed like {@link makeOutsideThreads}.
+ */
+export async function readOutsideMark(stateDir: string, threadId: string): Promise<OutsideMark> {
+  try {
+    const raw: unknown = JSON.parse(
+      await fs.readFile(path.join(stateDir, OUTSIDE_THREADS_FILE), "utf8"),
+    );
+    if (typeof raw !== "object" || raw === null || !("threads" in raw)) return "text";
+    const ids = parseOutsideThreads(raw);
+    if (ids.includes(membersMark(threadId))) return "members";
+    return ids.includes(threadId) ? "text" : null;
+  } catch (error) {
+    return (error as { code?: string }).code === "ENOENT" ? null : "text";
+  }
+}
 
 export const OutsideThreadsLive = Layer.effect(
   OutsideThreads,

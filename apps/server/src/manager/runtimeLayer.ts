@@ -68,10 +68,11 @@ export const ManagerLayerLive = Layer.mergeAll(
   // Outbound channel (HTTP notify + forwarder) on top of the Telegram sender.
   Layer.provideMerge(ConnectorNotifyServiceLive),
   Layer.provideMerge(ManagerTelegramServiceLive),
-  // Chats holding a stranger's text (site forms, webhooks, group members the
-  // owner let in): their tools ask. Below the Telegram connector, which marks them.
-  Layer.provideMerge(OutsideThreadsLive),
   Layer.provideMerge(ManagerSlackServiceLive),
+  // Chats holding a stranger's text (site forms, webhooks, group members the
+  // owner let in): their tools ask. Below both connectors, which mark them:
+  // above one of them it would silently never mark (`slackMembersLive.test.ts`).
+  Layer.provideMerge(OutsideThreadsLive),
   Layer.provideMerge(ManagerApprovalServiceLive),
   // The account's default AI: what chats the assistant starts run on.
   Layer.provideMerge(ManagerAccountDefaultAiLive),

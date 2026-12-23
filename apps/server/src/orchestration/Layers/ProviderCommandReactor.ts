@@ -61,6 +61,7 @@ import {
   findAskCardQuestion,
   isAskCardRequest,
 } from "../../assistants/askCards.ts";
+import { readOutsideMark } from "../../automations/outsideThreads.ts";
 import {
   botMicrothreadEnabled,
   prepareBotMicrothreadTurn,
@@ -992,9 +993,13 @@ const make = Effect.gen(function* () {
         isUnoDispatcherThread(thread) ? dispatcherHistory(thread) : Effect.succeed(thread.messages),
       ]);
       const latestUser = [...thread.messages].toReversed().find((msg) => msg.role === "user");
+      const outsideMark = yield* Effect.promise(() =>
+        readOutsideMark(serverConfig.stateDir, thread.id),
+      );
       microthreadPrompt = yield* Effect.promise(() =>
         prepareBotMicrothreadTurn({
           stateDir: serverConfig.stateDir,
+          outsideText: outsideMark !== null,
           botProjectId: thread.projectId,
           ...(project?.title ? { botTitle: project.title } : {}),
           workspaceRoot: project?.workspaceRoot ?? null,

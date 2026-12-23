@@ -8,6 +8,11 @@
 
 ---
 
+## v0.0.225 — 2026-12-23
+
+- **Your own computer: fewer questions, and the right ones.** A chat with full access downloads to a temporary folder or Downloads, installs into a project's virtual environment and changes a project's everyday git settings at once. A command that steps into another folder first is judged by where it really runs, a script handed to a shell is read, and sending a key file somewhere always asks.
+- **The assistant in groups.** When someone you let in writes to your assistant in a Telegram group or a Slack channel, it answers from what it knows. There the assistant has no commands, files, browser or connected services of yours, keeps nothing they say in its memory and sends no files; work on the computer starts only after your OK. In a group tied to a project instead of the assistant, a Claude or Codex agent can read that project's files and asks you before it changes anything. Your own chat with the assistant works as before.
+
 ## v0.0.224 — 2026-12-23
 
 - **Agents work without a question at every step.** What you asked for in the chat is the answer: sharing an app or a site, a link, a database, a Telegram group no longer wait for Allow. Only deleting for good still asks, and so does a chat that holds a stranger's text. On your own computer a chat with full access pushes to git and installs packages by name at once; sudo, keys, changes outside the allowed folders and a push that deletes or overwrites still ask. Want to confirm something yourself, such as email or anything that goes on the internet? Turn it on in Settings → AI → Ask me first.

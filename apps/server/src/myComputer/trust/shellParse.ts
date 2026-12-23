@@ -31,6 +31,12 @@ export interface Word {
 export interface Redirect {
   readonly op: string;
   readonly target: Word;
+  /** `<<`: the text given to the command. */
+  readonly body?: string | undefined;
+  /** The shell puts something of its own into that text first. */
+  readonly filledIn?: boolean;
+  /** The number before it: `3<`; none: the usual one. */
+  readonly fd?: string | undefined;
 }
 
 export interface Segment {
@@ -38,6 +44,11 @@ export interface Segment {
   readonly redirects: ReadonlyArray<Redirect>;
   /** Its input comes from the previous command through a pipe. */
   readonly piped: boolean;
+  /** What ends it: `|`, `&`, `;`, … (null: the end of the line or a bracket). */
+  readonly end: string | null;
+  /** `(` opened right before it and `)` closed right after: a `cd` stays inside. */
+  readonly opens: number;
+  readonly closes: number;
 }
 
 export interface ParsedShell {
@@ -97,12 +108,13 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 type Token =
   | { readonly kind: "word"; readonly word: Word }
-  | { readonly kind: "op"; readonly op: string };
+  | { readonly kind: "op"; readonly op: string; readonly fd?: string | undefined };
 
 interface Pending {
   readonly delimiter: string;
   readonly stripTabs: boolean;
   readonly quoted: boolean;
+  readonly word?: Word;
 }
 
 /** `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"` (not `1<<2`). */
@@ -183,6 +195,17 @@ function matchParen(source: string, start: number): number {
   return -1;
 }
 
+const unescaped = (_: string, letter: string) => (letter === "\n" ? "" : letter);
+
+/** The next backtick that isn't escaped, or -1. */
+function closingTick(text: string, start: number): number {
+  for (let at = start; at < text.length; at += 1) {
+    if (text[at] === "\\") at += 1;
+    else if (text[at] === "`") return at;
+  }
+  return -1;
+}
+
 export function parseShell(source: string, home: string): ParsedShell {
   const tokens: Array<Token> = [];
   const substitutions: Array<string> = [];
@@ -190,6 +213,10 @@ export function parseShell(source: string, home: string): ParsedShell {
   let parens = false;
   let hiddenCode = false;
   let broken = false;
+  /** A heredoc's text, by its delimiter. */
+  const bodies = new Map<Word, string>();
+  /** The ones with a `$x` or a `$( )` in them. */
+  const filledIn = new Set<Word>();
   let i = 0;
   /** The next word is a heredoc's delimiter. */
   let delimiterNext: { stripTabs: boolean } | null = null;
@@ -212,7 +239,25 @@ export function parseShell(source: string, home: string): ParsedShell {
       }
       if (!closed) broken = true;
       const text = body.join("\n");
-      if (!doc.quoted && (text.includes("$(") || text.includes("`"))) hiddenCode = true;
+      if (doc.word !== undefined) {
+        // Unquoted, `\$` and `` \` `` reach the command as `$` and a backtick.
+        bodies.set(doc.word, doc.quoted ? text : text.replace(/\\([$`\\]|\n)/g, unescaped));
+        if (!doc.quoted && /(^|[^\\])(\\\\)*[$`]/.test(text)) filledIn.add(doc.word);
+      }
+      if (doc.quoted) continue;
+      // The shell runs `$( )` in an unquoted text before anyone reads it.
+      for (let at = 0; at < text.length; at += 1) {
+        if (text[at] === "\\") at += 1;
+        else if (text[at] === "`" || text.startsWith("$(", at)) {
+          const tick = text[at] === "`";
+          const from = at + (tick ? 1 : 2);
+          const end = tick ? closingTick(text, from) : matchParen(text, from);
+          hiddenCode = true;
+          if (end < 0) break;
+          substitutions.push(text.slice(from, end));
+          at = end;
+        }
+      }
     }
   };
 
@@ -444,7 +489,7 @@ export function parseShell(source: string, home: string): ParsedShell {
     }
     const op = OPERATORS.find((candidate) => source.startsWith(candidate, i));
     if (op !== undefined) {
-      tokens.push({ kind: "op", op });
+      tokens.push({ kind: "op", op, fd: fd?.[0] });
       i += op.length;
       if (op === "(" || op === ")") parens = true;
       if (op === "<<" || op === "<<-") delimiterNext = { stripTabs: op === "<<-" };
@@ -456,6 +501,7 @@ export function parseShell(source: string, home: string): ParsedShell {
         delimiter: word.text,
         stripTabs: delimiterNext.stripTabs,
         quoted: word.quoted,
+        word,
       });
       delimiterNext = null;
     }
@@ -471,9 +517,11 @@ export function parseShell(source: string, home: string): ParsedShell {
   let redirects: Array<Redirect> = [];
   let piped = false;
   let nextPiped = false;
-  const flush = () => {
+  let opens = 0;
+  const flush = (end: string | null = null) => {
     if (words.length > 0 || redirects.length > 0) {
-      segments.push({ words, redirects, piped });
+      segments.push({ words, redirects, piped, end, opens, closes: 0 });
+      opens = 0;
     }
     words = [];
     redirects = [];
@@ -488,17 +536,36 @@ export function parseShell(source: string, home: string): ParsedShell {
     }
     if (CONTROL_OPS.has(token.op)) {
       nextPiped = token.op === "|" || token.op === "|&";
-      flush();
+      const count = segments.length;
+      flush(token.op);
+      // `(cd x) | y`, `(cd x) &`: the operator ends what the bracket closed.
+      const last = segments[count - 1];
+      if (segments.length === count && last !== undefined && last.closes > 0 && last.end === null) {
+        segments[count - 1] = { ...last, end: token.op };
+      }
       continue;
     }
     if (token.op === "(" || token.op === ")") {
       flush();
+      if (token.op === "(") opens += 1;
+      else if (opens > 0) opens -= 1;
+      else {
+        const last = segments[segments.length - 1];
+        if (last !== undefined)
+          segments[segments.length - 1] = { ...last, closes: last.closes + 1 };
+      }
       continue;
     }
     if (REDIRECT_OPS.has(token.op)) {
       const target = tokens[t + 1];
       if (target?.kind === "word") {
-        redirects.push({ op: token.op, target: target.word });
+        redirects.push({
+          op: token.op,
+          target: target.word,
+          body: bodies.get(target.word),
+          filledIn: filledIn.has(target.word),
+          fd: token.fd,
+        });
         t += 1;
       } else {
         broken = true;

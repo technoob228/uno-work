@@ -56,6 +56,8 @@ import type * as EffectAcpSchema from "effect-acp/schema";
 import { readAssistantLlmProvider } from "@t3tools/shared/assistantLlm";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import type { OutsideMark } from "../../automations/outsideThreads.ts";
+import { UNO_WORK_MCP_SERVER_NAME } from "../../unoWork/constants.ts";
 import { hermesWorkspaceOptions, joinNotes } from "../../myComputer/computerWorkspaceHarness.ts";
 import { ServerConfig } from "../../config.ts";
 import {
@@ -88,6 +90,8 @@ import {
   hermesEnvironmentHint,
   resumableSessionId,
   HERMES_DISPATCHER_DISABLED_TOOLSETS,
+  HERMES_OUTSIDE_TEXT_DISABLED_TOOLSETS,
+  HERMES_OUTSIDE_TEXT_NOTE,
   HERMES_DISPATCHER_MCP_TOOLS,
   HERMES_MODE_DONT_ASK,
   type HermesLlmRoute,
@@ -198,6 +202,13 @@ export interface HermesAdapterLiveOptions {
     readonly cwd: string;
     readonly sandboxed?: boolean;
   }) => Readonly<Record<string, number>>;
+  /**
+   * Whose words besides the owner's this chat holds, read at the time of the
+   * call (`automations/outsideThreads.ts`). With a group's members, and in an
+   * assistant's conversation with any outside text, the session gets no tools
+   * of this computer and no servers but Uno's own. Absent (tests): nobody's.
+   */
+  readonly outsideMark?: (threadId: string) => Effect.Effect<OutsideMark>;
   readonly resolveLlmRoute?: (input: {
     readonly threadId: ThreadId;
     readonly provider: AssistantLlmProvider;
@@ -233,7 +244,7 @@ export interface HermesAdapterLiveOptions {
 }
 
 /** Marker of an assistant workspace (AssistantService): its NOTES.md is the assistant's memory. */
-const ASSISTANT_WORKSPACE_MARKER = ".uno-assistant.json";
+export const ASSISTANT_WORKSPACE_MARKER = ".uno-assistant.json";
 
 /** `{"projectId": "assistant-…"}` in the folder's marker, or null. */
 export function assistantProjectIdOfMarker(raw: string): string | null {
@@ -315,6 +326,16 @@ interface HermesSessionContext {
    * next turn.
    */
   projectsSeen: string | null | undefined;
+  /**
+   * Whether the folder is an assistant's own: there any outside text closes
+   * the tools, not only a group's members ({@link closedToOutsiders}).
+   */
+  readonly inAssistantWorkspace: boolean;
+  /**
+   * Built with all its tools, for the owner alone: once the chat holds other
+   * people's words it is not used again (`hasSession`).
+   */
+  readonly ownerOnly: boolean;
   /** The last turn that has streamed assistant text (the 402 check looks at a turn's first text only). */
   replyTextTurnId: TurnId | undefined;
   /** The last turn whose `turn.completed` has gone out. */
@@ -653,6 +674,12 @@ export function makeHermesAdapter(
         return model;
       });
 
+    /** The session goes without the owner's tools ({@link HERMES_OUTSIDE_TEXT_DISABLED_TOOLSETS}). */
+    const closedToOutsiders = (threadId: string, assistantWorkspace: boolean) =>
+      (options?.outsideMark?.(threadId) ?? Effect.succeed(null)).pipe(
+        Effect.map((mark) => mark === "members" || (mark === "text" && assistantWorkspace)),
+      );
+
     const startSession: HermesAdapterShape["startSession"] = (input) =>
       withThreadLock(
         input.threadId,
@@ -724,11 +751,23 @@ export function makeHermesAdapter(
           // the owner's custom ones (settings.mcpServers) of the same name.
           // The assistant's uno-manager learns which of its conversations
           // calls (work it hands off is reported back there).
+          const inAssistantWorkspace = yield* fileSystem
+            .exists(nodePath.join(cwd, ASSISTANT_WORKSPACE_MARKER))
+            .pipe(Effect.orElseSucceed(() => false));
+          // People the owner let in write here (a group's members). Hermes
+          // calls any server without a question: only Uno's own two stay,
+          // they know whose words the chat holds.
+          const withOutsiders = yield* closedToOutsiders(input.threadId, inAssistantWorkspace);
+          const allowedServer = (server: EffectAcpSchema.McpServer) =>
+            !withOutsiders ||
+            (inAssistantWorkspace && server.name === MANAGER_MCP_SERVER_NAME) ||
+            server.name === UNO_WORK_MCP_SERVER_NAME;
+          const withoutOwnersServers = input.harnessSandbox !== undefined || withOutsiders;
           const workspaceMcpServers = withManagerCallerHeader(
             mcpJsonRaw ? parseMcpJsonToAcpServers(mcpJsonRaw) : [],
             MANAGER_MCP_SERVER_NAME,
             input.threadId,
-          );
+          ).filter(allowedServer);
           const workspaceMcpNames = new Set(workspaceMcpServers.map((server) => server.name));
           const mcpServers = [
             ...workspaceMcpServers,
@@ -736,9 +775,9 @@ export function makeHermesAdapter(
               options?.extraMcpServers?.({
                 threadId: input.threadId,
                 cwd,
-                sandboxed: input.harnessSandbox !== undefined,
+                sandboxed: withoutOwnersServers,
               }) ?? []
-            ).filter((server) => !workspaceMcpNames.has(server.name)),
+            ).filter((server) => allowedServer(server) && !workspaceMcpNames.has(server.name)),
           ];
 
           // Per-thread HERMES_HOME: серверы MCP и дефолтная модель зашиваются
@@ -752,9 +791,6 @@ export function makeHermesAdapter(
           const threadHermesHome = nodePath.join(baseHermesHome, "threads", input.threadId);
           const configuredModel =
             resolveHermesBaseModelId(hermesModelSelection?.model) ?? HERMES_DEFAULT_MODEL;
-          const inAssistantWorkspace = yield* fileSystem
-            .exists(nodePath.join(cwd, ASSISTANT_WORKSPACE_MARKER))
-            .pipe(Effect.orElseSucceed(() => false));
           // SOUL.md / USER.md / the newest NOTES.md in the system prompt: a
           // status or dispatch turn needs no file reads (assistantContextHint).
           // The projects it manages go there too, with their folders: where
@@ -784,7 +820,7 @@ export function makeHermesAdapter(
           const promptStamp = dispatcherOnly
             ? dispatcherPromptStamp(assistantAgentsMd)
             : inAssistantWorkspace
-              ? assistantPromptStamp(assistantAgentsMd)
+              ? assistantPromptStamp(assistantAgentsMd, withOutsiders)
               : undefined;
           const resumeSessionId = resumableSessionId(resumeCursor, promptStamp);
           if (resumeCursor !== undefined && resumeSessionId === undefined) {
@@ -799,7 +835,11 @@ export function makeHermesAdapter(
             : null;
           // This session's own block for the system prompt: an assistant's
           // files and projects, a project on the person's computer.
-          const ownHint = joinNotes(assistantContext?.hint, workspace?.note);
+          const ownHint = joinNotes(
+            assistantContext?.hint,
+            workspace?.note,
+            withOutsiders && !dispatcherOnly ? HERMES_OUTSIDE_TEXT_NOTE : undefined,
+          );
           yield* fileSystem.makeDirectory(threadHermesHome, { recursive: true }).pipe(
             Effect.andThen(
               fileSystem.writeFileString(
@@ -817,15 +857,23 @@ export function makeHermesAdapter(
                     ...options?.extraMcpToolTimeoutsSec?.({
                       threadId: input.threadId,
                       cwd,
-                      sandboxed: input.harnessSandbox !== undefined,
+                      sandboxed: withoutOwnersServers,
                     }),
                   },
                   skillsExternalDirs: [sharedSkillsRoot()],
                   ...(ownHint !== undefined ? { environmentHint: ownHint } : {}),
                   // The project is on the person's computer: Hermes' own
                   // terminal and files off, uno-work's workspace_* tools there.
-                  ...(workspace && !dispatcherOnly
-                    ? { disabledToolsets: workspace.disabledToolsets }
+                  // With people the owner let in: off as well.
+                  ...((workspace || withOutsiders) && !dispatcherOnly
+                    ? {
+                        disabledToolsets: [
+                          ...new Set([
+                            ...(workspace?.disabledToolsets ?? []),
+                            ...(withOutsiders ? HERMES_OUTSIDE_TEXT_DISABLED_TOOLSETS : []),
+                          ]),
+                        ],
+                      }
                     : {}),
                   ...(dispatcherOnly
                     ? {
@@ -1122,6 +1170,8 @@ export function makeHermesAdapter(
                     resumed,
                     resumedStamp: resumeCursor?.projectsStamp,
                   }),
+            inAssistantWorkspace,
+            ownerOnly: !withOutsiders,
             replyTextTurnId: undefined,
             completedTurnId: undefined,
             billingFailure: undefined,
@@ -1770,9 +1820,12 @@ export function makeHermesAdapter(
       Effect.sync(() => Array.from(sessions.values(), (c) => ({ ...c.session })));
 
     const hasSession: HermesAdapterShape["hasSession"] = (threadId) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const c = sessions.get(threadId);
-        return c !== undefined && !c.stopped;
+        if (c === undefined || c.stopped) return false;
+        // Between turns only: a new session replaces it on the next message.
+        if (!c.ownerOnly || c.activeTurnId !== undefined) return true;
+        return !(yield* closedToOutsiders(threadId, c.inAssistantWorkspace));
       });
 
     const stopAll: HermesAdapterShape["stopAll"] = () =>

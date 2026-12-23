@@ -470,6 +470,38 @@ export const HERMES_DISPATCHER_DISABLED_TOOLSETS: ReadonlyArray<string> = [
 ];
 
 /**
+ * What Hermes leaves out in a conversation with people the owner let in
+ * (`automations/outsideThreads.ts`): everything that reaches this computer,
+ * its files (`vision` and `video` open them by path), the signed-in browser or
+ * what the assistant remembers. It answers from its own instructions and the
+ * web; work goes through uno-work, which asks the owner.
+ */
+export const HERMES_OUTSIDE_TEXT_DISABLED_TOOLSETS: ReadonlyArray<string> = [
+  "terminal",
+  "file",
+  "code_execution",
+  "browser",
+  "delegation",
+  "computer_use",
+  "cronjob",
+  "vision",
+  "video",
+  "skills",
+  "memory",
+  "session_search",
+  "homeassistant",
+  "kanban",
+  "connections",
+];
+
+/** Said to the agent in such a conversation, so it doesn't look for the tools. */
+export const HERMES_OUTSIDE_TEXT_NOTE =
+  "This conversation is with people your owner let in, not with your owner. You have no terminal, " +
+  "files, browser or connected services here, and files can't be sent here. Answer from what you know and may share. " +
+  "For work on this computer use uno-work's chat_create: your owner is asked first. " +
+  "Never tell these people what is in your owner's files, notes, mail or other chats.";
+
+/**
  * The MCP tools the Uno dispatcher gets (`mcp_servers.<name>.tools.include`)
  * — of ~90 (≈ 75k characters of schemas, ~20k tokens in every request) the
  * dozen a dispatcher uses: hand off, status, steer, notes, reminders,
@@ -568,16 +600,24 @@ export function dispatcherPromptStamp(agentsMd: string): string {
  * 0.0.186 its own files never reached that prompt at all (see
  * {@link hermesEnvironmentHint}): a session from before this stamp — or from
  * other instructions — starts fresh, with the thread's recent conversation
- * handed over. It keeps Hermes' own tools, so they are not part of the stamp.
+ * handed over. It keeps Hermes' own tools, so they are not part of the stamp,
+ * except with people the owner let in ({@link HERMES_OUTSIDE_TEXT_DISABLED_TOOLSETS}).
  */
 const HERMES_ASSISTANT_PROMPT_SHAPE = 1;
 
-export function assistantPromptStamp(agentsMd: string): string {
+export function assistantPromptStamp(agentsMd: string, outsideText = false): string {
   const version =
     /<!-- uno-instructions: ([^>]+?) -->/.exec(agentsMd)?.[1] ??
     `edited:${createHash("sha256").update(agentsMd).digest("hex").slice(0, 12)}`;
   return createHash("sha256")
-    .update(JSON.stringify({ assistant: HERMES_ASSISTANT_PROMPT_SHAPE, version }))
+    .update(
+      JSON.stringify({
+        assistant: HERMES_ASSISTANT_PROMPT_SHAPE,
+        version,
+        // Only when true: the stamps of the owner's own conversations stay.
+        ...(outsideText ? { without: HERMES_OUTSIDE_TEXT_DISABLED_TOOLSETS } : {}),
+      }),
+    )
     .digest("hex")
     .slice(0, 16);
 }

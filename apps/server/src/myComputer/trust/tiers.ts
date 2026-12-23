@@ -25,11 +25,13 @@ import {
   isRootFolder,
   judgePath,
   normalizePosix,
+  sensitivePath,
   sensitiveUnder,
   type PathJudgeContext,
   type PathOp,
 } from "./pathPolicy.ts";
 import { assignmentName, parseShell, type Segment, type Word } from "./shellParse.ts";
+import { transferFiles } from "./transferFiles.ts";
 
 export interface TierResult {
   readonly tier: MyComputerTier;
@@ -164,6 +166,8 @@ export interface TierContext extends PathJudgeContext {
   readonly facts: PathFacts;
   /** Settings → My computer: command starts that run with a chat's Allow. */
   readonly allowedCommands: ReadonlyArray<string>;
+  /** What is left of `CHECK_LIMIT` for the line being judged. */
+  readonly checked?: { left: number };
 }
 
 export const BLOCKED_CONTAINERS =
@@ -676,13 +680,136 @@ interface State {
   cwd: string | null;
   /** The line set a variable: it may steer a later push or install (`PIP_TARGET`). */
   envSet?: boolean;
+  /** A shell here gets commands as text on the line, judged on their own; `whole`: only those. */
+  readonly fed?: "whole" | "part" | undefined;
 }
 
 const UNREAD_DANGER =
-  /\bsudo\b|\bdoas\b|\bssh\b|\bscp\b|\.ssh\b|\.env\b|\bid_\w+|\bpush\b|\bosascript\b|\bsecurity\b|\blaunchctl\b|\brm\b/;
+  /\b(sudo|doas|ssh|scp|sftp|id_\w+|push|osascript|security|launchctl|rm|shred|srm|chown|vercel|netlify|heroku|flyctl|aws|gcloud|doctl|hcloud|pulumi|pbpaste|screencapture|sendmail|(npm|pnpm|yarn|bun|cargo) publish|wrangler deploy)\b|\.(ssh|env|aws|kube|gnupg|netrc|npmrc|pypirc)\b/;
+
+/** How much of one line is checked, nested commands and other folders included. */
+const CHECK_LIMIT = 150_000;
+const TOO_MUCH = r("always", "too much in one line to check");
+const GROUP_START = new Set(["{", "if", "while", "until", "for", "select", "case"]);
+/** What closes a group of commands. */
+const GROUP_END = new Set(["}", "done", "fi", "esac"]);
+
+type Folders = ReadonlyArray<string | null>;
+const together = (...lists: ReadonlyArray<Folders>): Folders => [...new Set(lists.flat())];
+
+/**
+ * The segments in order, each judged in every folder it may run in: where the
+ * shell is by its own rules (`real`: a `cd` in `( )` or before a `|` stays
+ * there; where shells differ, both) and where the last `cd` before it points
+ * (`last`), whatever the brackets around it seemed to say.
+ */
+function segmentsTier(
+  segments: ReadonlyArray<Segment>,
+  ctx: TierContext,
+  depth: number,
+): { readonly result: TierResult; readonly seen: Folders } {
+  let result: TierResult = FREE;
+  let last: string | null = ctx.cwd;
+  let real: Folders = [ctx.cwd];
+  let seen = real;
+  let envSet = false;
+  /** Where the current `a && b || c` began. */
+  let list = real;
+  const outer: Array<{ real: Folders; list: Folders; group: boolean }> = [];
+  const enter = (group: boolean) => {
+    outer.push({ real, list, group });
+    list = real;
+  };
+  const leave = (group: boolean): Folders | null => {
+    // A `case x)` closes nothing: only its own kind is taken off.
+    if (outer.at(-1)?.group !== group) return null;
+    const kept = outer.pop()!;
+    list = kept.list;
+    return kept.real;
+  };
+  const shells = segments.some((segment) => segment.words.some(isShell));
+  for (const segment of segments) {
+    for (let open = 0; open < segment.opens; open += 1) enter(false);
+    for (const word of segment.words) {
+      if (word.quoted || !(GROUP_START.has(word.text) || KEYWORDS.has(word.text))) break;
+      if (GROUP_START.has(word.text)) enter(true);
+    }
+    const fed = fedBy(segment, shells);
+    const next = new Map<string | null, string | null>();
+    for (const cwd of together(real, [last])) {
+      if (spent(ctx, 20 + segment.words.length * 5)) {
+        return { result: higher(result, TOO_MUCH), seen };
+      }
+      const state: State = { cwd, fed };
+      result = higher(result, segmentTier(segment, state, ctx, depth));
+      next.set(cwd, state.cwd);
+      envSet ||= state.envSet === true;
+    }
+    let before = real;
+    real = together(real.map((cwd) => next.get(cwd)!));
+    last = next.get(last)!;
+    const first = segment.words[0];
+    if (first !== undefined && !first.quoted && GROUP_END.has(first.text)) {
+      before = leave(true) ?? before;
+    }
+    for (let close = 0; close < segment.closes; close += 1) {
+      // Not the bracket we thought: anywhere the line was, it may still be.
+      real = leave(false) ?? together(real, ...outer.map((kept) => kept.real));
+      before = real;
+    }
+    const pipes = segment.end === "|" || segment.end === "|&";
+    // The last of a pipe runs here in zsh, apart in bash.
+    if (pipes) real = before;
+    else if (segment.piped) real = together(real, before);
+    if (segment.end === "&") real = together(real, list);
+    if (segment.end !== "&&" && segment.end !== "||" && !pipes) list = real;
+    seen = together(seen, real, [last]);
+  }
+  return { result: envSet ? notEveryday(result) : result, seen };
+}
+
+/** Counts what a line has cost so far; true: over the limit. */
+function spent(ctx: TierContext, cost: number): boolean {
+  if (ctx.checked === undefined) return false;
+  ctx.checked.left -= cost;
+  return ctx.checked.left < 0;
+}
+
+const isShell = (word: Word) => SHELLS.has(lower(word.text.slice(word.text.lastIndexOf("/") + 1)));
+
+/**
+ * `bash <<EOF`, `sh <<< "x"`, `source /dev/stdin <<EOF`, `{ bash; } <<EOF`:
+ * `whole` when that text is all it runs, as it stands on the line.
+ */
+function fedBy(segment: Segment, shells: boolean): State["fed"] {
+  const first = segment.words[0]?.text ?? "";
+  const given = segment.redirects.filter(({ op, body }) => op === "<<<" || body !== undefined);
+  if (given.length === 0) return undefined;
+  const shell =
+    segment.words.some(isShell) ||
+    first === "source" ||
+    first === "." ||
+    (shells && (first === "" || GROUP_END.has(first)));
+  if (!shell) return undefined;
+  const whole =
+    !segment.redirects.some(({ op }) => op === "<" || op === "<&" || op === "<>") &&
+    given.every(
+      ({ op, target, filledIn, fd }) =>
+        (fd === undefined || fd === "0") && (op === "<<<" ? literal([target]) : !filledIn),
+    );
+  return whole ? "whole" : "part";
+}
 
 export function commandTier(command: string, ctx: TierContext, depth = 0): TierResult {
   if (depth > MAX_DEPTH) return r("ask", "commands nested too deep to check");
+  if (ctx.checked === undefined) {
+    return commandTier(
+      command,
+      { ...ctx, checked: { left: CHECK_LIMIT + command.length * 3 } },
+      depth,
+    );
+  }
+  if (spent(ctx, command.length + 100)) return TOO_MUCH;
   if (/[\u0000-\u0008\u000e-\u001f\u007f]/.test(command)) {
     return r("ask", "control characters in the command");
   }
@@ -702,17 +829,18 @@ export function commandTier(command: string, ctx: TierContext, depth = 0): TierR
   if (parsed.hiddenCode) {
     result = higher(result, r("ask", "a heredoc that runs $( ) or backticks"));
   }
+  const line = segmentsTier(parsed.segments, ctx, depth);
   for (const inner of parsed.substitutions) {
-    result = higher(result, commandTier(inner, ctx, depth + 1));
+    for (const cwd of line.seen) {
+      if (ctx.checked.left < 0) return higher(higher(result, line.result), TOO_MUCH);
+      result = higher(result, commandTier(inner, { ...ctx, cwd: cwd ?? ctx.cwd }, depth + 1));
+    }
   }
-  const state: State = { cwd: ctx.cwd };
-  for (const segment of parsed.segments) {
-    result = higher(result, segmentTier(segment, state, ctx, depth));
-  }
+  result = higher(result, line.result);
   if (parsed.segments.length === 0 && parsed.substitutions.length === 0) {
     return higher(result, r("free", "nothing to run"));
   }
-  return state.envSet === true ? notEveryday(result) : result;
+  return result;
 }
 
 /** The tier of one path a command touches. */
@@ -831,8 +959,28 @@ const KEYWORDS = new Set([
   "time",
 ]);
 
+/** The text given to a shell is a command line of its own. */
+const fedScriptTier = (
+  segment: Segment,
+  state: State,
+  ctx: TierContext,
+  depth: number,
+): TierResult =>
+  segment.redirects.reduce<TierResult>((acc, { op, target, body }) => {
+    const script = op === "<<<" ? target.text : body;
+    if (script === undefined) return acc;
+    const judged = commandTier(script, { ...ctx, cwd: state.cwd ?? ctx.cwd }, depth + 1);
+    return higher(
+      op === "<<<" && target.dynamic
+        ? higher(judged, r("ask", "a shell script known only when it runs"))
+        : judged,
+      acc,
+    );
+  }, FREE);
+
 function segmentTier(segment: Segment, state: State, ctx: TierContext, depth: number): TierResult {
-  let result: TierResult = FREE;
+  let result: TierResult =
+    state.fed !== undefined ? fedScriptTier(segment, state, ctx, depth) : FREE;
   for (const redirect of segment.redirects) {
     result = higher(result, redirectTier(redirect.op, redirect.target, state, ctx));
   }
@@ -951,6 +1099,14 @@ function programTier(
     return FREE;
   }
 
+  if ((key === "source" || key === ".") && args.length === 1 && VENV_ACTIVATE.test(args[0]!.text)) {
+    // `source .venv/bin/activate && pip install x`: the install stays an everyday one.
+    const venv = higher(
+      r("ask", "turning on a virtualenv"),
+      pathTier(args[0]!, "read", state, ctx),
+    );
+    return literal(args) && venv.tier === "ask" ? { ...venv, everyday: true } : venv;
+  }
   if (SHELLS.has(key)) return shellTier(args, piped, state, ctx, depth);
   if (key === "eval") {
     return higher(
@@ -988,6 +1144,31 @@ function programTier(
   if (key in ASK_PROGRAMS) return r("ask", ASK_PROGRAMS[key]!);
   return r("ask", `${name}, not a known command`);
 }
+
+/** The project's own `.venv/bin/activate`, `venv/bin/activate`. */
+const VENV_ACTIVATE = /^(\.\/)?([\w-][\w.-]*\/)*\.?v?env[\w-]*\/bin\/activate(\.\w+)?$/;
+
+/**
+ * curl and wget: they ask as before, and always when they send or write
+ * something that is never free (keys, `.env`, a shell's profile).
+ */
+const transferTier = (
+  key: string,
+  args: ReadonlyArray<Word>,
+  state: State,
+  ctx: TierContext,
+): TierResult =>
+  transferFiles(key, args).reduce<TierResult>(
+    (acc, { path, op }) => {
+      if (path.dynamic || (state.cwd === null && !path.text.startsWith("/"))) return acc;
+      const raw = absoluteRaw(path.text, state.cwd ?? "/", ctx.home);
+      const real = raw === null ? null : ctx.facts.real(raw);
+      const secret = real === null ? null : sensitivePath(real, op, ctx);
+      if (secret === null) return acc;
+      return higher(acc, r("always", `${op === "read" ? "sending" : "changing"} ${secret}`));
+    },
+    r("ask", ASK_PROGRAMS[key]!),
+  );
 
 /** Programs whose plain push or install is everyday work. */
 const EVERYDAY_PROGRAMS = new Set([
@@ -1127,7 +1308,8 @@ function shellTier(
       return r("ask", `running the script ${text}`);
     }
   }
-  return piped ? r("always", "piping into a shell") : r("ask", "a shell");
+  if (piped) return r("always", "piping into a shell");
+  return state.fed === "whole" ? FREE : r("ask", "a shell");
 }
 
 function xargsTier(
@@ -1677,6 +1859,15 @@ const GIT_LOCAL_WRITE = new Set([
   "update-index",
   "maintenance",
 ]);
+const CONFIG_VERBS = new Set([
+  "get",
+  "set",
+  "list",
+  "unset",
+  "edit",
+  "rename-section",
+  "remove-section",
+]);
 const GIT_CONFIG_CODE =
   /^(alias\.|core\.|url\.|http\.|https\.|credential|protocol\.|gpg\.|filter\.|diff\.|merge\.|sequence\.|uploadpack\.|receive\.|remote\.[^.]+\.(receivepack|uploadpack|proxy|url|pushurl|mirror|push)|push\.|branch\.[^.]+\.(pushremote|remote)|include|includeif|pager\.|interactive\.|sendemail\.|submodule\.|safe\.)/i;
 
@@ -1732,8 +1923,29 @@ function gitTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Tie
   if (sub === "filter-branch" || sub === "filter-repo")
     return higher(result, r("always", `git ${sub} (rewrites history)`));
   if (sub === "config") {
-    const values = positional(rest);
+    // `git config set core.x y` is the newer way to say `git config core.x y`.
+    const verb = CONFIG_VERBS.has(rest[0]?.text ?? "") ? rest[0]!.text : null;
+    const values = positional(verb === null ? rest : rest.slice(1), [
+      "--comment",
+      "--type",
+      "--default",
+      "--value",
+    ]);
+    if (verb === "edit" || hasFlag(rest, "--edit", "-e"))
+      return higher(result, r("ask", "editing git settings"));
+    if (verb?.endsWith("section") === true || hasFlag(rest, "--rename-section", "--remove-section"))
+      return higher(result, r("always", "changing a section of git settings"));
+    const unset = verb === "unset" || hasFlag(rest, "--unset", "--unset-all");
+    if (unset) {
+      const outside = hasFlag(rest, "--global", "--system", "--file", "-f");
+      return higher(
+        higher(result, r(outside ? "ask" : "chat", "dropping a git setting")),
+        outside ? FREE : where,
+      );
+    }
     const reading =
+      verb === "get" ||
+      verb === "list" ||
       hasFlag(
         rest,
         "--get",
@@ -1744,7 +1956,8 @@ function gitTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Tie
         "--show-origin",
         "--show-scope",
         "--get-urlmatch",
-      ) || values.length <= 1;
+      ) ||
+      (verb === null && values.length <= 1);
     if (reading) return higher(higher(result, FREE), where);
     if (hasFlag(rest, "--global", "--system", "--file", "-f"))
       return higher(result, r("always", "changing git settings outside the project"));
@@ -2104,6 +2317,9 @@ function specificTier(
   switch (key) {
     case "git":
       return gitTier(args, state, ctx);
+    case "curl":
+    case "wget":
+      return transferTier(key, args, state, ctx);
     case "gh": {
       const sub = args[0]?.text;
       const action = args[1]?.text;
