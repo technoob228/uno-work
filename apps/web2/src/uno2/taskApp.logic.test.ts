@@ -35,6 +35,7 @@ const task = (id: string, status: BotTask["status"], extra: Partial<BotTask> = {
   ...extra,
 });
 const groups = (...tasks: BotTask[]) => groupTasks([bot], { uno: tasks });
+const PAGE = { result: "The page is live: https://demo.uno4.me/plan" };
 
 describe("taskOutcome: what came out of a task", () => {
   it.each(["Completed", "Done.", "готово", "✅", "bash -lc 'git push'"])(
@@ -71,6 +72,29 @@ describe("taskOutcome: what came out of a task", () => {
     });
     expect(fileLabel(outcome.files[0]!)).toBe("price list.csv");
     expect(acceptLine(outcome)).toContain("the page, picture and file above");
+  });
+
+  it("an answer in words was read in the chat: nothing to accept", () => {
+    const [group] = groups(task("a", "done", { result: "Three chats today: A, B and C." }));
+    expect(group!.outcome).toMatchObject({ state: "answered" });
+    expect(canAccept(group!)).toBe(false);
+    expect(groupLabel(group!, false)).toBe("Done");
+  });
+
+  it("a file the words only name is a result too", () => {
+    const outcome = taskOutcome(task("a", "done", { result: "Письмо готово: shop/letter.md." }));
+    expect(outcome.state).toBe("ready");
+    expect(acceptLine(outcome)).toContain("the file above");
+    const words = "Версия 2.0 вышла вчера, см. п. 3.md5 нет.";
+    expect(taskOutcome(task("a", "done", { result: words })).state).toBe("answered");
+  });
+
+  it("an address in a quick look is a source; from real work it is the page made", () => {
+    const result = "Neighbours charge 20 a month: https://example.com/pricing";
+    expect(taskOutcome(task("a", "done", { mode: "micro", result })).state).toBe("answered");
+    expect(taskOutcome(task("a", "done", { result })).state).toBe("ready");
+    const shot = { mode: "micro" as const, artifact_urls: ["/v1/artifacts/uno/shots/a.png"] };
+    expect(taskOutcome(task("a", "done", { result, ...shot })).state).toBe("ready");
   });
 
   it("a failure says why, and can't be accepted", () => {
@@ -231,7 +255,7 @@ describe("groupTasks", () => {
     expect(list[0]!.attempts.map((t) => t.id)).toEqual(["old"]);
     const { now } = taskSections(list, { now: NOW });
     expect(now.map((group) => group.task.id)).toContain("asks");
-    expect(taskPillLabel(now)).toBe("1 working · 2 for you");
+    expect(taskPillLabel(now)).toBe("1 working · 1 for you");
   });
 
   it("a link to a helper's task opens it, though the list doesn't show it", () => {
@@ -269,18 +293,26 @@ describe("taskSections: what matters now, and nothing lost", () => {
       sort([
         task("run", "running"),
         task("fail", "failed"),
-        task("res", "done", { result: "Report is ready" }),
+        task("res", "done", PAGE),
         task("ask", "waiting_user", { waiting_question: "Which one?" }),
-        task("empty", "done"),
       ]).now,
-    ).toEqual(["ask", "res", "fail", "run", "empty"]);
+    ).toEqual(["ask", "res", "fail", "run"]);
+  });
+
+  it("an answer in words goes straight to Done and is never «for you»", () => {
+    const tasks = [task("digest", "done", { result: "Three chats today." }), task("empty", "done")];
+    expect(sort(tasks)).toEqual({ now: [], later: [], done: ["digest", "empty"] });
+    const parts = { burst_id: "b", burst_title: "Two looks", result: "All good" };
+    expect(sort([task("p1", "done", parts), task("p2", "done", parts)]).now).toEqual([]);
+    const page = task("p2", "done", { ...parts, ...PAGE });
+    expect(sort([task("p1", "done", parts), page]).now).toHaveLength(1);
   });
 
   it("an unseen result or failure that got old waits in Later instead of vanishing", () => {
     const old = { updated_at: ago(24 * 20) };
     expect(
       sort([
-        task("res", "done", { result: "Report is ready", ...old }),
+        task("res", "done", { ...PAGE, ...old }),
         task("fail", "failed", old),
         task("ask", "waiting_user", old),
       ]),
@@ -290,10 +322,7 @@ describe("taskSections: what matters now, and nothing lost", () => {
   it("parked goes to Later, accepted to Done", () => {
     expect(
       sort(
-        [
-          task("parked", "failed"),
-          task("accepted", "done", { result: "Report is ready", closed_at: ago(0) }),
-        ],
+        [task("parked", "failed"), task("accepted", "done", { ...PAGE, closed_at: ago(0) })],
         ["parked"],
       ),
     ).toEqual({ now: [], later: ["parked"], done: ["accepted"] });
@@ -305,7 +334,8 @@ describe("taskPillLabel", () => {
     taskPillLabel(taskSections(groups(...tasks), { now: NOW }).now);
   it("counts work and what waits for the person; silent otherwise", () => {
     expect(label()).toBeNull();
-    expect(label(task("empty", "done"))).toBe("1 for you");
+    expect(label(task("page", "done", PAGE))).toBe("1 for you");
+    expect(label(task("words", "done", { result: "Three chats today." }))).toBeNull();
     expect(label(task("a", "running"), task("b", "failed"))).toBe("1 working · 1 for you");
   });
 });

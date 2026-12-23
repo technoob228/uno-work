@@ -126,11 +126,7 @@ import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
-import {
-  BotInterimStatusLine,
-  BotPersistedInterimTag,
-  resolveLiveReplyPresentation,
-} from "./BotInterimStatus";
+import { BotInterimStatusLine, resolveLiveReplyPresentation } from "./BotInterimStatus";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent } from "./BotMessageContent";
@@ -404,7 +400,6 @@ function MessageItem(props: {
           {fallbackLine}
         </p>
       ) : null}
-      <BotPersistedInterimTag message={message} taskById={props.taskById} />
       {extras}
       <TaskLinks groups={shownTasks} onOpen={props.chatTasks.onOpen} />
       {footnote || message.text.trim() ? (

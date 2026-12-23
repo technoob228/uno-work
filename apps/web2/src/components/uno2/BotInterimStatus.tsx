@@ -4,8 +4,6 @@
  * - `BotInterimStatusLine`: one calm line under the message box (never in
  *   the conversation) while slow tools/lookups run (fed by SSE `interim` events
  *   or `GET /v1/bots/{id}/stream` `live_interim`).
- * - `BotPersistedInterimTag`: subtle muted ETA/background progress tag on
- *   persisted handoff messages carrying `interim: true` / `eta?: string`.
  * - `resolveLiveReplyPresentation`: pure transition helper ensuring zero
  *   flicker and zero duplicated text when the backend mirrors interim text
  *   over `on_delta` for legacy clients and then streams the real answer in a
@@ -13,8 +11,7 @@
  *
  * @module components/uno2/BotInterimStatus
  */
-import { isActiveBotTask } from "../../uno2/fluidBotsApi";
-import type { BotMessage, BotTask, VoiceInterimUpdate } from "../../uno2/types";
+import type { VoiceInterimUpdate } from "../../uno2/types";
 
 function escapeRegExp(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -99,46 +96,6 @@ export function BotInterimStatusLine(props: { readonly interim: VoiceInterimUpda
           · {eta}
         </span>
       ) : null}
-    </div>
-  );
-}
-
-/**
- * Subtle muted ETA / background progress tag on persisted handoff messages
- * (`interim: true` and/or `eta?: string`). Hides the live-running pulse once
- * all linked tasks have finished so older history stays calm and accurate.
- */
-export function BotPersistedInterimTag(props: {
-  readonly message: Pick<BotMessage, "interim" | "eta" | "task_ids">;
-  readonly taskById: ReadonlyMap<string, BotTask>;
-}) {
-  const { message, taskById } = props;
-  const eta = message.eta?.trim() ?? "";
-  if (!message.interim && !eta) return null;
-
-  const linked = (message.task_ids ?? [])
-    .map((id) => taskById.get(id))
-    .filter((task): task is BotTask => task !== undefined);
-  const allKnownTerminal = linked.length > 0 && linked.every((task) => !isActiveBotTask(task));
-  if (allKnownTerminal) return null;
-
-  return (
-    <div
-      className="mt-2 inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
-      data-testid="bot-message-interim-tag"
-    >
-      <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-2xs text-muted-foreground">
-        <span className="size-1.5 shrink-0 rounded-full bg-primary/65 animate-pulse" aria-hidden />
-        <span>In background</span>
-        {eta ? (
-          <>
-            <span aria-hidden>·</span>
-            <span className="tabular-nums" data-testid="bot-message-interim-eta">
-              {eta}
-            </span>
-          </>
-        ) : null}
-      </span>
     </div>
   );
 }

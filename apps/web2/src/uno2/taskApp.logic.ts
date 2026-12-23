@@ -17,8 +17,11 @@ export const FRESH_MS = 3 * DAY_MS;
 export type TaskOutcomeState =
   | "waiting"
   | "working"
+  /** There is a page, a file or a picture to look at. */
   | "ready"
-  /** Finished, but left nothing to look at. */
+  /** Finished in words alone: the person has read them in the chat, nothing to accept. */
+  | "answered"
+  /** Finished, but neither words nor anything to look at. */
   | "no_proof"
   | "failed"
   | "stopped";
@@ -63,6 +66,9 @@ const MD_LINK_RE = /(?<!!)\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|\/v1\/[^)\s]+)\)/g
 /** A line that is only an address, with or without its name: `Page: https://…`. */
 const LINK_LINE_RE = /^[\s*_-]*(?:([^\n:]{1,60}):[\s*_]*)?(https?:\/\/\S+)[\s*_]*$/gm;
 const INTERNAL_FILE_RE = /(?:\/|%2F)(?:traces|logs)(?:\/|%2F)/i;
+/** `shop/letter.md`: a file the bot made and only named, without an address. */
+const FILE_NAME_RE =
+  /(?:^|[\s(`"'«:/])[\p{L}\p{N}_][\p{L}\p{N}_.-]*\.(?:html?|md|txt|pdf|docx?|xlsx?|csv|pptx?|png|jpe?g|svg|mp4|webm|zip)(?![\p{L}\p{N}])/iu;
 /** Words that only repeat the status: not a result anybody can check. */
 const EMPTY_RESULT_RE =
   /^(?:task\s+)?(?:done|completed?|finished|failed|cancelled|canceled|stopped(?: before finishing)?|ok|success(?:ful(?:ly)?)?|ready|готово|сделано|выполнено|завершено|ошибка|запустил ещё раз|поправляю по замечанию)(?:\s+successfully)?[\s.!…✅]*$/i;
@@ -256,8 +262,13 @@ export function taskOutcome(task: BotTask): TaskOutcome {
         .find((candidate) => candidate !== null && !own.has(normalized(candidate)));
       const stoppedEarly = /reached step budget/i.test(`${task.result ?? ""} ${task.summary}`);
       if (stoppedEarly) return outcome("failed", text ?? null);
-      const seen = Boolean(text) || hasProof(proof);
-      return outcome(seen ? "ready" : "no_proof", text ?? null);
+      // A quick look answers a question: an address in it is a source, not a page that was made.
+      const made =
+        task.mode === "micro"
+          ? hasProof({ ...proof, links: [] })
+          : hasProof(proof) || FILE_NAME_RE.test(text ?? "");
+      if (made) return outcome("ready", text ?? null);
+      return outcome(text || hasProof(proof) ? "answered" : "no_proof", text ?? null);
     }
     default:
       return outcome("stopped", null);
@@ -265,7 +276,7 @@ export function taskOutcome(task: BotTask): TaskOutcome {
 }
 
 /** Something to open or look at, besides the words. */
-export function hasProof(proof: TaskProof): boolean {
+export function hasProof(proof: Omit<TaskProof, "names">): boolean {
   return [proof.images, proof.videos, proof.links, proof.files].some((list) => list.length > 0);
 }
 
@@ -308,7 +319,8 @@ export function acceptLine(outcome: TaskOutcome): string {
     named(outcome.videos, "video"),
     named(outcome.files, "file"),
   ].filter((part) => part !== null);
-  const what = parts.length > 0 ? parts.join(", ").replace(/, ([^,]*)$/, " and $1") : "answer";
+  // With nothing stored to open, it is a file the words name.
+  const what = parts.length > 0 ? parts.join(", ").replace(/, ([^,]*)$/, " and $1") : "file";
   return `You're accepting the ${what} above. The task then moves to Done.`;
 }
 
@@ -321,10 +333,12 @@ function burstTitle(task: BotTask): string {
   return shortTitle(task.burst_title ?? "") || taskTitle(task);
 }
 
+const FINISHED: ReadonlySet<TaskOutcomeState> = new Set(["ready", "answered", "no_proof"]);
+
 function burstOutcome(parts: readonly BotTask[]): TaskOutcome {
   const outcomes = parts.map(taskOutcome);
   const has = (state: TaskOutcomeState) => outcomes.some((outcome) => outcome.state === state);
-  const finished = outcomes.filter(({ state }) => state === "ready" || state === "no_proof").length;
+  const finished = outcomes.filter(({ state }) => FINISHED.has(state)).length;
   const failed = outcomes.filter(({ state }) => state === "failed").length;
   const state: TaskOutcomeState = has("waiting")
     ? "waiting"
@@ -334,9 +348,11 @@ function burstOutcome(parts: readonly BotTask[]): TaskOutcome {
         ? "ready"
         : failed > 0
           ? "failed"
-          : has("no_proof")
-            ? "no_proof"
-            : "stopped";
+          : has("answered")
+            ? "answered"
+            : has("no_proof")
+              ? "no_proof"
+              : "stopped";
   return {
     state,
     text: `${finished} of ${parts.length} parts done${failed > 0 ? `, ${failed} didn't finish` : ""}`,
@@ -444,7 +460,10 @@ export function groupTasks(
       // Sent twice and only one came back with something: that one is the answer.
       const answered =
         head.status === "failed" && !head.retry_of
-          ? folded.find((other) => !other.closed_at && taskOutcome(other).state === "ready")
+          ? folded.find(
+              (other) =>
+                !other.closed_at && ["ready", "answered"].includes(taskOutcome(other).state),
+            )
           : undefined;
       const task = answered ?? head;
       groups.push({
@@ -466,8 +485,9 @@ const NOW_ORDER: Readonly<Record<TaskOutcomeState, number>> = {
   ready: 1,
   failed: 2,
   working: 3,
-  no_proof: 4,
-  stopped: 5,
+  answered: 4,
+  no_proof: 5,
+  stopped: 6,
 };
 
 function byImportance(a: TaskAppGroup, b: TaskAppGroup): number {
@@ -493,11 +513,9 @@ export function taskSections(
     if (state === "working" || state === "waiting") {
       // A question or a running task is current whatever its age.
       (options.parked?.has(group.task.id) && state === "waiting" ? later : now).push(group);
-    } else if (isClosed(group) || state === "stopped") {
+    } else if (isClosed(group) || (state !== "ready" && state !== "failed")) {
+      // Only something to look at, or a failure, waits for the person: words were read in the chat.
       done.push(group);
-    } else if (state === "no_proof") {
-      // "Finished" with nothing to show is worth one look, not a place in Later.
-      (options.now - group.updatedMs > FRESH_MS ? done : now).push(group);
     } else if (options.parked?.has(group.task.id) || options.now - group.updatedMs > FRESH_MS) {
       later.push(group);
     } else {
@@ -595,6 +613,8 @@ export function outcomeLabel(outcome: TaskOutcome, closed: boolean): string {
       return "Working on it";
     case "ready":
       return closed ? "Done" : "Ready to look at";
+    case "answered":
+      return "Done";
     case "no_proof":
       return "Finished, no result shown";
     case "failed":
@@ -606,7 +626,7 @@ export function outcomeLabel(outcome: TaskOutcome, closed: boolean): string {
 
 export function outcomeTone(outcome: TaskOutcome): "ok" | "attention" | "off" {
   if (outcome.state === "waiting" || outcome.state === "failed") return "attention";
-  if (outcome.state === "working" || outcome.state === "ready") return "ok";
+  if (["working", "ready", "answered"].includes(outcome.state)) return "ok";
   return "off";
 }
 

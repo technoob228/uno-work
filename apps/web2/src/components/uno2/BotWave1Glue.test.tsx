@@ -9,7 +9,6 @@ import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { BotBurstRowCard, QueuePositionTag } from "./BotBurstCard";
 import {
   BotInterimStatusLine,
-  BotPersistedInterimTag,
   resolveLiveReplyPresentation,
   stripInterimDuplicateEta,
 } from "./BotInterimStatus";
@@ -101,29 +100,6 @@ describe("Wave 1 UI Glue", () => {
     // The words once, the ETA once beside them (the tooltip has the whole line).
     expect(html.replace(/ title="[^"]*"/g, "")).not.toContain("(~15–25 сек)");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
-  });
-
-  it("renders subtle muted ETA tag on persisted background handoff messages and hides once tasks finish", () => {
-    const activeTasks = new Map<string, BotTask>([["t1", makeTask("t1", "running")]]);
-    const activeHtml = renderToStaticMarkup(
-      <BotPersistedInterimTag
-        message={{ interim: true, eta: "~1–3 мин", task_ids: ["t1"] }}
-        taskById={activeTasks}
-      />,
-    );
-    expect(activeHtml).toContain('data-testid="bot-message-interim-tag"');
-    expect(activeHtml).toContain("In background");
-    expect(activeHtml).toContain("~1–3 мин");
-    expect(activeHtml).not.toMatch(SIDE_STRIPE_RE);
-
-    const finishedTasks = new Map<string, BotTask>([["t1", makeTask("t1", "done")]]);
-    const doneHtml = renderToStaticMarkup(
-      <BotPersistedInterimTag
-        message={{ interim: true, eta: "~1–3 мин", task_ids: ["t1"] }}
-        taskById={finishedTasks}
-      />,
-    );
-    expect(doneHtml).toBe("");
   });
 
   it("renders a parallel burst as one calm group card with progress bar and queue_position tag", () => {
@@ -218,7 +194,7 @@ describe("Wave 1 UI Glue", () => {
     expect(lineHtml).not.toMatch(SIDE_STRIPE_RE);
   });
 
-  it("wires live_interim, and persisted interim ETA tag inside FluidBotView", async () => {
+  it("wires live_interim, and no badge under a message that started a task", async () => {
     const demo = createDemoFluidBotsStore();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
@@ -252,8 +228,9 @@ describe("Wave 1 UI Glue", () => {
     expect(html).toContain('data-testid="bot-live-interim"');
     expect(html).toContain("Ищу свежие цифры по Stripe.");
     expect(html).toContain("~15–25 сек");
-    expect(html).toContain('data-testid="bot-message-interim-tag"');
-    expect(html).toContain("~1–3 мин");
+    // The task's own card says it is being worked on: no second badge under the words.
+    expect(html).not.toContain("In background");
+    expect(html).not.toContain("~1–3 мин");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
 });

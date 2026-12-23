@@ -370,6 +370,7 @@ const FEEDBACK_PLACEHOLDER = {
   waiting: "Your answer…",
   working: "Add or correct something…",
   ready: "What should change?",
+  answered: "What should change?",
   no_proof: "What should change?",
   failed: "What should it do differently?",
   stopped: "Start again, and say what to change…",
