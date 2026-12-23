@@ -2669,17 +2669,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     yield* Queue.shutdown(context.promptQueue);
 
-    const streamFiber = context.streamFiber;
-    context.streamFiber = undefined;
-    if (streamFiber && streamFiber.pollUnsafe() === undefined) {
-      yield* Fiber.interrupt(streamFiber);
-    }
-
+    // The process first, its reader second: the reader waits for the next
+    // message, and a process that hangs sends none until it is closed. The other
+    // way round such a session never ended, nor did its process.
     // @effect-diagnostics-next-line tryCatchInEffectGen:off
     try {
       context.query.close();
     } catch (cause) {
       yield* emitRuntimeError(context, "Failed to close Claude runtime query.", cause);
+    }
+
+    const streamFiber = context.streamFiber;
+    context.streamFiber = undefined;
+    if (streamFiber && streamFiber.pollUnsafe() === undefined) {
+      yield* Fiber.interrupt(streamFiber);
     }
 
     const updatedAt = yield* nowIso;

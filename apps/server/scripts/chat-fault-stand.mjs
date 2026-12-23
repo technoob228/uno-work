@@ -625,6 +625,7 @@ const look = async (computer, sent) => {
       continued: got.filter((entry) => entry.continued).length,
       answered: thread.messages.some((m) => m.role === "assistant" && m.text.includes(answer)),
       trouble: TROUBLE(thread),
+      retried: thread.messages.some((m) => m.text.includes("(automatic retry")),
       busy: isBusy(thread),
       status: thread.session?.status ?? "none",
       error: thread.session?.lastError ?? null,
@@ -632,13 +633,14 @@ const look = async (computer, sent) => {
     };
   });
 };
-const told = (entry) => entry.answered || entry.trouble;
+/** The person is not left guessing: an answer, an error, or the turn goes on by itself. */
+const told = (entry) => entry.answered || entry.trouble || entry.retried;
 const show = (entries) =>
   Object.entries(
     Object.groupBy(
       entries,
       (e) =>
-        `got ${e.got}${e.continued ? `+cont ${e.continued}` : ""} answered=${e.answered} error=${e.trouble} session=${e.status} turn=${e.turn}`,
+        `got ${e.got}${e.continued ? `+cont ${e.continued}` : ""} answered=${e.answered} error=${e.trouble}${e.retried ? " retried" : ""} session=${e.status} turn=${e.turn}`,
     ),
   )
     .map(([what, all]) => `${all.length}× ${what}`)
@@ -721,7 +723,7 @@ const scenarios = {
       const first = await c.say(threadId, "die");
       const [entry] = await settle(c, [{ threadId, id: first, answer: "never" }], 20);
       check(
-        `${agent}: dies in a turn, an error is shown`,
+        `${agent}: dies in a turn, an error is shown or it goes on by itself`,
         told(entry) && !entry.busy,
         show([entry]),
       );

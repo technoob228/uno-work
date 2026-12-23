@@ -7,7 +7,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
+import { Effect, Exit, Fiber, FileSystem, Layer, Schema, Stream } from "effect";
 
 import {
   CursorSettings,
@@ -28,7 +28,7 @@ import { makeHermesAdapter } from "./HermesAdapter.ts";
 
 const instanceId = ProviderInstanceId.make("harness-mortal");
 
-/** An ACP agent that does what the prompt says: `die`, `rest-die`, or an echo. */
+/** An ACP agent that does what the prompt says: `die`, `rest-leave`, `mute`, or an echo. */
 const AGENT = `
 import { createInterface } from "node:readline";
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
@@ -44,6 +44,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (msg.method !== "session/prompt") return send({ id: msg.id, result: {} });
   const text = msg.params.prompt.map((block) => block.text ?? "").join(" ");
   if (/\\bdie\\b/.test(text)) { process.stderr.write("out of memory\\n"); process.exit(3); }
+  if (/\\bmute\\b/.test(text)) return;
   say(msg.params.sessionId, "pid " + process.pid);
   send({ id: msg.id, result: { stopReason: "end_turn" } });
   if (/rest-leave/.test(text)) setTimeout(() => process.exit(0), 50);
@@ -177,3 +178,36 @@ describe.each(kinds)("$name whose process is gone", (kind) => {
     ),
   );
 });
+
+// Cursor takes a message in the middle of a turn, so nothing waits there.
+describe.each(kinds.filter((kind) => kind.name !== "Cursor"))(
+  "$name that never answers",
+  (kind) => {
+    it.live("gives back the message that waited behind the one it hangs on", () =>
+      withAdapter(kind, ({ adapter, events, waitFor }) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("waits-behind-a-mute");
+          yield* adapter.startSession(start(kind, threadId));
+          const first = yield* adapter
+            .sendTurn({ threadId, input: "mute", attachments: [] })
+            .pipe(Effect.forkChild);
+          yield* waitFor("the first turn", () =>
+            events.some((event) => event.type === "turn.started"),
+          );
+          const second = yield* adapter
+            .sendTurn({ threadId, input: "hello", attachments: [] })
+            .pipe(Effect.forkChild);
+          yield* Effect.sleep("200 millis");
+          yield* adapter.stopSession(threadId).pipe(Effect.timeout("8 seconds"));
+          yield* Fiber.await(first).pipe(Effect.timeout("5 seconds"));
+
+          // Failed unsent: ProviderService hands it to a new session.
+          const sent = yield* Fiber.await(second).pipe(Effect.timeout("5 seconds"));
+          assert.isTrue(Exit.isFailure(sent), "the waiting message was taken for sent");
+          assert.match(String(sent), /ProviderAdapterSessionNotFoundError/);
+          assert.equal(events.filter((event) => event.type === "turn.started").length, 1);
+        }),
+      ),
+    );
+  },
+);

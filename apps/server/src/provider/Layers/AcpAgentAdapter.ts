@@ -427,15 +427,18 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
 
     const requireSession = (
       threadId: ThreadId,
-    ): Effect.Effect<SessionContext, ProviderAdapterSessionNotFoundError> => {
-      const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
-        return Effect.fail(
-          new ProviderAdapterSessionNotFoundError({ provider: PROVIDER, threadId }),
-        );
-      }
-      return Effect.succeed(ctx);
-    };
+    ): Effect.Effect<SessionContext, ProviderAdapterSessionNotFoundError> =>
+      // Looked up when it runs, not when it is written down: a message that waited
+      // its turn must not get the session that ended meanwhile.
+      Effect.suspend(() => {
+        const ctx = sessions.get(threadId);
+        if (!ctx || ctx.stopped) {
+          return Effect.fail(
+            new ProviderAdapterSessionNotFoundError({ provider: PROVIDER, threadId }),
+          );
+        }
+        return Effect.succeed(ctx);
+      });
 
     const stopSessionInternal = (ctx: SessionContext, failure?: string) =>
       Effect.gen(function* () {

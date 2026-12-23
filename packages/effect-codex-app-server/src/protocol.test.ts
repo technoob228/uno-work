@@ -271,7 +271,13 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       yield* Queue.end(input);
       yield* Deferred.await(ended);
 
-      const late = yield* transport.request("thread/read", {}).pipe(Effect.flip, Effect.forkScoped);
+      const late = yield* transport.request("thread/read", {}).pipe(
+        Effect.match({
+          onFailure: (error) => error,
+          onSuccess: () => assert.fail("Expected the request to fail"),
+        }),
+        Effect.forkScoped,
+      );
       for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
       assert.isDefined(late.pollUnsafe(), "the request still waits for Codex that is gone");
       assert.instanceOf(yield* Fiber.join(late), CodexError.CodexAppServerProcessExitedError);

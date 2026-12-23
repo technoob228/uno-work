@@ -6,17 +6,21 @@
  *
  * So after every Stop somebody watches: what was sent before it is stopped as
  * soon as it starts, and an agent still at it after {@link STOP_GRACE_MS} is
- * ended. Its conversation is saved; the next message starts it again.
+ * ended. Its conversation is saved; the next message starts it again. That one
+ * waits for the Stop to be over: given to an agent about to be ended, it went
+ * down with it.
  *
  * @module turnStops
  */
 import type { ThreadId, TurnId } from "@t3tools/contracts";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 
 import type { OpenTurns } from "./openTurns.ts";
 
 /** An agent that obeys needs a moment to end its tools; a hung one needs for ever. */
 export const STOP_GRACE_MS = 15_000;
+/** An agent that has not even taken the message has nothing to end. */
+export const STOP_BEFORE_START_GRACE_MS = 5_000;
 const POLL_MS = 100;
 
 interface Send {
@@ -29,8 +33,9 @@ export type StopOutcome = "idle" | "stopped" | "ended";
 
 export interface TurnStops {
   /**
-   * Runs one hand-over of a message. `stopped` tells whether the person
-   * pressed Stop since: the message must not go any further then.
+   * Runs one hand-over of a message, after the Stop before it is over.
+   * `stopped` tells whether the person pressed Stop since: the message must
+   * not go any further then.
    */
   readonly send: <A extends { readonly turnId: TurnId }, E, R>(
     threadId: ThreadId,
@@ -55,6 +60,8 @@ export const makeTurnStops = (input: {
   const { openTurns } = input;
   const stops = new Map<string, number>();
   const sends = new Map<string, Set<Send>>();
+  /** Stops still being watched: the latest one of each chat. */
+  const settling = new Map<string, Deferred.Deferred<void>>();
   const stopsOf = (threadId: string) => stops.get(threadId) ?? 0;
 
   const send: TurnStops["send"] = (threadId, run) =>
@@ -64,7 +71,11 @@ export const makeTurnStops = (input: {
       const pending = sends.get(threadId) ?? new Set<Send>();
       pending.add(entry);
       sends.set(threadId, pending);
-      return run(() => stopsOf(threadId) !== before).pipe(
+      const stopping = settling.get(threadId);
+      const handOver = run(() => stopsOf(threadId) !== before);
+      return (
+        stopping === undefined ? handOver : Effect.andThen(Deferred.await(stopping), handOver)
+      ).pipe(
         Effect.tap((turn) => Effect.sync(() => void (entry.turnId = turn.turnId))),
         Effect.ensuring(
           Effect.sync(() => {
@@ -102,29 +113,42 @@ export const makeTurnStops = (input: {
       );
     };
 
+    const graceMs = input.graceMs ?? STOP_GRACE_MS;
+    const over = Deferred.makeUnsafe<void>();
+    settling.set(threadId, over);
+
     return Effect.gen(function* () {
       let seen = new Set<TurnId>();
       let quiet = 0;
-      for (let left = Math.ceil((input.graceMs ?? STOP_GRACE_MS) / POLL_MS); left > 0; left -= 1) {
+      let left = asked.size > 0 ? graceMs : Math.min(graceMs, STOP_BEFORE_START_GRACE_MS);
+      for (; left > 0; left -= POLL_MS) {
         yield* Effect.sleep(POLL_MS);
         const late = missed();
         for (const turnId of late) {
           // Twice in a row: the end of a turn may be a moment behind it.
           if (!seen.has(turnId)) continue;
           asked.add(turnId);
+          left = graceMs;
           yield* input.interrupt(threadId, turnId);
         }
         seen = late;
         quiet = late.size === 0 && !isRunning() ? quiet + 1 : 0;
-        if (quiet > 1) return "stopped";
+        if (quiet > 1) return "stopped" as const;
       }
-      if (!isRunning()) return "stopped";
+      if (!isRunning()) return "stopped" as const;
       yield* Effect.logWarning("the agent did not stop when asked; ending it").pipe(
         Effect.annotateLogs({ threadId }),
       );
       yield* input.end(threadId);
-      return "ended";
-    });
+      return "ended" as const;
+    }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          if (settling.get(threadId) === over) settling.delete(threadId);
+          return Deferred.succeed(over, undefined);
+        }),
+      ),
+    );
   };
 
   return { send, stop, callOff };

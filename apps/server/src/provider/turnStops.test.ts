@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 
 import { makeOpenTurns } from "./openTurns.ts";
@@ -26,13 +27,13 @@ const say = (type: "turn.started" | "turn.completed", id = turnId) =>
   }) as unknown as ProviderRuntimeEvent;
 
 /** `obeys`: the agent ends its turn when asked to. */
-const setup = (options: { readonly obeys: boolean }) => {
+const setup = (options: { readonly obeys: boolean; readonly graceMs?: number }) => {
   const openTurns = makeOpenTurns();
   const asked: string[] = [];
   const ended: string[] = [];
   const stops = makeTurnStops({
     openTurns,
-    graceMs: 1_000,
+    graceMs: options.graceMs ?? 1_000,
     interrupt: (_threadId, id) =>
       Effect.sync(() => {
         asked.push(id);
@@ -121,6 +122,38 @@ describe("turnStops", () => {
       expect(openTurns.isOpen(chat, next)).toBe(true);
       expect(asked).toEqual([]);
       expect(ended).toEqual([]);
+    }),
+  );
+
+  it.live("keeps the next message back until the agent that hangs is ended", () =>
+    Effect.gen(function* () {
+      const { openTurns, stops, ended } = setup({ obeys: false });
+      openTurns.pass(say("turn.started"));
+      const watch = yield* Effect.forkChild(stops.stop(chat));
+      yield* Effect.sleep("20 millis");
+      const seen: Array<{ readonly ended: number; readonly stopped: boolean }> = [];
+      yield* stops.send(chat, (stopped) =>
+        Effect.sync(() => {
+          seen.push({ ended: ended.length, stopped: stopped() });
+          return { turnId: TurnId.make("next") };
+        }),
+      );
+      expect(yield* Fiber.join(watch)).toBe("ended");
+      expect(seen).toEqual([{ ended: 1, stopped: false }]);
+    }),
+  );
+
+  it.effect("ends an agent that has not taken the message sooner", () =>
+    Effect.gen(function* () {
+      const { stops, ended } = setup({ obeys: false, graceMs: 15_000 });
+      yield* Effect.forkChild(stops.send(chat, () => Effect.never));
+      yield* Effect.yieldNow;
+      const watch = yield* Effect.forkChild(stops.stop(chat));
+      yield* TestClock.adjust("4 seconds");
+      expect(ended).toEqual([]);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(watch)).toBe("ended");
+      expect(ended).toEqual([chat]);
     }),
   );
 
