@@ -76,6 +76,8 @@ let looks: Array<Frame>;
 /** Files on the pretend computer; the helper itself is tested in its own repo. */
 let files: Record<string, string>;
 let hang: boolean;
+/** What a command said there. */
+let ran: Frame;
 /** Knocks come from this computer; false: take them for the console's. */
 let stranger: boolean;
 /** Where a path really leads there; null: a helper that doesn't tell. */
@@ -96,6 +98,7 @@ beforeEach(async () => {
   files = { [CHAT]: chatFile };
   looks = [];
   hang = false;
+  ran = { code: 0, stdout: "", stderr: "" };
   stranger = false;
   realOf = (name) => name;
   fake.helper = (raw, reply) => {
@@ -110,6 +113,7 @@ beforeEach(async () => {
     if (hang) return;
     const real = realOf(String(frame["path"]));
     const place = real === null ? {} : { real, home: HOME };
+    if (frame["act"] === "run") return reply({ type: "result", ...place, ...ran });
     if (frame["act"] === "list") {
       const base = String(frame["path"]);
       return reply({
@@ -653,6 +657,73 @@ describe("this computer's own settings", () => {
     expect(await outcome({ act: "chat", path: CHAT })).toMatchObject({
       code: "not_found",
     });
+  });
+});
+
+describe("a bot runs a command by ticket", () => {
+  const JOB = {
+    act: "run",
+    path: "~/projects/a",
+    folders: ["~/projects"],
+    command: "git status",
+    timeoutS: 20,
+  };
+  const open = async () =>
+    shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: ["~/projects"],
+    });
+
+  it("goes signed, with the folders and the time, and comes back without keys", async () => {
+    await open();
+    const key = `sk-ant-api03-${"a1B2".repeat(12)}`;
+    ran = { code: 1, stdout: `clean ${key}`, stderr: "x".repeat(20_000), timedOut: false };
+    const command = `git status # ${key}`;
+    expect((await knock({ ticket: jobFor({ ...JOB, command }) })).status).toBe(204);
+    expect(looks).toEqual([
+      expect.objectContaining({
+        signed: true,
+        act: "run",
+        cmd: command,
+        path: `${HOME}/projects/a`,
+        roots: [`${HOME}/projects`],
+        timeoutMs: 20_000,
+      }),
+    ]);
+    const { result } = fake.done[0]! as { result: Record<string, unknown> };
+    expect(result).toMatchObject({ exitCode: 1, timedOut: false, truncated: true });
+    expect(String(result["stdout"])).toMatch(/^clean /);
+    expect(JSON.stringify(fake.done)).not.toContain(key);
+    const activity = JSON.stringify(await shape.core.activity("7"));
+    expect(activity).toContain("Ran a command in ~/projects/a: git status");
+    expect(activity).not.toContain(key);
+  });
+
+  it("a folder that is not open here, a closed one or one that is a link outside: refused", async () => {
+    await open();
+    for (const path of ["~/Documents", "~/projects/../Documents", "~/projects/.ssh"]) {
+      await knock({ ticket: jobFor({ ...JOB, path }) });
+    }
+    expect(looks).toEqual([]);
+    realOf = () => `${HOME}/Documents`;
+    await knock({ ticket: jobFor(JOB) });
+    expect(fake.done).toHaveLength(4);
+    expect(fake.done.every((answer) => typeof answer["code"] === "string")).toBe(true);
+  });
+
+  it("no command, a long one or a long time is no job", async () => {
+    await open();
+    for (const bad of [
+      { command: undefined },
+      { command: "  " },
+      { command: "a\0b" },
+      { command: "a".repeat(8_001) },
+      { timeoutS: 41 },
+      { timeoutS: -1 },
+    ]) {
+      expect((await knock({ ticket: jobFor({ ...JOB, ...bad }) })).status).toBe(404);
+    }
+    expect(looks).toEqual([]);
   });
 });
 

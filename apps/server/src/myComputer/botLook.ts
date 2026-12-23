@@ -1,6 +1,8 @@
 /**
  * A bot reads on the person's computer: one job the console handed over for a
  * ticket (`ticketHttp.ts`), done with the helper's `look` and nothing else.
+ * `run` is a command the helper locks in a sandbox of the system: the same
+ * folders, no writing, no network.
  *
  * Who may ask was checked by the console (owner, bot, the switch, folders).
  * Here the job is checked once more against what THIS computer was told in
@@ -33,7 +35,7 @@ import { notReadableByBots, type BotReads } from "./closedToBots.ts";
 import { expandHome, isInside, normalizePosix } from "./trust/pathPolicy.ts";
 import type { TrustStore } from "./trust/trustStore.ts";
 
-export type LookAct = "list" | "read" | "chats" | "chat";
+export type LookAct = "list" | "read" | "chats" | "chat" | "run";
 
 export interface LookJob {
   readonly computerId: string;
@@ -44,6 +46,9 @@ export interface LookJob {
   readonly offset: number;
   readonly limit: number;
   readonly since: number;
+  /** `run`: the command and how long it may take, seconds (0: the usual). */
+  readonly command?: string;
+  readonly timeoutS?: number;
 }
 
 export type LookOutcome =
@@ -63,6 +68,9 @@ const CHAT_TAIL_BYTES = 4 * 1024 * 1024;
 const CHAT_TEXT_BYTES = 48 * 1024;
 const MESSAGE_MAX_CHARS = 4_000;
 const PEEK_CONCURRENCY = 6;
+const RUN_DEFAULT_S = 30;
+const STDOUT_MAX_CHARS = 30_000;
+const STDERR_MAX_CHARS = 8_000;
 
 class LookRefusal extends Error {
   readonly code: string;
@@ -179,7 +187,7 @@ function checkedLook(
     if (!places.some((root) => isInside(same(real), root, caseInsensitive))) {
       throw new LookRefusal("folder_closed_here", "This leads outside the allowed folders.");
     }
-    const closed = notReadableByBots(readsWhat(chats, input.act === "list"), real, realHome);
+    const closed = notReadableByBots(readsWhat(chats, input.act !== "read"), real, realHome);
     if (closed !== null) throw CLOSED(closed);
     if (input.act !== "list") return answer;
     const all = entriesOf(answer);
@@ -431,6 +439,30 @@ async function doJob(
       return recentChats(look, roots, job);
     case "chat":
       return oneChat(look, roots, job);
+    case "run": {
+      const answer = await look({
+        act: "run",
+        roots,
+        path: job.path,
+        cmd: job.command ?? "",
+        timeoutMs: (job.timeoutS || RUN_DEFAULT_S) * 1000,
+      });
+      const redactor = createSecretRedactor();
+      const said = (name: "stdout" | "stderr") =>
+        redactor.redact(typeof answer[name] === "string" ? answer[name] : "");
+      const [stdout, stderr] = [said("stdout"), said("stderr")];
+      return {
+        exitCode: numberOf(answer["code"]),
+        stdout: clip(stdout, STDOUT_MAX_CHARS),
+        stderr: clip(stderr, STDERR_MAX_CHARS),
+        timedOut: answer["timedOut"] === true,
+        truncated:
+          answer["stdoutTruncated"] === true ||
+          answer["stderrTruncated"] === true ||
+          stdout.length > STDOUT_MAX_CHARS ||
+          stderr.length > STDERR_MAX_CHARS,
+      };
+    }
   }
 }
 
@@ -439,7 +471,16 @@ const SUMMARY: Readonly<Record<LookAct, string>> = {
   read: "Read",
   chats: "Looked through the chats in",
   chat: "Read a chat:",
+  run: "Ran a command in",
 };
+
+/** The journal shows what ran: the person reads it, so without keys. */
+const summaryOf = (job: LookJob) =>
+  `${SUMMARY[job.act]} ${job.path}${
+    job.act === "run"
+      ? `: ${clip(createSecretRedactor().redact(job.command ?? "").replace(/\s+/g, " "), 200)}`
+      : ""
+  }`;
 
 function outcomeOf(cause: unknown, signal: AbortSignal | undefined): LookOutcome {
   const message = cause instanceof Error ? cause.message : String(cause);
@@ -496,13 +537,18 @@ export async function runLookJob(
     }
     const chats = job.act === "chats" || job.act === "chat";
     const closed = notReadableByBots(
-      readsWhat(chats, job.act === "chats" || job.act === "list"),
+      readsWhat(chats, job.act === "chats" || job.act === "list" || job.act === "run"),
       target,
       home,
     );
     if (closed !== null) throw CLOSED(closed);
     const result = await core.looking(
-      { computerId: job.computerId, botId: job.botId, summary: `${SUMMARY[job.act]} ${job.path}` },
+      {
+        computerId: job.computerId,
+        botId: job.botId,
+        kind: job.act === "run" ? "run" : "read",
+        summary: summaryOf(job),
+      },
       // The path goes as asked: `..` and links are for the helper to judge.
       async (look) => {
         // "Stop all agents" may have come between the first check and here.

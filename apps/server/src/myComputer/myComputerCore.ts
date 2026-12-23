@@ -57,6 +57,8 @@ const EXEC_START_TIMEOUT_MS = 15_000;
 const KILL_GRACE_MS = 3_000;
 /** One file operation; a command has its own timeout. */
 const FILE_OP_TIMEOUT_MS = 30_000;
+/** Over the time of the command itself: starting it, stopping it, the way back. */
+const RUN_ANSWER_MS = 8_000;
 
 /** The biggest file moved through the tunnel in one call, either way. */
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -183,9 +185,12 @@ export interface ListInput {
  */
 export interface LookInput {
   readonly computerId: string;
-  readonly act: "list" | "read";
+  readonly act: "list" | "read" | "run";
   readonly roots: ReadonlyArray<string>;
   readonly path: string;
+  /** `run`: the command; `path` is where. The helper runs it in a sandbox: these roots, no writing, no network. */
+  readonly cmd?: string | undefined;
+  readonly timeoutMs?: number | undefined;
   readonly offset?: number | undefined;
   readonly length?: number | undefined;
   /** `list`: everything below, the newest first. */
@@ -284,7 +289,12 @@ export interface MyComputerCore {
    * `look` calls; "Stop all agents" stops it like any agent's call.
    */
   readonly looking: <T>(
-    input: { readonly computerId: string; readonly summary: string; readonly botId: string },
+    input: {
+      readonly computerId: string;
+      readonly summary: string;
+      readonly botId: string;
+      readonly kind?: "read" | "run" | undefined;
+    },
     body: (look: (input: Omit<LookInput, "computerId">) => Promise<HelperAnswer>) => Promise<T>,
     signal?: AbortSignal,
   ) => Promise<T>;
@@ -824,6 +834,7 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
     frame: HelperRequest,
     signal: AbortSignal | undefined,
     killOnAbort = false,
+    withinMs = timings.fileOpTimeoutMs ?? FILE_OP_TIMEOUT_MS,
   ): Promise<HelperFrame> =>
     new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -851,7 +862,7 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
               ),
             ),
           ),
-        timings.fileOpTimeoutMs ?? FILE_OP_TIMEOUT_MS,
+        withinMs,
       );
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
@@ -1227,12 +1238,20 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
           const channel = await channelFor(input.computerId);
           line(
             input.computerId,
-            await record(input.computerId, "read", input.summary, undefined, {
+            await record(input.computerId, input.kind ?? "read", input.summary, undefined, {
               tier: "free",
               threadTitle: `Bot ${input.botId}`,
             }),
           );
-          return body((look) => ask(channel, { op: "look", ...look }, signal, true));
+          return body((look) =>
+            ask(
+              channel,
+              { op: "look", ...look },
+              signal,
+              true,
+              look.act === "run" ? (look.timeoutMs ?? 0) + RUN_ANSWER_MS : undefined,
+            ),
+          );
         },
         ran,
       ),
