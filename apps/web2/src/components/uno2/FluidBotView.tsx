@@ -1644,9 +1644,9 @@ export function FluidBotView(props: {
                 )
               ) : isError && !activeBot ? (
                 <BotLoadErrorCard
-                title="Couldn't reach your bots."
-                testId="bot-service-error"
-                retryTestId="bot-retry"
+                  title="Couldn't reach your bots."
+                  testId="bot-service-error"
+                  retryTestId="bot-retry"
                   error={botsError}
                   retrying={isFetching}
                   onRetry={() => void reload()}

@@ -1,4 +1,5 @@
 /** The bots, or one conversation, didn't load: say so calmly, offer one retry. */
+import { botErrorText } from "../../uno2/botErrorText";
 import { QuietButton } from "./uno2Layout";
 
 export function BotLoadErrorCard(props: {
@@ -9,7 +10,7 @@ export function BotLoadErrorCard(props: {
   readonly testId: string;
   readonly retryTestId: string;
 }) {
-  const detail = (props.error instanceof Error ? props.error.message : String(props.error)).trim();
+  const detail = botErrorText(props.error).trim();
   return (
     <div
       className="mx-auto mt-[14vh] flex w-full max-w-[420px] flex-col items-center gap-3 rounded-xl border border-border bg-card px-6 py-7 text-center"
