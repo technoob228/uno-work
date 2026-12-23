@@ -182,7 +182,6 @@ import {
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../threadRoutes";
 import {
   type ComposerImageAttachment,
-  type ComposerVideoAttachment,
   type DraftThreadEnvMode,
   finalizePromotedDraftThreadByRef,
   restorePromotingDraftThread,
@@ -190,8 +189,8 @@ import {
   useEffectiveComposerModelState,
   type DraftId,
 } from "../composerDraftStore";
+import { changeChatBox, chatBox, emptyChatBox } from "./chat/chatBoxFiles";
 import { acceptsChatDrop } from "./chat/chatDrop";
-import { useComposerFileHandoffStore } from "./computer/composerFileHandoffStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { holdReload } from "../reloadHold";
 import { recordingFrameAttachments } from "../screenRecording/frameAttachments";
@@ -877,7 +876,8 @@ export default function ChatView(props: ChatViewProps) {
   );
   const promptRef = useRef("");
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
-  const composerVideosRef = useRef<ComposerVideoAttachment[]>([]);
+  const shownThreadIdRef = useRef(threadId);
+  shownThreadIdRef.current = threadId;
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const sharedComposerRef = useComposerHandleContext();
@@ -3911,8 +3911,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!queued) {
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
-      composerRef.current?.clearVideoAttachments();
-      composerRef.current?.setFileAttachments([]);
+      emptyChatBox(threadIdForSend);
       composerRef.current?.resetCursorState();
     }
 
@@ -4093,7 +4092,10 @@ export default function ChatView(props: ChatViewProps) {
           backgroundDraftId,
           composerImagesSnapshot.map(cloneComposerImageForRetry),
         );
-        useComposerFileHandoffStore.getState().handOff(backgroundDraftId, composerFilesSnapshot);
+        changeChatBox(threadIdForSend, (box) => ({
+          files: [...composerFilesSnapshot, ...box.files],
+          videos: [...composerVideosSnapshot.map(cloneComposerVideoForRetry), ...box.videos],
+        }));
         useComposerQuotesStore.getState().restore(threadIdForSend, takenQuotes);
         setComposerDraftTerminalContexts(backgroundDraftId, composerTerminalContextsSnapshot);
         if (takenRecording) useScreenRecordingStore.getState().restore(takenRecording.item);
@@ -4126,6 +4128,19 @@ export default function ChatView(props: ChatViewProps) {
         setThreadError(threadIdForSend, null);
         return;
       }
+      // What the box of this chat holds by now: another chat may be on screen.
+      const onScreen = shownThreadIdRef.current === threadIdForSend;
+      const draftNow = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      const boxNow = chatBox(threadIdForSend);
+      const textNow = onScreen ? promptRef.current : (draftNow?.prompt ?? "");
+      const boxIsEmpty =
+        textNow.length === 0 &&
+        boxNow.videos.length === 0 &&
+        boxNow.files.length === 0 &&
+        (onScreen
+          ? composerImagesRef.current.length === 0 &&
+            composerTerminalContextsRef.current.length === 0
+          : !draftNow?.images.length && !draftNow?.terminalContexts.length);
       if (queued && !turnStartSucceeded) {
         // It goes back first in "Up next", waiting for Send now — as a new
         // try: the computer answered, so these ids only get its refusal back.
@@ -4136,8 +4151,8 @@ export default function ChatView(props: ChatViewProps) {
       } else if (
         !turnStartSucceeded &&
         outboxFallbackCommand &&
-        promptRef.current.trim().length > 0 &&
-        promptRef.current !== promptForSend
+        textNow.trim().length > 0 &&
+        textNow !== promptForSend
       ) {
         // The box already holds the next message: this one waits above it in
         // "Up next" with its own Send now.
@@ -4152,14 +4167,7 @@ export default function ChatView(props: ChatViewProps) {
           ),
           createdAt: messageCreatedAt,
         });
-      } else if (
-        !turnStartSucceeded &&
-        promptRef.current.length === 0 &&
-        composerImagesRef.current.length === 0 &&
-        composerVideosRef.current.length === 0 &&
-        (composerRef.current?.getSendContext().files.length ?? 0) === 0 &&
-        composerTerminalContextsRef.current.length === 0
-      ) {
+      } else if (!turnStartSucceeded && boxIsEmpty) {
         setOptimisticUserMessages((existing) => {
           const removed = existing.filter((message) => message.id === messageIdForSend);
           for (const message of removed) {
@@ -4168,27 +4176,31 @@ export default function ChatView(props: ChatViewProps) {
           const next = existing.filter((message) => message.id !== messageIdForSend);
           return next.length === existing.length ? existing : next;
         });
-        promptRef.current = promptForSend;
         const retryComposerImages = composerImagesSnapshot.map(cloneComposerImageForRetry);
-        const retryComposerVideos = composerVideosSnapshot.map(cloneComposerVideoForRetry);
-        composerImagesRef.current = retryComposerImages;
-        composerVideosRef.current = retryComposerVideos;
-        composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
+        if (onScreen) {
+          promptRef.current = promptForSend;
+          composerImagesRef.current = retryComposerImages;
+          composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
+        }
         setComposerDraftPrompt(composerDraftTarget, promptForSend);
         addComposerDraftImages(composerDraftTarget, retryComposerImages);
-        composerRef.current?.setVideoAttachments(retryComposerVideos);
-        composerRef.current?.setFileAttachments(composerFilesSnapshot);
+        changeChatBox(threadIdForSend, () => ({
+          files: composerFilesSnapshot,
+          videos: composerVideosSnapshot.map(cloneComposerVideoForRetry),
+        }));
         if (takenRecording) useScreenRecordingStore.getState().restore(takenRecording.item);
         if (takenVoice && takenVoice.items.length > 0) {
           useVoiceRecordingStore.getState().restore(activeThread.id, takenVoice.items);
         }
         useComposerQuotesStore.getState().restore(activeThread.id, takenQuotes);
         setComposerDraftTerminalContexts(composerDraftTarget, composerTerminalContextsSnapshot);
-        composerRef.current?.resetCursorState({
-          cursor: collapseExpandedComposerCursor(promptForSend, promptForSend.length),
-          prompt: promptForSend,
-          detectTrigger: true,
-        });
+        if (onScreen) {
+          composerRef.current?.resetCursorState({
+            cursor: collapseExpandedComposerCursor(promptForSend, promptForSend.length),
+            prompt: promptForSend,
+            detectTrigger: true,
+          });
+        }
         setUnsentThreadId(threadIdForSend);
       }
       setThreadError(
@@ -5816,7 +5828,6 @@ export default function ChatView(props: ChatViewProps) {
                         gitCwd={gitCwd}
                         promptRef={promptRef}
                         composerImagesRef={composerImagesRef}
-                        composerVideosRef={composerVideosRef}
                         composerTerminalContextsRef={composerTerminalContextsRef}
                         shouldAutoScrollRef={isAtEndRef}
                         scheduleStickToBottom={scrollToEnd}

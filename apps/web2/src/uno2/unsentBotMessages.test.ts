@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mergeStreamWithOptimistic } from "./botStreamState";
+import { createFluidBotsClient, DESKTOP_ACCOUNT_BOTS_BASE_URL } from "./fluidBotsClient";
 import {
   dropUnsentMessage,
   isWorthResending,
@@ -73,6 +74,47 @@ describe("unsent bot messages", () => {
     const lost = new TypeError("Failed to fetch");
     expect(isWorthResending(new Error("Can't reach bot service", { cause: lost }))).toBe(true);
     expect(isWorthResending(new Error("Can't reach bot service"))).toBe(false);
+  });
+
+  // 23.12: the Mac app took every refusal for a lost connection and sent the same for 15 minutes.
+  it("the Mac app tells a refusal from a lost connection, as the browser does", async () => {
+    const answer = async (event: { status: number; chunk?: string; error: string }) => {
+      let hear: (event: unknown) => void = () => undefined;
+      const unoAccount = {
+        onStreamEvent: (listener: typeof hear) => {
+          hear = listener;
+          return () => undefined;
+        },
+        streamStart: async () => {
+          setTimeout(() => {
+            hear({ streamId: "s1", status: event.status, contentType: "application/json" });
+            hear({ streamId: "s1", ...event, done: true });
+          });
+          return { streamId: "s1" };
+        },
+      };
+      vi.stubGlobal("window", { desktopBridge: { unoAccount }, location: { search: "" } });
+      const error: unknown = await createFluidBotsClient({ baseUrl: DESKTOP_ACCOUNT_BOTS_BASE_URL })
+        .sendMessageStream("cooper", { text: "first" })
+        .then(
+          () => null,
+          (caught: unknown) => caught,
+        );
+      return { again: isWorthResending(error), reason: unsentReason(error) };
+    };
+    const tooLong = "This message is too long for the bot.";
+    expect(
+      await answer({ status: 400, chunk: JSON.stringify({ message: tooLong }), error: "HTTP_400" }),
+    ).toEqual({ again: false, reason: tooLong });
+    expect(await answer({ status: 403, error: "NOT_ALLOWED" })).toEqual({ again: false });
+    expect(await answer({ status: 401, error: "NOT_SIGNED_IN" })).toEqual({
+      again: false,
+      reason: "Sign in to Uno and send it again.",
+    });
+    // The road: it goes again by itself.
+    for (const status of [408, 429, 502, 503]) {
+      expect((await answer({ status, error: `HTTP_${status}` })).again).toBe(true);
+    }
   });
 
   it("one that arrived after all is no longer shown as unsent", () => {

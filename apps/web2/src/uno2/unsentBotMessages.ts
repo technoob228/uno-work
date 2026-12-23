@@ -167,36 +167,50 @@ export function dropUnsentMessage(botId: string, id: string): void {
   if (after.length !== before.length) write(botId, after);
 }
 
-/** The window closes (or the app restarts to update): what waits is left for the next one. */
-export function leaveUnsentMessages(): void {
+function readLeft(): Record<string, readonly UnsentBotMessage[]> {
   try {
-    const left = Object.fromEntries(
-      botsWithUnsent()
-        .map((botId) => [botId, stored(botId)] as const)
-        .filter(([, messages]) => messages.length > 0),
+    const left = JSON.parse(globalThis.localStorage?.getItem(LEFT_KEY) ?? "{}") as object;
+    return Object.fromEntries(
+      Object.entries(left).map(([botId, messages]) => [botId, parse(JSON.stringify(messages))]),
     );
-    if (Object.keys(left).length > 0) {
-      globalThis.localStorage?.setItem(LEFT_KEY, JSON.stringify(left));
-    }
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The window closes (or the app restarts to update): what waits is left for the
+ * next one, next to what another window closing with it has just left.
+ */
+export function leaveUnsentMessages(): void {
+  const left = readLeft();
+  const mine = botsWithUnsent()
+    .map((botId) => [botId, stored(botId)] as const)
+    .filter(([, messages]) => messages.length > 0);
+  if (mine.length === 0) return;
+  for (const [botId, messages] of mine) {
+    const ids = new Set(messages.map((message) => message.id));
+    left[botId] = [...(left[botId] ?? []).filter((entry) => !ids.has(entry.id)), ...messages];
+  }
+  try {
+    globalThis.localStorage?.setItem(LEFT_KEY, JSON.stringify(left));
   } catch {
     // Private mode or a full disk: this window's own memory of them is what there is.
   }
 }
 
-/** What a closed window left: from now on this window's. */
+/** What closed windows left: from now on this window's. */
 export function takeLeftUnsentMessages(): void {
+  const left = readLeft();
   try {
-    const raw = globalThis.localStorage?.getItem(LEFT_KEY);
-    if (!raw) return;
-    globalThis.localStorage.removeItem(LEFT_KEY);
-    const left = JSON.parse(raw) as Record<string, unknown>;
-    for (const [botId, messages] of Object.entries(left)) {
-      const known = new Set(stored(botId).map((entry) => entry.id));
-      for (const message of parse(JSON.stringify(messages))) {
-        if (!known.has(message.id)) put(botId, message);
-      }
-    }
+    globalThis.localStorage?.removeItem(LEFT_KEY);
   } catch {
-    // Not readable: nothing to take.
+    // Not writable: nothing was left there either.
+  }
+  for (const [botId, messages] of Object.entries(left)) {
+    const known = new Set(stored(botId).map((entry) => entry.id));
+    for (const message of messages) {
+      if (!known.has(message.id)) put(botId, message);
+    }
   }
 }

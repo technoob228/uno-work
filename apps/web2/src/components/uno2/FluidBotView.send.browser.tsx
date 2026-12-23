@@ -187,6 +187,28 @@ describe("a sent message", () => {
     await expect.element(screen.getByTestId("bot-scroll-to-bottom")).not.toBeInTheDocument();
   });
 
+  // 23.12: its files were saved, the screen it is about was still being described.
+  it("is written down for a reload while what it is about is still being looked at", async () => {
+    let looked = () => {};
+    handOffHomeMessage("cooper", {
+      preview: "what is this",
+      typed: "what is this",
+      text: Promise.resolve("what is this ![shot](/files/shot.png)"),
+      seen: new Promise((resolve) => (looked = () => resolve(undefined))),
+    });
+    const screen = await open();
+    await expect.element(screen.getByText("what is this")).toBeVisible();
+    const writtenDown = () => sessionStorage.getItem("uno2:unsent-messages:cooper") ?? "";
+    // Whole, so the next page sends it by itself.
+    await expect.poll(writtenDown).toMatch(/shot\.png.*"retry":true/);
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    sendMessage.mockImplementationOnce(async () => ({ reply: null, mode: "no_reply" }) as never);
+    looked();
+    await expect.poll(() => sendMessage.mock.calls.length).toBe(1);
+    await expect.poll(writtenDown).toBe("");
+  });
+
   it("typed on Home shows in the chat it opened", async () => {
     handOffHomeMessage("cooper", "from home");
     const screen = await open();

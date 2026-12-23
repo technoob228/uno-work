@@ -183,6 +183,25 @@ describe("messages the connection swallowed", () => {
     expect(readUnsentMessages("cooper")).toEqual([]);
   });
 
+  it("of two windows closed together are both handed on", async () => {
+    // The app quits: every window leaves its own, one after another.
+    keepWhileSending("cooper", waiting("a", "from the main window"));
+    leaveUnsentMessages();
+    sessionStorage.clear();
+    keepWhileSending("cooper", waiting("b", "from the small one"));
+    keepWhileSending("halo", waiting("c", "to another bot"));
+    leaveUnsentMessages();
+    // Leaving twice (a reload, then the close) doesn't double anything.
+    leaveUnsentMessages();
+    sessionStorage.clear();
+
+    vi.resetModules();
+    const next = await import("./unsentBotMessages");
+    next.takeLeftUnsentMessages();
+    expect(next.readUnsentMessages("cooper").map((item) => item.id)).toEqual(["a", "b"]);
+    expect(next.readUnsentMessages("halo").map((item) => item.id)).toEqual(["c"]);
+  });
+
   it("tells the road from a refusal", () => {
     for (const error of [
       new TypeError("Failed to fetch"),

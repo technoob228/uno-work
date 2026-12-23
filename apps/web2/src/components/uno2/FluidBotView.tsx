@@ -937,7 +937,7 @@ export function FluidBotView(props: {
         try {
           text = (await message.text)?.trim() || null;
         } finally {
-          dropUnsentMessage(targetBotId, optimistic.id);
+          if (text === null) dropUnsentMessage(targetBotId, optimistic.id);
         }
         if (text === null) {
           endLive(null);
@@ -945,13 +945,20 @@ export function FluidBotView(props: {
           return true;
         }
         patchOptimistic(optimistic.id, { text });
-        activePanel = (await message.seen?.catch(() => undefined)) ?? activePanel;
       }
       // Written down until the bot has it: a reload must not lose the words.
       if (options?.keepUnsent) {
         keepWhileSending(targetBotId, { ...optimistic, text: text ?? preview, retry: true });
-        // Offline the request would hang in silence: say it now, send it when the network is back.
-        if (globalThis.navigator?.onLine === false) throw new TypeError("offline");
+      } else {
+        dropUnsentMessage(targetBotId, optimistic.id);
+      }
+      // The screen and the camera take seconds to describe.
+      if (typeof message !== "string") {
+        activePanel = (await message.seen?.catch(() => undefined)) ?? activePanel;
+      }
+      // Offline the request would hang in silence: say it now, send it when the network is back.
+      if (options?.keepUnsent && globalThis.navigator?.onLine === false) {
+        throw new TypeError("offline");
       }
       const res = await sendMessage.mutateAsync({
         botId: targetBotId,
