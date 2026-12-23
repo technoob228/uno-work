@@ -37,6 +37,8 @@ const cloud = await startCloudStub();
 const inPage = (page, check) => page.evaluate(check);
 const mounted = () => document.documentElement.dataset.unoMounted === "1";
 
+const quits = [];
+
 async function measure(workspace, port, delay) {
   const run = await launchApp(workspace, {
     port,
@@ -80,6 +82,8 @@ async function measure(workspace, port, delay) {
     return steps;
   } finally {
     await run.close();
+    const { ms, forced } = run.closed();
+    quits.push(forced ? `over ${ms}` : ms);
   }
 }
 
@@ -106,6 +110,7 @@ try {
       );
     }
   }
+  console.log(`\nfrom "quit" to the end of the process, ms: ${quits.join(", ")}`);
 } finally {
   workspace.cleanup();
   await cloud.close();
