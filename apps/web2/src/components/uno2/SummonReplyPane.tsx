@@ -429,6 +429,8 @@ export function SummonReplyPane(props: {
           {msg.cards && msg.cards.length > 0 ? (
             <BotCards
               cards={msg.cards}
+              botId={props.activeBotId}
+              personal={Boolean(msg.private)}
               taskById={props.taskById}
               onChoose={props.onChooseBotCard}
               onSendPrompt={async (prompt) => {

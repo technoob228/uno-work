@@ -8,7 +8,7 @@
  *
  * @module uno2/botStreamState
  */
-import { seenText } from "./personalMessage";
+import { repeatsPersonal, seenText } from "./personalMessage";
 import type { BotBurst, BotCard, BotMessage, BotStreamResponse, BotTask } from "./types";
 import { ownStorage } from "./ownStorage";
 
@@ -409,18 +409,36 @@ export const HOME_DRAFT_ID = "home:message";
 export function readBotDraft(botId: string | null): string {
   if (!botId || typeof window === "undefined") return "";
   try {
-    return ownStorage()?.getItem(`${BOT_DRAFT_KEY_PREFIX}${botId}`) ?? "";
+    const key = `${BOT_DRAFT_KEY_PREFIX}${botId}`;
+    return ownStorage("sessionStorage")?.getItem(key) || ownStorage()?.getItem(key) || "";
   } catch {
     return "";
   }
 }
 
-export function writeBotDraft(botId: string | null, draft: string): void {
+export function writeBotDraft(
+  botId: string | null,
+  draft: string,
+  options?: {
+    readonly messages?: readonly Pick<BotMessage, "text" | "private">[];
+    readonly personal?: boolean;
+  },
+): void {
   if (!botId || typeof window === "undefined") return;
   try {
     const key = `${BOT_DRAFT_KEY_PREFIX}${botId}`;
-    if (draft) ownStorage()?.setItem(key, draft);
-    else ownStorage()?.removeItem(key);
+    if (!draft) {
+      ownStorage()?.removeItem(key);
+      ownStorage("sessionStorage")?.removeItem(key);
+      return;
+    }
+    if (options?.personal || repeatsPersonal(draft, options?.messages)) {
+      ownStorage()?.removeItem(key);
+      ownStorage("sessionStorage")?.setItem(key, draft);
+    } else {
+      ownStorage("sessionStorage")?.removeItem(key);
+      ownStorage()?.setItem(key, draft);
+    }
   } catch {
     // ignore storage errors
   }

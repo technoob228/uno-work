@@ -8,6 +8,7 @@
  */
 import type { OptimisticUserMessage } from "./botStreamState";
 import { ownStorage } from "./ownStorage";
+import { repeatsPersonal } from "./personalMessage";
 
 export interface UnsentBotMessage extends OptimisticUserMessage {
   readonly notSent: true;
@@ -187,7 +188,10 @@ function readLeft(): Record<string, readonly UnsentBotMessage[]> {
 export function leaveUnsentMessages(): void {
   const left = readLeft();
   const mine = botsWithUnsent()
-    .map((botId) => [botId, stored(botId)] as const)
+    .map(
+      (botId) =>
+        [botId, stored(botId).filter((message) => !repeatsPersonal(message.text))] as const,
+    )
     .filter(([, messages]) => messages.length > 0);
   if (mine.length === 0) return;
   for (const [botId, messages] of mine) {

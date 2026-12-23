@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
+import { rememberPersonal } from "./personalMessage";
 import { registerChatResend, RESEND_FOR_MS, resendWaiting } from "./resendUnsentMessages";
 import type { BotMessage, BotStreamResponse } from "./types";
 import {
@@ -200,6 +201,17 @@ describe("messages the connection swallowed", () => {
     next.takeLeftUnsentMessages();
     expect(next.readUnsentMessages("scout").map((item) => item.id)).toEqual(["a", "b"]);
     expect(next.readUnsentMessages("halo").map((item) => item.id)).toEqual(["c"]);
+  });
+
+  it("keeps personal unsent messages out of localStorage when leaving the window", () => {
+    const secret = "Перешли договор по квартире номер 4815162342 в пятницу";
+    rememberPersonal(secret);
+    keepUnsentMessage("scout", waiting("p1", secret));
+    keepUnsentMessage("scout", waiting("n1", "обычное сообщение"));
+    leaveUnsentMessages();
+    const left = localStorage.getItem("uno2:unsent-left") ?? "";
+    expect(left).toContain("обычное сообщение");
+    expect(left).not.toContain("4815162342");
   });
 
   it("tells the road from a refusal", () => {

@@ -394,6 +394,31 @@ describe("a stranger knocks", () => {
     expect(letIn(door, consoleKnock())).toBe(120);
   });
 
+  it("confirmed console and loopback addresses stay available alongside many other addresses", () => {
+    const door = makeDoor(() => 1_000);
+    const consoleAddr = "10.0.99.99";
+    door.confirm(consoleAddr);
+    for (let i = 1; i <= 40; i += 1) {
+      const leave = door.enter(`10.0.1.${i}`);
+      expect(leave).not.toBeNull();
+      leave!();
+    }
+    for (let i = 0; i < 20; i += 1) {
+      const leave = door.enter("strangers");
+      expect(leave).not.toBeNull();
+      leave!();
+    }
+    const consoleLeave = door.enter(consoleAddr);
+    expect(consoleLeave).not.toBeNull();
+    consoleLeave!();
+    const loopbackLeave = door.enter("127.0.0.1");
+    expect(loopbackLeave).not.toBeNull();
+    loopbackLeave!();
+    const freshConsoleLeave = door.enter("10.0.88.88");
+    expect(freshConsoleLeave).not.toBeNull();
+    freshConsoleLeave!();
+  });
+
   it("a local program that knocks without a break: the console still gets through", async () => {
     stranger = true;
     const statuses = await Promise.all(
@@ -488,7 +513,13 @@ describe("this computer's own settings", () => {
       ...(await shape.trust.settings()),
       allowedFolders: ["~/projects"],
     });
-    for (const name of ["link/notes.md", "link/settings.json", "link/tls.key", "link/README.md", "link/.x"]) {
+    for (const name of [
+      "link/notes.md",
+      "link/settings.json",
+      "link/tls.key",
+      "link/README.md",
+      "link/.x",
+    ]) {
       files[`${HOME}/projects/${name}`] = "x";
     }
     realOf = () => `${HOME}/projects/real`;
@@ -533,6 +564,52 @@ describe("this computer's own settings", () => {
     expect(looks.at(-1)).not.toHaveProperty("chats");
     expect(await outcome({ act: "chat", path: CHAT, folders })).toHaveProperty("result");
     expect(looks.at(-1)).toMatchObject({ chats: true });
+  });
+
+  it("redacts whole text before paging small read slices and refuses files over 2 MB", async () => {
+    await shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: ["~/projects"],
+    });
+    const content = [
+      "ANTHROPIC_API_KEY=sk-ant-api03-AAAABBBBCCCCDDDDEEEE111122223333",
+      "password=MySuperSecretPass99!",
+      "привет мир",
+    ].join("\n");
+    files[`${HOME}/projects/a/notes.md`] = content;
+
+    let combined = "";
+    let offset = 0;
+    let eof = false;
+    while (!eof) {
+      const answer = await outcome({
+        act: "read",
+        path: "~/projects/a/notes.md",
+        folders: ["~/projects"],
+        offset,
+        limit: 12,
+      });
+      const result = answer["result"] as { text: string; nextOffset: number; eof: boolean };
+      expect(result).toBeDefined();
+      combined += result.text;
+      offset = result.nextOffset;
+      eof = result.eof;
+    }
+    expect(combined).toContain("[redacted]");
+    expect(combined).toContain("привет мир");
+    expect(combined).not.toContain("sk-ant-api03");
+    expect(combined).not.toContain("MySuperSecretPass99!");
+
+    files[`${HOME}/projects/a/huge.txt`] = "a".repeat(2 * 1024 * 1024 + 10);
+    const big = await outcome({
+      act: "read",
+      path: "~/projects/a/huge.txt",
+      folders: ["~/projects"],
+      offset: 0,
+      limit: 1024,
+    });
+    expect(big).toMatchObject({ code: "too_big" });
+    expect(String(big["message"]).toLowerCase()).toContain("too big");
   });
 
   it("“Stop all agents” stops bots too; being idle doesn't", async () => {
@@ -585,6 +662,14 @@ describe("the pieces", () => {
     expect(rootsHere(["~"], ["~/.claude"], HOME, true)).toEqual([`${HOME}/.claude`]);
     expect(rootsHere(["~/Documents"], ["~/Doc"], HOME, true)).toEqual([]);
     expect(rootsHere(["~other/x", "relative"], ["/"], HOME, true)).toEqual([]);
+    expect(
+      rootsHere(
+        ["/Users/Андреи\u0306/projects"],
+        ["/Users/Андрей/projects"],
+        "/Users/Андрей",
+        true,
+      ),
+    ).toEqual(["/Users/Андрей/projects"]);
   });
 
   it("wholeText: no half characters, no binary", () => {
@@ -612,10 +697,15 @@ describe("the pieces", () => {
       { path: "" },
       { path: "a\0b" },
       { folders: "~" },
+      { folders: Array.from({ length: 101 }, (_, i) => `~/f${i}`) },
+      { folders: [`~/${"a".repeat(1000)}`] },
       { offset: -1 },
       { receipt: "x" },
     ]) {
       expect(parseJob({ ...job, ...bad })).toBeNull();
     }
+    expect(
+      parseJob({ ...job, folders: Array.from({ length: 100 }, (_, i) => `~/f${i}`) }),
+    ).not.toBeNull();
   });
 });

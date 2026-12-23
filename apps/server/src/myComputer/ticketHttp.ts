@@ -37,8 +37,11 @@ const CONSOLE_LIMIT = { atOnce: 8, perMinute: 120 };
 /** Everyone the console certainly isn't, together: their knocks never use up the console's. */
 const STRANGERS = "strangers";
 const STRANGERS_LIMIT = { atOnce: 2, perMinute: 20 };
-/** The console comes through one address, its node's; a few more are kept apart, the rest are strangers. */
-const MAX_ADDRESSES = 8;
+/** How many distinct non-pinned caller addresses are tracked before evicting the oldest idle one. */
+const MAX_ADDRESSES = 32;
+const MAX_PINNED = 8;
+const MAX_FOLDERS = 100;
+const MAX_FOLDER_LENGTH = 1000;
 const ANSWER_WITHIN_MS = 45_000;
 
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -73,7 +76,8 @@ export function parseJob(
     path.length > 4096 ||
     path.includes("\0") ||
     !Array.isArray(folders) ||
-    !folders.every((folder) => typeof folder === "string") ||
+    folders.length > MAX_FOLDERS ||
+    !folders.every((folder) => typeof folder === "string" && folder.length <= MAX_FOLDER_LENGTH) ||
     offset === null ||
     limit === null ||
     since === null
@@ -167,19 +171,84 @@ export function knockerOf(
 
 /** Lets a knock in, or not (null); the caller calls what it got when the knock is over. */
 export function makeDoor(now: () => number = Date.now) {
-  const callers = new Map<string, { inside: number; recent: Array<number> }>();
+  type Bucket = { inside: number; recent: Array<number> };
+  const callers = new Map<string, Bucket>();
+  const pinned = new Set<string>();
+  const strangers: Bucket = { inside: 0, recent: [] };
+  const isPinned = (who: string) => isLoopbackIp(who) || pinned.has(who);
+
+  const prune = (bucket: Bucket, at: number) => {
+    bucket.recent = bucket.recent.filter((time) => at - time < 60_000);
+  };
+
   return {
+    confirm: (who: string): void => {
+      if (who === STRANGERS || isLoopbackIp(who)) return;
+      pinned.delete(who);
+      pinned.add(who);
+      if (pinned.size > MAX_PINNED) {
+        const oldest = pinned.values().next().value;
+        if (oldest !== undefined) pinned.delete(oldest);
+      }
+    },
     enter: (who: string): (() => void) | null => {
       const at = now();
+      prune(strangers, at);
+      if (who === STRANGERS) {
+        if (
+          strangers.inside >= STRANGERS_LIMIT.atOnce ||
+          strangers.recent.length >= STRANGERS_LIMIT.perMinute
+        ) {
+          return null;
+        }
+        strangers.recent.push(at);
+        strangers.inside += 1;
+        return () => {
+          strangers.inside -= 1;
+        };
+      }
       for (const [name, caller] of callers) {
-        caller.recent = caller.recent.filter((time) => at - time < 60_000);
+        prune(caller, at);
         if (caller.inside === 0 && caller.recent.length === 0) callers.delete(name);
       }
-      const name = callers.has(who) || callers.size < MAX_ADDRESSES ? who : STRANGERS;
-      const limit = name === STRANGERS ? STRANGERS_LIMIT : CONSOLE_LIMIT;
-      const caller = callers.get(name) ?? { inside: 0, recent: [] };
-      if (caller.inside >= limit.atOnce || caller.recent.length >= limit.perMinute) return null;
-      callers.set(name, caller);
+      let caller = callers.get(who);
+      if (caller === undefined) {
+        let unpinnedCount = 0;
+        let evictCandidate: string | null = null;
+        for (const [name, entry] of callers) {
+          if (isPinned(name)) continue;
+          unpinnedCount += 1;
+          if (evictCandidate === null && entry.inside === 0) evictCandidate = name;
+        }
+        if (!isPinned(who) && unpinnedCount >= MAX_ADDRESSES) {
+          if (evictCandidate !== null) callers.delete(evictCandidate);
+          else {
+            if (
+              strangers.inside >= STRANGERS_LIMIT.atOnce ||
+              strangers.recent.length >= STRANGERS_LIMIT.perMinute
+            ) {
+              return null;
+            }
+            strangers.recent.push(at);
+            strangers.inside += 1;
+            return () => {
+              strangers.inside -= 1;
+            };
+          }
+        }
+        caller = { inside: 0, recent: [] };
+      } else {
+        // Refresh insertion order for LRU.
+        callers.delete(who);
+      }
+      if (
+        caller.inside >= CONSOLE_LIMIT.atOnce ||
+        caller.recent.length >= CONSOLE_LIMIT.perMinute
+      ) {
+        callers.set(who, caller);
+        return null;
+      }
+      callers.set(who, caller);
       caller.recent.push(at);
       caller.inside += 1;
       return () => {
@@ -215,7 +284,8 @@ export const computerTicketRoute = (
       const body = yield* request.json.pipe(Effect.orElseSucceed(() => null));
       const ticket = record(body)["ticket"];
       if (typeof ticket !== "string" || !TICKET.test(ticket)) return nothing;
-      const leave = door.enter(who(request));
+      const knocker = who(request);
+      const leave = door.enter(knocker);
       if (leave === null) return HttpServerResponse.empty({ status: 429 });
       const done = yield* Effect.tryPromise((signal) =>
         answerTicket({ core: service.value.core, trust: service.value.trust }, ticket, signal),
@@ -223,6 +293,7 @@ export const computerTicketRoute = (
         Effect.orElseSucceed(() => false),
         Effect.ensuring(Effect.sync(leave)),
       );
+      if (done) door.confirm(knocker);
       return done ? HttpServerResponse.empty({ status: 204 }) : nothing;
     }),
   );

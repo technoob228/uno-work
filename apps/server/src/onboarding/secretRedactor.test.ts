@@ -68,7 +68,10 @@ describe("secretRedactor", () => {
       ["mysqldump -p'hunter 2' shop", "mysqldump -p[redacted] shop"],
       ["sshpass -p hunter2 ssh a@b", "sshpass -p [redacted] ssh a@b"],
       ["curl -u admin:hunter2 https://a.example", "curl -u admin:[redacted] https://a.example"],
-      ["curl --user admin:hunter2 https://a.example", "curl --user admin:[redacted] https://a.example"],
+      [
+        "curl --user admin:hunter2 https://a.example",
+        "curl --user admin:[redacted] https://a.example",
+      ],
       ["Authorization: Basic YTpi", "Authorization: Basic [redacted]"],
       ['"authorization": "Token abc"', '"authorization": "Token [redacted]"'],
       ["X-Api-Key: abc", "X-Api-Key: [redacted]"],
@@ -99,6 +102,49 @@ describe("secretRedactor", () => {
       "a\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1r\nZXktdjEAAA\n",
     );
     expect(text).toBe("a\n[redacted]");
+  });
+
+  it("masks Stripe underscore keys, dotted tokens, sentence-final secrets, token fields, PGP blocks, and YAML block scalars", () => {
+    const samples: ReadonlyArray<readonly [string, string]> = [
+      [`Stripe key: sk_${"live"}_AbCdEfGhIjKlMnOpQrStUvWxYz`, "sk_live_"],
+      [`Use sk_${"test"}_AbCdEf123456GhIjKl789012.`, "sk_test_"],
+      [`Restricted rk_${"live"}_AbCdEf123456GhIjKl789012`, "rk_live_"],
+      [`SG${"."}AbCdEf1234567890GhIjKl.MnOpQrStUvWxYz0123456789abcdef012345`, "SG."],
+      [`MTIzNDU2Nzg5MDEyMzQ1Njc4${"."}GhIjKl.MnOpQrStUvWxYz0123456789abcdef`, "MTIzNDU2"],
+      ["Here it is: AbCdEf123456GhIjKl789012MnOpQr34.", "AbCdEf123456"],
+      ['{"user": "alice", "token": "my_live_tok_987654"}', "my_live_tok_987654"],
+      ['const bot_token = "tok_9876543210abcdef";', "tok_9876543210abcdef"],
+      [
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\nlQOYBGQShortLine123\n-----END PGP PRIVATE KEY BLOCK-----",
+        "lQOYBGQShortLine123",
+      ],
+      ["password: |\n  MySuperSecret123\nnext: ok", "MySuperSecret123"],
+    ];
+    for (const [sample, forbidden] of samples) {
+      const res = redactOnboardingText(sample);
+      expect(res.redactedCount, sample).toBeGreaterThan(0);
+      expect(res.text, sample).toContain("[redacted]");
+      expect(res.text, sample).not.toContain(forbidden);
+    }
+    expect(redactOnboardingText("Here it is: AbCdEf123456GhIjKl789012MnOpQr34.").text).toBe(
+      "Here it is: [redacted].",
+    );
+    expect(redactOnboardingText("password: |\n  MySuperSecret123\nnext: ok").text).toBe(
+      "password: |\n[redacted]\nnext: ok",
+    );
+  });
+
+  it("stays fast on long repeated inputs", () => {
+    const start = performance.now();
+    for (const sample of [
+      "a".repeat(50_000),
+      "password ".repeat(5_555),
+      `-----BEGIN PRIVATE KEY BLOCK-----${"A".repeat(50_000)}`,
+      `password: |\n${" ".repeat(20_000)}`,
+    ]) {
+      redactOnboardingText(sample);
+    }
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 
   it("leaves names that only look alike", () => {

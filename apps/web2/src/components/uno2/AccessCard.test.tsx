@@ -20,6 +20,7 @@ vi.mock("../../uno2/useUno2Data", async (load) => ({
   }),
 }));
 const { BotCards } = await import("./BotCards");
+const { SummonReplyPane } = await import("./SummonReplyPane");
 
 const card = (meta: object, patch: Partial<BotChoiceCard> = {}): BotChoiceCard => ({
   kind: "choice",
@@ -39,16 +40,19 @@ const card = (meta: object, patch: Partial<BotChoiceCard> = {}): BotChoiceCard =
   } as NonNullable<BotChoiceCard["meta"]>,
   ...patch,
 });
-const html = (c: BotChoiceCard, signIn = true) =>
-  renderToStaticMarkup(
+const html = (c: BotChoiceCard, options: { signIn?: boolean; botId?: string | null } = {}) => {
+  const { signIn = true, botId = "garden" } = options;
+  return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <BotCards
         cards={[c]}
+        botId={botId}
         onChoose={async () => undefined}
         {...(signIn ? { onOpenAiSettings: () => undefined } : {})}
       />
     </QueryClientProvider>,
   );
+};
 
 describe("AccessCard", () => {
   it("draws the computer in the app's own words, with the folders and who else sees them", () => {
@@ -83,7 +87,7 @@ describe("AccessCard", () => {
 
   it("leads to the sign-in where there is somewhere to go, and says where it is elsewhere", () => {
     expect(html(card({ need: "subscription" }))).toContain("access-card-sign-in");
-    const quick = html(card({ need: "subscription" }), false);
+    const quick = html(card({ need: "subscription" }), { signIn: false });
     expect(quick).not.toContain("access-card-sign-in");
     expect(quick).toContain("Settings, AI");
   });
@@ -93,5 +97,77 @@ describe("AccessCard", () => {
     const done = html(card({ need: "own_computer" }, { selected: "allow_access" }));
     expect(done).toContain("The computer “Laptop” is open");
     expect(done).not.toContain("access-card-allow");
+  });
+
+  it("hides action buttons when the card bot does not match the current chat or is unknown", () => {
+    state.computers = [
+      { id: "7", name: "Laptop", botExecEnabled: false, botAllowedFolders: [], localPolicy: null },
+    ];
+    const mismatched = html(card({ need: "own_computer", bot_id: "garden", lang: "ru" }), {
+      botId: "money",
+    });
+    expect(mismatched).toContain("access-card-wrong-bot");
+    expect(mismatched).toContain("Эта просьба не от этого бота.");
+    expect(mismatched).not.toContain("access-card-allow");
+    expect(mismatched).not.toContain("access-card-decline");
+
+    const missingChatBot = html(card({ need: "own_computer", bot_id: "garden", lang: "en" }), {
+      botId: null,
+    });
+    expect(missingChatBot).toContain("access-card-wrong-bot");
+    expect(missingChatBot).not.toContain("access-card-allow");
+
+    const unknownBot = html(card({ need: "own_computer", bot_id: "ghost", lang: "ru" }), {
+      botId: "ghost",
+    });
+    expect(unknownBot).toContain("access-card-wrong-bot");
+    expect(unknownBot).not.toContain("Uno");
+    expect(unknownBot).not.toContain("access-card-allow");
+
+    const quickMismatched = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <SummonReplyPane
+          scrollRef={{ current: null }}
+          maxHeightPx={300}
+          directReply={null}
+          exchangeUserMessage={null}
+          exchangeBotMessages={[
+            {
+              seq: 1,
+              id: "m1",
+              sender: "bot",
+              text: "",
+              cards: [card({ need: "own_computer", bot_id: "garden", lang: "ru" })],
+              created_at: "2026-12-23T10:00:00Z",
+            },
+          ]}
+          taskById={new Map()}
+          activeBotId="money"
+          activeBotName="Money"
+          busy={false}
+          showTimings={false}
+          summonBridge={undefined}
+          onChooseBotCard={async () => undefined}
+          onSendFollowUp={async () => undefined}
+        />
+      </QueryClientProvider>,
+    );
+    expect(quickMismatched).toContain("access-card-wrong-bot");
+    expect(quickMismatched).not.toContain("access-card-allow");
+  });
+
+  it("disables allow and omits unverified card computer name when policy list has no matching computer", () => {
+    state.computers = [];
+    const out = html(
+      card({
+        need: "own_computer",
+        lang: "ru",
+        name: "Untrusted card label",
+        folders: ["~/work"],
+      }),
+    );
+    expect(out).toContain("access-card-unverified");
+    expect(out).not.toContain("Untrusted card label");
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*data-testid="access-card-allow"/);
   });
 });

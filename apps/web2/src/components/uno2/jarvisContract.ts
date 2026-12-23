@@ -27,7 +27,7 @@ import {
 import { redactSecrets } from "@t3tools/shared/jarvisShellPolicy";
 
 import { isActiveBotTask } from "../../uno2/fluidBotsClient";
-import { repeatsPersonal } from "../../uno2/personalMessage";
+import { PERSONAL_PLACEHOLDER, repeatsPersonal } from "../../uno2/personalMessage";
 import { samplesOnly } from "../../uno2/sampleData";
 import type {
   AccountSharedBoard,
@@ -499,7 +499,10 @@ export function readActionJournal(botId: string | null): readonly string[] {
       ownStorage()?.getItem(`${JOURNAL_STORAGE_PREFIX}${botId}`) ?? "[]",
     ) as unknown;
     return Array.isArray(parsed)
-      ? parsed.filter((line): line is string => typeof line === "string").slice(-MAX_JOURNAL_LINES)
+      ? parsed
+          .filter((line): line is string => typeof line === "string")
+          .map((line) => (repeatsPersonal(line) ? PERSONAL_PLACEHOLDER : line))
+          .slice(-MAX_JOURNAL_LINES)
       : [];
   } catch {
     return [];
@@ -515,7 +518,11 @@ export function appendActionJournal(
   const stamp = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const next = [
     ...readActionJournal(botId),
-    ...lines.map((line) => `${stamp} ${redactSecrets(line).slice(0, 240)}`),
+    ...lines.map((line) =>
+      repeatsPersonal(line)
+        ? `${stamp} ${PERSONAL_PLACEHOLDER}`
+        : `${stamp} ${redactSecrets(line).slice(0, 240)}`,
+    ),
   ].slice(-MAX_JOURNAL_LINES);
   try {
     ownStorage()?.setItem(`${JOURNAL_STORAGE_PREFIX}${botId}`, JSON.stringify(next));

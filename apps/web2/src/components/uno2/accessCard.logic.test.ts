@@ -42,12 +42,36 @@ describe("accessCardAsk", () => {
     expect(accessCardAsk(card(own))).toMatchObject({ need: "own_computer", computerId: "7" });
   });
 
-  it("drops folders that open everything or lead out", () => {
+  it("drops folders that open everything, lead out, or point to always-closed places", () => {
     const ask = accessCardAsk(
-      card({ ...own, folders: ["~", "/", "~/", "~/../x", "~/work/", "~/work", "/a/./b", "x", 5] }),
+      card({
+        ...own,
+        folders: [
+          "~",
+          "/",
+          "~/",
+          "~/../x",
+          "~/.ssh",
+          "~/Library",
+          "~/Library/Mail",
+          "~/projects/.git",
+          "/etc/ssh",
+          "~/work/",
+          "~/work",
+          "/a/./b",
+          "x",
+          5,
+        ],
+      }),
     );
     expect(ask?.askedFolders).toEqual(["~/work"]);
     expect(validFolder("~/a\u202eb")).toBeNull();
+    expect(validFolder("~/.ssh")).toBeNull();
+    expect(validFolder("~/Library/Mail")).toBeNull();
+    expect(validFolder("~/Library/Mobile Documents")).toBe("~/Library/Mobile Documents");
+    expect(validFolder("~/Library/CloudStorage/GoogleDrive")).toBe(
+      "~/Library/CloudStorage/GoogleDrive",
+    );
     expect(validFolder("  /Volumes/disk/site ")).toBe("/Volumes/disk/site");
   });
 });

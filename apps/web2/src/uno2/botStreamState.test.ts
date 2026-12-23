@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { rememberPersonal } from "./personalMessage";
 import {
   AWAITING_REPLY_TIMEOUT_MS,
   clearAllAwaitingRepliesForTests,
@@ -278,6 +279,54 @@ describe("botStreamState", () => {
       expect(readBotDraft("uno")).toBe("Schedule digest");
       writeBotDraft("scout", "");
       expect(readBotDraft("scout")).toBe("");
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it("keeps personal drafts in sessionStorage only while ordinary drafts stay in localStorage", () => {
+    const local = new Map<string, string>();
+    const session = new Map<string, string>();
+    const makeStore = (map: Map<string, string>) => ({
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => void map.set(key, value),
+      removeItem: (key: string) => void map.delete(key),
+    });
+    const originalWindow = globalThis.window;
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        localStorage: makeStore(local),
+        sessionStorage: makeStore(session),
+        location: { search: "" },
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const secret = "Договорились купить синий кафель до пятницы код A1b2C3d4E5f6";
+      rememberPersonal(secret);
+
+      writeBotDraft("scout", "Обычный черновик");
+      expect(local.get("uno2:bot-draft:scout")).toBe("Обычный черновик");
+      expect(session.get("uno2:bot-draft:scout")).toBeUndefined();
+      expect(readBotDraft("scout")).toBe("Обычный черновик");
+
+      writeBotDraft("scout", secret);
+      expect(local.get("uno2:bot-draft:scout")).toBeUndefined();
+      expect(session.get("uno2:bot-draft:scout")).toBe(secret);
+      expect(readBotDraft("scout")).toBe(secret);
+
+      writeBotDraft("scout", "Другой обычный текст");
+      expect(local.get("uno2:bot-draft:scout")).toBe("Другой обычный текст");
+      expect(session.get("uno2:bot-draft:scout")).toBeUndefined();
+
+      writeBotDraft("scout", "Сбойная личная строка", { personal: true });
+      expect(local.get("uno2:bot-draft:scout")).toBeUndefined();
+      expect(session.get("uno2:bot-draft:scout")).toBe("Сбойная личная строка");
     } finally {
       Object.defineProperty(globalThis, "window", {
         value: originalWindow,

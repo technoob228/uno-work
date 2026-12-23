@@ -35,9 +35,15 @@
     "docsClosed": [
       "secret|credential|passw|passphrase|passcode|token|парол|секрет|токен",
       "(^|[^a-z])(api|access|private|ssh|license)?[ ._-]?keys?([^a-z]|$)",
-      "(^|[^а-я])(ключ(и|ей|еи|а|ом)?|доступ(ы|ов)?)([^а-я]|$)",
+      "(^|[^а-яё])(ключ(и|ей|еи|а|ом)?|доступ(ы|ов)?)([^а-яё]|$)",
       "(^|[^a-z])(creds|logins?|2fa|otp|mnemonic|(seed|recovery|backup)[ ._-]?(phrase|words|codes?))([^a-z]|$)",
+      "(^|[^a-z])(bitwarden|keepass|lastpass|1password|dashlane|dotenv|env|wallets?)([^a-z]|$)",
+      "(^|[^а-яё])(логин[а-яё]{0,3}|пин[ ._-]?код[а-яё]{0,3}|кошелё?к[а-яё]{0,3}|кошелк[а-яё]{0,3}|(резервн|восстанов)[а-яё]*[ ._-]+код[а-яё]{0,3}|сид[ ._-]?фраз[а-яё]{0,3})([^а-яё]|$)",
       "\\.(pem|key|p12|pfx|ovpn|kdbx|env|json|ya?ml|toml|ini|conf|cfg|plist)\\."
+    ],
+    "foldersClosed": [
+      "(^|[^a-z])(secrets?|credentials?|creds|passwords?|passwds?|passphrases?|passcodes?|tokens?|(api|access|private|ssh|license)?[ ._-]?keys?|bitwarden|keepass|lastpass|1password|wallets?)([^a-z]|$)",
+      "(^|[^а-яё])(парол[а-яё]*|секрет[а-яё]*|токен[а-яё]*|логин[а-яё]*|пин[ ._-]?код[а-яё]*|ключ(и|ей|еи|а|ом)?|доступ(ы|ов)?)([^а-яё]|$)"
     ],
     "code": [
       "ts",
@@ -103,11 +109,13 @@
       "patch"
     ],
     "codeClosed": [
-      "^(secrets?|credentials?|creds|passwords?|tokens?|api[ ._-]?keys?)\\.",
+      "(^|[ ._-])(secrets?|credentials?|creds|passwords?|tokens?|api[ ._-]?keys?)\\.",
+      "^env\\.(sh|bash|zsh|fish|ps1|bat|cmd)$",
+      "^dotenv\\.",
       "^(wp-config|config|configuration|settings|parameters|database)([._-].*)?\\.(php|py|rb)$",
       "^(config|settings|env|environment|secrets?)[._-](local|prod|production|live|stage|staging|private|secrets?)\\.",
       "^local[._-]?(config|settings|env)\\.",
-      "(dump|backup).*\\.sql$",
+      "(dump|backup|(^|[ ._-])(prod|production|live))([ ._-].*)?\\.sql$",
       "\\.(env|pem)\\."
     ],
     "files": [

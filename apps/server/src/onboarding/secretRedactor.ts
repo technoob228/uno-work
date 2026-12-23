@@ -11,21 +11,24 @@
 import { REDACTED, redactSecretsInText } from "../secretRedaction.ts";
 
 const PEM_PRIVATE_KEY_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g;
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
 
 const BEARER_RE = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi;
 
-const URL_CREDENTIALS_RE =
-  /\b([a-z][a-z0-9+.-]{1,20}:\/\/)([^:@\s/]*):([^@\s/]+)@/gi;
+const URL_CREDENTIALS_RE = /\b([a-z][a-z0-9+.-]{1,20}:\/\/)([^:@\s/]*):([^@\s/]+)@/gi;
 
 const PROVIDER_TOKEN_RE = new RegExp(
   [
     // Uno internal tokens
     String.raw`\b(?:unollm_|uno_(?:usr|agt|box|gpu|gpc|gps|gpa|cmp)_|unor_)[A-Za-z0-9_-]{12,}`,
     // Anthropic / OpenAI / OpenRouter / Stripe
-    String.raw`\b(?:sk-ant-|sk-or-v1-|sk-proj-|sk-live-|sk-test-|rk_live_|pk_live_|sk-[A-Za-z0-9]{20,})[A-Za-z0-9_-]*`,
+    String.raw`\b(?:sk-ant-|sk-or-v1-|sk-proj-|sk-live-|sk-test-|sk-[A-Za-z0-9]{20,})[A-Za-z0-9_-]*`,
+    String.raw`\b(?:sk_live_|sk_test_|rk_live_|rk_test_|pk_live_|pk_test_)[A-Za-z0-9_-]{10,}`,
+    // SendGrid / Discord tokens with dots
+    String.raw`\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}\b`,
+    String.raw`\b[MN][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}\b`,
     // GitHub tokens
     String.raw`\b(?:ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_]{16,}`,
     // Slack tokens
@@ -45,6 +48,10 @@ const PROVIDER_TOKEN_RE = new RegExp(
 /** `db_password`, `"password":`, `clientSecret`: the name may have a start and stand in quotes. */
 const KEY_VALUE_SECRET_RE =
   /\b([A-Za-z0-9_.-]{0,40}?(?:password|passwd|passphrase|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|session[_-]?token|webhook[_-]?secret)["']?)\s*([:=])\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s'",;]{6,}))/gi;
+
+/** `"token": "…"`, `bot_token = "…"`: quoted string or digit-bearing literal, never a function call. */
+const TOKEN_KEY_VALUE_RE =
+  /\b([A-Za-z0-9_.-]{0,40}?token["']?)[ \t]*([:=])[ \t]*(?:"[^"\r\n]{6,}"|'[^'\r\n]{6,}'|(?=\S*\d)[^\s'",;()]{6,})/gi;
 
 /** A setting in capitals whose name says it is secret: any value, short ones too. */
 const SECRET_SETTING_RE =
@@ -86,9 +93,14 @@ const WRITTEN_DOWN: ReadonlyArray<RegExp> = [
     String.raw`(\b[A-Za-z0-9_.-]{0,40}?(?:password|passwd|passphrase|pwd)[ \t]*=(?![=>])[ \t]*)${VALUE}`,
     "gi",
   ),
+  // YAML block scalar: password: |\n  secret
+  new RegExp(
+    String.raw`(^[ \t]*(?:-[ \t]+)?["']?[A-Za-z0-9_.-]{0,40}?${SECRET_WORD}["']?[ \t]*:[ \t]*[|>][+-]?[ \t]*\r?\n)[ \t]+[^\s\r\n][^\r\n]*(?:\r?\n[ \t]+[^\s\r\n][^\r\n]*)*`,
+    "gim",
+  ),
   // A line of its own: "pass: x"
   new RegExp(
-    String.raw`(^[ \t>*-]*["'*]{0,2}${SECRET_WORD}["'*]{0,2}[ \t]*:["'*]{0,2}[ \t]*)${VALUE}(?=[ \t,;]*$)`,
+    String.raw`(^[ \t>*-]*["'*]{0,2}${SECRET_WORD}["'*]{0,2}[ \t]*:["'*]{0,2}[ \t]*)(?![|>][+-]?[ \t]*$)${VALUE}(?=[ \t,;]*$)`,
     "gim",
   ),
   // login/password: a / x
@@ -126,7 +138,7 @@ const WRITTEN_DOWN: ReadonlyArray<RegExp> = [
 /** `Basic dXNlcjpwYXNz` away from its header: masked when it decodes to `name:password`. */
 const BASIC_RE = /\b(Basic[ \t]+)([A-Za-z0-9+/]{4,}={0,2})/gi;
 
-const LONG_CANDIDATE_TOKEN_RE = /(?<![/\w.-])[A-Za-z0-9+/_-]{32,}(?![/\w.-])/g;
+const LONG_CANDIDATE_TOKEN_RE = /(?<![/\w.-])[A-Za-z0-9+/_-]{32,}(?![/\w-])(?!\.\w)/g;
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PURE_HEX_40_RE = /^[0-9a-f]{40}$/i;
 
@@ -215,7 +227,7 @@ export function redactOnboardingText(input: string): RedactionResult {
     });
   }
 
-  for (const pattern of [SECRET_SETTING_RE, KEY_VALUE_SECRET_RE]) {
+  for (const pattern of [SECRET_SETTING_RE, KEY_VALUE_SECRET_RE, TOKEN_KEY_VALUE_RE]) {
     out = out.replace(pattern, (match, key: string, sep: string) => {
       if (match.includes(REDACTED)) return match;
       count += 1;

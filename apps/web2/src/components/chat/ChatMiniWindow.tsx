@@ -31,7 +31,9 @@ import {
 } from "./chatDock.logic";
 import { ChatDockMessages, ChatDockStatusDot } from "./FullscreenChatDock";
 
-type DockMessage = Pick<ChatMessage, "id" | "role" | "text" | "streaming">;
+type DockMessage = Pick<ChatMessage, "id" | "role" | "text" | "streaming"> & {
+  readonly plain?: boolean;
+};
 
 export interface ChatMiniWindowProps {
   variant: "mini" | "column";

@@ -3,6 +3,7 @@
  * bottom (latest step + composer) that folds into a mini window — or a narrow
  * column — while the person looks at the tab. Pure parts live here.
  */
+import { PERSONAL_PLACEHOLDER, repeatsPersonal } from "../../uno2/personalMessage";
 
 /** Where the chat is while a panel tab has the whole window. */
 export type ChatDockMode = "peek" | "expanded" | "minimized";
@@ -108,12 +109,17 @@ const APPROVAL_PHRASE: Readonly<Record<ApprovalKind, string>> = {
  */
 export function chatDockApprovalPhrase(input: {
   readonly requestKind: ApprovalKind;
-  readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>;
+  readonly messages: ReadonlyArray<{
+    readonly role: string;
+    readonly text: string;
+    readonly plain?: boolean | undefined;
+  }>;
 }): string {
   for (let index = input.messages.length - 1; index >= 0; index -= 1) {
     const message = input.messages[index]!;
     if (message.role === "user") break;
     if (message.role === "assistant") {
+      if (message.plain || repeatsPersonal(message.text)) return PERSONAL_PLACEHOLDER;
       const line = chatDockFirstLine(message.text, 140);
       if (line) return line;
     }
@@ -149,6 +155,7 @@ export function nextChatDockNotice(input: {
     readonly id: string;
     readonly role: string;
     readonly text: string;
+    readonly plain?: boolean | undefined;
     readonly streaming: boolean;
   }>;
   readonly isWorking: boolean;
@@ -170,6 +177,9 @@ export function nextChatDockNotice(input: {
   if (input.isWorking) return null;
   const reply = chatDockLatestReply(input.messages);
   if (!reply || reply.streaming || reply.id === input.seenReplyId) return null;
+  if (reply.plain || repeatsPersonal(reply.text)) {
+    return { kind: "reply", id: reply.id, text: PERSONAL_PLACEHOLDER };
+  }
   const text = chatDockFirstLine(reply.text);
   if (!text) return null;
   return { kind: "reply", id: reply.id, text };

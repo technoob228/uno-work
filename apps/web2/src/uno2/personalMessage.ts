@@ -10,7 +10,11 @@
  * @module uno2/personalMessage
  */
 import { extractQuotes } from "../lib/chatQuotes";
+import { ownStorage } from "./ownStorage";
 import type { BotMessage } from "./types";
+
+/** What stands for a personal reply outside its own message: the folded chat, the journal. */
+export const PERSONAL_PLACEHOLDER = "Personal reply in the chat";
 
 /** In `ui_can`: this app shows `private.text`, as plain text. */
 export const PERSONAL_REPLY = "personal_reply";
@@ -62,7 +66,7 @@ const marksOf = (text: string): readonly string[] => {
 
 function readMarks(): readonly string[] {
   try {
-    const raw: unknown = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? "[]");
+    const raw: unknown = JSON.parse(ownStorage()?.getItem(KEY) ?? "[]");
     return Array.isArray(raw) ? raw.filter((mark) => typeof mark === "string") : [];
   } catch {
     return [];
@@ -76,10 +80,7 @@ export function rememberPersonal(text: string): void {
   const fresh = [...new Set(marksOf(text))].filter((mark) => !known.has(mark));
   if (fresh.length === 0) return;
   try {
-    globalThis.localStorage?.setItem(
-      KEY,
-      JSON.stringify([...fresh, ...before].slice(0, MAX_MARKS)),
-    );
+    ownStorage()?.setItem(KEY, JSON.stringify([...fresh, ...before].slice(0, MAX_MARKS)));
   } catch {
     // No room or no storage: the engine still knows them.
   }

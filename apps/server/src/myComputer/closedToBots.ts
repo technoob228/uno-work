@@ -27,6 +27,7 @@ const compile = (patterns: ReadonlyArray<string>) => {
 const DOCS = new Set(list.readable.docs);
 const CODE = new Set(list.readable.code);
 const docClosed = compile(list.readable.docsClosed);
+const folderClosed = compile(list.readable.foldersClosed);
 const codeClosed = compile(list.readable.codeClosed);
 const openFile = compile(list.readable.files);
 const openHidden = compile(list.readable.hidden);
@@ -34,7 +35,8 @@ const CHATS = `/${list.chats.folder}`;
 const chatFile = compile([list.chats.file]);
 
 /** Case never matters, and a Mac's disk takes `ſ` for `s`. */
-const foldName = (path: string) => normalizePosix(path).toLowerCase().replaceAll("ſ", "s");
+const foldName = (path: string) =>
+  normalizePosix(path).normalize("NFC").toLowerCase().replaceAll("ſ", "s");
 
 /** What closes this path, or null: it may be read. Both paths absolute; best without links. */
 export function closedToBots(path: string, home: string): string | null {
@@ -87,6 +89,9 @@ export function notReadableByBots(what: BotReads, path: string, home: string): s
   }
   const hidden = parts.find((part) => part.startsWith(".") && !openHidden(part));
   if (hidden !== undefined) return hidden;
+  const folders = what === "folder" ? parts : parts.slice(0, -1);
+  const closedFolder = folders.find(folderClosed);
+  if (closedFolder !== undefined) return closedFolder;
   if (what === "folder" || openFile(name) || openHidden(name)) return null;
   const kind = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
   if (CODE.has(kind)) return codeClosed(name) ? name : null;

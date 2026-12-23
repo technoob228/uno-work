@@ -42,12 +42,41 @@ const oneLine = (value: unknown, max: number): string =>
         .trim()
     : "";
 
-/** A folder inside the home or by its full path: never the whole home, the whole disk or a way up. */
+const CLOSED_ABSOLUTE = [
+  "/etc",
+  "/private/etc",
+  "/var/db",
+  "/private/var/db",
+  "/library/keychains",
+  "/proc",
+  "/dev",
+  "/var/run",
+  "/private/var/run",
+  "/run",
+];
+const HOME_LIBRARY_OPEN = ["library/mobile documents", "library/cloudstorage"];
+
+const isUnder = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
+
+/** A folder inside the home or by its full path: never the whole home, the whole disk, hidden or always-closed places. */
 export function validFolder(value: unknown): string | null {
   if (typeof value !== "string" || /[\p{Cc}\p{Cf}]/u.test(value)) return null;
   const folder = value.trim().replace(/\/+$/, "");
   if (!/^(~\/|\/)[^/]/.test(folder) || folder.length > 400) return null;
-  return folder.split("/").some((part) => part === ".." || part === ".") ? null : folder;
+  const folded = folder.normalize("NFC").toLowerCase().replaceAll("ſ", "s");
+  const parts = folded.split("/").slice(1);
+  if (parts.some((part) => part === "" || part === ".." || part === "." || part.startsWith("."))) {
+    return null;
+  }
+  if (folded.startsWith("~/")) {
+    const rest = folded.slice(2);
+    if (isUnder(rest, "library") && !HOME_LIBRARY_OPEN.some((open) => isUnder(rest, open))) {
+      return null;
+    }
+  } else if (CLOSED_ABSOLUTE.some((root) => isUnder(folded, root))) {
+    return null;
+  }
+  return folder;
 }
 
 /** Null: not a card the app has to draw itself. */
@@ -139,6 +168,9 @@ export async function openOwnComputer(
 export const ACCESS_TEXT = {
   ru: {
     openQuestion: (bot: string, name: string) => `Открыть боту «${bot}» компьютер «${name}»?`,
+    unverifiedOpenQuestion: (bot: string) => `Открыть боту «${bot}» этот компьютер?`,
+    wrongBot: "Эта просьба не от этого бота.",
+    cantVerify: "Не удалось загрузить список компьютеров. Открой доступ позже или в Настройках.",
     said: "Для просьбы",
     folders: "Папки",
     typeFolder: "Какую папку открыть",
@@ -171,6 +203,9 @@ export const ACCESS_TEXT = {
   },
   en: {
     openQuestion: (bot: string, name: string) => `Open the computer “${name}” to “${bot}”?`,
+    unverifiedOpenQuestion: (bot: string) => `Open your computer to “${bot}”?`,
+    wrongBot: "This request is not from this bot.",
+    cantVerify: "Couldn't load your computers. Try again later or open it in Settings.",
     said: "For",
     folders: "Folders",
     typeFolder: "Which folder to open",

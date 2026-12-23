@@ -149,8 +149,10 @@ const fold = (value: string, ctx: PathJudgeContext) =>
 
 /** `a` is `root` or inside it (both absolute, normalized). */
 export function isInside(a: string, root: string, caseInsensitive = false): boolean {
-  const p = caseInsensitive ? a.toLowerCase() : a;
-  const r = trimSlash(caseInsensitive ? root.toLowerCase() : root);
+  const norm = (value: string) =>
+    caseInsensitive ? value.normalize("NFC").toLowerCase() : value.normalize("NFC");
+  const p = norm(a);
+  const r = trimSlash(norm(root));
   if (r === "") return true;
   return p === r || p.startsWith(`${r}/`);
 }

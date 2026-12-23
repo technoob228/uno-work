@@ -61,7 +61,7 @@ import {
   writeBotDraft,
 } from "../../uno2/botStreamState";
 import { takeHomeMessages } from "../../uno2/homeMessageHandoff";
-import { PERSONAL_REPLY, repeatsPersonal, seenText } from "../../uno2/personalMessage";
+import { PERSONAL_PLACEHOLDER, PERSONAL_REPLY, repeatsPersonal, seenText } from "../../uno2/personalMessage";
 import {
   dropUnsentMessage,
   isWorthResending,
@@ -358,6 +358,8 @@ export function MessageItem(props: {
       {hasCards ? (
         <BotCards
           cards={message.cards ?? []}
+          botId={props.botId}
+          personal={Boolean(message.private)}
           messageText={message.text}
           botOnboardingStatus={props.botOnboardingStatus}
           taskById={props.taskById}
@@ -616,9 +618,9 @@ export function FluidBotView(props: {
   const setDraft = useCallback(
     (next: string) => {
       setDraftState(next);
-      writeBotDraft(botId, next);
+      writeBotDraft(botId, next, { messages: displayMessages });
     },
-    [botId],
+    [botId, displayMessages],
   );
 
   // Switch bot cleanly: restore per-bot draft, reset transient UI & pagination state.
@@ -1079,7 +1081,10 @@ export function FluidBotView(props: {
       if (draftBack) {
         setDraftState((current) => {
           if (current.trim().length > 0) return current;
-          writeBotDraft(targetBotId, draftBack);
+          writeBotDraft(targetBotId, draftBack, {
+            messages: displayMessages,
+            personal: Boolean(personal),
+          });
           return draftBack;
         });
       }
@@ -1483,7 +1488,7 @@ export function FluidBotView(props: {
     if (livePresentation.kind === "interim") return livePresentation.interim.text;
     if (isThinking) return "Thinking…";
     const last = displayMessages.at(-1);
-    return last?.text ?? "";
+    return last?.private ? PERSONAL_PLACEHOLDER : (last?.text ?? "");
   }, [displayMessages, isThinking, livePresentation]);
 
   const activePanelProp = panel.activePanel

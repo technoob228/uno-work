@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  appendActionJournal,
   buildJarvisWorkspaceContext,
   buildPillActivePanel,
   buildQuickBarRecordItems,
@@ -10,6 +11,7 @@ import {
   frontmostUrlFromAxTree,
   isReadOnlyShellCommand,
   mergeBotAndSessionTurns,
+  readActionJournal,
   readPersistedJarvisTurns,
   requiresActionConfirmation,
   resolveDelegatedBot,
@@ -479,5 +481,12 @@ describe("personal replies and the quick bar's brain", () => {
       "Личный ответ, текст виден в приложении",
       "какая погода",
     ]);
+
+    appendActionJournal("uno", [`Asked: ${words}`, "Opened Calendar"]);
+    const journal = readActionJournal("uno");
+    expect(journal.join("\n")).not.toContain("кафель");
+    expect(journal.join("\n")).toContain("Personal reply in the chat");
+    expect(journal.join("\n")).toContain("Opened Calendar");
+    expect(kept.get("uno-work:summon:journal:uno") ?? "").not.toContain("кафель");
   });
 });

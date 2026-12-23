@@ -52,6 +52,7 @@ export type LookOutcome =
 
 /** The console takes 256 KB; leave room for escapes and the envelope. */
 const RESULT_MAX_BYTES = 200 * 1024;
+const READ_FILE_MAX_BYTES = 2 * 1024 * 1024;
 const READ_DEFAULT_BYTES = 48 * 1024;
 const READ_MAX_BYTES = 128 * 1024;
 const LIST_DEFAULT = 200;
@@ -126,7 +127,7 @@ export function rootsHere(
 ): Array<string> {
   const real = (folder: string) => {
     const full = expandHome(folder.trim(), home);
-    return full === null || !full.startsWith("/") ? null : normalizePosix(full);
+    return full === null || !full.startsWith("/") ? null : normalizePosix(full).normalize("NFC");
   };
   const ours = allowedHere.map(real).filter((folder) => folder !== null);
   const roots = new Set<string>();
@@ -167,10 +168,15 @@ function checkedLook(
       );
     }
     // The home folder itself may be reached through a link: compare in real paths.
-    const places = roots.map((root) =>
-      isInside(root, home, caseInsensitive) ? `${realHome}${root.slice(home.length)}` : root,
-    );
-    if (!places.some((root) => isInside(same(real), same(root), caseInsensitive))) {
+    const sameHome = same(home);
+    const sameRealHome = same(realHome);
+    const places = roots.map((root) => {
+      const sameRoot = same(root);
+      return isInside(sameRoot, sameHome, caseInsensitive)
+        ? `${sameRealHome}${sameRoot.slice(sameHome.length)}`
+        : sameRoot;
+    });
+    if (!places.some((root) => isInside(same(real), root, caseInsensitive))) {
       throw new LookRefusal("folder_closed_here", "This leads outside the allowed folders.");
     }
     const closed = notReadableByBots(readsWhat(chats, input.act === "list"), real, realHome);
@@ -350,6 +356,33 @@ async function oneChat(look: Look, roots: ReadonlyArray<string>, job: Work) {
   return { path: job.asked, messages, earlierCut: index >= 0 || from > 0 };
 }
 
+async function readWholeFile(
+  look: Look,
+  roots: ReadonlyArray<string>,
+  path: string,
+): Promise<Buffer> {
+  const pieces: Array<Buffer> = [];
+  let total = 0;
+  let eof = false;
+  while (!eof) {
+    const remaining = READ_FILE_MAX_BYTES - total;
+    const slice = await readSlice(
+      look,
+      roots,
+      path,
+      total,
+      Math.min(MAX_DATA_CHUNK_BYTES, remaining + 1),
+    );
+    if (slice.size > READ_FILE_MAX_BYTES || total + slice.data.length > READ_FILE_MAX_BYTES) {
+      throw new LookRefusal("too_big", "This file is too big for a bot to read.");
+    }
+    pieces.push(slice.data);
+    total += slice.data.length;
+    eof = slice.eof || slice.data.length === 0;
+  }
+  return Buffer.concat(pieces);
+}
+
 async function doJob(
   look: Look,
   roots: ReadonlyArray<string>,
@@ -368,20 +401,30 @@ async function doJob(
       };
     }
     case "read": {
+      const raw = await readWholeFile(look, roots, job.path);
+      const decoded = wholeText(raw, 0, true);
+      if (decoded === null) throw new LookRefusal("not_text", "This file is not text.");
+      const clean = Buffer.from(createSecretRedactor().redact(decoded.text), "utf8");
       const bytes = clampLimit(job.limit, READ_DEFAULT_BYTES, READ_MAX_BYTES);
-      const slice = await readSlice(look, roots, job.path, job.offset, bytes);
-      const whole = wholeText(slice.data, job.offset, slice.eof);
+      const start = Math.min(job.offset, clean.length);
+      let end = Math.min(start + bytes, clean.length);
+      let eof = end >= clean.length;
+      let whole = wholeText(clean.subarray(start, end), start, eof);
+      if (whole !== null && whole.used <= whole.skipped && !eof) {
+        end = Math.min(start + whole.skipped + 4, clean.length);
+        eof = end >= clean.length;
+        whole = wholeText(clean.subarray(start, end), start, eof);
+      }
       if (whole === null) throw new LookRefusal("not_text", "This file is not text.");
-      const text = createSecretRedactor().redact(whole.text);
-      if (Buffer.byteLength(JSON.stringify(text)) > RESULT_MAX_BYTES) {
+      if (Buffer.byteLength(JSON.stringify(whole.text)) > RESULT_MAX_BYTES) {
         throw new LookRefusal("not_text", "This part of the file is not plain text.");
       }
       return {
-        text,
-        offset: job.offset + whole.skipped,
-        nextOffset: job.offset + whole.used,
-        size: slice.size,
-        eof: slice.eof,
+        text: whole.text,
+        offset: start + whole.skipped,
+        nextOffset: start + whole.used,
+        size: clean.length,
+        eof,
       };
     }
     case "chats":

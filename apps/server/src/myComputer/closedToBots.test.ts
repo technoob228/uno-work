@@ -48,12 +48,75 @@ describe("closedToBots", () => {
     expect(closedToBots("projects/a", HOME)).not.toBeNull();
   });
 
+  it("normalizes NFC and NFD home and path variants consistently", () => {
+    const homeNfc = "/Users/Андрей";
+    const pathNfd = "/Users/Андреи\u0306/Library/Mail/message.txt";
+    expect(closedToBots(pathNfd, homeNfc)).not.toBeNull();
+    expect(notReadableByBots("file", pathNfd, homeNfc)).not.toBeNull();
+
+    const homeLatinNfc = "/Users/Jos\u00e9";
+    const pathLatinNfd = "/Users/Jose\u0301/Library/Messages/export.txt";
+    expect(closedToBots(pathLatinNfd, homeLatinNfc)).not.toBeNull();
+    expect(notReadableByBots("file", pathLatinNfd, homeLatinNfc)).not.toBeNull();
+  });
+
+  it("closes secret-named folders and everything inside them", () => {
+    for (const folder of [
+      "~/Documents/Пароли",
+      "~/projects/a/my-secrets",
+      "~/projects/a/api-keys",
+      "~/projects/a/tokens",
+      "~/projects/a/credentials",
+    ]) {
+      expect(readable("folder", folder), folder).toBe(false);
+    }
+    for (const file of [
+      "~/Documents/Пароли/export.sh",
+      "~/Documents/Пароли/README",
+      "~/projects/a/my-secrets/keys.ts",
+      "~/projects/a/my-secrets/package.json",
+      "~/projects/a/api-keys/stripe.py",
+    ]) {
+      expect(readable("file", file), file).toBe(false);
+    }
+  });
+
+  it("closes credential filenames while keeping ordinary code identifiers readable", () => {
+    for (const closed of [
+      "~/Documents/bitwarden.csv",
+      "~/Documents/keepass.csv",
+      "~/Documents/lastpass.csv",
+      "~/Documents/логины.txt",
+      "~/Documents/резервные коды.txt",
+      "~/Documents/сид фраза.txt",
+      "~/Documents/пинкод.txt",
+      "~/Documents/env.txt",
+      "~/Documents/dotenv.md",
+      "~/Documents/wallet.txt",
+      "~/projects/a/app_secrets.py",
+      "~/projects/a/my_credentials.ts",
+      "~/projects/a/prod_tokens.js",
+      "~/projects/a/db_passwords.sh",
+      "~/projects/a/env.sh",
+      "~/projects/a/prod.sql",
+    ]) {
+      expect(readable("file", closed), closed).toBe(false);
+    }
+    for (const open of [
+      "~/projects/a/src/tokenizer.ts",
+      "~/projects/a/src/passwordInput.tsx",
+      "~/projects/a/migrations/001_users.sql",
+    ]) {
+      expect(readable("file", open), open).toBe(true);
+    }
+  });
+
   // The helper on the computer carries the same file. Changed the list: copy it to
   // the helper's repository too and put the new sum into both tests.
   it("is the list the helper has", () => {
     const file = readFileSync(new URL("./closed-to-bots.json", import.meta.url));
     expect(createHash("sha256").update(file).digest("hex")).toBe(
-      "078a297ded2f29bd0329a103e1dda83ced4f1dedbb4052fd7d33ceb39515169c",
+      "766490ce6f045307fcbeef5f946c8c2e239e6998e88113aa7e87cf6dad9dc032",
     );
   });
 });

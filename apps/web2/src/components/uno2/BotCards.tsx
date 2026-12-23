@@ -36,6 +36,7 @@ import { Textarea } from "../ui/textarea";
 import { AccessCard } from "./AccessCard";
 import { accessCardAsk } from "./accessCard.logic";
 import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
+import { PersonalText } from "./PersonalText";
 import { preparedBot } from "./preparedBot.logic";
 import { PreparedBotCard } from "./PreparedBotCard";
 import { openExternal, usePanelOpener } from "./usePanelOpener";
@@ -244,6 +245,7 @@ function isOnboardingSaveOption(option: BotChoiceOption): boolean {
 function ChoiceCardView(props: {
   readonly card: BotChoiceCard;
   readonly messageText?: string | undefined;
+  readonly personal?: boolean | undefined;
   readonly botOnboardingStatus?: string | null | undefined;
   readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
@@ -342,7 +344,16 @@ function ChoiceCardView(props: {
         ) : (
           <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
         )}
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">{props.card.question}</span>
+        {props.personal ? (
+          <PersonalText
+            text={props.card.question}
+            className="min-w-0 flex-1 truncate text-xs leading-normal text-muted-foreground"
+          />
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            {props.card.question}
+          </span>
+        )}
         {selectedLabel ? (
           <span className="shrink-0 rounded-md bg-background px-2 py-0.5 font-medium text-foreground ring-1 ring-border">
             {selectedLabel}
@@ -374,9 +385,16 @@ function ChoiceCardView(props: {
       data-testid={`bot-choice-card-${props.card.id}`}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="whitespace-pre-line text-[14px] font-medium leading-snug text-foreground">
-          {displayQuestion}
-        </p>
+        {props.personal ? (
+          <PersonalText
+            text={displayQuestion}
+            className="text-sm font-medium leading-snug text-foreground"
+          />
+        ) : (
+          <p className="whitespace-pre-line text-[14px] font-medium leading-snug text-foreground">
+            {displayQuestion}
+          </p>
+        )}
         {locked && expanded ? (
           <button
             type="button"
@@ -401,7 +419,14 @@ function ChoiceCardView(props: {
           className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground"
           data-testid="onboarding-draft-preview"
         >
-          {metaInstruction}
+          {props.personal ? (
+            <PersonalText
+              text={metaInstruction}
+              className="text-xs leading-relaxed text-muted-foreground"
+            />
+          ) : (
+            metaInstruction
+          )}
         </div>
       ) : null}
       {isOnboardingCard && editingOnboarding && !locked ? (
@@ -459,21 +484,42 @@ function ChoiceCardView(props: {
   );
 }
 
-function ReportSectionView(props: { readonly section: BotReportSection }) {
-  const { section } = props;
+function ReportSectionView(props: {
+  readonly section: BotReportSection;
+  readonly personal?: boolean | undefined;
+}) {
+  const { section, personal } = props;
   return (
     <div className="flex flex-col gap-2.5 border-t border-border px-4 py-3.5">
       {section.heading ? (
-        <p className="text-[13px] font-medium text-foreground">{section.heading}</p>
+        personal ? (
+          <PersonalText
+            text={section.heading}
+            className="text-[0.8125rem] font-medium leading-snug text-foreground"
+          />
+        ) : (
+          <p className="text-[13px] font-medium text-foreground">{section.heading}</p>
+        )
       ) : null}
       {section.markdown?.trim() ? (
-        <BotMessageContent
-          text={section.markdown}
-          className="text-[13.5px] leading-6 text-foreground/90"
-        />
+        personal ? (
+          <PersonalText
+            text={section.markdown}
+            className="text-[0.84375rem] leading-6 text-foreground/90"
+          />
+        ) : (
+          <BotMessageContent
+            text={section.markdown}
+            className="text-[13.5px] leading-6 text-foreground/90"
+          />
+        )
       ) : null}
       {section.table && section.table.columns.length > 0 ? (
-        <BotMarkdownTable headers={section.table.columns} rows={section.table.rows} />
+        <BotMarkdownTable
+          headers={section.table.columns}
+          rows={section.table.rows}
+          personal={personal}
+        />
       ) : null}
     </div>
   );
@@ -536,9 +582,11 @@ function ReportActions(props: {
 
 function ReportCardView(props: {
   readonly card: BotReportCard;
+  readonly personal?: boolean | undefined;
   readonly onSendPrompt?: BotPromptSender | undefined;
 }) {
   const openInPanel = usePanelOpener();
+  const { personal } = props;
   const metrics = withContentKeys(
     props.card.metrics ?? [],
     (metric) => `${metric.label}|${metric.value}`,
@@ -552,10 +600,27 @@ function ReportCardView(props: {
       data-testid={`bot-report-card-${props.card.id}`}
     >
       <div className="px-4 py-3.5">
-        <p className="text-[14px] font-medium text-foreground">{props.card.title}</p>
-        <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
-          {props.card.summary}
-        </p>
+        {personal ? (
+          <>
+            <PersonalText
+              text={props.card.title}
+              className="text-sm font-medium leading-snug text-foreground"
+            />
+            {props.card.summary ? (
+              <PersonalText
+                text={props.card.summary}
+                className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground"
+              />
+            ) : null}
+          </>
+        ) : (
+          <>
+            <p className="text-[14px] font-medium text-foreground">{props.card.title}</p>
+            <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
+              {props.card.summary}
+            </p>
+          </>
+        )}
       </div>
       {metrics.length > 0 ? (
         <dl
@@ -574,24 +639,48 @@ function ReportCardView(props: {
               className="min-w-0 border-b border-border/50 px-4 py-2.5 last:border-b-0"
             >
               <dd className="truncate text-[15px] font-semibold tabular-nums text-foreground">
-                {metric.value}
+                {personal ? (
+                  <PersonalText
+                    text={metric.value}
+                    className="text-[0.9375rem] font-semibold leading-snug text-foreground"
+                  />
+                ) : (
+                  metric.value
+                )}
               </dd>
               <dt className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted-foreground">
                 {metric.tone === "good" || metric.tone === "bad" ? (
                   <StatusDot tone={metric.tone === "good" ? "ok" : "attention"} />
                 ) : null}
-                {metric.label}
+                {personal ? (
+                  <PersonalText
+                    text={metric.label}
+                    className="text-xs leading-normal text-muted-foreground"
+                  />
+                ) : (
+                  metric.label
+                )}
               </dt>
             </div>
           ))}
         </dl>
       ) : null}
       {sections.map(({ key, item }) => (
-        <ReportSectionView key={key} section={item} />
+        <ReportSectionView key={key} section={item} personal={personal} />
       ))}
       {links.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2.5">
           {links.map(({ key, item: link }) => {
+            if (personal) {
+              const line = link.label.trim() ? `${link.label}: ${link.url}` : link.url;
+              return (
+                <PersonalText
+                  key={key}
+                  text={line}
+                  className="text-[0.8125rem] leading-5 text-foreground/80"
+                />
+              );
+            }
             const inPanel = link.open_in === "panel";
             return (
               <button
@@ -620,6 +709,10 @@ function ReportCardView(props: {
 
 export function BotCards(props: {
   readonly cards: readonly BotCard[];
+  /** Bot id of the chat showing these cards. Access cards check against it. */
+  readonly botId?: string | null | undefined;
+  /** True when the message carries personal words from the person's computer. */
+  readonly personal?: boolean | undefined;
   readonly messageText?: string | undefined;
   readonly botOnboardingStatus?: string | null | undefined;
   readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
@@ -645,6 +738,7 @@ export function BotCards(props: {
               key={card.id}
               card={card}
               ask={access}
+              chatBotId={props.botId}
               onAnswer={props.onChoose}
               onOpenAiSettings={props.onOpenAiSettings}
             />
@@ -663,13 +757,19 @@ export function BotCards(props: {
             key={card.id}
             card={card}
             messageText={props.messageText}
+            personal={props.personal}
             botOnboardingStatus={props.botOnboardingStatus}
             taskById={props.taskById}
             onChoose={props.onChoose}
             onConfirmOnboarding={props.onConfirmOnboarding}
           />
         ) : (
-          <ReportCardView key={card.id} card={card} onSendPrompt={props.onSendPrompt} />
+          <ReportCardView
+            key={card.id}
+            card={card}
+            personal={props.personal}
+            onSendPrompt={props.onSendPrompt}
+          />
         );
       })}
     </div>

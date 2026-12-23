@@ -35,6 +35,7 @@ const show = (shown: BotChoiceCard, onOpenAiSettings?: () => void) =>
       <div data-testid="frame" className="bg-background p-4" style={{ width: 460 }}>
         <BotCards
           cards={[shown]}
+          botId="garden"
           onChoose={async (pressed, option) => {
             calls.push(`answer ${pressed.id} ${option.value}`);
           }}

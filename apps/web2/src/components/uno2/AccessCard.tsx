@@ -34,6 +34,8 @@ import { PrimaryButton, QuietButton } from "./uno2Layout";
 export function AccessCard(props: {
   readonly card: BotChoiceCard;
   readonly ask: AccessCardAsk;
+  /** The bot of the chat where this card appeared; must match `ask.botId`. */
+  readonly chatBotId?: string | null | undefined;
   readonly onAnswer: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
   /** Goes to the sign-in of subscriptions. Absent where there is nowhere to go (the Quick Bar). */
   readonly onOpenAiSettings?: (() => void) | undefined;
@@ -42,7 +44,7 @@ export function AccessCard(props: {
   const text = ACCESS_TEXT[ask.lang];
   const ownComputer = ask.need === "own_computer";
   const queryClient = useQueryClient();
-  const { bots } = useFluidBots();
+  const { bots, isPending: botsPending } = useFluidBots();
   const policy = useWorkComputersPolicy(ownComputer);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,10 +53,14 @@ export function AccessCard(props: {
   const [problem, setProblem] = useState<AccessProblem | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
 
+  const chatBotId = props.chatBotId?.trim() || null;
+  const bot = bots.find((entry) => entry.id === ask.botId) ?? null;
+  const wrongBot = !chatBotId || chatBotId !== ask.botId || (!botsPending && bot === null);
   const record = policy.computers.find((computer) => computer.id === ask.computerId) ?? null;
-  const name = record?.name ?? ask.computerName;
-  const botName = bots.find((bot) => bot.id === ask.botId)?.name ?? "Uno";
+  const verifiedName = ownComputer ? (record?.name ?? null) : ask.computerName;
+  const botName = bot?.name ?? "";
   const checking = ownComputer && policy.isLoading;
+  const unverifiedComputer = ownComputer && !checking && record === null;
   const known = foldersAfter(record, ask.askedFolders, "");
   const folders = foldersAfter(record, ask.askedFolders, typed);
   const others = otherBotsThere(bots, ask);
@@ -91,11 +97,23 @@ export function AccessCard(props: {
     }
   };
 
+  if (wrongBot) {
+    return (
+      <section
+        className="rounded-xl border border-border bg-muted/35 px-4 py-3 text-[0.8125rem] text-muted-foreground"
+        data-testid="access-card-wrong-bot"
+      >
+        {text.wrongBot}
+      </section>
+    );
+  }
+
   if (selected !== null || card.closed === true) {
     const allowed = selected === ALLOW_ACCESS;
+    const settledName = verifiedName ?? `#${ask.computerId}`;
     const line = ownComputer
-      ? (allowed ? text.opened : text.notOpened)(name)
-      : (allowed ? text.signedInDone : text.notSignedIn)(name);
+      ? (allowed ? text.opened : text.notOpened)(settledName)
+      : (allowed ? text.signedInDone : text.notSignedIn)(settledName);
     return (
       <div
         className="flex items-center gap-2.5 rounded-xl border border-border/80 bg-muted/35 px-3.5 py-2 text-xs"
@@ -131,7 +149,11 @@ export function AccessCard(props: {
       data-read-from-top
     >
       <p className="break-words text-sm font-medium leading-snug text-foreground">
-        {ownComputer ? text.openQuestion(botName, name) : text.signInQuestion(name)}
+        {ownComputer
+          ? verifiedName
+            ? text.openQuestion(botName, verifiedName)
+            : text.unverifiedOpenQuestion(botName)
+          : text.signInQuestion(ask.computerName)}
       </p>
       {ownComputer ? null : (
         <p className="mt-0.5 break-words text-[0.8125rem] text-muted-foreground">
@@ -152,7 +174,12 @@ export function AccessCard(props: {
           ))}
         </dl>
       ) : null}
-      {ownComputer && !checking && known.length === 0 ? (
+      {unverifiedComputer ? (
+        <p className="mt-3 text-[0.8125rem] text-muted-foreground" data-testid="access-card-unverified">
+          {text.cantVerify}
+        </p>
+      ) : null}
+      {ownComputer && !checking && record !== null && known.length === 0 ? (
         <Input
           size="sm"
           value={typed}
@@ -171,7 +198,13 @@ export function AccessCard(props: {
       <div className="mt-3 flex flex-wrap gap-2">
         {ownComputer ? (
           <PrimaryButton
-            disabled={busy || checking || (known.length === 0 && validFolder(typed) === null)}
+            disabled={
+              busy ||
+              checking ||
+              botsPending ||
+              record === null ||
+              (known.length === 0 && validFolder(typed) === null)
+            }
             onClick={() => void press(ALLOW_ACCESS, text.allow)}
             data-testid="access-card-allow"
           >
@@ -185,7 +218,7 @@ export function AccessCard(props: {
               </PrimaryButton>
             ) : null}
             <QuietButton
-              disabled={busy}
+              disabled={busy || botsPending}
               onClick={() => void press(ALLOW_ACCESS, text.signedIn)}
               data-testid="access-card-allow"
             >

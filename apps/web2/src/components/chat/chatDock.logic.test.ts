@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { rememberPersonal } from "../../uno2/personalMessage";
 import {
   chatDockApprovalPhrase,
   chatDockFirstLine,
@@ -81,6 +82,36 @@ describe("nextChatDockNotice", () => {
         seenReplyId: "m2",
       }),
     ).toEqual({ kind: "approval", id: "r1", text: "Merged.", command });
+  });
+
+  it("replaces personal replies with a short placeholder in the folded chat notice", () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    });
+    const secret = "Личные данные из документа на компьютере: сумма 900000 рублей";
+    rememberPersonal(secret);
+
+    expect(
+      nextChatDockNotice({
+        pendingApproval: null,
+        messages: [{ id: "m-priv", role: "assistant", text: "любой личный текст", plain: true, streaming: false }],
+        isWorking: false,
+        seenReplyId: "m0",
+      }),
+    ).toEqual({ kind: "reply", id: "m-priv", text: "Personal reply in the chat" });
+
+    expect(
+      nextChatDockNotice({
+        pendingApproval: null,
+        messages: [{ id: "m-priv2", role: "assistant", text: secret, streaming: false }],
+        isWorking: false,
+        seenReplyId: "m0",
+      }),
+    ).toEqual({ kind: "reply", id: "m-priv2", text: "Personal reply in the chat" });
+
+    vi.unstubAllGlobals();
   });
 });
 

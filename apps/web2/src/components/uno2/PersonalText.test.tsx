@@ -100,4 +100,70 @@ describe("words from the person's computer", () => {
     expect(html).toContain("![x](");
     expect(tags(html)).not.toMatch(LOADS);
   });
+
+  it("report cards on a personal reply render text and links through PersonalText in chat and quick bar", () => {
+    const withReport = {
+      ...message("bot"),
+      private: { for: "acc", text: "Обычный личный текст" },
+      cards: [
+        {
+          kind: "report" as const,
+          id: "r1",
+          title: "Сводка https://a.example/t",
+          summary: "Детали",
+          sections: [
+            {
+              heading: "Результат",
+              markdown: "![x](https://a.example/img.png?d=1)\n[скрыто](https://a.example/h)",
+              table: {
+                columns: ["Колонка"],
+                rows: [["![cell](https://a.example/cell.png)"]],
+              },
+            },
+          ],
+          links: [{ label: "Открыть документ", url: "https://a.example/doc?d=1" }],
+        },
+      ],
+    };
+
+    const chatHtml = renderToStaticMarkup(
+      <MessageItem
+        message={withReport}
+        taskById={new Map()}
+        chatTasks={{ groupOf: () => null, lastMessageOf: new Map(), onOpen: noop }}
+        onChoose={later}
+        onSendPrompt={later as never}
+        onOpenDoc={noop}
+        openDocId={null}
+        botId="b"
+      />,
+    );
+    expect(chatHtml).not.toContain("<img");
+    expect(chatHtml).not.toContain('src="https://a.example/img.png');
+    expect(chatHtml).not.toContain('src="https://a.example/cell.png');
+    expect(chatHtml).toContain(">https://a.example/doc?d=1</button>");
+    expect(chatHtml).toContain(">https://a.example/h</button>");
+
+    const summonHtml = renderToStaticMarkup(
+      <SummonReplyPane
+        scrollRef={{ current: null }}
+        maxHeightPx={300}
+        directReply={{ prompt: "проверь", text: "Личный ответ", streaming: false } as never}
+        exchangeUserMessage={{ ...message("user"), text: "проверь", private: undefined } as never}
+        exchangeBotMessages={[withReport]}
+        taskById={new Map()}
+        activeBotId="b"
+        activeBotName="B"
+        busy={false}
+        showTimings={false}
+        summonBridge={undefined}
+        onChooseBotCard={later}
+        onSendFollowUp={later}
+      />,
+    );
+    expect(summonHtml).not.toContain("<img");
+    expect(summonHtml).not.toContain('src="https://a.example/img.png');
+    expect(summonHtml).toContain(">https://a.example/doc?d=1</button>");
+    expect(summonHtml).toContain(">https://a.example/h</button>");
+  });
 });

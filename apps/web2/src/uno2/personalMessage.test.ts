@@ -41,6 +41,19 @@ describe("repeatsPersonal", () => {
     expect(set).toHaveBeenCalledOnce();
     expect(set.mock.calls[0]![1]).not.toMatch(/[а-я]|A1b2/i);
   });
+
+  it("keeps marks in sample tab memory under ?demo=1 without touching real localStorage", async () => {
+    const set = vi.spyOn(globalThis.localStorage, "setItem");
+    vi.stubGlobal("window", {
+      localStorage: globalThis.localStorage,
+      location: { search: "?demo=1" },
+    });
+    vi.resetModules();
+    const fresh = await import("./personalMessage");
+    fresh.rememberPersonal(words);
+    expect(set).not.toHaveBeenCalled();
+    expect(fresh.repeatsPersonal(words)).toBe(true);
+  });
 });
 
 it("a personal message of the person's is the one just sent", () => {

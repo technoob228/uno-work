@@ -22,6 +22,7 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import { BotImagePreview, BotInlineArtifactImage } from "./BotArtifactImage";
 import { BotProjectsContext } from "./botProjectsContext";
+import { PersonalText } from "./PersonalText";
 import { usePanelOpener } from "./usePanelOpener";
 
 export { BotImagePreview };
@@ -110,6 +111,7 @@ export function BotMarkdownTable(props: {
   readonly rows: readonly (readonly string[])[];
   readonly alignments?: readonly BotTableAlignment[];
   readonly className?: string;
+  readonly personal?: boolean | undefined;
 }) {
   const align = (column: number) => ALIGN_CLASS[props.alignments?.[column] ?? "left"];
   const headers = withContentKeys(props.headers, (header) => header);
@@ -131,7 +133,11 @@ export function BotMarkdownTable(props: {
                   align(column),
                 )}
               >
-                <TableCellText text={item} />
+                {props.personal ? (
+                  <PersonalText text={item} className="text-[0.84375rem] font-medium leading-6" />
+                ) : (
+                  <TableCellText text={item} />
+                )}
               </th>
             ))}
           </tr>
@@ -141,7 +147,11 @@ export function BotMarkdownTable(props: {
             <tr key={key}>
               {headers.map(({ key: columnKey }, column) => (
                 <td key={columnKey} className={cn("px-3 py-2 align-top", align(column))}>
-                  <TableCellText text={row[column] ?? ""} />
+                  {props.personal ? (
+                    <PersonalText text={row[column] ?? ""} className="text-[0.84375rem] leading-6" />
+                  ) : (
+                    <TableCellText text={row[column] ?? ""} />
+                  )}
                 </td>
               ))}
             </tr>
