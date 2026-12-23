@@ -145,15 +145,25 @@ export function isFluidBotsConnectingError(error: unknown): error is FluidBotsCo
   return error instanceof FluidBotsConnectingError;
 }
 
+/** What the service said about a refusal; a proxy's error page is no words for a person. */
+function refusalWords(contentType: string | null | undefined, body: string): string {
+  const isPage = contentType?.toLowerCase().includes("text/html") || /^\s*<[!?a-z]/i.test(body);
+  return isPage ? "" : body.trim();
+}
+
 /**
  * A message the Mac app couldn't send: the service's own refusal, worded as the
  * browser words it, or the road to the service (lost, busy, restarting).
  */
-function desktopSendError(status: number | null, body: string): Error {
+function desktopSendError(
+  status: number | null,
+  contentType: string | null,
+  body: string,
+): Error {
   const refused =
     status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
   if (!refused) return new FluidBotsConnectingError(status);
-  const said = status === 401 ? "Sign in to Uno and send it again." : body.trim();
+  const said = status === 401 ? "Sign in to Uno and send it again." : refusalWords(contentType, body);
   return new Error(said ? `HTTP ${status}: ${said}` : `HTTP ${status}`);
 }
 
@@ -603,9 +613,8 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         return fallback();
       }
       mode = "live";
-      const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
       const rawDetail = await response.text().catch(() => "");
-      const detail = contentType.includes("text/html") ? "" : rawDetail.trim();
+      const detail = refusalWords(response.headers.get("content-type"), rawDetail);
       throw new Error(detail ? `HTTP ${response.status}: ${detail}` : `HTTP ${response.status}`);
     }
     mode = "live";
@@ -752,6 +761,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
             error: null as string | null,
           };
           let rawAll = "";
+          let contentType: string | null = null;
           let activeId: string | null = null;
           let isJsonFallback = false;
           const early: Array<Parameters<Parameters<NonNullable<typeof desktopBridge.onStreamEvent>>[0]>[0]> = [];
@@ -763,6 +773,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
               return;
             }
             if (ev.streamId !== activeId) return;
+            if (ev.contentType) contentType = ev.contentType;
             if (ev.contentType && !ev.contentType.includes("text/event-stream")) {
               isJsonFallback = true;
             }
@@ -773,7 +784,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
             if (ev.done) {
               unsub();
               if (ev.error) {
-                reject(desktopSendError(ev.status ?? null, rawAll));
+                reject(desktopSendError(ev.status ?? null, contentType, rawAll));
                 return;
               }
               if (sse.error) {

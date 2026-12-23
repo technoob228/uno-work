@@ -79,8 +79,8 @@ export function unsentReason(error: unknown): string | undefined {
     );
     return said?.trim();
   } catch {
-    // The account's client cuts a long answer short: half a JSON is no words.
-    return /^[[{]/.test(http[2]) ? undefined : http[2].trim();
+    // The account's client cuts a long answer short: half a JSON is no words, nor is a web page.
+    return /^\s*[[{<]/.test(http[2]) ? undefined : http[2].trim();
   }
 }
 

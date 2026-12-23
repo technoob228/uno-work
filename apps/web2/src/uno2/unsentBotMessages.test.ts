@@ -69,6 +69,7 @@ describe("unsent bot messages", () => {
     );
     expect(unsentReason(new Error('HTTP 402: {"error":"payment_required"}'))).toBeUndefined();
     expect(unsentReason(new Error('HTTP 503: {"error":"The gateway is busy"}'))).toBeUndefined();
+    expect(unsentReason(new Error("413: <html><body>Too large</body></html>"))).toBeUndefined();
     expect(unsentReason(new Error("Can't reach bot service"))).toBe("Can't reach bot service");
     // What the bot client says over a lost connection; without one behind it, it is its own refusal.
     const lost = new TypeError("Failed to fetch");
@@ -111,6 +112,9 @@ describe("unsent bot messages", () => {
       again: false,
       reason: "Sign in to Uno and send it again.",
     });
+    // A page of the road between, not an answer of the service: nobody reads its code.
+    const page = "<!DOCTYPE html><html><body><h1>403 Forbidden</h1></body></html>";
+    expect(await answer({ status: 403, chunk: page, error: "HTTP_403" })).toEqual({ again: false });
     // The road: it goes again by itself.
     for (const status of [408, 429, 502, 503]) {
       expect((await answer({ status, error: `HTTP_${status}` })).again).toBe(true);
