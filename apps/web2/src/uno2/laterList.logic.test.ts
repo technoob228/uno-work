@@ -80,6 +80,13 @@ describe("wishesWithoutTask: what was said and nobody started", () => {
     expect(ids(asked)).toEqual([asked.text]);
   });
 
+  it("a file sent along doesn't turn an answered question into something nobody started", () => {
+    const file = "\n\n**tariffs.csv**\n```csv\nplan,month_eur\nmonthly,29\n```";
+    const answer = message("bot", "The bank declined the card.");
+    expect(ids(message("user", `What is this red banner?${file}`), answer)).toEqual([]);
+    expect(ids(message("user", `Put these prices on the site${file}`), answer)).toHaveLength(1);
+  });
+
   it("skips what the Quick Bar already did", () => {
     const quick = { surface: "quick" } as const;
     const said = message("user", "Open the mail and archive the newsletters", quick);
