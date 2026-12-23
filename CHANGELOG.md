@@ -8,6 +8,12 @@
 
 ---
 
+## v0.0.229 — 2026-12-23
+
+- **Messages to an agent are never lost.** When an agent's program ends while your next message waits, that message goes to the agent started in its place, once and in order. If no agent starts, the chat says so. Stop works at once, also while an agent is on its way.
+- **An answer goes to the question you saw.** If a bot's task has moved on to another question while you were answering, your answer isn't taken for the new one: the window shows the new question and keeps your words. This needs the bot service of 2.0 that numbers its questions.
+- **Share.** The Uno Drive copy of a file you renamed is found again and stands apart. Without network the window says links may be missing, and on a computer without an Uno account it lists the links of the computer itself.
+
 ## v0.0.228 — 2026-12-23
 
 - **A chat no longer hangs in Working.** When an agent answers a message with an error, or its process ends, the chat stops and says why. Write again and the agent starts anew. Stop always ends as stopped, not as a failure.
