@@ -27,6 +27,7 @@ import {
 import { redactSecrets } from "@t3tools/shared/jarvisShellPolicy";
 
 import { isActiveBotTask } from "../../uno2/fluidBotsClient";
+import { repeatsPersonal } from "../../uno2/personalMessage";
 import { samplesOnly } from "../../uno2/sampleData";
 import type {
   AccountSharedBoard,
@@ -163,7 +164,9 @@ export function writePersistedJarvisTurns(
   try {
     ownStorage()?.setItem(
       `${JARVIS_TURNS_STORAGE_PREFIX}${botId}`,
-      JSON.stringify(turns.slice(-MAX_PERSISTED_TURNS)),
+      JSON.stringify(
+        turns.slice(-MAX_PERSISTED_TURNS).filter((turn) => !repeatsPersonal(turn.text)),
+      ),
     );
   } catch {
     // ignore quota errors
@@ -209,7 +212,7 @@ export function mergeBotAndSessionTurns(
   for (const turn of sessionTurns.slice(-MAX_PERSISTED_TURNS)) {
     if (activeBotId && turn.botId && turn.botId !== activeBotId) continue;
     const clean = sanitizeClientFacingContextText(stripJarvisProtocol(turn.text).text);
-    if (!clean) continue;
+    if (!clean || repeatsPersonal(clean)) continue;
     const duplicate = merged.some(
       (existing) => existing.role === turn.role && existing.text.trim() === clean,
     );

@@ -120,6 +120,20 @@ export function matchWorkComputerPolicy(
   return null;
 }
 
+/**
+ * A new bot of the owner has the owner's connected computers from the start, each named: `"*"` never opens a
+ * personal computer. What it can do there is still the computer's own switch and folders.
+ */
+export function ownComputersAccess(
+  records: readonly Pick<WorkComputerPolicyRecord, "id">[],
+): { readonly allowed_computers: readonly string[]; readonly personal_mac_ids: readonly string[] } {
+  const hands = records
+    .map((record) => record.id.replace(/^computer:/, ""))
+    .filter((id) => /^\d+$/.test(id))
+    .map((id) => `computer:${id}`);
+  return { allowed_computers: hands, personal_mac_ids: hands };
+}
+
 export async function listWorkComputersPolicy(): Promise<readonly WorkComputerPolicyRecord[]> {
   if (accountTransport() === "none") return [];
   const raw = await accountRequest("GET", "/api/v1/work/computers");

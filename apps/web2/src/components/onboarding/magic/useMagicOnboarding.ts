@@ -62,6 +62,7 @@ import {
   fetchOnboardingProfile,
   fetchSetupScan,
 } from "../../../uno2/onboarding/magic/setupScanClient";
+import type { SetupComputers } from "../../../uno2/onboarding/newBotComputers";
 import type {
   OnboardingProfileV1,
   SetupScanV1,
@@ -98,6 +99,8 @@ export interface UseMagicOnboardingOptions {
   readonly personName: string | null;
   readonly includeCliHistory: boolean;
   readonly showSummonLesson: boolean;
+  /** What new bots may use, as the summary shows it now. */
+  readonly newBotComputers?: SetupComputers | undefined;
   readonly applyDeps?: HandoverApplyDeps | undefined;
   readonly botsClient?: FluidBotsClient | undefined;
   /** Test seams: default to the real network calls. */
@@ -493,6 +496,8 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
 
   // ── Apply ──────────────────────────────────────────────────────────────────
   const applyingRef = useRef(false);
+  // What the summary showed when the person agreed; a retry later must not pick up more.
+  const agreedComputers = useRef<SetupComputers | undefined>(undefined);
   const runApply = useCallback(async () => {
     if (!plan || applyingRef.current) return;
     applyingRef.current = true;
@@ -515,6 +520,7 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
         plan,
         selections,
         ...(inventories ? { inventories } : {}),
+        computers: agreedComputers.current,
         deps: {
           resolveEnvironmentId: (deal) => {
             if (deal.environment_id) return deal.environment_id as EnvironmentId;
@@ -603,10 +609,12 @@ export function useMagicOnboarding(options: UseMagicOnboardingOptions) {
     scan,
   ]);
 
+  const { newBotComputers } = options;
   const confirm = useCallback(() => {
+    agreedComputers.current = newBotComputers;
     setStep(options.showSummonLesson ? "key_summon" : "key_bots");
     void runApply();
-  }, [options.showSummonLesson, runApply]);
+  }, [newBotComputers, options.showSummonLesson, runApply]);
 
   const summonLearned = useCallback(() => setStep("key_bots"), []);
 

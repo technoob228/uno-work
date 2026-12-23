@@ -8,6 +8,7 @@
  *
  * @module uno2/botStreamState
  */
+import { seenText } from "./personalMessage";
 import type { BotBurst, BotCard, BotMessage, BotStreamResponse, BotTask } from "./types";
 import { ownStorage } from "./ownStorage";
 
@@ -42,10 +43,10 @@ const CLOCK_SKEW_MS = 60_000;
  * null) an older message with the same words is told apart by its time.
  */
 function isSentMessage(
-  msg: Pick<BotMessage, "seq" | "sender" | "text" | "created_at">,
+  msg: Pick<BotMessage, "seq" | "sender" | "text" | "private" | "created_at">,
   sent: Pick<OptimisticUserMessage, "text" | "created_at" | "baselineMaxSeq">,
 ): boolean {
-  if (msg.sender !== "user" || msg.text.trim() !== sent.text.trim()) return false;
+  if (msg.sender !== "user" || seenText(msg).trim() !== sent.text.trim()) return false;
   if (sent.baselineMaxSeq !== null) return msg.seq > sent.baselineMaxSeq;
   return Date.parse(msg.created_at) >= Date.parse(sent.created_at) - CLOCK_SKEW_MS;
 }
@@ -141,7 +142,7 @@ export function mergeStreamWithOptimistic(
  * pressed button, which the bot may keep instead of the value that was sent.
  */
 export function messageLanded(
-  messages: readonly Pick<BotMessage, "seq" | "sender" | "text" | "created_at">[],
+  messages: readonly Pick<BotMessage, "seq" | "sender" | "text" | "private" | "created_at">[],
   sent: Pick<OptimisticUserMessage, "text" | "created_at" | "baselineMaxSeq">,
   shown?: string,
 ): boolean {

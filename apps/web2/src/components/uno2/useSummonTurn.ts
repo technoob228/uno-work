@@ -30,6 +30,7 @@ import { readLocalApi } from "../../localApi";
 import { appendVoiceRecordingsToPrompt } from "../../mediaCapture/voiceRecording";
 import { maxMessageSeq, type OptimisticUserMessage } from "../../uno2/botStreamState";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
+import { PERSONAL_REPLY, repeatsPersonal } from "../../uno2/personalMessage";
 import type {
   BotInboxItem,
   BotMemoryResponse,
@@ -57,6 +58,7 @@ import {
   resolveDelegatedBot,
   streamJarvisRequest,
 } from "./jarvisContract";
+import { ACCESS_CARD } from "./accessCard.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
 import {
   detectPillLang,
@@ -276,7 +278,8 @@ export function useSummonTurn(deps: {
           sent_id: message.sentId,
           surface: "quick",
           // The reply pane draws the same card as the chat; without this the bot answers "make it yourself".
-          ui_can: [CREATE_BOT_CARD],
+          ui_can: [CREATE_BOT_CARD, ACCESS_CARD, PERSONAL_REPLY],
+          ...(repeatsPersonal(message.text, streamMessages) ? { personal: true as const } : {}),
           ...(message.cardId ? { card_id: message.cardId } : {}),
           ...(message.activePanel ? { active_panel: message.activePanel } : {}),
         },
@@ -345,7 +348,10 @@ export function useSummonTurn(deps: {
     (botId: string, items: readonly RecordBotMessageItem[]) => {
       if (items.length === 0 || botsUnavailable) return;
       void getSharedFluidBotsClient()
-        .recordMessages(botId, items)
+        .recordMessages(
+          botId,
+          items.map((item) => (repeatsPersonal(item.text) ? { ...item, personal: true } : item)),
+        )
         .then(() => {
           void summonBridge?.notifyBotUpdated(botId);
           void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) });
@@ -495,6 +501,8 @@ export function useSummonTurn(deps: {
         if (firstAudioMs === null) firstAudioMs = Date.now() - originAt;
       };
 
+      // Words read on the person's computer go only to the bot that keeps them apart, not to the fast brain.
+      const personal = repeatsPersonal(typed, streamMessages);
       const looksAtScreen = (text: string) =>
         turnLooksAtScreen({ eyesOpen: input.pointed === true, text });
       const journalBefore = readActionJournal(activeBotId);
@@ -520,7 +528,7 @@ export function useSummonTurn(deps: {
         ...(options.activePanel ? { activePanel: options.activePanel } : {}),
       });
       const describe = samplesOnly() ? undefined : readLocalApi()?.server.describeScreen;
-      const screenSummaryPromise = Promise.all([
+      const screenSummaryPromise = Promise.all(personal ? [] : [
         readScreenSummary({
           text: typed,
           frontmost: frontmostApp,
@@ -540,7 +548,7 @@ export function useSummonTurn(deps: {
         });
 
       // Card taps and "Ask the bot" go straight to the bot.
-      if (input.cardId || input.forceBotDirect) {
+      if (input.cardId || input.forceBotDirect || personal) {
         if (!activeBotId || botsUnavailable) {
           setStatusError(BOTS_UNAVAILABLE_LINE);
           wordsBack();

@@ -585,6 +585,7 @@ describe("onboarding apply journal & safety (Round 4 blockers)", () => {
       selections,
       quiz,
       manifests: [MANIFEST],
+      computers: { own: [], cloudHands: ["computer:142"] },
       deps: { botsClient: demo, refreshUi: async () => undefined },
     });
 

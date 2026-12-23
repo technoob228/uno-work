@@ -30,6 +30,7 @@ import {
   discoverHandoverTargets,
   requestHandoverPlan,
 } from "../../../uno2/onboarding/handoverInventoryClient";
+import type { SetupComputers } from "../../../uno2/onboarding/newBotComputers";
 import type {
   HandoverCollectionTarget,
   HandoverDealMode,
@@ -62,6 +63,8 @@ export interface UseHandoverFlowOptions {
   readonly computers: readonly ConnectedComputer[];
   readonly existingBots: readonly BotProfile[];
   readonly connectedAiSources: readonly string[];
+  /** What new bots may use, as the review shows it now. */
+  readonly newBotComputers?: SetupComputers | undefined;
   readonly applyDeps?: HandoverApplyDeps | undefined;
   readonly onApplied?: ((result: ApplyHandoverPlanResult) => void) | undefined;
 }
@@ -102,7 +105,7 @@ export function buildHandoverTargetsFromComputers(
 }
 
 export function useHandoverFlow(options: UseHandoverFlowOptions) {
-  const { aiCanContinue, computers, existingBots, connectedAiSources, applyDeps, onApplied } =
+  const { aiCanContinue, computers, existingBots, connectedAiSources, newBotComputers, applyDeps, onApplied } =
     options;
 
   const [phase, setPhase] = useState<HandoverFlowPhase>(aiCanContinue ? "start" : "ai");
@@ -377,6 +380,7 @@ export function useHandoverFlow(options: UseHandoverFlowOptions) {
         plan,
         selections,
         inventories,
+        computers: newBotComputers,
         onProgress: setApplyProgress,
         deps: {
           resolveEnvironmentId: (deal) => {
@@ -398,7 +402,7 @@ export function useHandoverFlow(options: UseHandoverFlowOptions) {
       setApplyError(formatHandoverApplyError(error));
       setPhase("review");
     }
-  }, [applyDeps, computers, inventories, onApplied, phase, plan, selections]);
+  }, [applyDeps, computers, inventories, newBotComputers, onApplied, phase, plan, selections]);
 
   const effectiveCounts = useMemo(() => {
     if (!plan || !selections) {

@@ -22,6 +22,8 @@ import {
   startConnector,
 } from "../../../lib/setupApi";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
+import { setupComputers } from "../../../uno2/onboarding/newBotComputers";
+import { useOwnComputersGrant } from "../../uno2/OwnComputersChoice";
 import type { AiFamily } from "../../../uno2/onboarding/magic/interview";
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
 import { useWorkConnectorSignInWatch } from "../../../uno2/useConnectorSignInWatch";
@@ -97,7 +99,9 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
     if (!rerun) await updateSettings({ onboardingCompleted: true, machineOnboarded: true });
   }, [rerun, updateSettings]);
 
+  const ownGrant = useOwnComputersGrant();
   const flow = useMagicOnboarding({
+    newBotComputers: setupComputers(computers, ownGrant.computers, ownGrant.off),
     computers,
     existingBots: existingBots ?? [],
     existingBotsKnown: botsKnown,
@@ -283,6 +287,7 @@ export function MagicOnboarding(props: { readonly rerun?: boolean }) {
         rows={flow.rows}
         enabledRows={flow.enabledRows}
         summaryReady={flow.summaryReady}
+        ownComputers={ownGrant}
         summon={{
           keyLabel: formatSummonShortcutLabel(toggleShortcut || "right-option"),
           needsPermission: needsKeyPermission,

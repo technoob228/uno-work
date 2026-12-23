@@ -36,6 +36,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../ui/dialog";
+import { NewBotsComputers, type OwnComputersGrant } from "../../uno2/OwnComputersChoice";
 import { BotMonogram, TextAction } from "../../uno2/uno2Layout";
 import { ScanAuditDialog } from "../v2/StepAutoSetup";
 import { CanonBotDetails, CanonExtensionDetails } from "./CanonBotDetails";
@@ -122,6 +123,8 @@ export interface CanonTeamStepProps {
   readonly computerLabels: Readonly<Record<string, string>>;
   /** App → its accounts: with more than one, a bot gets them all. */
   readonly connectorAccounts: Readonly<Record<string, readonly string[]>>;
+  /** The person's own computers the new bots get, each with one press to take it off. */
+  readonly ownComputers?: Pick<OwnComputersGrant, "computers" | "off" | "setOff"> | undefined;
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
   readonly modelsLoading?: boolean | undefined;
@@ -227,6 +230,10 @@ export function CanonTeamStep(props: CanonTeamStepProps) {
             );
           })}
         </CanonFaceRow>
+      ) : null}
+
+      {props.ownComputers && bots.length > 0 ? (
+        <NewBotsComputers grant={props.ownComputers} />
       ) : null}
 
       {conflicts || (unchanged.length > 0 && count > 0) ? (

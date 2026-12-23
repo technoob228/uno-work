@@ -4,7 +4,8 @@
  *
  * The card is text from a bot, so nothing on it is taken at its word: the question and the buttons are the
  * app's own, projects are looked up in the account's own list, and whatever else the card asks for
- * (computers, connections, keys) is neither shown nor sent. What the card shows is exactly what goes out.
+ * (computers, connections, keys) is neither shown nor sent. The computers are the account's own list, as for any
+ * new bot of the owner, and the person can take each off. What the card shows is exactly what goes out.
  *
  * @module components/uno2/preparedBot.logic
  */
@@ -15,10 +16,11 @@ import {
 } from "../../uno2/fluidBotsClient";
 import type { CloudProject } from "../../uno2/projectStoreClient";
 import type { BotChoiceCard, BotProfile, CreateBotInput } from "../../uno2/types";
+import { ownComputersAccess, type WorkComputerPolicyRecord } from "../../uno2/workComputersPolicy";
 
 export const CREATE_BOT_CARD = "create_bot";
 
-/** Uno's own cloud, no computer of the person: more is given later in the bot's settings. */
+/** Uno's own cloud; the person's connected computers go next to it by name. */
 const CLOUD_ONLY: readonly string[] = ["ephemeral", "spark"];
 
 export type CardLang = "ru" | "en";
@@ -42,7 +44,11 @@ export interface PreparedProjects {
 /** One visible line: no line breaks, no invisible or direction-changing characters. */
 const oneLine = (value: unknown, max: number): string =>
   typeof value === "string"
-    ? value.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max).trim()
+    ? value
+        .replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
+        .trim()
+        .slice(0, max)
+        .trim()
     : "";
 
 const paragraphs = (value: unknown, max: number): string =>
@@ -96,6 +102,22 @@ const nameKey = (name: string) =>
     .replace(/ё/g, "е")
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
+/** One of the person's own computers: that the bot reads there, and in which folders. */
+export function computerText(
+  lang: CardLang,
+  computer: Pick<WorkComputerPolicyRecord, "name" | "botExecEnabled" | "botAllowedFolders">,
+): { readonly label: string; readonly folders: string } {
+  const text = CARD_TEXT[lang];
+  const folders = computer.botExecEnabled ? computer.botAllowedFolders : [];
+  return {
+    label: text.readsOn(oneLine(computer.name, 60)),
+    folders:
+      folders.length > 0
+        ? text.openFolders(folders.map((folder) => oneLine(folder, 200)).join(", "))
+        : text.noFolders,
+  };
+}
+
 export function botNamed<T extends Pick<BotProfile, "name">>(
   bots: readonly T[],
   name: string,
@@ -110,14 +132,17 @@ export function createInputOf(
   bot: PreparedBot,
   projects: PreparedProjects,
   defaults: Pick<CreateBotInput, "emoji" | "routing_rules">,
+  computers: readonly Pick<WorkComputerPolicyRecord, "id">[] = [],
 ): CreateBotInput {
+  const own = ownComputersAccess(computers);
   return {
     ...defaults,
     name: bot.name,
     role: bot.role,
     ...(bot.instruction ? { instruction: bot.instruction } : {}),
     projects: projects.found.map((project) => project.ref),
-    allowed_computers: CLOUD_ONLY,
+    allowed_computers: [...CLOUD_ONLY, ...own.allowed_computers],
+    ...(own.personal_mac_ids.length > 0 ? { personal_mac_ids: own.personal_mac_ids } : {}),
     connectors: [],
     worker_tier: "coder",
     start_onboarding: true,
@@ -157,7 +182,10 @@ export const CARD_TEXT = {
       `Список проектов не открылся, поэтому без «${refs}». Проект можно дать в настройках бота.`,
     checking: "Проверяю…",
     computers: "Компьютеры",
-    noComputers: "Нет, работает в облаке Uno",
+    cloud: "Облако Uno",
+    readsOn: (name: string) => `Читает на ${name}`,
+    openFolders: (folders: string) => `Открыты папки: ${folders}`,
+    noFolders: "Открытых папок нет. К каждой бот попросит доступ.",
     connections: "Подключения",
     noConnections: "Нет",
     create: "Создать",
@@ -185,7 +213,10 @@ export const CARD_TEXT = {
       `The project list didn't open, so “${refs}” is left out. Add it in the bot's settings.`,
     checking: "Checking…",
     computers: "Computers",
-    noComputers: "None, it works in Uno cloud",
+    cloud: "Uno cloud",
+    readsOn: (name: string) => `Reads on ${name}`,
+    openFolders: (folders: string) => `Open folders: ${folders}`,
+    noFolders: "No open folders yet. The bot asks for each one.",
     connections: "Connections",
     noConnections: "None",
     create: "Create",

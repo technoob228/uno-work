@@ -4,6 +4,7 @@ import { FluidBotsConnectingError } from "../../uno2/fluidBotsClient";
 import type { BotChoiceCard } from "../../uno2/types";
 import {
   botNamed,
+  computerText,
   createInputOf,
   createProblem,
   preparedBot,
@@ -40,6 +41,28 @@ const sent = (projects: unknown, list: typeof account | null = account) => {
 };
 
 describe("preparedBot", () => {
+  it("has the owner's own computers by name, as the card says", () => {
+    const c = card({ ...garden, allowed_computers: ["computer:99"] });
+    const bot = preparedBot(c)!;
+    const laptop = { id: "7", name: "Laptop", botExecEnabled: true, botAllowedFolders: [] };
+    const input = createInputOf(c, bot, projectsOf(bot, account), defaults, [laptop]);
+    expect(input.allowed_computers).toEqual(["ephemeral", "spark", "computer:7"]);
+    expect(input.personal_mac_ids).toEqual(["computer:7"]);
+    expect(createInputOf(c, bot, projectsOf(bot, account), defaults, []).allowed_computers).toEqual(
+      ["ephemeral", "spark"],
+    );
+    expect(computerText("en", laptop)).toEqual({
+      label: "Reads on Laptop",
+      folders: "No open folders yet. The bot asks for each one.",
+    });
+    const opened = { ...laptop, botAllowedFolders: ["~/work"] };
+    expect(computerText("en", opened).folders).toBe("Open folders: ~/work");
+    // Bots are switched off there: nothing is open, whatever is written.
+    expect(computerText("ru", { ...opened, botExecEnabled: false }).folders).toBe(
+      "Открытых папок нет. К каждой бот попросит доступ.",
+    );
+  });
+
   it("creates exactly what the card shows: one project, the cloud, nothing else", () => {
     const c = card({
       ...garden,

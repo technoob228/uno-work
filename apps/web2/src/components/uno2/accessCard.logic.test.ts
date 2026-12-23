@@ -1,0 +1,118 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { AccountHttpError } from "../../account/unoAccount";
+import type { BotChoiceCard } from "../../uno2/types";
+import type { WorkComputerPolicyRecord } from "../../uno2/workComputersPolicy";
+import {
+  accessCardAsk,
+  foldersAfter,
+  openOwnComputer,
+  otherBotsThere,
+  validFolder,
+} from "./accessCard.logic";
+
+const card = (meta: object): BotChoiceCard => ({
+  kind: "choice",
+  id: "access-a1",
+  question: "?",
+  options: [
+    { label: "Allow", value: "allow_access", recommended: true },
+    { label: "Not now", value: "deny_access" },
+  ],
+  meta: { kind: "access", bot_id: "garden", lang: "en", ...meta } as NonNullable<
+    BotChoiceCard["meta"]
+  >,
+});
+const laptop = (patch: Partial<WorkComputerPolicyRecord> = {}): WorkComputerPolicyRecord => ({
+  id: "7",
+  name: "Laptop",
+  botExecEnabled: false,
+  botAllowedFolders: [],
+  localPolicy: null,
+  ...patch,
+});
+const own = { need: "own_computer", computer_id: "7", name: "Laptop" };
+
+describe("accessCardAsk", () => {
+  it("takes only what needs the app's hands; a project stays an ordinary choice", () => {
+    expect(accessCardAsk(card({ need: "project", name: "garden" }))).toBeNull();
+    expect(accessCardAsk(card({ need: "computer", computer_id: "7" }))).toBeNull();
+    expect(accessCardAsk(card({ ...own, kind: "other" }))).toBeNull();
+    expect(accessCardAsk(card({ ...own, computer_id: "../7" }))).toBeNull();
+    expect(accessCardAsk(card(own))).toMatchObject({ need: "own_computer", computerId: "7" });
+  });
+
+  it("drops folders that open everything or lead out", () => {
+    const ask = accessCardAsk(
+      card({ ...own, folders: ["~", "/", "~/", "~/../x", "~/work/", "~/work", "/a/./b", "x", 5] }),
+    );
+    expect(ask?.askedFolders).toEqual(["~/work"]);
+    expect(validFolder("~/a\u202eb")).toBeNull();
+    expect(validFolder("  /Volumes/disk/site ")).toBe("/Volumes/disk/site");
+  });
+});
+
+describe("what the card says", () => {
+  it("shows the folders already open together with the asked ones", () => {
+    expect(foldersAfter(laptop({ botAllowedFolders: ["~/docs"] }), ["~/work"], "~/x")).toEqual([
+      "~/docs",
+      "~/work",
+      "~/x",
+    ]);
+    expect(foldersAfter(null, [], "~")).toEqual([]);
+  });
+
+  it("names the other bots that will see the same folders", () => {
+    const bots = [
+      { id: "garden", name: "Garden", allowed_computers: ["computer:7"] },
+      { id: "money", name: "Money", allowed_computers: ["ephemeral", "computer:7"] },
+      { id: "cloud", name: "Cloud", allowed_computers: ["*"] },
+    ];
+    expect(otherBotsThere(bots, { botId: "garden", computerId: "7" })).toEqual(["Money"]);
+  });
+});
+
+describe("openOwnComputer", () => {
+  const press = async (
+    now: readonly WorkComputerPolicyRecord[],
+    shown: readonly string[],
+    update = vi.fn(async (_input: unknown): Promise<unknown> => null),
+  ) => ({
+    problem: await openOwnComputer({ computerId: "7" }, shown, { list: async () => now, update }),
+    update,
+  });
+
+  it("turns the switch on with exactly the folders shown", async () => {
+    const { problem, update } = await press([laptop()], ["~/work"]);
+    expect(problem).toBeNull();
+    expect(update).toHaveBeenCalledExactlyOnceWith({
+      computerId: "7",
+      botExecEnabled: true,
+      botAllowedFolders: ["~/work"],
+    });
+  });
+
+  it("sends nothing when it is open already, gone, without a folder, or changed since it was shown", async () => {
+    const open = laptop({ botExecEnabled: true, botAllowedFolders: ["~/work"] });
+    for (const [now, shown, expected] of [
+      [[open], ["~/work"], null],
+      [[laptop({ id: "8" })], ["~/work"], "gone"],
+      [[laptop()], [], "folder"],
+      [[laptop({ botAllowedFolders: ["~/secret"] })], ["~/work"], "changed"],
+    ] as const) {
+      const { problem, update } = await press(now, shown);
+      expect(problem).toBe(expected);
+      expect(update).not.toHaveBeenCalled();
+    }
+  });
+
+  it("says why it wasn't opened", async () => {
+    const failing = (status: number) =>
+      vi.fn(async (): Promise<unknown> => {
+        throw new AccountHttpError(status, "no", null);
+      });
+    expect((await press([laptop()], ["~/.ssh"], failing(400))).problem).toBe("folder");
+    expect((await press([laptop()], ["~/work"], failing(403))).problem).toBe("refused");
+    expect((await press([laptop()], ["~/work"], failing(500))).problem).toBe("failed");
+  });
+});

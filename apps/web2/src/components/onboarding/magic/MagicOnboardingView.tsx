@@ -20,6 +20,7 @@ import type {
 import { UnoIcon } from "../../Icons";
 import { Kbd } from "../../ui/kbd";
 import { Switch } from "../../ui/switch";
+import { NewBotsComputers, type OwnComputersGrant } from "../../uno2/OwnComputersChoice";
 import { BotMonogram, PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
 import type { FeedItem, MagicStep } from "./useMagicOnboarding";
 
@@ -56,6 +57,8 @@ export interface MagicOnboardingViewProps {
   readonly rows: readonly ImportRow[];
   readonly enabledRows: ReadonlySet<ImportRowId>;
   readonly summaryReady: boolean;
+  /** The person's own computers the new bots get, each with one press to take it off. */
+  readonly ownComputers?: Pick<OwnComputersGrant, "computers" | "off" | "setOff"> | undefined;
   readonly summon: {
     readonly keyLabel: string;
     readonly needsPermission: boolean;
@@ -339,6 +342,7 @@ function SummaryScreen(
     | "rows"
     | "enabledRows"
     | "summaryReady"
+    | "ownComputers"
     | "onToggleRow"
     | "onConnect"
     | "onKeepNothing"
@@ -409,6 +413,7 @@ function SummaryScreen(
       ) : (
         <Quiet>Nothing to bring over — you’re starting fresh.</Quiet>
       )}
+      {props.ownComputers ? <NewBotsComputers grant={props.ownComputers} /> : null}
       <div className="flex items-center gap-4">
         <PrimaryButton
           className="h-10 px-4 text-sm"
@@ -603,6 +608,7 @@ export function MagicOnboardingView(props: MagicOnboardingViewProps) {
               rows={props.rows}
               enabledRows={props.enabledRows}
               summaryReady={props.summaryReady}
+              ownComputers={props.ownComputers}
               onToggleRow={props.onToggleRow}
               onConnect={props.onConnect}
               onKeepNothing={props.onKeepNothing}

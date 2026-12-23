@@ -2,7 +2,8 @@
  * New bot: one field — its name — and Create (Enter creates). Misha 15.12 on
  * roles: "зачем". The rest comes by default and is changed in the bot's
  * settings, which open right after: a persona face, the account's AI setup,
- * every connected computer, no project until the person picks one, and neutral first instructions
+ * every connected computer (the person's own are named here with the folders
+ * open there, and come off with one press), no project until the person picks one, and neutral first instructions
  * (what the old "Helper" gave — the bot service reads them only as text in
  * the bot's prompt, nothing else depends on them).
  *
@@ -19,6 +20,11 @@ import { botRulesFromSetup, isTalkRole, type AiRole } from "../../uno2/aiSetup.l
 import { botErrorText } from "../../uno2/botErrorText";
 import { useAccountAiSetup } from "../../uno2/useAiSetup";
 import { useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
+import {
+  ownComputersAccess,
+  useWorkComputersPolicy,
+  type WorkComputerPolicyRecord,
+} from "../../uno2/workComputersPolicy";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -30,6 +36,7 @@ import {
   normalizeBotName,
   pickBotName,
 } from "./botProfile.logic";
+import { OwnComputersChoice, useWaitedEnough } from "./OwnComputersChoice";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
 
 function errorText(error: unknown): string {
@@ -40,6 +47,25 @@ function errorText(error: unknown): string {
 /** No project until the person picks one in the bot's settings ("All projects" is a choice there). */
 export const NEW_BOT_ACCESS = { projects: [], allowed_computers: ["*"] } as const;
 
+/**
+ * "*" is every cloud computer; the person's own go by name. Their list is always sent, empty too: it is the
+ * person's answer.
+ */
+export function newBotAccess(own: readonly Pick<WorkComputerPolicyRecord, "id">[]) {
+  const access = ownComputersAccess(own);
+  return {
+    ...NEW_BOT_ACCESS,
+    allowed_computers: [...NEW_BOT_ACCESS.allowed_computers, ...access.allowed_computers],
+    personal_mac_ids: access.personal_mac_ids,
+  };
+}
+
+/** The bot the quick bar makes when there is none yet. */
+export function firstBotInput(own: readonly Pick<WorkComputerPolicyRecord, "id">[]) {
+  const { allowed_computers, personal_mac_ids } = newBotAccess(own);
+  return { name: "Nova", role: "Personal assistant", allowed_computers, personal_mac_ids };
+}
+
 export function NewBotForm(props: {
   readonly enabled: boolean;
   readonly onCreated: (botId: string) => void;
@@ -47,6 +73,10 @@ export function NewBotForm(props: {
   const { createBot } = useBotMutations();
   const { bots } = useFluidBots({ enabled: props.enabled });
   const ai = useAccountAiSetup();
+  const own = useWorkComputersPolicy(props.enabled);
+  const waitedEnough = useWaitedEnough(own.isLoading);
+  const checkingComputers = own.isLoading && !waitedEnough;
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   // null: the suggested name until the person types.
   const [name, setName] = useState<string | null>(null);
   // A fresh word each time the form opens; the dice gives another.
@@ -62,6 +92,9 @@ export function NewBotForm(props: {
     setName(null);
     setSuggested(pickBotName(Math.random, botNames ? botNames.split("\n") : []));
   }, [props.enabled, botNames]);
+  useEffect(() => {
+    if (props.enabled) setOff(new Set());
+  }, [props.enabled]);
   const finalName = normalizeBotName(name ?? suggested);
   const anotherName = () => {
     setName(null);
@@ -76,13 +109,13 @@ export function NewBotForm(props: {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!finalName || createBot.isPending) return;
+    if (!finalName || createBot.isPending || checkingComputers) return;
     try {
       const created = await createBot.mutateAsync({
         name: finalName,
         emoji: newBotAvatar(Math.random, bots),
         ...botRolePatch(DEFAULT_BOT_ROLE),
-        ...NEW_BOT_ACCESS,
+        ...newBotAccess(own.computers.filter((computer) => !off.has(computer.id))),
         worker_tier: "coder",
         start_onboarding: true,
         // A new bot follows the account's work rows (Settings → AI); talking
@@ -104,37 +137,46 @@ export function NewBotForm(props: {
 
   return (
     <form
-      className="flex items-center gap-2"
+      className="grid gap-3"
       onSubmit={(event) => void handleSubmit(event)}
       data-testid="create-bot-form"
     >
-      <Input
-        value={name ?? suggested}
-        onChange={(event) => setName(event.target.value)}
-        onFocus={(event) => event.currentTarget.select()}
-        aria-label="Name"
-        placeholder="Name"
-        autoFocus
-        spellCheck={false}
-        className="min-w-0 flex-1"
-        data-testid="create-bot-name"
+      <div className="flex items-center gap-2">
+        <Input
+          value={name ?? suggested}
+          onChange={(event) => setName(event.target.value)}
+          onFocus={(event) => event.currentTarget.select()}
+          aria-label="Name"
+          placeholder="Name"
+          autoFocus
+          spellCheck={false}
+          className="min-w-0 flex-1"
+          data-testid="create-bot-name"
+        />
+        <QuietButton
+          onClick={anotherName}
+          aria-label="Another name"
+          title="Another name"
+          className="px-2"
+          data-testid="create-bot-another-name"
+        >
+          <DicesIcon />
+        </QuietButton>
+        <PrimaryButton
+          type="submit"
+          disabled={createBot.isPending || !finalName || checkingComputers}
+          data-testid="create-bot-submit"
+        >
+          {createBot.isPending ? "Creating…" : "Create"}
+        </PrimaryButton>
+      </div>
+      <OwnComputersChoice
+        lang="en"
+        computers={own.computers}
+        off={off}
+        onChange={setOff}
+        disabled={createBot.isPending}
       />
-      <QuietButton
-        onClick={anotherName}
-        aria-label="Another name"
-        title="Another name"
-        className="px-2"
-        data-testid="create-bot-another-name"
-      >
-        <DicesIcon />
-      </QuietButton>
-      <PrimaryButton
-        type="submit"
-        disabled={createBot.isPending || !finalName}
-        data-testid="create-bot-submit"
-      >
-        {createBot.isPending ? "Creating…" : "Create"}
-      </PrimaryButton>
     </form>
   );
 }

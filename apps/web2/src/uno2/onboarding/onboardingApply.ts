@@ -52,6 +52,7 @@ import type {
 } from "../types";
 import { enqueueSummonShortcutsWrite } from "../useSummonShortcuts";
 import { refreshWorkspaceUI } from "../workspaceUiStore";
+import { newBotComputers, type SetupComputers } from "./newBotComputers";
 import {
   onboardingPinSelectionKey,
   onboardingProjectSelectionKey,
@@ -167,6 +168,8 @@ export interface ApplyOnboardingProposalInput {
    * folders.
    */
   readonly keepBotIds?: ReadonlySet<string> | undefined;
+  /** What new bots may use, as shown to the person. Without it they get temporary cloud computers only. */
+  readonly computers?: SetupComputers | undefined;
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
   readonly deps?: OnboardingApplyDeps;
 }
@@ -702,16 +705,6 @@ function isHttpUnsupportedError(error: unknown): boolean {
   return /\bHTTP (404|405|501)\b/.test(error.message);
 }
 
-function sanitizeOnboardingAllowedComputers(raw: readonly string[] | undefined): string[] {
-  const out: string[] = [];
-  for (const entry of raw ?? []) {
-    const clean = entry.trim();
-    if (!clean || clean === "*") continue;
-    if (!out.includes(clean)) out.push(clean);
-  }
-  return out.length > 0 ? out : ["ephemeral"];
-}
-
 function sanitizeOnboardingProjects(raw: readonly string[] | undefined): string[] {
   const out: string[] = [];
   for (const entry of raw ?? []) {
@@ -926,9 +919,8 @@ export async function applyOnboardingProposal(
     const requestedKey = botNameKey(requestedName);
     const role = override?.role?.trim() || proposed.role;
     const projects = sanitizeOnboardingProjects(override?.projects ?? proposed.projects);
-    const allowedComputers = sanitizeOnboardingAllowedComputers(
-      override?.allowed_computers ?? proposed.allowed_computers,
-    );
+    const { allowed_computers: allowedComputers, personal_mac_ids: ownComputers } =
+      newBotComputers(proposed.allowed_computers, input.computers, override?.allowed_computers);
     // A computer the person took away can't stay the one the bot works on.
     const proposedHand = sanitizeOnboardingDefaultHand(proposed.default_hand);
     const defaultHand = allowedComputers.includes(proposedHand) ? proposedHand : "ephemeral";
@@ -1005,6 +997,7 @@ export async function applyOnboardingProposal(
           projects,
           ...(hasWorkspacePaths ? { workspace_paths: workspacePaths } : {}),
           allowed_computers: allowedComputers,
+          personal_mac_ids: ownComputers,
           default_hand: defaultHand,
           connectors,
           allowed_secrets: {},
@@ -1047,7 +1040,14 @@ export async function applyOnboardingProposal(
         if (addedProjects || addedComputers || hasAddedWorkspacePaths) {
           const updated = await client.updateBot(freshMatch.id, {
             ...(addedProjects ? { projects: mergedProjects } : {}),
-            ...(addedComputers ? { allowed_computers: mergedComputers } : {}),
+            ...(addedComputers
+              ? {
+                  allowed_computers: mergedComputers,
+                  personal_mac_ids: [
+                    ...new Set([...(freshMatch.personal_mac_ids ?? []), ...ownComputers]),
+                  ],
+                }
+              : {}),
             ...(hasAddedWorkspacePaths
               ? { workspace_paths: { ...existingWorkspacePaths, ...addedWorkspacePaths } }
               : {}),
@@ -1104,6 +1104,7 @@ export async function applyOnboardingProposal(
       instruction: proposed.instruction,
       projects,
       allowed_computers: allowedComputers,
+      personal_mac_ids: ownComputers,
       allowed_secrets: {},
       ...(hasWorkspacePaths ? { workspace_paths: workspacePaths } : {}),
       default_hand: defaultHand,

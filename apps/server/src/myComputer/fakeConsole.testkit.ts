@@ -59,6 +59,10 @@ export interface FakeConsole {
    * null, the default, is no Uno Work there (the helper's "no such file").
    */
   macState: string | null;
+  /** Reading jobs by ticket: each is handed over once, like the console does. */
+  readonly jobs: Map<string, Frame>;
+  /** What came back to `ticket/done`. */
+  readonly done: Array<Frame>;
   readonly close: () => Promise<void>;
 }
 
@@ -127,7 +131,8 @@ export async function startFakeConsole(): Promise<FakeConsole> {
       authorization: request.headers.authorization,
     };
     fake.requests.push(entry);
-    if (method === "PUT" || method === "PATCH") {
+    const ticketCall = path.startsWith("/api/v1/work/computers/ticket/");
+    if (method === "PUT" || method === "PATCH" || ticketCall) {
       let text = "";
       request.on("data", (chunk: Buffer) => {
         text += chunk.toString("utf8");
@@ -140,6 +145,14 @@ export async function startFakeConsole(): Promise<FakeConsole> {
         }
         if (request.headers.authorization !== `Bearer ${fake.token}`) {
           json(response, 401, { code: "unauthorized" });
+        } else if (ticketCall && path.endsWith("/take")) {
+          const ticket = String((entry.body as Frame)["ticket"]);
+          const job = fake.jobs.get(ticket);
+          fake.jobs.delete(ticket);
+          json(response, job ? 200 : 404, job ?? { error: "NOT_FOUND" });
+        } else if (ticketCall) {
+          fake.done.push(entry.body as Frame);
+          json(response, 200, { ok: true });
         } else if (method === "PUT" && path === "/api/v1/work/computers/box-key") {
           json(response, 200, { kid: "k" });
         } else if (method === "PATCH" && path.startsWith("/api/v1/work/computers/")) {
@@ -270,6 +283,8 @@ export async function startFakeConsole(): Promise<FakeConsole> {
     helper: () => undefined,
     refuseUpgrade: null,
     macState: null,
+    jobs: new Map(),
+    done: [],
     close: async () => {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));

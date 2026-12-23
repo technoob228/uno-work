@@ -33,10 +33,12 @@ import {
 
 import { cn } from "~/lib/utils";
 import { extractSentFiles } from "../../uno2/botMessageFiles";
+import { seenText } from "../../uno2/personalMessage";
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
 import { BotCards } from "./BotCards";
 import { SentBotFiles } from "./SentBotFiles";
 import type { JarvisRichCard } from "./jarvisContract";
+import { PersonalText } from "./PersonalText";
 import type { SummonStepView } from "./SummonActions";
 import { plainCompactLine, SummonCompactText } from "./SummonCompactText";
 import { SummonRichCards } from "./SummonRichCards";
@@ -241,14 +243,25 @@ export function SummonReplyPane(props: {
   const reply = props.directReply;
   const question = reply
     ? (reply.transcript ?? reply.prompt ?? null)
-    : (props.exchangeUserMessage?.text ?? null);
-  const asked = extractSentFiles(question ?? "");
+    : props.exchangeUserMessage
+      ? seenText(props.exchangeUserMessage)
+      : null;
+  const asked =
+    !reply && props.exchangeUserMessage?.private
+      ? { text: question ?? "", files: [] }
+      : extractSentFiles(question ?? "");
   const openTargetBotId = reply?.delegatedBotId ?? props.activeBotId;
   const openWork =
     openTargetBotId && props.summonBridge
       ? () => void props.summonBridge?.openInMainWindow(openTargetBotId)
       : undefined;
-  const replyText = reply?.text?.trim() ?? "";
+  const said = reply?.text?.trim() ?? "";
+  // The reply in hand is only a note: the words are in the message and shown below, once.
+  const replyText = props.exchangeBotMessages.some(
+    (msg) => msg.private && normalize(msg.text) === normalize(said),
+  )
+    ? ""
+    : said;
   const resultLine = reply?.resultLine?.trim() ?? "";
   // Only this turn's bot messages: until the pill records an action-only turn, the stream's
   // last exchange is still the previous one, and its answer must not show under new steps.
@@ -256,7 +269,7 @@ export function SummonReplyPane(props: {
     !reply ||
     !props.exchangeUserMessage ||
     !question ||
-    normalize(props.exchangeUserMessage.text) === normalize(question);
+    normalize(seenText(props.exchangeUserMessage)) === normalize(question);
   // The bot's reply and the action's result line are already shown above (the result is
   // also recorded into the bot's history and comes back through the stream).
   const extraBotMessages = exchangeIsThisTurn
@@ -408,7 +421,9 @@ export function SummonReplyPane(props: {
 
       {[...dupCards, ...extraBotMessages].map((msg) => (
         <div key={msg.id} data-testid={`summon-bot-reply-${msg.id}`}>
-          {extraBotMessages.includes(msg) && msg.text ? (
+          {msg.private ? (
+            <PersonalText text={msg.private.text} className="text-[0.84375rem] leading-[1.45]" />
+          ) : extraBotMessages.includes(msg) && msg.text ? (
             <ClampedText text={msg.text} streaming={false} />
           ) : null}
           {msg.cards && msg.cards.length > 0 ? (

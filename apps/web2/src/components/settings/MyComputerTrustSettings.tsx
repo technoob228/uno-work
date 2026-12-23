@@ -127,6 +127,7 @@ function StatusSection({
               <p className="text-xs text-muted-foreground">
                 {pauseLine(trust.paused, trust.settings.idleHours)} They can’t reach {label} until
                 you resume.
+                {trust.paused.reason === "idle" ? " Bots you let in still read there." : null}
               </p>
             </div>
           </div>

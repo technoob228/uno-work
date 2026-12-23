@@ -50,6 +50,7 @@ import type {
   HandoverInventoryResponse,
   HandoverPlan,
 } from "./handoverTypes";
+import { newBotComputers, type SetupComputers } from "./newBotComputers";
 import {
   createAccountOnboardingJournalStore,
   createEmptyOnboardingJournal,
@@ -152,6 +153,8 @@ export interface ApplyHandoverPlanInput {
   readonly plan: HandoverPlan;
   readonly selections: HandoverSelections;
   readonly inventories?: readonly HandoverInventoryResponse[] | undefined;
+  /** What new bots may use, as shown to the person. Without it they get temporary cloud computers only. */
+  readonly computers?: SetupComputers | undefined;
   readonly onProgress?: ((progress: HandoverApplyProgress) => void) | undefined;
   readonly deps?: HandoverApplyDeps | undefined;
 }
@@ -355,16 +358,6 @@ function sanitizeProjects(projects: readonly string[] | undefined): string[] {
     out.push(clean);
   }
   return out;
-}
-
-function sanitizeAllowedComputers(raw: readonly string[] | undefined): string[] {
-  const out: string[] = [];
-  for (const entry of raw ?? []) {
-    const clean = entry.trim();
-    if (!clean || clean === "*" || out.includes(clean)) continue;
-    out.push(clean);
-  }
-  return out.length > 0 ? out : ["ephemeral"];
 }
 
 function sanitizeDefaultHand(raw: string | undefined): string {
@@ -774,8 +767,10 @@ export async function applyHandoverPlan(
       ]);
     }
     const projects = sanitizeProjects(proposed.projects);
-    const allowedComputers = sanitizeAllowedComputers(proposed.allowed_computers);
-    const defaultHand = sanitizeDefaultHand(proposed.default_hand);
+    const { allowed_computers: allowedComputers, personal_mac_ids: ownComputers } =
+      newBotComputers(proposed.allowed_computers, input.computers);
+    const proposedHand = sanitizeDefaultHand(proposed.default_hand);
+    const defaultHand = allowedComputers.includes(proposedHand) ? proposedHand : "ephemeral";
     const workspacePaths =
       proposed.workspace_paths && Object.keys(proposed.workspace_paths).length > 0
         ? proposed.workspace_paths
@@ -788,6 +783,7 @@ export async function applyHandoverPlan(
       role: proposed.role_summary?.trim() || (proposed.is_main ? "Main coordinator" : finalName),
       projects,
       allowed_computers: allowedComputers,
+      personal_mac_ids: ownComputers,
       allowed_secrets: {},
       ...(workspacePaths ? { workspace_paths: workspacePaths } : {}),
       default_hand: defaultHand,

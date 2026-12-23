@@ -33,6 +33,8 @@ import type {
   BotTask,
 } from "../../uno2/types";
 import { Textarea } from "../ui/textarea";
+import { AccessCard } from "./AccessCard";
+import { accessCardAsk } from "./accessCard.logic";
 import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { preparedBot } from "./preparedBot.logic";
 import { PreparedBotCard } from "./PreparedBotCard";
@@ -628,12 +630,26 @@ export function BotCards(props: {
   readonly onSendPrompt?: BotPromptSender;
   /** Goes to a bot's chat (a bot made from a card). Absent where there is nowhere to go. */
   readonly onOpenBot?: ((botId: string) => void) | undefined;
+  /** Goes to Settings → AI, where subscriptions are signed in. Absent where there is nowhere to go. */
+  readonly onOpenAiSettings?: (() => void) | undefined;
 }) {
   if (props.cards.length === 0) return null;
   return (
     <div className="mt-4 flex flex-col gap-3">
       {props.cards.map((card) => {
         const prepared = card.kind === "choice" ? preparedBot(card) : null;
+        const access = card.kind === "choice" ? accessCardAsk(card) : null;
+        if (card.kind === "choice" && access) {
+          return (
+            <AccessCard
+              key={card.id}
+              card={card}
+              ask={access}
+              onAnswer={props.onChoose}
+              onOpenAiSettings={props.onOpenAiSettings}
+            />
+          );
+        }
         return card.kind === "choice" && prepared ? (
           <PreparedBotCard
             key={card.id}

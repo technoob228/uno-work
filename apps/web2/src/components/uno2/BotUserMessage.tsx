@@ -21,6 +21,7 @@ import type { BotMessage } from "../../uno2/types";
 import { SentQuotes } from "../chat/ComposerQuoteChips";
 import { MessageCopyButton } from "../chat/MessageCopyButton";
 import { withContentKeys } from "./BotMessageContent";
+import { PersonalText } from "./PersonalText";
 import { SentBotFiles, sentPictureUrl } from "./SentBotFiles";
 import { TextAction } from "./uno2Layout";
 
@@ -83,14 +84,15 @@ export function UserMessageBubble(props: {
   readonly notSent?: UnsentActions | undefined;
 }) {
   const { message } = props;
+  const said = message.private?.text;
   const recordingPart = useMemo(() => extractRecordingBlock(message.text), [message.text]);
   const voicePart = useMemo(
     () => extractVoiceRecordingBlocks(recordingPart.text),
     [recordingPart.text],
   );
   const { text: withoutQuotes, quotes } = useMemo(
-    () => extractQuotes(voicePart.text),
-    [voicePart.text],
+    () => extractQuotes(said ?? voicePart.text),
+    [said, voicePart.text],
   );
   const sent = useMemo(() => extractSentFiles(withoutQuotes), [withoutQuotes]);
   const parsed = useMemo(() => parseUserMessageAttachments(sent.text), [sent.text]);
@@ -114,9 +116,9 @@ export function UserMessageBubble(props: {
     [parsed.attachments],
   );
   const copyText = useMemo(() => {
-    const words = textWithFileNames(sent.text, files);
+    const words = said !== undefined ? withoutQuotes : textWithFileNames(sent.text, files);
     return quotes.length > 0 ? quotesAsText(words, quotes) : words;
-  }, [files, quotes, sent.text]);
+  }, [files, quotes, said, sent.text, withoutQuotes]);
   const time = formatTime(message.created_at);
 
   return (
@@ -133,13 +135,21 @@ export function UserMessageBubble(props: {
         {voicePart.recordings.length > 0 ? (
           <VoiceRecordingMessagePills recordings={voicePart.recordings} />
         ) : null}
-        {files.length > 0 ? (
+        {said === undefined && files.length > 0 ? (
           <div className={cn(parsed.text && "mb-2")}>
             <SentBotFiles files={files} />
           </div>
         ) : null}
-        {parsed.text ? <div className="whitespace-pre-wrap" data-thread-find-text>{parsed.text}</div> : null}
-        {keyedAttachments.length > 0 ? (
+        {said !== undefined ? (
+          <div data-thread-find-text>
+            <PersonalText text={withoutQuotes} className="text-[0.9375rem] leading-relaxed" />
+          </div>
+        ) : parsed.text ? (
+          <div className="whitespace-pre-wrap" data-thread-find-text>
+            {parsed.text}
+          </div>
+        ) : null}
+        {said === undefined && keyedAttachments.length > 0 ? (
           <div className={cn("flex flex-col gap-1.5", parsed.text && "mt-2.5")}>
             {keyedAttachments.map(({ key, item: file }) => (
               <UserAttachmentChip key={key} file={file} />

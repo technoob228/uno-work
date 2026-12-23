@@ -31,6 +31,8 @@ import { useAddComputer } from "../../../localComputer/useAddComputer";
 import { useRefreshMyComputers } from "../../../localComputer/useMyComputers";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
+import { setupComputers } from "../../../uno2/onboarding/newBotComputers";
+import { useOwnComputersGrant } from "../../uno2/OwnComputersChoice";
 import { getSharedFluidBotsClient } from "../../../uno2/fluidBotsClient";
 import { useWorkConnectorSignInWatch } from "../../../uno2/useConnectorSignInWatch";
 import {
@@ -628,6 +630,8 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
 
+  const ownGrant = useOwnComputersGrant();
+
   /** Who has this week's project: shown on the last step, opened after it. */
   const ownerOf = (slug: string | undefined): FocusBot | null =>
     proposal && setup.selections
@@ -704,6 +708,7 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
           manifests: snap.manifests,
           rerun,
           existingBotIds: botsBefore.map((bot) => bot.id),
+          computers: setupComputers(computers, ownGrant.computers, ownGrant.off),
           onProgress: setApplyProgress,
           applyDeps: {
             accountAiSetup: aiAccount.setup,
@@ -1010,6 +1015,7 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
                 computerLabels,
                 connectorAccounts,
                 existingBots: botsBefore,
+                ownComputers: ownGrant,
                 accountSetup: aiAccount.setup,
                 aiPlans: aiAccount.plans,
                 modelsLoading: yourAi.isLoading,
