@@ -98,9 +98,22 @@ describe("taskOutcome: what came out of a task", () => {
   });
 
   it("a task that only looked: the files and pages in its words are what it read", () => {
-    const result = "Chats of today: the plan is in docs/delivery-plan.md, the page is https://example.com";
+    const result =
+      "Chats of today: the plan is in docs/delivery-plan.md, the page is https://example.com";
     expect(taskOutcome(task("a", "done", { only_looked: true, result })).state).toBe("answered");
     expect(taskOutcome(task("a", "done", { result })).state).toBe("ready");
+  });
+
+  it("the heading of a list of addresses goes with them, other words stay", () => {
+    const links = "- Shop A: https://a.example/x\n- https://b.example/y";
+    const words = (result: string) => taskOutcome(task("a", "done", { result })).text;
+    expect(words(`Take A.\n\nИсточники:\n${links}\n\nNot checked: stock.`)).toBe(
+      "Take A.\n\nNot checked: stock.",
+    );
+    expect(words(`Take A.\n\n**Sources:**\n\n${links}`)).toBe("Take A.");
+    expect(words(`Take A.\n\nSources:\nthe shop's own page`)).toBe(
+      "Take A.\n\nSources:\nthe shop's own page",
+    );
   });
 
   it("a failure says why, and can't be accepted", () => {
