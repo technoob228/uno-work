@@ -241,12 +241,17 @@ export function isMicDenied(message: string): boolean {
  * The dictation error a person can act on (the gateway's own words otherwise).
  * `kept`: the recording is kept for Retry — the message says so (08.12: a 502
  * used to lose a long dictation).
+ * `sound`: the microphone gave sound, so it works and there is no access to check.
  */
 export function dictationErrorMessage(
   message: string,
-  options?: { readonly kept?: boolean },
+  options?: { readonly kept?: boolean; readonly sound?: boolean },
 ): string {
-  if (NOTHING_HEARD.test(message)) return "Didn't hear anything — check microphone access";
+  if (NOTHING_HEARD.test(message)) {
+    return options?.sound
+      ? "Didn't catch any words. Try again"
+      : "Didn't hear anything — check microphone access";
+  }
   if (!options?.kept) return message;
   if (SERVICE_DOWN.test(message)) {
     return "Voice service didn't respond — recording kept, click Retry";

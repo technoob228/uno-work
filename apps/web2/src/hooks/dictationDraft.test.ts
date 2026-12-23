@@ -59,6 +59,12 @@ describe("dictationErrorMessage", () => {
     );
   });
 
+  it("doesn't blame the microphone access when the microphone gave sound", () => {
+    expect(dictationErrorMessage("No speech was recognized.", { sound: true })).toBe(
+      "Didn't catch any words. Try again",
+    );
+  });
+
   it("keeps the gateway's own sentence", () => {
     expect(dictationErrorMessage("You've used today's free dictation.")).toBe(
       "You've used today's free dictation.",
