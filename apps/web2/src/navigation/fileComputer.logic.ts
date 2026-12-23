@@ -148,11 +148,11 @@ export function placeComputerFile(input: {
   return { kind: "search", order, home, waiting };
 }
 
-/** What to tell the person when no connected computer has the file. */
+/** What to tell the person when neither the cloud nor a connected computer has the file. */
 export function fileComputerMissingText(home: FileComputer | null): string {
   if (!home) return "None of your connected computers has this file.";
   if (home.status === "sleeping") return `It's on ${home.label}, which is asleep.`;
   if (home.connecting) return `Connecting to ${home.label}…`;
   if (home.reachable) return `${home.label} doesn't have this file anymore.`;
-  return `It's on ${home.label}, which isn't connected right now.`;
+  return `No copy in the cloud yet. It opens here when ${home.label} is back on.`;
 }
