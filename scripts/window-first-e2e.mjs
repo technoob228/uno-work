@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import {
   createWorkspace,
@@ -72,6 +73,23 @@ const sees = (page, testId, timeoutMs = 15_000) =>
   waitFor(`${testId} on screen`, () => visible(page, testId), timeoutMs, 50);
 const text = (page, testId) =>
   page.evaluate((id) => document.querySelector(`[data-testid="${id}"]`)?.innerText ?? "", testId);
+/** What the server has really written down, read past the interface. */
+function stored(workspace, query) {
+  const database = new DatabaseSync(join(workspace.stateDir, "state.sqlite"), { readOnly: true });
+  try {
+    return database.prepare(query).all();
+  } finally {
+    database.close();
+  }
+}
+const storedMessages = (workspace) =>
+  stored(workspace, "SELECT thread_id, text FROM projection_thread_messages WHERE role = 'user'");
+const storedFolders = (workspace) =>
+  stored(
+    workspace,
+    "SELECT workspace_root FROM projection_projects WHERE deleted_at IS NULL ORDER BY workspace_root",
+  ).map((project) => project.workspace_root);
+
 const windowShown = (run) =>
   run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible()));
 const setNetwork = (up) =>
@@ -193,6 +211,40 @@ const scenarios = {
     assert(await signedIn(page), "not signed in");
     await shot(page, "later-start-ready");
     return { usable, quit: first.closed().ms };
+  },
+
+  async "sent before the server: one chat, one message, one folder"({ start, workspace, shot }) {
+    const port = await pickFreePort();
+    const send = async (page, words) => {
+      await sees(page, "home-composer");
+      await page.fill('[data-testid="home-composer"]', words);
+      await page.click('button[aria-label="Start"]');
+    };
+    const sent = (words) => storedMessages(workspace).filter((message) => message.text === words);
+
+    const first = await start({ port });
+    const page1 = await mainPage(first);
+    await mounted(page1);
+    await send(page1, "the usual way");
+    await waitFor("the first message stored", async () => sent("the usual way").length > 0);
+    await first.close();
+    const folders = storedFolders(workspace);
+
+    const run = await start({ port, serverDelayMs: 10_000 });
+    const page = await mainPage(run);
+    await send(page, "before the server");
+    assert((await hands(page)).status === "starting", "the server was there already");
+    await shot(page, "sent-before-the-server");
+    await handsAre(page, "ready");
+    await waitFor("the message stored", async () => sent("before the server").length > 0);
+    // Time enough for a second try of the same message to show up.
+    await sleep(8_000);
+    await shot(page, "sent-before-the-server-after");
+    assert(sent("before the server").length === 1, "the message was sent more than once");
+    assert(
+      JSON.stringify(storedFolders(workspace)) === JSON.stringify(folders),
+      `folders before: ${JSON.stringify(folders)}, after: ${JSON.stringify(storedFolders(workspace))}`,
+    );
   },
 
   async "later start, but it is another computer now"({ start, workspace }) {
