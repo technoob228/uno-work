@@ -56,6 +56,7 @@ import { DeployApprovalCards } from "./DeployApprovalCards";
 import { ChatRequestCards } from "./ChatRequestCards";
 import { TeamRequestCards } from "../team/TeamRequestCards";
 import { useChatRequestsWaitingCount } from "../../chatRequests/chatRequestsStore";
+import { EmptyOnceKnown } from "../../windowFirst/EmptyOnceKnown";
 import { MyComputerActivityBanner } from "./MyComputerActivityBanner";
 
 type Filter = "all" | "needs-you" | "chats" | "apps" | "snoozed";
@@ -198,12 +199,14 @@ export const InboxPanel = memo(function InboxPanel(props: {
 
       {visible.length === 0 &&
       !((filter === "all" || filter === "needs-you") && chatRequestsWaiting > 0) ? (
-        <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-xs text-muted-foreground/70">
-          <InboxIcon className="size-5" />
-          {filter === "needs-you"
-            ? "Nothing waits for you."
-            : "All caught up. Agents that finish or need you, and apps that have news, show up here."}
-        </div>
+        <EmptyOnceKnown>
+          <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-xs text-muted-foreground/70">
+            <InboxIcon className="size-5" />
+            {filter === "needs-you"
+              ? "Nothing waits for you."
+              : "All caught up. Agents that finish or need you, and apps that have news, show up here."}
+          </div>
+        </EmptyOnceKnown>
       ) : (
         <ul className="flex flex-col gap-px">
           {visible.map((item) => {
@@ -525,9 +528,11 @@ export const InboxNeedsYouList = memo(function InboxNeedsYouList() {
       <ChatRequestCards />
       <DeployApprovalCards liveOnly />
       {needsYou.length === 0 && chatRequestsWaiting === 0 ? (
-        <p className="px-2 pb-1 text-[11px] leading-snug text-muted-foreground/60">
-          Nothing waits for you. Approvals and questions from agents show up here.
-        </p>
+        <EmptyOnceKnown>
+          <p className="px-2 pb-1 text-[11px] leading-snug text-muted-foreground/60">
+            Nothing waits for you. Approvals and questions from agents show up here.
+          </p>
+        </EmptyOnceKnown>
       ) : (
         <ul className="flex flex-col gap-px">
           {needsYou.map((item) => (

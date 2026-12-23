@@ -33,6 +33,7 @@ import { TeamRequestCards } from "../team/TeamRequestCards";
 import { type BellFilter, BELL_FILTERS, bellSections } from "./inboxBell.logic";
 import { useAssistantChat } from "../../assistant/useAssistantChat";
 import { ASSISTANT_CHAT_NAME } from "../../assistant/assistantChat.logic";
+import { EmptyOnceKnown } from "../../windowFirst/EmptyOnceKnown";
 
 export function inboxBellLabel(needsYou: number, news: boolean): string {
   if (needsYou > 0) return `Inbox · ${needsYou} waiting for you`;
@@ -236,12 +237,14 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
           </>
         ) : null}
         {empty ? (
-          <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-xs text-muted-foreground/70">
-            <InboxIcon className="size-5" />
-            {filter === "needs-you"
-              ? "Nothing waits for you."
-              : "All caught up. Chats that finish or need you, and apps with news, show up here."}
-          </div>
+          <EmptyOnceKnown>
+            <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-xs text-muted-foreground/70">
+              <InboxIcon className="size-5" />
+              {filter === "needs-you"
+                ? "Nothing waits for you."
+                : "All caught up. Chats that finish or need you, and apps with news, show up here."}
+            </div>
+          </EmptyOnceKnown>
         ) : (
           sections.map((section) =>
             section.items.length === 0 ? null : (
