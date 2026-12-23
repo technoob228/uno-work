@@ -42,14 +42,33 @@ export interface TierResult {
    * the line is one (`higher`).
    */
   readonly askable?: true;
+  /**
+   * An `askable` in its plainest form: a push of a branch to a named remote, or
+   * packages by name from their registry, in an allowed folder, with only flags
+   * we know. A full-access chat runs it without a question (`decide.ts`); any
+   * other push or install asks. Kept only while the rest of the line is reading
+   * or ordinary work in the folders (`higher`).
+   */
+  readonly everyday?: true;
 }
 
 const ORDER: Record<MyComputerTier, number> = { free: 0, chat: 1, ask: 2, always: 3, blocked: 4 };
 
+const notEveryday = (result: TierResult): TierResult => {
+  if (result.everyday !== true) return result;
+  const { everyday: _dropped, ...rest } = result;
+  return rest;
+};
+
 export const higher = (a: TierResult, b: TierResult): TierResult => {
-  if (ORDER[b.tier] !== ORDER[a.tier]) return ORDER[b.tier] > ORDER[a.tier] ? b : a;
-  // Same tier: the part that can't be asked for wins (`git push && ssh …` stays refused).
-  return a.askable === true && b.askable !== true ? b : a;
+  const pick = (): TierResult => {
+    if (ORDER[b.tier] !== ORDER[a.tier]) return ORDER[b.tier] > ORDER[a.tier] ? b : a;
+    // Same tier: the part that can't be asked for wins (`git push && ssh …` stays refused).
+    return a.askable === true && b.askable !== true ? b : a;
+  };
+  const top = pick();
+  const other = top === a ? b : a;
+  return other.everyday === true || ORDER[other.tier] <= ORDER.chat ? top : notEveryday(top);
 };
 
 export const tierAtLeast = (tier: MyComputerTier, floor: MyComputerTier) =>
@@ -57,7 +76,77 @@ export const tierAtLeast = (tier: MyComputerTier, floor: MyComputerTier) =>
 
 const r = (tier: MyComputerTier, reason: string): TierResult => ({ tier, reason });
 /** A push or a package install: `always`, which a chat from the cloud may ask for. */
-const askable = (reason: string): TierResult => ({ tier: "always", reason, askable: true });
+const askable = (reason: string, everyday = false): TierResult => ({
+  tier: "always",
+  reason,
+  askable: true,
+  ...(everyday ? { everyday: true as const } : {}),
+});
+/** Said out in full: no `$x`, `*` or `{a,b}` in any word. */
+const literal = (args: ReadonlyArray<Word>) =>
+  args.every((word) => !word.dynamic && !word.glob && !word.brace);
+const PUSH_FLAGS = new Set([
+  "-u",
+  "--set-upstream",
+  "-v",
+  "--verbose",
+  "-q",
+  "--quiet",
+  "--progress",
+  "--no-progress",
+  "--porcelain",
+  "-n",
+  "--dry-run",
+  "--tags",
+  "--follow-tags",
+  "--atomic",
+]);
+/** `origin`: a remote by its name, not an address. */
+const REMOTE_NAME = /^\w[\w.-]*$/;
+/** `main`, `HEAD`, `HEAD:refs/heads/x`: not `:main` (deletes) or `+main` (forces). */
+const PUSH_REF = /^\w[\w./-]*(:\w[\w./-]*)?$/;
+
+/** A push that adds commits or tags to a named remote, nothing else. */
+function everydayPush(args: ReadonlyArray<Word>): boolean {
+  if (!literal(args)) return false;
+  const words = args.map((word) => word.text);
+  if (words.some((text) => text.startsWith("-") && !PUSH_FLAGS.has(text))) return false;
+  const [remote, ...refs] = words.filter((text) => !text.startsWith("-"));
+  return (
+    (remote === undefined || REMOTE_NAME.test(remote)) && refs.every((ref) => PUSH_REF.test(ref))
+  );
+}
+
+/** Packages named one by one, with only these flags: no address, path, or other folder. */
+function everydayInstall(
+  names: ReadonlyArray<Word>,
+  name: RegExp,
+  flags: ReadonlyArray<string>,
+): boolean {
+  if (!literal(names)) return false;
+  const packages = names.filter((word) => !word.text.startsWith("-"));
+  return (
+    packages.length > 0 &&
+    packages.every((word) => name.test(word.text)) &&
+    names.every((word) => !word.text.startsWith("-") || flags.includes(word.text))
+  );
+}
+const NPM_PACKAGE = /^(@[\w-][\w.-]*\/)?[\w-][\w.-]*(@[\w.^~<>=-]+)?$/;
+const PIP_PACKAGE =
+  /^[A-Za-z0-9][\w.-]*(\[[\w.,-]+\])?([=<>!~]{1,3}[\w.*]+(,[=<>!~]{1,3}[\w.*]+)*)?$/;
+const BREW_FORMULA = /^\w[\w@.+-]*$/;
+const CARGO_CRATE = /^\w[\w-]*(@[\w.+-]+)?$/;
+/** `golang.org/x/tools/gopls@latest`, or the project's own `./cmd/x`, `./...`. */
+const GO_PACKAGE =
+  /^(\w[\w-]*(\.[\w-]+)+(\/[\w~-][\w.~-]*)+@[\w.+-]+|\.(\/(\.{3}|[\w-][\w.-]*))+)$/;
+/** `-r requirements.txt`, `-e .`: the project's own list, or the project. */
+const PIP_PROJECT: Readonly<Record<string, RegExp>> = {
+  "-r": /^[\w-][\w/-]*(\.[\w/-]+)*\.txt$/,
+  "--requirement": /^[\w-][\w/-]*(\.[\w/-]+)*\.txt$/,
+  "-e": /^\.$/,
+  "--editable": /^\.$/,
+};
+const QUIET_FLAGS = ["-q", "--quiet", "-v", "--verbose"];
 const INSTALL_SUBS = new Set(["install", "i", "add"]);
 const FREE = r("free", "reading and checking");
 
@@ -585,6 +674,8 @@ const MAX_DEPTH = 4;
 interface State {
   /** The folder the next command runs in; null: it can't be told. */
   cwd: string | null;
+  /** The line set a variable: it may steer a later push or install (`PIP_TARGET`). */
+  envSet?: boolean;
 }
 
 export function commandTier(command: string, ctx: TierContext, depth = 0): TierResult {
@@ -609,7 +700,7 @@ export function commandTier(command: string, ctx: TierContext, depth = 0): TierR
   if (parsed.segments.length === 0 && parsed.substitutions.length === 0) {
     return higher(result, r("free", "nothing to run"));
   }
-  return result;
+  return state.envSet === true ? notEveryday(result) : result;
 }
 
 /** The tier of one path a command touches. */
@@ -740,6 +831,7 @@ function segmentTier(segment: Segment, state: State, ctx: TierContext, depth: nu
       first.text === "readonly" ||
       first.text === "typeset")
   ) {
+    state.envSet = true;
     for (const word of words.slice(1)) {
       const name = assignmentName(word) ?? word.text;
       if (DANGEROUS_ASSIGNMENT.test(name)) result = higher(result, r("ask", `changing ${name}`));
@@ -749,6 +841,7 @@ function segmentTier(segment: Segment, state: State, ctx: TierContext, depth: nu
   while (words.length > 0) {
     const name = assignmentName(words[0]!);
     if (name === null) break;
+    state.envSet = true;
     if (DANGEROUS_ASSIGNMENT.test(name)) result = higher(result, r("ask", `changing ${name}`));
     words.shift();
   }
@@ -799,9 +892,15 @@ function programTier(
         wrapped.rest.length > 0 ? programTier(wrapped.rest, piped, state, ctx, depth) : FREE;
       return higher(r("always", wrapped.reason), inner);
     }
-    if (wrapped.kind === "ask") return r("ask", wrapped.reason);
+    if (wrapped.kind === "ask") {
+      const asks = r("ask", wrapped.reason);
+      // `env PATH=… sudo ls`: what it runs still counts.
+      if (wrapped.rest === undefined || wrapped.rest.length === 0) return asks;
+      return higher(asks, programTier([head, ...wrapped.rest], piped, state, ctx, depth));
+    }
     if (wrapped.rest.length === 0) return FREE;
-    return programTier(wrapped.rest, piped, state, ctx, depth);
+    const inner = programTier(wrapped.rest, piped, state, ctx, depth);
+    return PLAIN_WRAPPERS.has(key) ? inner : notEveryday(inner);
   }
 
   if (REMOTE_SHELLS.has(key)) return r("blocked", BLOCKED_OTHER_MACHINES);
@@ -842,7 +941,7 @@ function programTier(
     );
   }
   if (key === "exec" && args.length > 0) return programTier(args, piped, state, ctx, depth);
-  if (key === "xargs") return xargsTier(args, state, ctx, depth);
+  if (key === "xargs") return notEveryday(xargsTier(args, state, ctx, depth));
 
   if (key in ALWAYS_PROGRAMS) return r("always", ALWAYS_PROGRAMS[key]!);
   if (INTERPRETERS.has(key)) return interpreterTier(key, args, piped, state, ctx, depth);
@@ -850,7 +949,12 @@ function programTier(
 
   const person = allowedByPerson(argv, ctx);
 
-  const specific = specificTier(key, args, piped, state, ctx, depth);
+  const judged = specificTier(key, args, piped, state, ctx, depth);
+  // `uv run git push`, `npm exec …`: another program's doing, so not everyday.
+  const direct =
+    EVERYDAY_PROGRAMS.has(key) &&
+    !args.some((word) => ["run", "exec", "x", "dlx"].includes(word.text));
+  const specific = judged === null || direct ? judged : notEveryday(judged);
   if (specific !== null) {
     if (person !== null && specific.tier === "ask") {
       return higher(r("chat", `an allowed command (${person})`), cwdTier(state, ctx));
@@ -863,10 +967,28 @@ function programTier(
   return r("ask", `${name}, not a known command`);
 }
 
+/** Programs whose plain push or install is everyday work. */
+const EVERYDAY_PROGRAMS = new Set([
+  "git",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+  "pip",
+  "pip3",
+  "uv",
+  "brew",
+  "cargo",
+  "go",
+]);
+
+/** Wrappers that run the same program the same way: not `env X=…`, not `npx`. */
+const PLAIN_WRAPPERS = new Set(["command", "time", "nice", "caffeinate", "timeout", "gtimeout"]);
+
 type Unwrapped =
   | { readonly kind: "run"; readonly rest: ReadonlyArray<Word> }
   | { readonly kind: "always"; readonly reason: string; readonly rest: ReadonlyArray<Word> }
-  | { readonly kind: "ask"; readonly reason: string };
+  | { readonly kind: "ask"; readonly reason: string; readonly rest?: ReadonlyArray<Word> };
 
 /** Skip leading flags; `withValue` flags take the next word. */
 function skipFlags(
@@ -927,7 +1049,8 @@ function unwrap(key: string, args: ReadonlyArray<Word>): Unwrapped | null {
         if (text.startsWith("-")) return { kind: "ask", reason: `env ${text}` };
         const name = assignmentName(args[index]!);
         if (name === null) break;
-        if (DANGEROUS_ASSIGNMENT.test(name)) return { kind: "ask", reason: `changing ${name}` };
+        if (DANGEROUS_ASSIGNMENT.test(name))
+          return { kind: "ask", reason: `changing ${name}`, rest: args.slice(index + 1) };
         index += 1;
       }
       const rest = args.slice(index);
@@ -1047,7 +1170,7 @@ function interpreterTier(
   if (args.length === 1 && /^(-v|--version|-V|version)$/.test(args[0]!.text)) return FREE;
   if ((key === "python" || key === "python3") && args[0]?.text === "-m" && args[1] !== undefined) {
     const module = args[1].text;
-    if (module === "pip") return pipTier(args.slice(2));
+    if (module === "pip") return notEveryday(pipTier(args.slice(2), state, ctx));
     if (TEST_RUNNERS.has(module)) return testRunnerTier(module, args.slice(2), state, ctx);
     if (module in CHECKERS) return checkerTier(module, args.slice(2), state, ctx);
     if (module === "venv")
@@ -1156,14 +1279,30 @@ function openTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Ti
   return r("always", "opening something in the person's own apps");
 }
 
-function pipTier(args: ReadonlyArray<Word>): TierResult {
+function pipTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): TierResult {
   const sub = args.find((word) => !word.text.startsWith("-"))?.text;
   if (
     sub === undefined ||
     ["list", "show", "freeze", "check", "--version", "help", "index", "inspect"].includes(sub)
   )
     return FREE;
-  if (sub === "install") return askable("pip install");
+  if (sub === "install") {
+    const names = args.slice(1);
+    const own = names.filter((word, index) => {
+      const before = PIP_PROJECT[names[index - 1]?.text ?? ""];
+      return before !== undefined && before.test(word.text);
+    });
+    const others = names.filter(
+      (word, index) => !own.includes(word) && !own.includes(names[index + 1]!),
+    );
+    const flags = [...QUIET_FLAGS, "-U", "--upgrade", "--user"];
+    const everyday =
+      args[0]?.text === "install" &&
+      literal(names) &&
+      ((own.length > 0 && others.every((word) => flags.includes(word.text))) ||
+        everydayInstall(others, PIP_PACKAGE, flags));
+    return higher(askable("pip install", everyday), cwdTier(state, ctx));
+  }
   if (["uninstall", "download", "wheel"].includes(sub)) return r("always", `pip ${sub}`);
   return r("ask", `pip ${sub}`);
 }
@@ -1331,9 +1470,16 @@ function packageManagerTier(
     return key === "yarn" ? higher(r("chat", "yarn install"), where) : r("ask", key);
   if (/^(-v|--version|-h|--help|help)$/.test(sub)) return FREE;
   if (global) {
-    return INSTALL_SUBS.has(sub) || (key === "yarn" && INSTALL_SUBS.has(rest[1]?.text ?? ""))
-      ? askable(`installing globally (${key} ${sub} -g)`)
-      : r("always", `installing globally (${key} ${sub} -g)`);
+    if (!INSTALL_SUBS.has(sub) && !(key === "yarn" && INSTALL_SUBS.has(rest[1]?.text ?? "")))
+      return r("always", `installing globally (${key} ${sub} -g)`);
+    // `args`, not `rest`: a `--prefix` elsewhere isn't an everyday install.
+    const verbs = args.findIndex((word) => INSTALL_SUBS.has(word.text));
+    const everyday = everydayInstall(
+      args.filter((word, index) => index !== verbs && !(index === 0 && word.text === "global")),
+      NPM_PACKAGE,
+      [...GLOBAL_FLAGS, ...QUIET_FLAGS, "--silent", "--no-fund", "--no-audit"],
+    );
+    return higher(askable(`installing globally (${key} ${sub} -g)`, everyday), where);
   }
   if (
     [
@@ -1547,13 +1693,15 @@ function gitTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Tie
   const rest = args.slice(index + 1);
   const where = cwdTier(local, ctx);
   if (sub === undefined || sub === "--version") return higher(result, FREE);
-  if (args[index]!.dynamic) return r("ask", "a git command known only when it runs");
-  if (sub === "push") return higher(result, askable("git push"));
+  if (args[index]!.dynamic)
+    return higher(result, r("ask", "a git command known only when it runs"));
+  if (sub === "push") return higher(higher(result, askable("git push", everydayPush(rest))), where);
   if (sub === "send-email" || sub === "svn" || sub === "p4")
     return higher(result, r("always", `git ${sub}`));
-  if (sub === "lfs" && rest[0]?.text === "push") return askable("git lfs push");
+  if (sub === "lfs" && rest[0]?.text === "push")
+    return higher(higher(result, askable("git lfs push", everydayPush(rest.slice(1)))), where);
   if (sub === "filter-branch" || sub === "filter-repo")
-    return r("always", `git ${sub} (rewrites history)`);
+    return higher(result, r("always", `git ${sub} (rewrites history)`));
   if (sub === "config") {
     const values = positional(rest);
     const reading =
@@ -1570,13 +1718,15 @@ function gitTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Tie
       ) || values.length <= 1;
     if (reading) return higher(higher(result, FREE), where);
     if (hasFlag(rest, "--global", "--system", "--file", "-f"))
-      return r("always", "changing git settings outside the project");
+      return higher(result, r("always", "changing git settings outside the project"));
     const keyName = values[0]?.text ?? "";
-    if (GIT_CONFIG_CODE.test(keyName)) return r("always", `git config ${keyName}`);
+    if (GIT_CONFIG_CODE.test(keyName)) return higher(result, r("always", `git config ${keyName}`));
     return higher(higher(result, r("chat", "git config in the project")), where);
   }
-  if (sub === "submodule" && rest[0]?.text === "foreach") return r("ask", "git submodule foreach");
-  if (sub === "bisect" && rest[0]?.text === "run") return r("ask", "git bisect run");
+  if (sub === "submodule" && rest[0]?.text === "foreach")
+    return higher(result, r("ask", "git submodule foreach"));
+  if (sub === "bisect" && rest[0]?.text === "run")
+    return higher(result, r("ask", "git bisect run"));
   if (sub === "remote") {
     const action = rest[0]?.text;
     if (action === undefined || action === "-v" || action === "show" || action === "get-url")
@@ -1612,7 +1762,7 @@ function gitTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Tie
   }
   if (GIT_LOCAL_WRITE.has(sub)) return higher(higher(result, r("chat", `git ${sub}`)), where);
   // Not a git command we know: maybe one of the person's aliases.
-  return r("ask", `git ${sub}`);
+  return higher(result, r("ask", `git ${sub}`));
 }
 
 function simctlTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): TierResult {
@@ -1736,7 +1886,12 @@ function cargoTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): T
       hasFlag(after, "--check") ? r("free", "cargo fmt --check") : r("chat", "cargo fmt"),
       where,
     );
-  if (sub === "install") return askable("cargo install");
+  if (sub === "install") {
+    const everyday =
+      args[0]?.text === "install" &&
+      everydayInstall(after, CARGO_CRATE, [...QUIET_FLAGS, "--locked"]);
+    return higher(askable("cargo install", everyday), where);
+  }
   if (["uninstall", "publish", "login", "logout", "yank", "owner"].includes(sub))
     return r("always", `cargo ${sub}`);
   if (
@@ -1785,7 +1940,8 @@ function goTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Tier
     (sub === "env" && !hasFlag(after, "-w", "-u"))
   )
     return higher(r("free", `go ${sub}`), where);
-  if (sub === "install") return askable("go install");
+  if (sub === "install")
+    return higher(askable("go install", everydayInstall(after, GO_PACKAGE, ["-v"])), where);
   if (["build", "run", "generate", "get", "mod", "fmt", "work", "clean"].includes(sub))
     return higher(r("chat", `go ${sub}`), where);
   return r("ask", `go ${sub}`);
@@ -2153,18 +2309,29 @@ function specificTier(
       ) {
         return FREE;
       }
-      return sub === "install" || sub === "reinstall" || sub === "upgrade"
-        ? askable(`brew ${sub}`)
-        : r("always", `brew ${sub}`);
+      if (sub !== "install" && sub !== "reinstall" && sub !== "upgrade")
+        return r("always", `brew ${sub}`);
+      const formulas = args.slice(1);
+      const everyday =
+        args[0]?.text === sub &&
+        ((sub === "upgrade" && formulas.length === 0) ||
+          everydayInstall(formulas, BREW_FORMULA, [...QUIET_FLAGS, "--formula", "--cask"]));
+      return higher(askable(`brew ${sub}`, everyday), cwdTier(state, ctx));
     }
     case "pip":
     case "pip3":
-      return pipTier(args);
+      return pipTier(args, state, ctx);
     case "uv": {
       const sub = args[0]?.text;
-      if (sub === "pip") return pipTier(args.slice(1));
+      if (sub === "pip") return pipTier(args.slice(1), state, ctx);
       if ((sub === "tool" || sub === "python") && args[1]?.text === "install")
-        return askable(`uv ${sub} install`);
+        return higher(
+          askable(
+            `uv ${sub} install`,
+            everydayInstall(args.slice(2), PIP_PACKAGE, [...QUIET_FLAGS, "-U", "--upgrade"]),
+          ),
+          cwdTier(state, ctx),
+        );
       if (sub === "tool" || sub === "self" || (sub === "python" && args[1]?.text === "install"))
         return r("always", `uv ${sub}`);
       if (sub === "publish") return r("always", "uv publish");
