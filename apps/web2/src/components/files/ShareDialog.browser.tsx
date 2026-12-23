@@ -27,6 +27,7 @@ const uno = vi.hoisted(() => ({
   driveAsked: 0,
   /** The names in the file's folder, and the folders asked for. */
   folder: [] as string[],
+  folderFails: false,
   listed: [] as unknown[],
   turnedOff: [] as unknown[],
 }));
@@ -40,12 +41,18 @@ vi.mock("../computer/computerQueries", () => ({
 
 vi.mock("./filesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./filesApi")>()),
-  filesListQueryOptions: (environmentId: string, path: string | null) => ({
-    queryKey: ["files", "list", environmentId, path, false],
+  filesListQueryOptions: (environmentId: string, path: string | null, hidden: boolean) => ({
+    queryKey: ["files", "list", environmentId, path, hidden],
     queryFn: async () => {
       uno.listed.push(path);
-      return { entries: uno.folder.map((name) => ({ name })) };
+      if (uno.folderFails) throw new Error("no answer");
+      return {
+        entries: uno.folder
+          .filter((name) => hidden || !name.startsWith("."))
+          .map((name) => ({ name })),
+      };
     },
+    retry: false,
   }),
   filesSharesQueryOptions: (environmentId: string, path: string | null) => ({
     queryKey: ["files", "shares", environmentId, path],
@@ -153,6 +160,7 @@ beforeEach(() => {
   uno.silent = false;
   uno.driveAsked = 0;
   uno.folder = ["offer.txt"];
+  uno.folderFails = false;
   uno.listed = [];
   uno.turnedOff = [];
 });
@@ -200,10 +208,7 @@ it("Stop sharing turns the Drive link off and the number goes down", async () =>
   uno.drive = [inDrive(7, copyOf(PATH), { downloads: 1 })];
   await openShare();
   await expect.element(page.getByText("3 links that work now")).toBeVisible();
-  await page
-    .getByTestId("drive-link")
-    .getByRole("button", { name: "Stop sharing" })
-    .click();
+  await page.getByTestId("drive-link").getByRole("button", { name: "Stop sharing" }).click();
   await expect.element(page.getByText("2 links that work now")).toBeVisible();
   await expect.element(page.getByTestId("link-is-off")).toHaveTextContent(/^Link is off/);
   expect(uno.turnedOff).toEqual([7]);
@@ -286,6 +291,37 @@ it("a file renamed after sharing: the copy under its old name stands apart, in w
   await expect.element(rows).toHaveTextContent(/Uno Drive → Shared\/offer\.txt.*Stop sharing/);
   expect(text()).toContain("Link that works now");
   expect(uno.listed).toEqual(["/home/me/Documents"]);
+});
+
+it("the folder doesn't answer: nobody says a file isn't there, and Try again asks once more", async () => {
+  uno.drive = [
+    inDrive(6, `${newCopyFolder("/home/me/Documents/plan.txt", { computer: HERE })}/plan.txt`),
+  ];
+  uno.folder = ["offer.txt"];
+  uno.folderFails = true;
+  await openShare();
+  await expect
+    .element(page.getByTestId("links-missing"))
+    .toHaveTextContent(/Couldn't look into this file's folder/);
+  expect(page.getByTestId("renamed-links").query()).toBeNull();
+  expect(text()).not.toContain("isn't in this folder anymore");
+  expect(text()).not.toMatch(/\d+ links? that works? now/);
+
+  uno.folderFails = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.element(page.getByTestId("renamed-links")).toHaveTextContent(/under its old name/);
+  expect(page.getByTestId("links-missing").query()).toBeNull();
+});
+
+it("a file with a dot in front is still in its folder", async () => {
+  uno.drive = [
+    inDrive(6, `${newCopyFolder("/home/me/Documents/.plan.txt", { computer: HERE })}/.plan.txt`),
+  ];
+  uno.folder = ["offer.txt", ".plan.txt"];
+  await openShare();
+  await expect.element(page.getByText("2 links that work now")).toBeVisible();
+  await expect.poll(() => uno.listed.length).toBe(1);
+  expect(page.getByTestId("renamed-links").query()).toBeNull();
 });
 
 it("a list the console cut short isn't called full", async () => {

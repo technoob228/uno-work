@@ -72,13 +72,21 @@ export function useOnReturn(active: boolean, run: () => void): void {
 const isNotConnected = (error: unknown) =>
   error instanceof Error && error.message.includes(DRIVE_NOT_CONNECTED);
 
-function whatIsMissing(computerFailed: boolean, driveFailed: boolean, driveCut: boolean) {
+function whatIsMissing(
+  computerFailed: boolean,
+  driveFailed: boolean,
+  driveCut: boolean,
+  folderFailed: boolean,
+) {
   if (computerFailed && driveFailed) return "Couldn't load the links, so some may be missing here.";
   if (computerFailed) {
     return "Couldn't load links made on the computer, so some may be missing here.";
   }
   if (driveFailed) {
     return "Couldn't load links from Uno Drive. Copies of this file there may still be open by a link.";
+  }
+  if (folderFailed) {
+    return "Couldn't look into this file's folder. If the file was renamed, a link under its old name may be missing here.";
   }
   return driveCut
     ? `Uno Drive lists only ${LISTED_LINKS_MAX} links, so some to this file may be missing here.`
@@ -123,6 +131,7 @@ export function useFileLinks({
   const refresh = () => {
     if (active) void computer.refetch({ cancelRefetch: false });
     if (inDrive) void drive.refetch({ cancelRefetch: false });
+    if (folderFailed) void folder.refetch({ cancelRefetch: false });
   };
   useOnReturn(active, refresh);
 
@@ -135,13 +144,16 @@ export function useFileLinks({
     ...filesListQueryOptions(
       environmentId,
       path === null ? null : folderOf(path).replace(/(.)[\\/]$/, "$1"),
-      false,
+      // A file with a dot in front is there too.
+      true,
     ),
     enabled: beside.length > 0,
     networkMode: "always",
   });
   const stillThere = new Set(folder.data?.entries.map((entry) => entry.name.normalize("NFC")));
-  const checkingFolder = beside.length > 0 && folder.isPending && !noAnswer(folder);
+  // Without the list nobody can say that a file isn't there anymore.
+  const folderFailed = beside.length > 0 && noAnswer(folder);
+  const checkingFolder = beside.length > 0 && folder.isPending && !folderFailed;
   const computerFailed = active && noAnswer(computer);
   const driveFailed = inDrive && noAnswer(drive);
   const notConnected = inDrive && drive.isError && isNotConnected(drive.error);
@@ -156,9 +168,10 @@ export function useFileLinks({
     ),
     copies: sure,
     maybe,
-    renamed: checkingFolder
-      ? []
-      : beside.filter((share) => !stillThere.has(fileNameOf(share.key).normalize("NFC"))),
+    renamed:
+      checkingFolder || folderFailed
+        ? []
+        : beside.filter((share) => !stillThere.has(fileNameOf(share.key).normalize("NFC"))),
     checking:
       checkingFolder ||
       (active && computer.isPending && !computerFailed) ||
@@ -168,6 +181,7 @@ export function useFileLinks({
       computerFailed,
       driveFailed && !notConnected,
       listed.length >= LISTED_LINKS_MAX,
+      folderFailed,
     ),
     refresh,
   };
