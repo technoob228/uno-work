@@ -55,6 +55,7 @@ import {
   mergeStreamWithOptimistic,
   messageLanded,
   type OptimisticUserMessage,
+  preservedStreamedLeadIn,
   readBotDraft,
   subscribeBotAwaitingReply,
   writeBotDraft,
@@ -296,6 +297,8 @@ function MessageItem(props: {
   readonly botOnboardingStatus?: string | null | undefined;
   /** The person's own line that didn't go out. */
   readonly notSent?: UnsentActions | undefined;
+  /** Streamed prose shown before a card-only reply arrived. */
+  readonly preservedLeadIn?: string | undefined;
 }) {
   const { message } = props;
   const navigate = useNavigate();
@@ -321,7 +324,7 @@ function MessageItem(props: {
     );
   }
 
-  const displayText = dedupeChoiceCardText(message.text, message.cards);
+  const displayText = dedupeChoiceCardText(message.text, message.cards) || props.preservedLeadIn || "";
 
   // Bare system caption with no cards, blocks, or task links stays a quiet centered line.
   if (message.sender === "system" && !hasCards && !hasBlocks && !hasTaskLinks) {
@@ -591,6 +594,9 @@ export function FluidBotView(props: {
   const lastScrollTopRef = useRef(0);
   const lastContentHeightRef = useRef(0);
   const [liveReply, setLiveReply] = useState<LiveReply | null>(null);
+  const [preservedLeadIns, setPreservedLeadIns] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
   const liveTokenRef = useRef(0);
   const pendingDeltasRef = useRef<{ step: number; delta: string }[]>([]);
   const deltaFrameRef = useRef<number | null>(null);
@@ -616,6 +622,7 @@ export function FluidBotView(props: {
     inFlightCountRef.current = 0;
     setInFlightStartedAt(null);
     setLiveReply(null);
+    setPreservedLeadIns(new Map());
     pendingDeltasRef.current = [];
     setFocusChatMode("peek");
     timelineFollow.followEnd();
@@ -906,8 +913,16 @@ export function FluidBotView(props: {
         return { ...prev, step: next.step, text: next.text };
       });
     };
+    // Synchronous mirror of the streamed reply so final-reply handoff never reads stale state.
+    let liveAcc: { step: number; text: string; interim: VoiceInterimUpdate | null } = {
+      step: 0,
+      text: "",
+      interim: null,
+    };
     const onDelta = (step: number, delta: string) => {
       if (liveTokenRef.current !== token) return;
+      const next = appendLiveReply(liveAcc, step, delta);
+      liveAcc = { ...liveAcc, step: next.step, text: next.text };
       pendingDeltasRef.current.push({ step, delta });
       if (deltaFrameRef.current === null) {
         deltaFrameRef.current =
@@ -918,6 +933,7 @@ export function FluidBotView(props: {
     };
     const onInterim = (interim: VoiceInterimUpdate) => {
       if (liveTokenRef.current !== token) return;
+      liveAcc = { ...liveAcc, interim };
       setLiveReply((prev) => (prev && prev.token === token ? { ...prev, interim } : prev));
     };
     const endLive = (replyId: string | null) => {
@@ -973,6 +989,22 @@ export function FluidBotView(props: {
       });
       dropUnsentMessage(targetBotId, optimistic.id);
       patchOptimistic(optimistic.id, { landedId: res.user_message?.id });
+      const leadIn = preservedStreamedLeadIn(
+        res.reply,
+        resolveLiveReplyPresentation({
+          liveStep: liveAcc.step,
+          liveText: liveAcc.text,
+          sseInterim: liveAcc.interim,
+        }),
+      );
+      if (leadIn && res.reply?.id) {
+        const replyId = res.reply.id;
+        setPreservedLeadIns((prev) => {
+          const next = new Map(prev);
+          next.set(replyId, leadIn);
+          return next;
+        });
+      }
       endLive(res.reply?.id ?? null);
       if (res.drain_scheduled?.scheduled === true) {
         markBotAwaitingReply(targetBotId, {
@@ -1715,6 +1747,7 @@ export function FluidBotView(props: {
                       openDocId={panel.openDocId}
                       botId={activeBot.id}
                       botOnboardingStatus={activeBot.onboarding?.status}
+                      preservedLeadIn={preservedLeadIns.get(message.id)}
                       notSent={
                         unsentIds.has(message.id)
                           ? {

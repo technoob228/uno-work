@@ -17,6 +17,7 @@ import { useState } from "react";
 
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
+import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
 import {
   type BotReviewPanelTab,
   type TaskLocation,
@@ -31,9 +32,15 @@ import {
 } from "../../uno2/taskApp.logic";
 import { DeliverablesShelfPanel } from "./DeliverablesShelfPanel";
 import { TaskPage } from "./TaskPage";
-import { LaterWordsRow, TaskRow, TaskSection } from "./TaskRows";
+import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "./TaskRows";
 import { StatusDot, TextAction } from "./uno2Layout";
-import { type TaskAppData, tasksOfBot, useParkTask, useTaskApp } from "./useTaskApp";
+import {
+  type ScheduleEntry,
+  type TaskAppData,
+  tasksOfBot,
+  useParkTask,
+  useTaskApp,
+} from "./useTaskApp";
 
 /** The way into Tasks from the bot's header; nothing while nothing is going on. */
 export function BotReviewPill(props: {
@@ -70,19 +77,25 @@ const DONE_SHOWN = 30;
 /** The list. Exported for tests: the data comes from outside. */
 export function TaskListBody(props: {
   readonly data: TaskAppData;
+  readonly hideBot?: boolean;
   readonly onOpenTask: (task: TaskLocation) => void;
+  readonly onOpenSchedule?: (entry: ScheduleEntry) => void;
 }) {
   const { sections, later, loading, failed, signInNeeded, laterFailed } = props.data;
+  const scheduled = sortSchedulesForTasks(props.data.schedules ?? []);
   const rows = (groups: readonly TaskAppGroup[], closed = false) =>
     groups.map((group) => (
       <TaskRow
         key={`${group.bot.id}:${group.task.id}`}
         group={group}
         closed={closed}
+        {...(props.hideBot ? { hideBot: true } : {})}
         onOpen={() => props.onOpenTask({ botId: group.bot.id, taskId: group.task.id })}
       />
     ));
   const laterCount = sections.later.length + later.length;
+  const hasLower =
+    scheduled.length > 0 || laterCount > 0 || laterFailed || sections.done.length > 0;
   return (
     <div
       className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 py-3"
@@ -104,28 +117,53 @@ export function TaskListBody(props: {
           </p>
         )}
       </section>
-      <div className="mt-3 flex flex-col gap-1 border-t border-border/60 pt-2">
-        {laterCount > 0 ? (
-          <TaskSection title="Later" count={laterCount} testId="tasks-later" defaultOpen>
-            <ul className="flex flex-col">
-              {rows(sections.later)}
-              {later.map((entry) => (
-                <LaterWordsRow key={`${entry.bot.id}:${entry.item.id}`} entry={entry} />
-              ))}
-            </ul>
-          </TaskSection>
-        ) : null}
-        {laterFailed ? (
-          <p className="px-2 py-1 text-xs text-muted-foreground">
-            Part of Later didn't load. Nothing is lost.
-          </p>
-        ) : null}
-        {sections.done.length > 0 ? (
-          <TaskSection title="Done" count={sections.done.length} testId="tasks-done">
-            <ul className="flex flex-col">{rows(sections.done.slice(0, DONE_SHOWN), true)}</ul>
-          </TaskSection>
-        ) : null}
-      </div>
+      {hasLower ? (
+        <div className="mt-3 flex flex-col gap-1 border-t border-border/60 pt-2">
+          {scheduled.length > 0 ? (
+            <TaskSection
+              title="Scheduled"
+              count={scheduled.length}
+              testId="tasks-scheduled"
+              defaultOpen
+            >
+              <ul className="flex flex-col">
+                {scheduled.map((entry) => (
+                  <ScheduledTaskRow
+                    key={`${entry.bot.id}:${entry.schedule.id}`}
+                    entry={entry}
+                    {...(props.hideBot ? { hideBot: true } : {})}
+                    onOpen={() => props.onOpenSchedule?.(entry)}
+                  />
+                ))}
+              </ul>
+            </TaskSection>
+          ) : null}
+          {laterCount > 0 ? (
+            <TaskSection title="Later" count={laterCount} testId="tasks-later" defaultOpen>
+              <ul className="flex flex-col">
+                {rows(sections.later)}
+                {later.map((entry) => (
+                  <LaterWordsRow
+                    key={`${entry.bot.id}:${entry.item.id}`}
+                    entry={entry}
+                    {...(props.hideBot ? { hideBot: true } : {})}
+                  />
+                ))}
+              </ul>
+            </TaskSection>
+          ) : null}
+          {laterFailed ? (
+            <p className="px-2 py-1 text-xs text-muted-foreground">
+              Part of Later didn't load. Nothing is lost.
+            </p>
+          ) : null}
+          {sections.done.length > 0 ? (
+            <TaskSection title="Done" count={sections.done.length} testId="tasks-done">
+              <ul className="flex flex-col">{rows(sections.done.slice(0, DONE_SHOWN), true)}</ul>
+            </TaskSection>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -260,9 +298,17 @@ export function BotSharedBoardPanel(props: {
           ) : null}
           <TaskListBody
             data={tasksOfBot(data, botId)}
+            hideBot={botId !== null}
             onOpenTask={(task) => {
               setInsidePart(false);
               showTask(task);
+            }}
+            onOpenSchedule={(entry) => {
+              void navigate({
+                to: "/bots/$botId/settings",
+                params: { botId: entry.bot.id },
+                search: { tab: "schedules" },
+              });
             }}
           />
         </>

@@ -11,6 +11,7 @@ import {
   mergeStreamWithOptimistic,
   parseUserMessageAttachments,
   patchBotStreamCache,
+  preservedStreamedLeadIn,
   readBotDraft,
   writeBotDraft,
 } from "./botStreamState";
@@ -180,6 +181,66 @@ describe("botStreamState", () => {
       "Checks are green.",
     );
     expect(dedupeChoiceCardText("Unrelated note", [choice])).toBe("Unrelated note");
+  });
+
+  it("preserves streamed lead-in text when the final reply contains only a choice card, without ever duplicating revised text", () => {
+    const choice: BotChoiceCard = {
+      kind: "choice",
+      id: "c1",
+      question: "Turn on Morning weather?",
+      options: [{ label: "Confirm", recommended: true }, { label: "Cancel" }],
+    };
+
+    // Final reply has empty text + card: keep the prose already shown to the user.
+    expect(
+      preservedStreamedLeadIn(
+        { text: "", cards: [choice] },
+        { kind: "streamed", text: "I will check the forecast every morning at 9:00." },
+      ),
+    ).toBe("I will check the forecast every morning at 9:00.");
+
+    // Final reply only repeats the card question (which dedupes to empty): keep streamed lead-in, stripping any trailing question.
+    expect(
+      preservedStreamedLeadIn(
+        { text: "Turn on Morning weather?", cards: [choice] },
+        {
+          kind: "streamed",
+          text: "I will check the forecast every morning at 9:00.\n\nTurn on Morning weather?",
+        },
+      ),
+    ).toBe("I will check the forecast every morning at 9:00.");
+
+    // Final reply has its own revised text above the card: never keep streamed copy (no double text).
+    expect(
+      preservedStreamedLeadIn(
+        { text: "Updated summary before the card.", cards: [choice] },
+        { kind: "streamed", text: "Earlier draft before the card." },
+      ),
+    ).toBeNull();
+
+    // Streamed text was just the card question itself: never duplicate it above the card.
+    expect(
+      preservedStreamedLeadIn(
+        { text: "", cards: [choice] },
+        { kind: "streamed", text: "Turn on Morning weather?" },
+      ),
+    ).toBeNull();
+
+    // Interim status line was never shown as chat prose: never promote it above the card.
+    expect(
+      preservedStreamedLeadIn(
+        { text: "", cards: [choice] },
+        { kind: "interim", text: "Checking weather tool..." },
+      ),
+    ).toBeNull();
+
+    // No choice card: nothing to preserve.
+    expect(
+      preservedStreamedLeadIn(
+        { text: "", cards: [] },
+        { kind: "streamed", text: "Some text" },
+      ),
+    ).toBeNull();
   });
 
   it("extracts fenced file attachments from user messages into compact attachment metadata", () => {

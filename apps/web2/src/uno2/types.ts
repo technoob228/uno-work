@@ -251,10 +251,13 @@ export interface BotChoiceCardMeta {
   readonly schedule?: {
     readonly name?: string;
     readonly cron?: string;
+    readonly rhythm?: unknown;
     readonly timezone?: string;
     readonly label?: string;
     readonly prompt?: string;
     readonly quiet_when_empty?: boolean;
+    readonly once?: boolean;
+    readonly one_shot?: boolean;
   };
   readonly schedule_id?: string;
   readonly instruction?: string;
@@ -945,6 +948,11 @@ export interface BotSchedule {
   readonly name: string;
   /** 5-field cron in UTC. */
   readonly cron: string;
+  /** Extra cadence rules when 5-field cron is incomplete (every N days, biweekly, hours). */
+  readonly rhythm?: unknown;
+  /** One-shot reminder flag when provided by the service. */
+  readonly once?: boolean;
+  readonly one_shot?: boolean;
   /** Display timezone, e.g. `Europe/Moscow`. */
   readonly timezone?: string;
   /** Human words, e.g. `Fridays at 15:00 MSK`. */
@@ -1015,6 +1023,9 @@ export interface HumanTaskItem {
   readonly schedule?: {
     readonly id: string;
     readonly cron: string;
+    readonly rhythm?: unknown;
+    readonly once?: boolean;
+    readonly one_shot?: boolean;
     readonly label?: string;
     readonly timezone?: string;
     readonly enabled: boolean;

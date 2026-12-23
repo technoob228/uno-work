@@ -178,7 +178,12 @@ export function appendLiveReply(
   step: number,
   delta: string,
 ): { readonly step: number; readonly text: string } {
-  if (step > live.step) return { step, text: delta };
+  if (step > live.step) {
+    // Ignore whitespace-only deltas on a step jump so a tool-only follow-up step
+    // never blanks out the text the person is already reading.
+    if (delta.trim().length === 0 && live.text.trim().length > 0) return live;
+    return { step, text: delta };
+  }
   if (step < live.step) return live;
   return { step, text: live.text + delta };
 }

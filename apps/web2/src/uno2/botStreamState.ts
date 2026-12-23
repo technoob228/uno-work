@@ -310,6 +310,35 @@ export function dedupeChoiceCardText(text: string, cards: readonly BotCard[] | u
   return trimmed;
 }
 
+/**
+ * Keeps already-shown streamed prose above a choice card when the final reply
+ * landed with only the card (empty text, or text equal to the card's question).
+ * Returns null whenever the final message already carries its own visible text,
+ * so a revised final reply can never render twice.
+ */
+export function preservedStreamedLeadIn(
+  reply: Pick<BotMessage, "text" | "cards"> | null | undefined,
+  live: { readonly kind: "streamed" | "interim" | "thinking"; readonly text?: string },
+): string | null {
+  if (!reply || live.kind !== "streamed") return null;
+  const cards = reply.cards;
+  if (!cards || !cards.some((card) => card.kind === "choice")) return null;
+  // Onboarding confirmation cards read `message.text` as their own preview body.
+  if (cards.some((card) => card.kind === "choice" && card.meta?.kind === "confirm_onboarding")) {
+    return null;
+  }
+  if (dedupeChoiceCardText(reply.text, cards).length > 0) return null;
+  const candidate = dedupeChoiceCardText(live.text ?? "", cards);
+  if (!candidate) return null;
+  const lowerCandidate = candidate.toLowerCase();
+  for (const card of cards) {
+    if (card.kind !== "choice") continue;
+    const question = card.question.trim().toLowerCase();
+    if (question && question.includes(lowerCandidate)) return null;
+  }
+  return candidate;
+}
+
 // ── Attached fenced-file parsing in user messages ────────────────────────────
 
 export interface ParsedUserAttachment {

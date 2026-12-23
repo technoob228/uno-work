@@ -153,4 +153,13 @@ describe("bot reply stream", () => {
     live = appendLiveReply(live, 1, " late");
     expect(live).toEqual({ step: 2, text: "Here it is" });
   });
+
+  it("keeps step 1 streamed words when step 2 emits only whitespace before a card lands", () => {
+    let live = { step: 0, text: "" };
+    live = appendLiveReply(live, 1, "I can send the weather every day at 9:00.");
+    live = appendLiveReply(live, 2, "  \n ");
+    expect(live).toEqual({ step: 1, text: "I can send the weather every day at 9:00." });
+    live = appendLiveReply(live, 2, "Updated reply");
+    expect(live).toEqual({ step: 2, text: "Updated reply" });
+  });
 });

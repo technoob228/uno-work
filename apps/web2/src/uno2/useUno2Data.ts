@@ -444,6 +444,8 @@ export function useBotMutations() {
       const invalidations: Array<Promise<void>> = [
         queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(vars.botId) }),
         queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(vars.botId) }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botSchedules(vars.botId) }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotSchedules }),
       ];
       if (res.memory_updates && res.memory_updates.length > 0) {
         invalidations.push(
@@ -680,6 +682,7 @@ export function useBotScheduleMutations(botId: string | null) {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botSchedules(targetBotId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotSchedules }),
+      queryClient.invalidateQueries({ queryKey: ["uno2", "human-tasks"] }),
     ]);
   };
   const requireBotId = (override?: string) => {

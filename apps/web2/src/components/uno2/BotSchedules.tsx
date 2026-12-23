@@ -15,6 +15,7 @@ import {
   cronForTiming,
   describeCron,
   formatRelativeTime,
+  formatScheduleTimezone,
   labelForTiming,
   type SchedulePreset,
   type ScheduleDraftTiming,
@@ -263,6 +264,15 @@ export function ScheduleRow(props: {
   };
 
   const lastRun = formatRelativeTime(schedule.last_run_at, Date.now());
+  const when = scheduleWhen(schedule);
+  const remoteZone = formatScheduleTimezone(schedule.timezone);
+  const whenLine = [
+    when || null,
+    remoteZone && !when.toLowerCase().includes(remoteZone.toLowerCase()) ? remoteZone : null,
+    lastRun ? `last run ${lastRun}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div
       className="group flex items-start gap-3 px-5 py-3.5"
@@ -275,10 +285,7 @@ export function ScheduleRow(props: {
             <span className="font-normal text-muted-foreground"> · {props.caption}</span>
           ) : null}
         </p>
-        <p className="mt-0.5 text-[13px] text-muted-foreground">
-          {scheduleWhen(schedule)}
-          {lastRun ? ` · last run ${lastRun}` : ""}
-        </p>
+        {whenLine ? <p className="mt-0.5 text-[13px] text-muted-foreground">{whenLine}</p> : null}
         <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-foreground/75">
           {schedule.prompt}
         </p>
