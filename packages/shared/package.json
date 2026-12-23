@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./turnSettlement": {
+      "types": "./src/turnSettlement.ts",
+      "import": "./src/turnSettlement.ts"
+    },
     "./threadGoal": {
       "types": "./src/threadGoal.ts",
       "import": "./src/threadGoal.ts"

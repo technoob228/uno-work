@@ -97,6 +97,15 @@ export const DeleteProjectionTurnsByThreadInput = Schema.Struct({
 });
 export type DeleteProjectionTurnsByThreadInput = typeof DeleteProjectionTurnsByThreadInput.Type;
 
+export const SettleRunningProjectionTurnsInput = Schema.Struct({
+  threadId: ThreadId,
+  state: Schema.Literals(["interrupted", "completed", "error"]),
+  /** The turn that still runs, if any. */
+  exceptTurnId: Schema.NullOr(TurnId),
+  settledAt: IsoDateTime,
+});
+export type SettleRunningProjectionTurnsInput = typeof SettleRunningProjectionTurnsInput.Type;
+
 export const ClearCheckpointTurnConflictInput = Schema.Struct({
   threadId: ThreadId,
   turnId: TurnId,
@@ -146,6 +155,13 @@ export interface ProjectionTurnRepositoryShape {
   readonly getByTurnId: (
     input: GetProjectionTurnByTurnIdInput,
   ) => Effect.Effect<Option.Option<ProjectionTurnById>, ProjectionRepositoryError>;
+
+  /**
+   * Ends every turn of a thread still marked `running`, except the one named.
+   */
+  readonly settleRunning: (
+    input: SettleRunningProjectionTurnsInput,
+  ) => Effect.Effect<void, ProjectionRepositoryError>;
 
   /**
    * Clears checkpoint fields on conflicting rows that reuse the same checkpoint turn count in a thread, excluding the provided turn.

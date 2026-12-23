@@ -23,6 +23,7 @@ import type { ThreadId, TurnId } from "@t3tools/contracts";
 import { Schema } from "effect";
 import { capThreadActivities } from "@t3tools/shared/htmlRender";
 import { resolveModelSlugForProvider } from "@t3tools/shared/model";
+import { settleLatestTurn } from "@t3tools/shared/turnSettlement";
 import { create } from "zustand";
 import {
   type ChatAttachment,
@@ -1800,7 +1801,7 @@ function applyEnvironmentOrchestrationEvent(
                     : null,
                 sourceProposedPlan: thread.pendingSourceProposedPlan,
               })
-            : thread.latestTurn,
+            : settleLatestTurn(thread.latestTurn, event.payload.session),
         updatedAt: event.occurredAt,
       }));
 

@@ -4,6 +4,7 @@ import {
   type OrchestrationEvent,
   ThreadId,
 } from "@t3tools/contracts";
+import { settleTurnsAfterSession } from "@t3tools/shared/turnSettlement";
 import { Effect, FileSystem, Layer, Option, Path, Stream } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -1393,8 +1394,18 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
         }
 
         case "thread.session-set": {
-          const turnId = event.payload.session.activeTurnId;
-          if (turnId === null || event.payload.session.status !== "running") {
+          const { session } = event.payload;
+          const settled = settleTurnsAfterSession(session);
+          if (settled !== null) {
+            yield* projectionTurnRepository.settleRunning({
+              threadId: event.payload.threadId,
+              state: settled.state,
+              exceptTurnId: settled.except,
+              settledAt: session.updatedAt,
+            });
+          }
+          const turnId = session.activeTurnId;
+          if (turnId === null || session.status !== "running") {
             return;
           }
 
@@ -1519,7 +1530,14 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
         }
 
         case "thread.turn-interrupt-requested": {
+          // Stop names no turn: it is whatever runs.
           if (event.payload.turnId === undefined) {
+            yield* projectionTurnRepository.settleRunning({
+              threadId: event.payload.threadId,
+              state: "interrupted",
+              exceptTurnId: null,
+              settledAt: event.payload.createdAt,
+            });
             return;
           }
           const existingTurn = yield* projectionTurnRepository.getByTurnId({

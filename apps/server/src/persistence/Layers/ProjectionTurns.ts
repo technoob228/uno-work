@@ -15,6 +15,7 @@ import {
   ProjectionTurnById,
   ProjectionTurnRepository,
   type ProjectionTurnRepositoryShape,
+  SettleRunningProjectionTurnsInput,
 } from "../Services/ProjectionTurns.ts";
 
 const ProjectionTurnDbRowSchema = ProjectionTurn.mapFields(
@@ -225,6 +226,21 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
       `,
   });
 
+  const settleRunningProjectionTurns = SqlSchema.void({
+    Request: SettleRunningProjectionTurnsInput,
+    execute: ({ threadId, state, exceptTurnId, settledAt }) =>
+      sql`
+        UPDATE projection_turns
+        SET
+          state = ${state},
+          completed_at = COALESCE(completed_at, ${settledAt})
+        WHERE thread_id = ${threadId}
+          AND turn_id IS NOT NULL
+          AND turn_id IS NOT ${exceptTurnId}
+          AND state = 'running'
+      `,
+  });
+
   const clearCheckpointTurnConflictRow = SqlSchema.void({
     Request: ClearCheckpointTurnConflictInput,
     execute: ({ threadId, turnId, checkpointTurnCount }) =>
@@ -320,6 +336,16 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
       ),
     );
 
+  const settleRunning: ProjectionTurnRepositoryShape["settleRunning"] = (input) =>
+    settleRunningProjectionTurns(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionTurnRepository.settleRunning:query",
+          "ProjectionTurnRepository.settleRunning:encodeRequest",
+        ),
+      ),
+    );
+
   const clearCheckpointTurnConflict: ProjectionTurnRepositoryShape["clearCheckpointTurnConflict"] =
     (input) =>
       clearCheckpointTurnConflictRow(input).pipe(
@@ -340,6 +366,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
     deletePendingTurnStartByThreadId,
     listByThreadId,
     getByTurnId,
+    settleRunning,
     clearCheckpointTurnConflict,
     deleteByThreadId,
   } satisfies ProjectionTurnRepositoryShape;

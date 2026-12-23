@@ -8,6 +8,7 @@ import {
 import { Effect, Schema } from "effect";
 
 import { capThreadActivities } from "@t3tools/shared/htmlRender";
+import { settleLatestTurn } from "@t3tools/shared/turnSettlement";
 
 import { isOnPersonsBehalf, startedByFromOrigin } from "./commandOrigin.ts";
 import { toProjectorDecodeError, type OrchestrationProjectorDecodeError } from "./Errors.ts";
@@ -752,11 +753,29 @@ export function projectEvent(
                         ? thread.latestTurn.assistantMessageId
                         : null,
                   }
-                : thread.latestTurn,
+                : settleLatestTurn(thread.latestTurn, session),
             updatedAt: event.occurredAt,
           }),
         };
       });
+
+    case "thread.turn-interrupt-requested": {
+      const { threadId, turnId, createdAt } = event.payload;
+      const latestTurn = nextBase.threads.find((entry) => entry.id === threadId)?.latestTurn;
+      if (latestTurn?.state !== "running" || (turnId ?? latestTurn.turnId) !== latestTurn.turnId) {
+        return Effect.succeed(nextBase);
+      }
+      return Effect.succeed({
+        ...nextBase,
+        threads: updateThread(nextBase.threads, threadId, {
+          latestTurn: {
+            ...latestTurn,
+            state: "interrupted" as const,
+            completedAt: latestTurn.completedAt ?? createdAt,
+          },
+        }),
+      });
+    }
 
     case "thread.proposed-plan-upserted":
       return Effect.gen(function* () {
