@@ -11,6 +11,7 @@ import type * as Net from "node:net";
 
 import {
   type DesktopSocketsOpenMessage,
+  type DesktopSocketTakenMessage,
   isDesktopSocketMessage,
 } from "@t3tools/shared/desktopSockets";
 
@@ -40,13 +41,16 @@ export function takeSocketsFromDesktop(
 
   const onMessage = (message: unknown, handle?: unknown) => {
     if (!isDesktopSocketMessage(message)) return;
-    // The browser may have hung up while the message was on its way.
     const socket = handle as Net.Socket | undefined;
-    if (!socket) return;
     if (!open) {
-      socket.destroy();
+      // Not taken: the shell still has it and gives it to the next server.
+      socket?.destroy();
       return;
     }
+    const taken: DesktopSocketTakenMessage = { type: "uno-work:socket-taken", id: message.id };
+    channel.send?.(taken);
+    // The browser may have hung up while the message was on its way.
+    if (!socket) return;
     sockets.add(socket);
     socket.once("close", () => {
       sockets.delete(socket);
@@ -54,8 +58,10 @@ export function takeSocketsFromDesktop(
     });
     // http.Server's own sockets are half-open; keep a handed one the same.
     socket.allowHalfOpen = true;
-    if (message.head) socket.unshift(Buffer.from(message.head, "base64"));
     server.emit("connection", socket);
+    // Not `unshift`: put back into the stream, these bytes could come after the
+    // ones that are read from the network next (a long upload then breaks).
+    if (message.head) socket.emit("data", Buffer.from(message.head, "base64"));
   };
 
   const closeServer = server.close.bind(server);
@@ -80,8 +86,8 @@ export function takeSocketsFromDesktop(
   server.close = (done?: (error?: Error) => void) => {
     if (open) {
       open = false;
-      // Keep listening: a connection may be on its way, and one that nobody
-      // takes would hang in the browser. But don't stay alive for it.
+      // Keep listening: a connection may be on its way, and this process would
+      // hold on to it. But don't stay alive for that.
       channel.channel?.unref();
       // Idle keep-alive connections end here; running ones end by themselves.
       closeServer();

@@ -98,15 +98,38 @@ describe("the state of this computer's server", () => {
     expect(door.openTo).toHaveBeenCalledWith(server);
   });
 
-  it("goes down for good and comes back only by a new start", () => {
+  it("a server that dies again and again before it is up doesn't keep the window hoping", () => {
+    const { door, hands, start, published } = setup();
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      start();
+      vi.advanceTimersByTime(50_000);
+      hands.restarting(attempt, "stopped");
+    }
+    expect(hands.state()).toMatchObject({ status: "down", reason: HANDS_REASON.slow });
+    // Said once, not "starting" and "down" in turns.
+    expect(published.filter((state) => state.status === "down")).toHaveLength(1);
+    expect(door.hold).toHaveBeenCalledTimes(1);
+  });
+
+  it("the person's own try is a new wait", () => {
     const { door, hands, up } = setup();
+    up();
+    hands.down(HANDS_REASON.keepsStopping);
+    hands.retrying();
+    expect(door.hold).toHaveBeenCalledTimes(1);
+    expect(hands.state()).toMatchObject({ status: "starting", attempt: 0, reason: null });
+    vi.advanceTimersByTime(HANDS_START_DEADLINE_MS);
+    expect(hands.state()).toMatchObject({ status: "down", reason: HANDS_REASON.slow });
+  });
+
+  it("goes down for good and comes back only by a new start", () => {
+    const { hands, up } = setup();
     up();
     hands.down(HANDS_REASON.keepsStopping);
     expect(hands.state()).toMatchObject({ status: "down", reason: HANDS_REASON.keepsStopping });
     vi.advanceTimersByTime(HANDS_START_DEADLINE_MS * 2);
     expect(hands.state().reason).toBe(HANDS_REASON.keepsStopping);
     up();
-    expect(door.hold).toHaveBeenCalled();
     expect(hands.state().status).toBe("ready");
   });
 

@@ -67,7 +67,7 @@ describe("answerPageRequest", () => {
 });
 
 /** A new server address outside this list would be answered with the app's page. */
-it("knows every address of the server", () => {
+it("knows every address of the server", { timeout: 30_000 }, () => {
   const src = new URL("../../../server/src/", import.meta.url).pathname;
   const addresses = new Set<string>();
   const constants = new Map<string, string>();

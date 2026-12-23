@@ -41,9 +41,11 @@ function freePort(): Promise<number> {
   });
 }
 
-async function openDoor(): Promise<{ door: FrontDoor; port: number; url: string }> {
+async function openDoor(
+  options: { headTimeoutMs?: number } = {},
+): Promise<{ door: FrontDoor; port: number; url: string }> {
   const dir = bundle();
-  const door = createFrontDoor({ bundleDir: () => dir });
+  const door = createFrontDoor({ bundleDir: () => dir, ...options });
   const port = await freePort();
   await door.listen(port, "127.0.0.1");
   cleanups.push(() => door.close());
@@ -80,6 +82,20 @@ function firstFrame(port: number): Promise<string> {
     });
     socket.addEventListener("error", () => reject(new Error("refused")));
   });
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A connection that sends nothing by itself → everything that came back on it. */
+async function connect(port: number) {
+  const socket = Net.connect(port, "127.0.0.1");
+  cleanups.push(() => socket.destroy());
+  await new Promise((resolve) => socket.once("connect", resolve));
+  let received = "";
+  socket.on("data", (chunk) => (received += String(chunk)));
+  socket.on("error", () => {});
+  const closed = new Promise<string>((resolve) => socket.once("close", () => resolve(received)));
+  return { socket, closed };
 }
 
 describe("front door", () => {
@@ -123,6 +139,51 @@ describe("front door", () => {
       cookie: "t3_session=mine",
       peer: "127.0.0.1",
     });
+  });
+
+  it("what a hung server never took goes to the next one, or gets an honest answer", async () => {
+    const { door, port, url } = await openDoor();
+    const hung = await startServer(port);
+    door.openTo(hung);
+    expect(await facts(`${url}/api/state`)).toMatchObject({ pid: hung.pid });
+    hung.kill("SIGSTOP");
+    const asked = Array.from({ length: MAX_WAITING_FROM_WINDOW }, () => facts(`${url}/api/state`));
+    const posted = fetch(`${url}/api/run`, { method: "POST", body: "x".repeat(100_000) });
+    await pause(200);
+    await died(hung);
+    door.hold();
+    expect((await posted).status).toBe(503);
+    const next = await startServer(port);
+    door.openTo(next);
+    for (const answer of await Promise.all(asked)) expect(answer).toMatchObject({ pid: next.pid });
+
+    next.kill("SIGSTOP");
+    const late = fetch(`${url}/api/state`);
+    await pause(200);
+    await died(next);
+    door.refuse("It stopped.");
+    expect((await late).status).toBe(503);
+  });
+
+  it("a request on a connection from before the server loses nothing on the way", async () => {
+    const { door, port } = await openDoor();
+    const early = await connect(port);
+    await pause(100);
+    door.openTo(await startServer(port));
+    const body = "x".repeat(400_000);
+    early.socket.write(
+      `POST /api/run HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
+    );
+    expect(await early.closed).toContain(`"bytes":${body.length}`);
+  });
+
+  it("a caller that never finishes asking is let go, however slowly it goes on", async () => {
+    const { port } = await openDoor({ headTimeoutMs: 400 });
+    const slow = await connect(port);
+    const drip = setInterval(() => slow.socket.write("G"), 100);
+    const outcome = await Promise.race([slow.closed, pause(2_000).then(() => "still there")]);
+    clearInterval(drip);
+    expect(outcome).toBe("");
   });
 
   it("drops a waiting read whose caller gave up", async () => {

@@ -26,9 +26,8 @@ function setup() {
     const socket = Object.assign(new EventEmitter(), {
       allowHalfOpen: false,
       destroy: vi.fn(),
-      unshift: vi.fn(),
     });
-    channel.emit("message", { type: "uno-work:socket", ...(head ? { head } : {}) }, socket);
+    channel.emit("message", { type: "uno-work:socket", id: 7, ...(head ? { head } : {}) }, socket);
     return socket;
   };
   return { channel, server, connections, hand };
@@ -48,23 +47,25 @@ describe("a server that takes its connections from the desktop shell", () => {
     bind.mockRestore();
   });
 
-  it("puts back what the shell had to read before the server sees the connection", () => {
+  it("gives the server what the shell had to read, before anything else on the connection", () => {
     const { server, connections, hand } = setup();
+    const read = vi.fn();
+    connections.mockImplementation((socket: EventEmitter) => socket.on("data", read));
     server.listen();
-    const socket = hand(Buffer.from("GET / HTTP/1.1\r\n").toString("base64"));
-    expect(socket.unshift).toHaveBeenCalledWith(Buffer.from("GET / HTTP/1.1\r\n"));
-    expect(connections).toHaveBeenCalledWith(socket);
-    expect(socket.unshift.mock.invocationCallOrder[0]).toBeLessThan(
-      connections.mock.invocationCallOrder[0]!,
-    );
+    hand(Buffer.from("GET / HTTP/1.1\r\n").toString("base64"));
+    expect(read.mock.calls).toEqual([[Buffer.from("GET / HTTP/1.1\r\n")]]);
   });
 
-  it("drops a connection that comes while it closes instead of leaving it hanging", () => {
+  it("says what it took; a connection that comes while it closes is not taken", () => {
     const { channel, server, connections, hand } = setup();
+    const taken = { type: "uno-work:socket-taken", id: 7 };
     server.listen();
     expect(hand().destroy).not.toHaveBeenCalled();
+    expect(channel.send).toHaveBeenLastCalledWith(taken);
     server.close();
+    channel.send.mockClear();
     expect(hand().destroy).toHaveBeenCalledTimes(1);
+    expect(channel.send).not.toHaveBeenCalled();
     expect(connections).toHaveBeenCalledTimes(1);
     // Listening on must not keep a finished process alive.
     expect(channel.channel.unref).toHaveBeenCalled();

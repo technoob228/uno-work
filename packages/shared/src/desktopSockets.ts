@@ -11,8 +11,18 @@
 /** Shell → server: here is a connection. The socket travels with the message. */
 export interface DesktopSocketMessage {
   readonly type: "uno-work:socket";
+  readonly id: number;
   /** Bytes the shell had to read while the server was away, base64. */
   readonly head?: string;
+}
+
+/**
+ * Server → shell: this connection is mine now. Until then the shell keeps it
+ * too, so one that a hung or stopping server never took goes to the next server.
+ */
+export interface DesktopSocketTakenMessage {
+  readonly type: "uno-work:socket-taken";
+  readonly id: number;
 }
 
 /** Server → shell: I take connections from you instead of the port. */
@@ -25,6 +35,12 @@ const typeOf = (message: unknown): unknown =>
 
 export function isDesktopSocketMessage(message: unknown): message is DesktopSocketMessage {
   return typeOf(message) === "uno-work:socket";
+}
+
+export function isDesktopSocketTakenMessage(
+  message: unknown,
+): message is DesktopSocketTakenMessage {
+  return typeOf(message) === "uno-work:socket-taken";
 }
 
 export function isDesktopSocketsOpenMessage(

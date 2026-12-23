@@ -17,7 +17,10 @@
 import type { ChildProcess } from "node:child_process";
 import * as Net from "node:net";
 
-import type { DesktopSocketMessage } from "@t3tools/shared/desktopSockets";
+import {
+  type DesktopSocketMessage,
+  isDesktopSocketTakenMessage,
+} from "@t3tools/shared/desktopSockets";
 
 import { answerPageRequest } from "./pageFiles.ts";
 
@@ -28,11 +31,17 @@ import { answerPageRequest } from "./pageFiles.ts";
 export const MAX_WAITING_FROM_WINDOW = 3;
 const MAX_WAITING_FROM_OTHERS = 32;
 const MAX_HEAD_BYTES = 64 * 1024;
+/** Callers that have connected and not yet asked anything. */
+const MAX_UNANSWERED = 256;
 const HEAD_TIMEOUT_MS = 10_000;
+/** After a server's end: time for its last words to be read (they come after its exit). */
+const LAST_WORDS_MS = 50;
 
 export interface FrontDoorOptions {
   /** The interface the window is running right now; null when there is none. */
   readonly bundleDir: () => string | null;
+  /** How long a caller may take to say what it wants. */
+  readonly headTimeoutMs?: number;
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
 }
 
@@ -43,7 +52,14 @@ interface Waiting {
   readonly release: () => void;
 }
 
-type ServerChannel = Pick<ChildProcess, "send" | "connected">;
+type ServerChannel = Pick<ChildProcess, "send" | "connected" | "on" | "off">;
+
+/** Given to a server that has not said yet that it took it. */
+interface Given {
+  readonly to: ServerChannel;
+  readonly socket: Net.Socket;
+  readonly head: Buffer | null;
+}
 
 export interface FrontDoor {
   listen(port: number, host: string): Promise<void>;
@@ -84,6 +100,38 @@ function isLoopback(address: string | undefined): boolean {
   );
 }
 
+/**
+ * `pause()` alone goes on filling the stream's own buffer, and what is in there
+ * would be missing when the connection goes to the server. Node has no public
+ * way to really stop (frontDoor.test.ts notices if this one goes away).
+ */
+interface Reading {
+  readStart(): number;
+  readStop(): number;
+  /** The stream starts reading by itself when this is false. */
+  reading: boolean;
+}
+const readingOf = (socket: Net.Socket) =>
+  (socket as Net.Socket & { readonly _handle?: Reading | null })._handle;
+
+function stopReading(socket: Net.Socket): void {
+  socket.pause();
+  const handle = readingOf(socket);
+  if (!handle) return;
+  handle.readStop();
+  handle.reading = true;
+}
+
+function goOnReading(socket: Net.Socket): void {
+  const handle = readingOf(socket);
+  if (handle) {
+    // Not left to the stream: it may think a read is already on its way.
+    handle.reading = true;
+    handle.readStart();
+  }
+  socket.resume();
+}
+
 function writeAnswer(
   socket: Net.Socket,
   status: string,
@@ -102,7 +150,7 @@ function writeAnswer(
   // Drain what is still coming (a refused upload), or the close would reset the
   // connection and the caller would never read this answer.
   socket.setTimeout(HEAD_TIMEOUT_MS, () => socket.destroy());
-  socket.resume();
+  goOnReading(socket);
 }
 
 function writeAway(socket: Net.Socket, reason: string | null): void {
@@ -124,23 +172,40 @@ function writeAway(socket: Net.Socket, reason: string | null): void {
 }
 
 export function createFrontDoor(options: FrontDoorOptions): FrontDoor {
+  const headTimeoutMs = options.headTimeoutMs ?? HEAD_TIMEOUT_MS;
   let server: ServerChannel | null = null;
   let refusal: string | null = null;
   const waiting = new Set<Waiting>();
   const unanswered = new Set<Net.Socket>();
+  const given = new Map<number, Given>();
+  let lastId = 0;
+
+  const onServerMessage = (message: unknown) => {
+    if (!isDesktopSocketTakenMessage(message)) return;
+    const connection = given.get(message.id);
+    given.delete(message.id);
+    // Lets go of our end only; the connection lives on in the server.
+    connection?.socket.destroy();
+  };
 
   const handOver = (socket: Net.Socket, head: Buffer | null): boolean => {
     if (!server?.connected) return false;
+    lastId += 1;
+    const id = lastId;
     const message: DesktopSocketMessage = {
       type: "uno-work:socket",
+      id,
       ...(head ? { head: head.toString("base64") } : {}),
     };
+    given.set(id, { to: server, socket, head });
     try {
-      server.send(message, socket, {}, (error) => {
-        if (error) socket.destroy();
+      server.send(message, socket, { keepOpen: true }, (error) => {
+        // Its server is gone; `replaceServer` takes care of the connection.
+        if (error) options.log?.("[front-door] hand-over failed", { error: String(error) });
       });
       return true;
     } catch (error) {
+      given.delete(id);
       options.log?.("[front-door] hand-over failed", { error: String(error) });
       return false;
     }
@@ -199,22 +264,23 @@ export function createFrontDoor(options: FrontDoorOptions): FrontDoor {
     waiting.add(entry);
     socket.once("close", forget);
     // Keeps reading, so a caller that gives up is noticed and dropped.
-    socket.resume();
+    goOnReading(socket);
   };
 
   const readHead = (socket: Net.Socket) => {
     unanswered.add(socket);
     let bytes = Buffer.alloc(0);
+    const tooSlow = setTimeout(() => socket.destroy(), headTimeoutMs);
     const done = () => {
       unanswered.delete(socket);
-      socket.setTimeout(0);
+      clearTimeout(tooSlow);
       socket.off("data", onData);
       socket.off("close", done);
     };
     const onData = (chunk: Buffer) => {
       bytes = Buffer.concat([bytes, chunk]);
       if (bytes.includes("\r\n\r\n")) {
-        socket.pause();
+        stopReading(socket);
         done();
         void answerHere(socket, bytes).catch(() => socket.destroy());
       } else if (bytes.length > MAX_HEAD_BYTES) {
@@ -223,20 +289,49 @@ export function createFrontDoor(options: FrontDoorOptions): FrontDoor {
     };
     socket.on("data", onData);
     socket.once("close", done);
-    socket.setTimeout(HEAD_TIMEOUT_MS, () => socket.destroy());
     socket.resume();
   };
 
-  const listener = Net.createServer({ pauseOnConnect: true, allowHalfOpen: true }, (socket) => {
-    if (handOver(socket, null)) return;
-    socket.on("error", () => socket.destroy());
+  const serveHere = (socket: Net.Socket) => {
+    if (unanswered.size >= MAX_UNANSWERED) {
+      socket.destroy();
+      return;
+    }
     // The caller hung up before asking anything, or has nothing more to say.
     socket.once("end", () => {
       if (unanswered.has(socket)) socket.destroy();
       else for (const entry of waiting) if (entry.socket === socket) socket.destroy();
     });
     readHead(socket);
+  };
+
+  const listener = Net.createServer({ pauseOnConnect: true, allowHalfOpen: true }, (socket) => {
+    socket.on("error", () => socket.destroy());
+    if (!handOver(socket, null)) serveHere(socket);
   });
+
+  /**
+   * Another server, or none for now. What the old one was given and never took
+   * (it hung, or was stopping) is served again from the start: nobody has read it.
+   */
+  const replaceServer = (next: ServerChannel | null) => {
+    const last = server;
+    server = next;
+    next?.on("message", onServerMessage);
+    if (!last || last === next) return;
+    setTimeout(() => {
+      last.off("message", onServerMessage);
+      for (const [id, { to, socket, head }] of given) {
+        if (to !== last) continue;
+        given.delete(id);
+        if (!head) {
+          if (!handOver(socket, null)) serveHere(socket);
+        } else if (!handOver(socket, head)) {
+          void answerHere(socket, head).catch(() => socket.destroy());
+        }
+      }
+    }, LAST_WORDS_MS);
+  };
 
   const releaseWaiting = (act: (entry: Waiting) => void) => {
     for (const entry of waiting) {
@@ -258,25 +353,27 @@ export function createFrontDoor(options: FrontDoorOptions): FrontDoor {
         });
       }),
     openTo: (next) => {
-      server = next;
+      replaceServer(next);
       refusal = null;
       releaseWaiting(({ socket, head }) => {
-        socket.pause();
+        stopReading(socket);
         if (!handOver(socket, head)) writeAway(socket, null);
       });
     },
     hold: () => {
-      server = null;
+      replaceServer(null);
       refusal = null;
     },
     refuse: (reason) => {
-      server = null;
+      replaceServer(null);
       refusal = reason;
       releaseWaiting(({ socket }) => writeAway(socket, reason));
     },
     close: () =>
       new Promise((resolve) => {
         server = null;
+        for (const { socket } of given.values()) socket.destroy();
+        given.clear();
         releaseWaiting(({ socket }) => socket.destroy());
         for (const socket of unanswered) socket.destroy();
         // The port is free as soon as this returns. The callback would wait for

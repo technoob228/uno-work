@@ -13,7 +13,10 @@ import { isDesktopSocketsOpenMessage } from "@t3tools/shared/desktopSockets";
 
 import type { FrontDoor } from "./frontDoor.ts";
 
-/** Without an answer for this long the window stops saying "starting". The server keeps trying. */
+/**
+ * Without a server for this long the window stops saying "starting", however
+ * many processes tried meanwhile. They go on trying.
+ */
 export const HANDS_START_DEADLINE_MS = 60_000;
 /** After a wake-up: this many silent checks in a row mean it hangs, not that it is busy. */
 export const HANDS_SILENT_CHECKS = 4;
@@ -24,6 +27,7 @@ export const HANDS_REASON = {
   slow: "It hasn't answered for a minute.",
   keepsStopping: "It stopped several times in a row.",
   silent: "It stopped answering.",
+  stillClosing: "The last one is still closing.",
 } as const;
 
 export interface HandsOptions {
@@ -51,6 +55,8 @@ export interface Hands {
   listening(child: object): void;
   /** That process is gone and another one is on its way. */
   restarting(attempt: number, reason: string | null): void;
+  /** The person asked for another try. */
+  retrying(): void;
   /** It will not be started again by itself. */
   down(reason: string): void;
   /**
@@ -83,12 +89,13 @@ export function createHands(options: HandsOptions): Hands {
     state = { ...next, since: keepsWaiting ? state.since : now() };
     options.log("[hands] state", { ...state });
     options.publish(state);
+    if (keepsWaiting) return;
+    clearTimeout(deadline);
+    if (next.status === "starting" || next.status === "restarting") armDeadline();
   };
 
   const armDeadline = () => {
-    clearTimeout(deadline);
     deadline = setTimeout(() => {
-      if (state.status === "ready") return;
       options.door.refuse(HANDS_REASON.slow);
       set({ status: "down", attempt: state.attempt, reason: HANDS_REASON.slow });
     }, HANDS_START_DEADLINE_MS);
@@ -118,7 +125,6 @@ export function createHands(options: HandsOptions): Hands {
   const settle = () => {
     if (!current?.takesSockets || !current.listening) return;
     options.door.openTo(current.child as ChildProcess);
-    clearTimeout(deadline);
     set({ status: "ready", attempt: 0, reason: null });
   };
 
@@ -128,11 +134,6 @@ export function createHands(options: HandsOptions): Hands {
     processStarted: (child, { ownsPort = false } = {}) => {
       const server = { child, takesSockets: ownsPort, listening: false };
       current = server;
-      if (state.status === "down") {
-        options.door.hold();
-        set({ status: "starting", attempt: 0, reason: null });
-      }
-      armDeadline();
       child.on("message", (message: unknown) => {
         if (!isDesktopSocketsOpenMessage(message)) return;
         server.takesSockets = true;
@@ -147,14 +148,20 @@ export function createHands(options: HandsOptions): Hands {
     restarting: (attempt, reason) => {
       current = null;
       endCheck();
+      // Said already that it does not start: only a server that does changes that.
+      if (state.status === "down") return;
       options.door.hold();
       set({ status: "restarting", attempt, reason });
-      armDeadline();
+    },
+    retrying: () => {
+      current = null;
+      endCheck();
+      options.door.hold();
+      set({ status: "starting", attempt: 0, reason: null });
     },
     down: (reason) => {
       current = null;
       endCheck();
-      clearTimeout(deadline);
       options.door.refuse(reason);
       set({ status: "down", attempt: state.attempt, reason });
     },
