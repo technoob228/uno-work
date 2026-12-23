@@ -974,6 +974,70 @@ const scenarios = {
     }
   },
 
+  /** The agent's process stops running in the middle of a turn, alive (SIGSTOP). */
+  async frozen(c, check) {
+    for (const agent of NAMES) {
+      const threadId = await c.create(agent, `frozen ${agent}`);
+      const id = await c.say(threadId, "work 60 NEVER");
+      let pid;
+      for (let left = 40; pid === undefined && left > 0; left -= 1) {
+        await sleep(250);
+        pid = c.journal().find((entry) => entry.got === id)?.pid;
+      }
+      process.kill(pid, "SIGSTOP");
+      await sleep(1000);
+      await c.dispatch({ type: "thread.turn.interrupt", threadId });
+      const [entry] = await settle(c, [{ threadId, id, answer: "NEVER" }], 25, (e) => !e.busy);
+      check(`${agent} is frozen: Stop frees the chat`, !entry.busy, show([entry]));
+      const next = await c.say(threadId, "say AFTER-FREEZE");
+      const [after] = await settle(
+        c,
+        [{ threadId, id: next, answer: "AFTER-FREEZE" }],
+        25,
+        (e) => e.answered && !e.busy,
+      );
+      check(
+        `${agent}: …the next message is answered`,
+        after.answered && !after.busy && after.got === 1,
+        `${show([after])} ${after.error ?? ""}`,
+      );
+      const gone = () => !fs.existsSync(`/proc/${pid}/cmdline`);
+      for (let left = 60; !gone() && left > 0; left -= 1) await sleep(250);
+      check(`${agent}: …the frozen process is gone`, gone(), "");
+    }
+  },
+
+  /** The connection drops before the app hears "taken": it sends the same message again. */
+  async resend(c, check) {
+    for (const agent of NAMES) {
+      const threadId = await c.create(agent, `resend ${agent}`);
+      const commandId = randomUUID();
+      const messageId = randomUUID();
+      const id = `m${randomUUID().slice(0, 8)}`;
+      const send = () =>
+        c.dispatch({
+          type: "thread.turn.start",
+          commandId,
+          threadId,
+          message: { messageId, role: "user", text: `DO ${id} say ONCE`, attachments: [] },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+      await Promise.all([send(), send()]);
+      await sleep(300);
+      await send();
+      await settle(c, [{ threadId, id, answer: "ONCE" }], 25, (e) => e.answered && !e.busy);
+      await send();
+      await sleep(1500);
+      const [entry] = await look(c, [{ threadId, id, answer: "ONCE" }]);
+      check(
+        `${agent}: sent four times, worked on once`,
+        entry.answered && entry.got === 1 && !entry.busy,
+        show([entry]),
+      );
+    }
+  },
+
   /** The person writes again before the answer: both messages reach the agent once. */
   async steer(c, check) {
     for (const agent of NAMES) {

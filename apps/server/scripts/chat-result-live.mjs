@@ -892,7 +892,7 @@ async function main() {
     const readBack = (await a.thread(waited)).messages.at(-1).text;
     check("...and it did read the result", readBack.includes("RESULT-READ"));
   } catch (error) {
-    check("run", false, String(error));
+    check("run", false, `${error.stack} ${error.cause ?? ""}`);
   } finally {
     await restarting;
     for (const computer of [a, b, c])
