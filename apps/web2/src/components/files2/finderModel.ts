@@ -290,7 +290,7 @@ export function folderRefKey(ref: FolderRef): string {
 export function emptyFolderLine(ref: FolderRef): string {
   switch (ref.kind) {
     case "projects":
-      return "No projects yet.";
+      return "No projects yet. Press + to add one.";
     case "drive":
       return "Nothing in Uno Drive yet. Drop files here.";
     case "docs":
