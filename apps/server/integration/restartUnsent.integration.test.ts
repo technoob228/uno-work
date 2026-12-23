@@ -111,7 +111,11 @@ for (const how of ["stopped", "killed"] as const) {
           }
           // The chat has no second copy of them.
           assert.equal(thread.messages.filter(({ text }) => text === "second").length, 1);
-          assert.equal(notSentIn(thread).size, 0);
+          // The one that ran goes on by a note, or says that it was cut off.
+          assert.deepEqual(
+            [...notSentIn(thread)].map(([messageId, { cutOff }]) => [messageId, cutOff]),
+            how === "stopped" ? [] : [["msg-chat-1", true]],
+          );
 
           // Nothing is left for the next start.
           yield* after.stop;
@@ -197,7 +201,7 @@ for (const [name, change] of [
         assert.isTrue(messageId !== undefined && mark !== undefined);
         const sendAgain = after.engine.dispatch({
           type: "thread.turn.start",
-          commandId: CommandId.make(sendAgainCommandId(mark!)),
+          commandId: CommandId.make(sendAgainCommandId(mark!.id)),
           threadId: chat,
           message: { messageId: messageId!, role: "user", text: "", attachments: [] },
           resend: true,
@@ -217,6 +221,22 @@ for (const [name, change] of [
     ),
   );
 }
+
+it.live("a message from Telegram is left to the connector, which runs it again itself", () =>
+  withServices(
+    Effect.gen(function* () {
+      // It is known by its command: after a run of its own the connector's row is about the new one.
+      const { after, chat, notes } = yield* restartAfter([
+        `UPDATE orchestration_events SET command_id = 'telegram:' || command_id
+         WHERE sequence IN (SELECT sequence FROM unsent_messages)`,
+      ]);
+      yield* Effect.sleep("2 seconds");
+      assert.deepEqual(got(notes, "second"), []);
+      const thread = yield* after.waitForThread(chat, () => true);
+      assert.equal(notSentIn(thread).size, 0);
+    }),
+  ),
+);
 
 it.live("a message the person's Stop came after is theirs to send", () =>
   withServices(

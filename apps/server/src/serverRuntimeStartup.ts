@@ -541,7 +541,7 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
           ? Effect.failCause(cause)
           : Effect.logWarning("restart: could not read the messages it still held", {
               cause,
-            }).pipe(Effect.as({ messages: [], downSince: 0 })),
+            }).pipe(Effect.as({ messages: [], working: new Set<string>(), downSince: 0 })),
       ),
     );
 

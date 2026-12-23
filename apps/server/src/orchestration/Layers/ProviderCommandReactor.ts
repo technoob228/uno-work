@@ -85,14 +85,18 @@ import {
   resolvePendingHandoffSeed,
 } from "../handoff.ts";
 import { type ChatLaneContext, makeChatLanes } from "../chatLanes.ts";
-import { forgetUnsent, markHanding } from "../unsentMessages.ts";
+import { connectorWatches, forgetUnsent, markHanding, markMessage } from "../unsentMessages.ts";
 import { buildProviderContextMessages } from "../providerContextMessages.ts";
 import { makeSessionStartSlots } from "../sessionStartSlots.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { classifyOrchestrationErrorDetail as classifyProviderErrorDetail } from "../../provider/unoBilling.ts";
 import type { ProviderServiceError } from "../../provider/Errors.ts";
-import { providerFailureDetail, turnEndedInEvents } from "../../provider/startedTurn.ts";
+import {
+  providerFailureDetail,
+  RESTARTED_MID_TURN,
+  turnEndedInEvents,
+} from "../../provider/startedTurn.ts";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
 import { ProviderRegistry } from "../../provider/Services/ProviderRegistry.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
@@ -1240,6 +1244,19 @@ const make = Effect.gen(function* () {
         }),
       ),
       Effect.andThen(settleUnsent(event)),
+      Effect.andThen(
+        detail === RESTARTED_MID_TURN && turnEndedInEvents(cause) && !connectorWatches(event)
+          ? markMessage({
+              id: `cut-off:${event.sequence}`,
+              threadId,
+              messageId: event.payload.messageId,
+              cutOff: true,
+            }).pipe(
+              Effect.provideService(OrchestrationEngineService, orchestrationEngine),
+              Effect.ignore,
+            )
+          : Effect.void,
+      ),
     );
   };
 
