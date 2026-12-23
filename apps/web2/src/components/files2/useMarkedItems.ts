@@ -2,6 +2,7 @@
  * Several files at once in Files 2.0, as in Finder: ⌘-click adds, ⇧-click takes
  * the run between, ⌘A takes the folder. While something is marked, a plain
  * click marks too, and nothing opens by accident; Esc or × ends it.
+ * Only what is on screen can be marked: another search or view starts over.
  */
 import { type MouseEvent, useCallback, useMemo, useState } from "react";
 
@@ -13,6 +14,8 @@ export type MarkedMap = ReadonlyMap<string, FsItem>;
 interface Marks {
   /** The open folder; elsewhere the marks are gone. */
   readonly place: string;
+  /** What of the folder was shown: see `useMarkedItems`. */
+  readonly view: string;
   /** The column they are in; null in Icons and List. */
   readonly list: number | null;
   readonly items: MarkedMap;
@@ -37,18 +40,21 @@ export function runBetween(
   return ordered.slice(Math.min(start < 0 ? end : start, end), Math.max(start, end) + 1);
 }
 
-export function useMarkedItems(place: string) {
+/** `view`: the search and whatever else hides a part of the open folder. */
+export function useMarkedItems(place: string, view: string) {
   const [marks, setMarks] = useState<Marks | null>(null);
-  const here = marks?.place === place ? marks : null;
+  const here = marks?.place === place && marks.view === view ? marks : null;
+  // Dropped for good, not hidden: erasing the search must not bring them back.
+  if (marks?.place === place && marks.view !== view) setMarks(null);
   const items = here?.items ?? NONE;
 
   const put = useCallback(
     (list: number | null, next: Iterable<FsItem>, anchor: string | null) => {
       const map = new Map<string, FsItem>();
       for (const item of next) map.set(item.id, item);
-      setMarks(map.size > 0 ? { place, list, items: map, anchor } : null);
+      setMarks(map.size > 0 ? { place, view, list, items: map, anchor } : null);
     },
-    [place],
+    [place, view],
   );
   const clear = useCallback(() => setMarks(null), []);
 
