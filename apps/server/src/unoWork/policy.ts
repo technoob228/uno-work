@@ -118,6 +118,9 @@ export function outsideTextAsks(
 /** Said on the approval card when that is why it asks. */
 export const OUTSIDE_TEXT_NOTE = "Text from outside Uno is in this chat, so it asks first.";
 
+/** Said there when the person's own switch is why it asks (`askBefore`). */
+export const ASKED_FOR_NOTE = "You asked to be asked first (Settings → AI).";
+
 /** What the model reads when the person didn't allow a call. */
 export function refusalMessage(outcome: "denied" | "timeout", title: string): string {
   switch (outcome) {

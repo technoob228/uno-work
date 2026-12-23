@@ -58,6 +58,8 @@ function stand(
     readonly sandbox?: boolean;
     /** The person's answer when an "Cautious" assistant asks (default: Allow). */
     readonly answer?: "approved" | "denied" | "timeout" | "queued";
+    /** "Ask me first" is on for creating things. */
+    readonly askBeforeCreate?: boolean;
   } = {},
 ) {
   const stateDir = tempDir();
@@ -133,6 +135,7 @@ function stand(
         asked.push(input);
         return options.answer ?? "approved";
       }),
+    askBeforeCreate: Effect.succeed(options.askBeforeCreate === true),
   };
   const addAssistant = (projectId: string, title: string) => assistants.set(projectId, title);
   return {
@@ -431,6 +434,12 @@ describe("assistant_create: a helper never wider than its creator", () => {
     await run(full.team.create(callerOf(UNO), { name: "Scout" }));
     expect(full.asked).toEqual([]);
     expect(full.access.get(SCOUT)?.preset).toBe("full");
+
+    // …unless the person switched on "Ask me first" for creating things.
+    const picky = stand({ askBeforeCreate: true, answer: "denied" });
+    const asked = await run(picky.team.create(callerOf(UNO), { name: "Scout" }));
+    expect(asked._tag).toBe("Failure");
+    expect(picky.asked[0]!.detail).toContain("You asked to be asked first");
   });
 
   it('"Cautious" with nobody answering yet: the turn isn\'t held; a late Allow sets it up', async () => {

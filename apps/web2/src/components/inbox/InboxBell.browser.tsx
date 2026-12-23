@@ -80,7 +80,7 @@ beforeEach(() => {
 });
 
 it("a dot for news opens the list, and goes out once the list was seen", async () => {
-  await page.viewport(760, 700);
+  await page.viewport(1000, 700);
   await show([done, machines]);
   const bell = page.getByTestId("inbox-bell");
   await expect.element(bell).toHaveAttribute("aria-label", "Inbox · new");
@@ -95,7 +95,7 @@ it("a dot for news opens the list, and goes out once the list was seen", async (
 });
 
 it("a request that waits is counted, on top of the list and answered in place", async () => {
-  await page.viewport(760, 700);
+  await page.viewport(1000, 700);
   await show([done, machines, approval]);
   const bell = page.getByTestId("inbox-bell");
   await expect.element(bell).toHaveAttribute("aria-label", "Inbox · 1 waiting for you");
@@ -109,7 +109,7 @@ it("a request that waits is counted, on top of the list and answered in place", 
 });
 
 it("on the collapsed rail the list opens and stays open", async () => {
-  await page.viewport(760, 700);
+  await page.viewport(1000, 700);
   await show([done, approval], false);
   const bell = page.getByTestId("inbox-bell");
   expect(bell.elements()).toHaveLength(1);
@@ -123,7 +123,7 @@ it("on the collapsed rail the list opens and stays open", async () => {
 });
 
 it("keys and presses inside the list stay there: a filter picked by keyboard works", async () => {
-  await page.viewport(760, 700);
+  await page.viewport(1000, 700);
   await show([done, approval]);
   await page.getByTestId("inbox-bell").click();
   const list = page.getByTestId("inbox-popover");
@@ -135,7 +135,7 @@ it("keys and presses inside the list stay there: a filter picked by keyboard wor
 });
 
 it("an approval nobody answered for days doesn't call", async () => {
-  await page.viewport(760, 700);
+  await page.viewport(1000, 700);
   await show([{ ...approval, updatedAt: minutesAgo(3 * 24 * 60) }]);
   await expect
     .element(page.getByTestId("inbox-bell"))

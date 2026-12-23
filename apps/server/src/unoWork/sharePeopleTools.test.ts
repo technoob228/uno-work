@@ -141,17 +141,37 @@ const run = (name: string, deps: UnoWorkToolDeps, args: Record<string, unknown>)
 const failureText = (result: { _tag: string }) => JSON.stringify(result);
 
 describe("how to share is never a second question (22.12)", () => {
-  it("site_set_access: reading, a list, a domain and everyone all run at once", () => {
+  it("site_set_access: reading is safe, a list, a domain and everyone are a change", () => {
     const access = tool("site_set_access");
+    expect(toolLevel(access, { slug: "a" })).toBe("safe");
     for (const args of [
-      { slug: "a" },
       { slug: "a", emails: ["ana@acme.com"] },
       { slug: "a", remove: ["ana@acme.com", "acme.com"] },
       { slug: "a", domains: ["acme.com"] },
       { slug: "a", add: ["acme.com"] },
       { slug: "a", everyone: true },
     ]) {
-      expect(toolLevel(access, args), JSON.stringify(args)).toBe("safe");
+      expect(toolLevel(access, args), JSON.stringify(args)).toBe("change");
+    }
+  });
+
+  it("a chat in Ask mode still asks who may open it, as it asks for any change", async () => {
+    for (const [name, args] of [
+      ["site_set_access", { slug: "deck", everyone: true }],
+      ["site_set_password", { slug: "deck", remove: true }],
+      ["site_publish", { path: "~/deck", domains: ["acme.com"] }],
+    ] as const) {
+      const { deps, seen } = makeDeps({ console: () => view("people", ["ana@acme.com"]) });
+      await run(
+        name,
+        { ...deps, caller: { ...deps.caller, runtimeMode: "approval-required" } },
+        args,
+      );
+      expect(
+        seen.approvals.map((approval) => approval.tool),
+        name,
+      ).toEqual([name]);
+      expect(seen.approvals[0]!.sensitive).toBe(false);
     }
   });
 
@@ -177,9 +197,12 @@ describe("how to share is never a second question (22.12)", () => {
   });
 
   it("site_publish, report_publish, drive_share_link, site_set_password", () => {
-    expect(toolLevel(tool("site_publish"), { path: "~/s", emails: ["a@b.io"] })).toBe("safe");
-    expect(toolLevel(tool("site_publish"), { path: "~/s", domains: ["acme.com"] })).toBe("safe");
-    expect(toolLevel(tool("report_publish"), { path: "r.md", domains: ["acme.com"] })).toBe("safe");
+    expect(toolLevel(tool("site_publish"), { path: "~/s" })).toBe("safe");
+    expect(toolLevel(tool("report_publish"), { path: "r.md" })).toBe("safe");
+    expect(toolLevel(tool("site_publish"), { path: "~/s", emails: ["a@b.io"] })).toBe("change");
+    expect(toolLevel(tool("report_publish"), { path: "r.md", domains: ["acme.com"] })).toBe(
+      "change",
+    );
     expect(toolLevel(tool("drive_share_link"), { key: "a.pdf", emails: ["a@b.io"] })).toBe(
       "change",
     );
@@ -188,18 +211,19 @@ describe("how to share is never a second question (22.12)", () => {
     );
     const password = tool("site_set_password");
     expect(toolLevel(password, { slug: "a" })).toBe("safe");
-    expect(toolLevel(password, { slug: "a", remove: true })).toBe("safe");
-    expect(toolLevel(password, { slug: "a", replacePeople: true })).toBe("safe");
+    expect(toolLevel(password, { slug: "a", remove: true })).toBe("change");
+    expect(toolLevel(password, { slug: "a", replacePeople: true })).toBe("change");
   });
 
-  it("MCP clients don't ask on their own either: sharing is announced as read-only", () => {
+  it("MCP clients see a plain publish as read-only, a change of access as neither", () => {
     const hint = (name: string) =>
       UNO_WORK_MCP_SERVER.tools.find((entry) => entry.name === name)?.annotations;
     expect(hint("site_publish")).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(hint("report_publish")).toMatchObject({ readOnlyHint: true, destructiveHint: false });
-    expect(hint("site_set_password")).toMatchObject({ readOnlyHint: true });
-    expect(hint("site_set_access")).toMatchObject({ readOnlyHint: true });
-    expect(hint("app_share")).toMatchObject({ readOnlyHint: true });
+    // Two "read-only" calls may go out at once, and the second list would win.
+    for (const name of ["site_set_password", "site_set_access", "app_share"]) {
+      expect(hint(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    }
     expect(hint("drive_share_link")).toMatchObject({ readOnlyHint: false });
   });
 

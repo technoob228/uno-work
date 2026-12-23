@@ -214,7 +214,14 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
             <DeployApprovalCards liveOnly={filter === "needs-you"} className="px-0 pt-2" />
             {bots.length > 0 || bareThreads.length > 0 ? (
               <div className="px-3 pt-2">
-                <BotNeedsYouRows items={bots} now={now} onOpened={onClose} />
+                <BotNeedsYouRows
+                  items={bots}
+                  now={now}
+                  onOpened={() => {
+                    onClose();
+                    if (isMobile) setOpenMobile(false);
+                  }}
+                />
                 <WaitingThreadRows
                   threads={bareThreads}
                   now={now}

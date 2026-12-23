@@ -174,6 +174,7 @@ import { supportDraftTool } from "./supportDraftTool.ts";
 import { RECORDING_FRAMES, recordingFrames, recordingFramesSummary } from "./recordingFrames.ts";
 import {
   decideUnoWorkGate,
+  ASKED_FOR_NOTE,
   OUTSIDE_TEXT_NOTE,
   outsideTextAsks,
   refusalMessage,
@@ -957,14 +958,12 @@ export interface ComputerTrustGate {
   readonly trust: CallTrust;
 }
 
-/** Said on the approval card when the person's own switch is why it asks. */
-const ASKED_FOR_NOTE = "You asked to be asked first (Settings → AI).";
-
 const wantsToBeAsked = (deps: UnoWorkToolDeps, category: AsksFirstCategory) =>
   (deps.askBefore ?? Effect.succeed([])).pipe(Effect.map((list) => list.includes(category)));
 
 export function toolLevel(tool: UnoWorkTool, args: Record<string, unknown>): UnoWorkToolLevel {
-  return typeof tool.level === "function" ? tool.level(args) : tool.level;
+  const level = typeof tool.level === "function" ? tool.level(args) : tool.level;
+  return level === "safe" && changesWhoOpens(tool.name, args) ? "change" : level;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -1193,11 +1192,10 @@ const shareView = (a: MachineAppAccess) => ({
 export const reportedAppId = (id: string): string =>
   (id.startsWith("manifest:") ? id.slice("manifest:".length) : id).slice(0, REPORT_APP_ID_MAX);
 
-/** app_share / app_unshare: the control plane's list of people for one app. */
 /**
- * Calls that change who can open something. Their level is `safe` (how to
- * share is the person's word in the chat, 22.12), but an Observer changes
- * nothing: it doesn't get them.
+ * Calls of otherwise `safe` tools that change who can open something: a
+ * `change`. They run at once, like the rest of what the person asked for
+ * (22.12); a chat in Ask mode asks, an Observer doesn't get them.
  */
 export function changesWhoOpens(tool: string, args: Record<string, unknown>): boolean {
   switch (tool) {
@@ -1222,6 +1220,21 @@ export function appShareWho(args: Record<string, unknown>): string | null {
   return (str(args, "email") ?? "").trim() || null;
 }
 
+/** Tools whose calls only sometimes change access: neither read-only nor destructive for MCP clients. */
+const READS_OR_CHANGES_ACCESS: ReadonlySet<string> = new Set([
+  "app_share",
+  "site_set_access",
+  "site_set_password",
+]);
+
+/** Commands and file writes of a chat whose project is on the person's own computer. */
+const WORKSPACE_CHANGES: ReadonlySet<string> = new Set([
+  "workspace_bash",
+  "workspace_write",
+  "workspace_edit",
+]);
+
+/** app_share / app_unshare: the control plane's list of people for one app. */
 const appAccessTool = (
   deps: UnoWorkToolDeps,
   args: Record<string, unknown>,
@@ -2261,7 +2274,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "app_share",
     group: "computer",
     description:
-      'Let a teammate, a few named people or a whole company open a web app of this computer: give an email, or `domain` ("acme.com": everyone with a confirmed email there). Runs at once, no Allow. They open its https address https://<app>-<computer>.app.uno4.dev and sign in with Uno; nobody else gets in. If the app had no address, a private one opens (no port to the internet). The way to "give Andrey/Misha access", a team dashboard, an admin panel — not app_show_on_internet, not a tunnel, not Uno Sites (they only serve static files, a login or /api would break). Without email: who it is shared with and the address. They sign in with Uno by that email: no plan or payment, a new person confirms the email on the spot. A domain only from the person\'s own words, never a public mail service.',
+      'Let a teammate, a few named people or a whole company open a web app of this computer: give an email, or `domain` ("acme.com": everyone with a confirmed email there). Runs at once, no Allow. They open its https address https://<app>-<computer>.app.uno4.dev and sign in with Uno; nobody else gets in. If the app had no address, a private one opens (no port to the internet). The way to "give Ana access", a team dashboard, an admin panel — not app_show_on_internet, not a tunnel, not Uno Sites (they only serve static files, a login or /api would break). Without email: who it is shared with and the address. They sign in with Uno by that email: no plan or payment, a new person confirms the email on the spot. A domain only from the person\'s own words, never a public mail service.',
     inputSchema: {
       type: "object",
       properties: {
@@ -4470,11 +4483,9 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["path"],
       additionalProperties: false,
     },
-    // Misha 02.10: a plain static site goes up without an Allow (Unpublish is
-    // one click in Apps & sites). Opening an app or a port to the internet,
-    // removing a password and sending forms to an outside URL still ask.
-    // An "Cautious" assistant asks (the card's title). A company domain opens
-    // it to a whole company: that asks (18.12).
+    // A plain static site goes up without an Allow (02.10, Unpublish is one
+    // click in Apps & sites); with a list of people it is a change
+    // (`changesWhoOpens`). A "Cautious" assistant asks (the card's title).
     level: "safe",
     approvalTitle: (args) =>
       str(args, "slug") ? `Publish site “${str(args, "slug")}”` : "Publish a site",
@@ -4823,9 +4834,8 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["path"],
       additionalProperties: false,
     },
-    // Like a plain site: a private page goes up without an Allow. A Cautious
-    // assistant asks (`asksFirstCategory`); an Observer changes nothing. A
-    // company domain opens it to a whole company: that asks (18.12).
+    // Like a plain site: a private page goes up without an Allow; with a list
+    // of people it is a change (`changesWhoOpens`). A Cautious assistant asks.
     level: "safe",
     approvalTitle: (args) => `Publish a report: “${str(args, "title") ?? str(args, "path")}”`,
     approvalDetail: (args) =>
@@ -5040,7 +5050,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "site_forms_set",
     group: "sites",
     description:
-      "Choose where a site's form answers go: email (the account's own email works at once, another address gets a confirmation link first), telegram: true (returns a link the person opens in Telegram and presses Start), webhookUrl (https, receives JSON). An empty string switches that channel off; an omitted field stays as it is. Set this up yourself when a site has a form; never tell the person to do it by hand. Email and Telegram run right away; a webhookUrl (answers leave Uno for an outside address) waits for the person's Allow.",
+      "Choose where a site's form answers go: email (the account's own email works at once, another address gets a confirmation link first), telegram: true (returns a link the person opens in Telegram and presses Start), webhookUrl (https, receives JSON). An empty string switches that channel off; an omitted field stays as it is. Set this up yourself when a site has a form; never tell the person to do it by hand. Email and Telegram run right away; a webhookUrl sends answers out of Uno to an outside address: only one the person named.",
     inputSchema: {
       type: "object",
       properties: {
@@ -5787,7 +5797,7 @@ export function runUnoWorkTool(
       return yield* toolError(`Invalid arguments for ${tool.name}: ${problem}`);
     }
     const level = toolLevel(tool, args);
-    if ((level !== "safe" || changesWhoOpens(tool.name, args)) && deps.presetRefusal) {
+    if (level !== "safe" && deps.presetRefusal) {
       const refusal = yield* deps.presetRefusal;
       if (refusal !== null) return yield* toolError(refusal);
     }
@@ -5798,7 +5808,8 @@ export function runUnoWorkTool(
     if (tool.prepare) yield* tool.prepare(deps, args);
     const outward = asksFirstCategory(tool.name, args);
     const asking = outward !== null && deps.asksFirst ? yield* deps.asksFirst : null;
-    const askedFor = outward !== null && (yield* wantsToBeAsked(deps, outward));
+    const kind = outward ?? (WORKSPACE_CHANGES.has(tool.name) ? "my-computer" : null);
+    const askedFor = kind !== null && (yield* wantsToBeAsked(deps, kind));
     const outside =
       outsideTextAsks(tool.name, args) && deps.outsideText ? yield* deps.outsideText : false;
     if (tool.trust) {
@@ -6246,7 +6257,10 @@ export const UNO_WORK_MCP_SERVER: McpServerDefinition<UnoWorkToolDeps, UnoWorkTo
   serverInfo: { name: UNO_WORK_MCP_SERVER_NAME, version: "1.0.0" },
   instructions: MCP_INSTRUCTIONS,
   tools: UNO_WORK_TOOLS.map((tool) => {
-    const level = typeof tool.level === "function" ? null : tool.level;
+    const level =
+      typeof tool.level === "function" || READS_OR_CHANGES_ACCESS.has(tool.name)
+        ? null
+        : tool.level;
     return {
       name: tool.name,
       description: tool.description,

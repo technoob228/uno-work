@@ -257,10 +257,10 @@ export type AsksFirstCategory = AskBeforeCategory;
 export const ASKS_FIRST_CATEGORY_LABEL: Readonly<Record<AsksFirstCategory, string>> = {
   email: "Sending email",
   sites: "Publishing, changing or taking down a site",
-  internet: "Putting an app or a Spark on the internet",
-  share: "Making a share link",
+  internet: "Putting an app, a Spark or a webhook on the internet",
+  share: "Sharing a file or an app, or letting others write to an assistant",
   delete: "Deleting apps or Sparks, or cleaning up files",
-  create: "Creating databases, computers or other assistants",
+  create: "Creating databases, computers or assistants",
   "connected-apps": "Changing things in your connected apps (Gmail, Drive, Notion, GitHub)",
   "my-computer": "Running commands or changing files on your own computer",
 };
@@ -306,6 +306,7 @@ const OUTWARD_TOOLS: Readonly<Record<string, AsksFirstCategory>> = {
   db_create: "create",
   computer_create: "create",
   assistant_create: "create",
+  assistant_move: "create",
   github_pr_comment: "connected-apps",
   my_computer_run: "my-computer",
   my_computer_write_file: "my-computer",
@@ -322,6 +323,15 @@ export function asksFirstCategory(
   args: Readonly<Record<string, unknown>>,
 ): AsksFirstCategory | null {
   if (tool === "computer_cleanup") return args.apply === true ? "delete" : null;
+  // Looking at the groups is free; who the assistant answers there isn't.
+  if (tool === "assistant_groups") {
+    return Object.keys(args).some((key) => key !== "group") ? "share" : null;
+  }
+  // A public address that starts work here.
+  if (tool === "automation_create" || tool === "automation_update") {
+    const trigger = args.trigger as { readonly kind?: unknown } | null | undefined;
+    return trigger?.kind === "webhook" ? "internet" : null;
+  }
   return OUTWARD_TOOLS[tool] ?? null;
 }
 

@@ -14,7 +14,11 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { useSettingsTargetMachine } from "./SettingsScopeContext";
 import { SettingsRow } from "./settingsLayout";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 
 /** `category` switched on or off, in the order the switches are shown. */
 export function withAskBefore(
@@ -50,12 +54,17 @@ export function AskBeforeRow() {
   const supported = useHonoursAskBefore();
   const { askBefore } = useScopedSettings();
   const update = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["askBefore"]);
   const [open, setOpen] = useState(false);
   if (!supported) return null;
   return (
     <SettingsRow
       title="Ask me first"
-      description={askBeforeSummary(askBefore)}
+      description={
+        mixed
+          ? "Differs across these computers. What you switch here is set on all of them."
+          : askBeforeSummary(askBefore)
+      }
       control={
         <Button
           size="sm"

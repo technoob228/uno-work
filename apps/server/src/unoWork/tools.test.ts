@@ -487,8 +487,9 @@ describe("uno-work tool catalogue", () => {
     // How to share is never a second question (22.12): links and an app on the
     // internet follow the chat's mode, a teammate or a company just gets in.
     expect(toolLevel(tool("app_show_on_internet"), { appId: "notes" })).toBe("change");
-    expect(toolLevel(tool("app_share"), { appId: "notes", email: "a@b.io" })).toBe("safe");
-    expect(toolLevel(tool("app_share"), { appId: "notes", domain: "acme.com" })).toBe("safe");
+    expect(toolLevel(tool("app_share"), { appId: "notes" })).toBe("safe");
+    expect(toolLevel(tool("app_share"), { appId: "notes", email: "a@b.io" })).toBe("change");
+    expect(toolLevel(tool("app_share"), { appId: "notes", domain: "acme.com" })).toBe("change");
     expect(toolLevel(tool("drive_share_link"), { key: "Reports/a.md" })).toBe("change");
     expect(toolLevel(tool("file_share_link"), { path: "~/a.md" })).toBe("change");
     expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "comment" })).toBe(
@@ -533,7 +534,7 @@ describe("uno-work tool catalogue", () => {
       expect(toolLevel(tool(name), {}), name).toBe("change");
     }
     expect(toolLevel(tool("site_set_password"), { slug: "a" })).toBe("safe");
-    expect(toolLevel(tool("site_set_password"), { slug: "a", remove: true })).toBe("safe");
+    expect(toolLevel(tool("site_set_password"), { slug: "a", remove: true })).toBe("change");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", email: "me@x.io" })).toBe("safe");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", webhookUrl: "https://x.io/h" })).toBe(
       "change",
@@ -678,6 +679,24 @@ describe("approval gate", () => {
     expect(recorded.approvals).toHaveLength(2);
   });
 
+  it("Ask me first: commands of a chat whose project is on the laptop count as that computer's", async () => {
+    const seen: boolean[] = [];
+    const bash: UnoWorkTool = {
+      ...tool("workspace_bash"),
+      trust: (_deps, _args, context) =>
+        Effect.sync(() => {
+          seen.push(context.cautious);
+          return { verdict: "refuse", message: "stop here", trust: {} as never } as const;
+        }),
+    };
+    const { deps } = makeDeps({ runtimeMode: "full-access" });
+    const command = { command: "ls" };
+    await Effect.runPromise(Effect.result(runUnoWorkTool(bash, deps, command)));
+    const picky = { ...deps, askBefore: Effect.succeed(["my-computer"] as const) };
+    await Effect.runPromise(Effect.result(runUnoWorkTool(bash, picky, command)));
+    expect(seen).toEqual([false, true]);
+  });
+
   it("a chat with a stranger's text: every tool but a few reads asks, whatever the mode", async () => {
     const { deps, recorded } = makeDeps({ runtimeMode: "full-access", approval: "denied" });
     const tainted = { ...deps, outsideText: Effect.succeed(true) };
@@ -793,6 +812,16 @@ describe("approval gate", () => {
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") expect(result.failure.message).toContain("declined");
     expect(asked.recorded.actions).toEqual([]);
+  });
+
+  it("sharing an app with a company asks in Ask mode only; who has it now is a free read", async () => {
+    const { deps, recorded } = makeDeps({ runtimeMode: "approval-required", approval: "denied" });
+    const shared = await run("app_share", deps, { appId: "notes", domain: "acme.com" });
+    expect(shared._tag).toBe("Failure");
+    expect(recorded.approvals).toHaveLength(1);
+    expect(recorded.approvals[0]!.title).toContain("@acme.com");
+    await run("app_share", deps, { appId: "notes" });
+    expect(recorded.approvals).toHaveLength(1);
   });
 
   it("deleting an app's code always asks, and does nothing when declined", async () => {

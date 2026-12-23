@@ -134,6 +134,18 @@ describe("two modes (Misha 23.10)", () => {
     // Cleanup deletes only when it applies.
     expect(asksFirstCategory("computer_cleanup", { apply: true })).toBe("delete");
     expect(asksFirstCategory("computer_cleanup", {})).toBeNull();
+    // Who the assistant answers in a group, a public webhook, a move: not on its own (22.12).
+    expect(asksFirstCategory("assistant_groups", { group: "Family", access: "everyone" })).toBe(
+      "share",
+    );
+    expect(asksFirstCategory("assistant_groups", { group: "Family" })).toBeNull();
+    expect(asksFirstCategory("automation_create", { trigger: { kind: "webhook" } })).toBe(
+      "internet",
+    );
+    expect(
+      asksFirstCategory("automation_create", { trigger: { kind: "schedule", cron: "0 9 * * *" } }),
+    ).toBeNull();
+    expect(asksFirstCategory("assistant_move", { to: "stage" })).toBe("create");
     // Working on its own things runs.
     for (const tool of ["files_list", "app_start", "chat_create", "notify", "mail_read"]) {
       expect(asksFirstCategory(tool, {})).toBeNull();

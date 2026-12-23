@@ -247,6 +247,10 @@ export const AssistantTeamLive = Layer.effect(
               ).pipe(Effect.provideService(BrowserBridge, bridge.value)),
           }
         : {}),
+      askBeforeCreate: settingsService.getSettings.pipe(
+        Effect.map((settings) => settings.askBefore.includes("create")),
+        Effect.orElseSucceed(() => true),
+      ),
       // A face drawn by Uno AI for a new assistant (assistant_create `face`):
       // in the background, the emoji shows until it is saved.
       ...(Option.isSome(gatewayKey)

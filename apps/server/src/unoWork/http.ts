@@ -669,8 +669,8 @@ const makeDeps = (input: {
           owner !== null && presetAsksFirst(owner.preset) ? { name: owner.title } : null,
         ),
       ),
-      // The person's own "Ask me first" switches. Unreadable settings: ask for
-      // everything, never skip a question they switched on.
+      // The person's own "Ask me first" switches. The settings service failing:
+      // ask for every kind rather than skip a question they switched on.
       askBefore: serverSettings.getSettings.pipe(
         Effect.map((settings) => settings.askBefore),
         Effect.orElseSucceed(() => ASKS_FIRST_CATEGORIES),

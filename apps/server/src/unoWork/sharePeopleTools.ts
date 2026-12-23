@@ -571,7 +571,7 @@ export function sharePeopleTools(kit: SharePeopleToolKit): ReadonlyArray<UnoWork
           add.emails.length + add.domains.length === 0;
         return yield* fail(
           empty
-            ? "That would leave nobody on the list. To open the site to everyone, pass everyone: true (it asks the person); to take it down, site_unpublish. Nothing was changed."
+            ? "That would leave nobody on the list. Nothing was changed. Ask the person what they want instead: only on their word, everyone: true opens it to everyone or site_unpublish takes it down."
             : `${checked.problem} Nothing was changed.`,
         );
       }
