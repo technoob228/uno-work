@@ -219,6 +219,9 @@ describe("runOnboardingScan", () => {
     expect(proj.slug).toBe("alpha-api");
     expect(proj.auto_sync_eligible).toBe(true);
     expect(proj.session_count_30d).toBe(3);
+    expect(proj.session_count_14d).toBe(3);
+    expect(proj.recent_titles).toContain("Optimize Go worker pool");
+    expect(proj.recent_titles?.join()).not.toMatch(/redacted|ghp_/);
     expect(proj.git_remote).toBe("github.com/uno-hq/alpha-api");
     expect(proj.stack_hints).toEqual(["docker", "go"]);
     expect(proj.recent_commits).toHaveLength(1);

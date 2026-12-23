@@ -1,7 +1,7 @@
 /**
  * The canonical Work 2.0 first-run setup (UNO_WORK_2_CANONICAL_SCENARIO.md
- * §2) wired to the account: AI → Computers → Apps → Auto-setup with a live
- * quiz → Review → the desk with the first chat.
+ * §2) wired to the account: AI → Computers → Apps → Auto-setup → Bots → What
+ * happens now → the desk with the first chat. No step asks a question.
  *
  * Everything visual lives in `CanonOnboardingView`; this file only reads the
  * account, runs the setup and launches the workspace.
@@ -22,6 +22,7 @@ import { isElectron } from "../../../env";
 import { usePrimaryEnvironmentId } from "../../../environments/primary";
 import { readEnvironmentApi } from "../../../environmentApi";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
+import { useIsMobile } from "../../../hooks/useMediaQuery";
 import { useUpdateSettings } from "../../../hooks/useSettings";
 import { connectGithubAccount, openAuthWindow, startConnector } from "../../../lib/setupApi";
 import { newCommandId, newProjectId } from "../../../lib/utils";
@@ -36,36 +37,44 @@ import {
   buildCanonPhases,
   buildComputerRows,
   buildConnectorRows,
-  buildQuizQuestion,
   type CanonAiFamily,
   type CanonAiSourceRow,
+  botsUseOwnComputer,
   canonAiReady,
   type CanonComputeHours,
   type CanonConnectorId,
-  type CanonQuizAnswers,
-  type CanonQuizId,
+  type CanonAnswers,
+  canonQuizAnswers,
   type CanonStepId,
   canonWorkingStyle,
   canShowBotsByItself,
   canReachStep,
-  applyQuizAnswer,
   failedReads,
-  focusBotTempId,
+  type FocusBot,
+  focusBot,
   focusCandidates,
-  focusName,
+  focusProject,
   mergeSetupScans,
-  nextQuizQuestion,
-  quizPicked,
-  quizToOnboardingAnswers,
   readChipState,
   readFailureText,
   phasesBeforeBotsKnown,
+  plansSettling,
   setupRunKey,
   subscriptionNudges,
 } from "../../../uno2/onboarding/canon/canonFlow";
 import { launchCanonWorkspace } from "../../../uno2/onboarding/canon/canonLaunch";
+import {
+  clearCanonDraft,
+  readCanonDraft,
+  saveCanonDraft,
+} from "../../../uno2/onboarding/canon/canonDraft";
 import { joinNames } from "../../../uno2/onboarding/teamDesign";
-import { useCanonSetup } from "../../../uno2/onboarding/canon/useCanonSetup";
+import {
+  canonSetupHasProposal,
+  canonSetupStartedWith,
+  forgetCanonSetup,
+  useCanonSetup,
+} from "../../../uno2/onboarding/canon/useCanonSetup";
 import { languageName, localUndoStorage } from "../../../uno2/onboarding/magic/importPlan";
 import {
   collectOccupiedSummonShortcuts,
@@ -81,6 +90,7 @@ import {
 } from "../../../uno2/onboarding/connectedEnvironments";
 import {
   createDefaultQuizAnswers,
+  onboardingProjectSelectionKey,
   type OnboardingConnectedAiSourceRef,
   type OnboardingQuizAnswers,
 } from "../../../uno2/onboarding/onboardingContract";
@@ -90,9 +100,12 @@ import {
 } from "../../../uno2/onboarding/onboardingProjectSync";
 import { getSharedProactiveClient } from "../../../uno2/proactive/proactiveClient";
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
-import { SUMMON_STATE_QUERY_KEY, useSummonShortcuts } from "../../../uno2/useSummonShortcuts";
+import {
+  SUMMON_STATE_QUERY_KEY,
+  useSummonShortcuts,
+} from "../../../uno2/useSummonShortcuts";
 import { botHandIdForComputer } from "../../../uno2/useUno2Computers";
-import type { BotProfile } from "../../../uno2/types";
+import type { ExistingBotRef } from "../../../uno2/onboarding/teamDesign";
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
 import { useThisMacHelper } from "../../computersLifecycle/WhereAgentsRun";
 import {
@@ -106,6 +119,7 @@ import { toastManager } from "../../ui/toast";
 import { AddAISourceDialog, type ConnectChoice } from "../../uno2/AddAISourceDialog";
 import { planStateLine, useNowTick } from "../../uno2/AISourcesView";
 import { buildBotConnectorChoices, connectorGrantsByAccount } from "../../uno2/BotSettingsChoices";
+import { botShortcutLabel } from "../../uno2/BotShortcutHint";
 import { formatUnoAiStatusLine } from "../v2/StepConnectAi";
 import { AdvancedSshServers } from "../v2/StepEnvironments";
 import { CanonOnboardingView } from "./CanonOnboardingView";
@@ -117,13 +131,32 @@ const PROVIDER: Readonly<Record<string, OnboardingConnectedAiSourceRef["provider
   gemini: "gemini",
 };
 
+/** Opened again right where it stopped: give the computers this long to show up. */
+const RESUME_WAIT_MS = 4_000;
+
+type LaunchEnd =
+  | { readonly ok: true; readonly botId: string; readonly docId: string | null }
+  | { readonly ok: false; readonly error: string };
+
+/** The launch going on in this window. Close doesn't stop it, and a second Start can't double it. */
+let launchInFlight: Promise<LaunchEnd> | null = null;
+
 export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const rerun = props.rerun === true;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { updateSettings } = useUpdateSettings();
   const proactivityEnabled = useFeatureFlag("proactivity");
-  const [step, setStep] = useState<CanonStepId>("ai");
+  const phone = useIsMobile();
+  // Where they stopped last time, with their edits. Bots come first: without
+  // them the setup reads the chats again and goes on to that step by itself.
+  const [draft] = useState(() => readCanonDraft());
+  const [step, setStep] = useState<CanonStepId>(() =>
+    (draft?.step === "review" || draft?.step === "start") && !canonSetupHasProposal()
+      ? "setup"
+      : (draft?.step ?? "ai"),
+  );
+  const resumeTo = useRef<CanonStepId | null>(draft && step === "setup" ? draft.step : null);
 
   // ── Step 1: AI ─────────────────────────────────────────────────────────────
   const nowMs = useNowTick();
@@ -246,7 +279,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
 
   // ── Step 3: Apps ───────────────────────────────────────────────────────────
   const primaryEnvId = usePrimaryEnvironmentId();
-  const { connectors } = useWorkConnectors();
+  const { connectors, isPending: connectorsPending } = useWorkConnectors();
   const { watch: watchSignIn, stop: stopWatching } = useWorkConnectorSignInWatch();
   const connectorRows = useMemo(
     () =>
@@ -311,6 +344,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     occupiedShortcuts,
     aiPlans: aiAccount.plans,
     aiPrefs: aiAccount.prefs,
+    edits: draft?.edits,
   });
   const snap = setup.snapshot;
 
@@ -350,24 +384,24 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     return list;
   }, [unoAiReady, yourAi.plans]);
 
-  const [answers, setAnswers] = useState<CanonQuizAnswers>({});
-  const [editing, setEditing] = useState<CanonQuizId | null>(null);
+  const [answers, setAnswers] = useState<CanonAnswers>(() =>
+    draft?.focus ? { focus: draft.focus } : {},
+  );
   const baseQuiz = useRef<OnboardingQuizAnswers>(createDefaultQuizAnswers());
   const projects = useMemo(() => focusCandidates(snap.manifests, 3), [snap.manifests]);
+  const focus = focusProject(answers, projects);
   const mergedScan = useMemo(() => mergeSetupScans(snap.setupScans), [snap.setupScans]);
   const languageCode = snap.profile?.language ?? mergedScan?.language_hint?.code;
-  const quizNow = useCallback(
-    () => quizToOnboardingAnswers(baseQuiz.current, answers, projects, languageCode),
-    [answers, languageCode, projects],
-  );
-  // The model reads the quiz when it starts designing, not when the run starts.
+  const quizNow = () => canonQuizAnswers(baseQuiz.current, focus, languageCode);
+  // The model reads the answers when it starts designing, not when the run starts.
   const quizNowRef = useRef(quizNow);
   quizNowRef.current = quizNow;
 
   // The bots the person had when setup started: a retried launch must not list
   // the bots it has just created as "already yours".
-  const [botsBefore, setBotsBefore] = useState<readonly BotProfile[]>([]);
-  const existingBotNames = useMemo(() => botsBefore.map((bot) => bot.name), [botsBefore]);
+  const [botsBefore, setBotsBefore] = useState<readonly ExistingBotRef[]>(
+    () => canonSetupStartedWith() ?? [],
+  );
   const launchTried = useRef(false);
 
   const startSetup = useCallback(() => {
@@ -392,9 +426,32 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   }, [botsBefore, computers, connectedAiSources, connectors, existingBots, setup, targets]);
   // Opened before the bots were known: setup starts by itself once they are.
   const waitingForBots = step === "setup" && !snap.started;
+  // Opened right on this step after a restart: the computers, apps and plans are
+  // still coming in, and a run without them would find nothing. Once they are here,
+  // one that shows up late starts it over until the bots are on screen.
+  const [waitedForComputers, setWaitedForComputers] = useState(false);
   useEffect(() => {
-    if (waitingForBots && existingBots) startSetup();
-  }, [existingBots, startSetup, waitingForBots]);
+    if (resumeTo.current === null) return;
+    const timer = window.setTimeout(() => setWaitedForComputers(true), RESUME_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const plansComing = plansSettling({ loading: yourAi.isLoading, plans: yourAi.plans });
+  useEffect(() => {
+    if (step !== "setup" || !existingBots) return;
+    if (resumeTo.current !== null) {
+      const allHere = targets.length > 0 && !connectorsPending && !plansComing;
+      if (allHere || waitedForComputers) startSetup();
+    } else if (waitingForBots) startSetup();
+  }, [
+    connectorsPending,
+    existingBots,
+    plansComing,
+    startSetup,
+    step,
+    targets.length,
+    waitedForComputers,
+    waitingForBots,
+  ]);
   const [botsRetrying, setBotsRetrying] = useState(false);
   const botsUnread = waitingForBots && !existingBots && botsErrors > 0 && !botsRetrying;
   const retryBots = useCallback(() => {
@@ -417,13 +474,6 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     [connectedFamilies, dismissedNudges, mergedScan, snap.manifests],
   );
 
-  const questionId = editing ?? nextQuizQuestion(answers);
-  const quizView = {
-    question: questionId ? buildQuizQuestion(questionId, projects) : null,
-    answer: focusName(answers, projects) ?? null,
-    picked: questionId ? quizPicked(questionId, answers) : null,
-  };
-
   const phases = snap.started
     ? buildCanonPhases({
         reads: snap.reads,
@@ -433,6 +483,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         proposal: snap.proposal,
         designError: snap.designError,
         nothingToRead: snap.reads.length === 0,
+        existingBotNames: botsBefore.map((bot) => bot.name),
       })
     : phasesBeforeBotsKnown(botsUnread);
   const failures = botsUnread
@@ -452,6 +503,24 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     }
     return labels;
   }, [computers]);
+  const connectorAccounts = useMemo(() => {
+    const accounts: Record<string, string[]> = {};
+    for (const one of connectors) {
+      if (one.connected) (accounts[one.provider] ??= []).push(one.account ?? "");
+    }
+    return accounts;
+  }, [connectors]);
+  // Theirs are hard to keep in mind: shown next to the bot, in the desktop app only.
+  const existingShortcuts = useMemo(
+    () =>
+      Object.fromEntries(
+        botsBefore.flatMap((bot) => {
+          const label = botShortcutLabel(summon.state?.shortcuts, bot.id, { orListenKey: false });
+          return label ? [[bot.id, label] as const] : [];
+        }),
+      ),
+    [botsBefore, summon.state?.shortcuts],
+  );
   const unavailableSyncProjects = useMemo(() => {
     if (!snap.proposal) return [];
     const names = snap.proposal.projects
@@ -461,17 +530,56 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   }, [computerEnvMap, snap.proposal]);
 
   const [launching, setLaunching] = useState(false);
+  const [startTried, setStartTried] = useState(draft?.startTried === true);
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
 
-  const launch = useCallback(async () => {
-    const proposal = snap.proposal;
-    const selections = setup.selections;
-    // Plans still loading: the bots' models aren't final yet.
-    if (!proposal || !selections || launching || yourAi.isLoading) return;
-    launchTried.current = true;
+  /** Who has this week's project: shown on the last step, opened after it. */
+  const ownerOf = (slug: string | undefined): FocusBot | null =>
+    snap.proposal && setup.selections
+      ? focusBot({
+          slug,
+          proposal: snap.proposal,
+          selections: setup.selections,
+          existingBots: botsBefore,
+        })
+      : null;
+  const hadBots = botsBefore.length > 0;
+  // With bots of their own, "first" means which one opens: only projects somebody has.
+  const focusOptions = hadBots ? projects.filter((p) => ownerOf(p.slug) !== null) : projects;
+  const focusNow = focusProject(answers, focusOptions);
+  const focusOwner = ownerOf(focusNow?.slug);
+
+  const open = useRef(true);
+  const finished = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  const goToBot = (end: LaunchEnd & { readonly ok: true }) =>
+    void navigate({
+      to: "/bots/$botId",
+      params: { botId: end.botId },
+      // On a phone the panel covers the chat: the plan waits as a card in the greeting.
+      ...(end.docId && !phone ? { search: { doc: end.docId } } : {}),
+      replace: true,
+    });
+  const follow = async (going: Promise<LaunchEnd>) => {
     setLaunching(true);
     setApplyError(null);
+    const end = await going;
+    if (!open.current) return;
+    setLaunching(false);
+    if (end.ok) goToBot(end);
+    else setApplyError(end.error);
+  };
+
+  const runLaunch = async (): Promise<LaunchEnd> => {
+    const proposal = snap.proposal;
+    const selections = setup.selections;
+    if (!proposal || !selections) return { ok: false, error: "Your bots aren’t ready yet." };
     try {
       const profile = await setup.profileSettled();
       const main = proposal.bots.find((bot) => bot.is_main);
@@ -482,71 +590,92 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
       const quiz = noBrief
         ? { ...asked, enable_morning_brief: false, morning_brief_time: "off" as const }
         : asked;
-      const { apply, importWarnings } = await launchCanonWorkspace({
-        proposal,
-        selections,
-        quiz,
-        manifests: snap.manifests,
-        rerun,
-        existingBotIds: botsBefore.map((bot) => bot.id),
-        onProgress: setApplyProgress,
-        applyDeps: {
-          accountAiSetup: aiAccount.setup,
-          aiPlans: aiAccount.plans,
-          connectorGrants: (ids) =>
-            connectorGrantsByAccount(ids, buildBotConnectorChoices(connectors)),
-          ...createOnboardingProjectSyncDeps({
-            storeProjects,
-            computers,
-            manifests: snap.manifests,
-            readEnvApi: readEnvironmentApi,
-            createProjectId: newProjectId,
-            createCommandId: newCommandId,
-          }),
-          syncProactivePreferences: async ({ primaryBotId, quiz: q }) => {
-            // The proactive service is not live yet: nothing would read these.
-            if (!proactivityEnabled) return;
-            const hourMap = { "08:00": 8, "09:00": 9, "10:00": 10, off: 9 } as const;
-            const quietMap = {
-              "22:30-08:30": { start: "22:30", end: "08:30" },
-              "21:00-09:00": { start: "21:00", end: "09:00" },
-              weekends: { start: "23:00", end: "08:00" },
-              none: { start: "00:00", end: "00:00" },
-            } as const;
-            await getSharedProactiveClient().patchSettings({
-              enabled: q.enable_morning_brief && q.morning_brief_time !== "off",
-              primary_bot_id: primaryBotId,
-              timezone: q.timezone,
-              morning_brief_hour: hourMap[q.morning_brief_time],
-              morning_brief_minute: 0,
-              quiet_hours: quietMap[q.quiet_hours],
-            });
+      const launchWith = (projectAutoUnigit: Readonly<Record<string, boolean>>) =>
+        launchCanonWorkspace({
+          proposal,
+          selections: { ...selections, projectAutoUnigit },
+          quiz,
+          manifests: snap.manifests,
+          rerun,
+          existingBotIds: botsBefore.map((bot) => bot.id),
+          onProgress: setApplyProgress,
+          applyDeps: {
+            accountAiSetup: aiAccount.setup,
+            aiPlans: aiAccount.plans,
+            connectorGrants: (ids) =>
+              connectorGrantsByAccount(ids, buildBotConnectorChoices(connectors)),
+            ...createOnboardingProjectSyncDeps({
+              storeProjects,
+              computers,
+              manifests: snap.manifests,
+              readEnvApi: readEnvironmentApi,
+              createProjectId: newProjectId,
+              createCommandId: newCommandId,
+            }),
+            syncProactivePreferences: async ({ primaryBotId, quiz: q }) => {
+              // The proactive service is not live yet: nothing would read these.
+              if (!proactivityEnabled) return;
+              const hourMap = { "08:00": 8, "09:00": 9, "10:00": 10, off: 9 } as const;
+              const quietMap = {
+                "22:30-08:30": { start: "22:30", end: "08:30" },
+                "21:00-09:00": { start: "21:00", end: "09:00" },
+                weekends: { start: "23:00", end: "08:00" },
+                none: { start: "00:00", end: "00:00" },
+              } as const;
+              await getSharedProactiveClient().patchSettings({
+                enabled: q.enable_morning_brief && q.morning_brief_time !== "off",
+                primary_bot_id: primaryBotId,
+                timezone: q.timezone,
+                morning_brief_hour: hourMap[q.morning_brief_time],
+                morning_brief_minute: 0,
+                quiet_hours: quietMap[q.quiet_hours],
+              });
+            },
+            completeOnboardingSettings: async () => {
+              await updateSettings({ onboardingCompleted: true, machineOnboarded: true });
+            },
           },
-          completeOnboardingSettings: async () => {
-            await updateSettings({ onboardingCompleted: true, machineOnboarded: true });
+          setupImport: {
+            client: getSharedFluidBotsClient(),
+            undo: localUndoStorage(),
+            scan: mergedScan,
+            profile,
+            style: canonWorkingStyle(focusNow, languageName(languageCode ?? "en")),
+            // Bots they already have stay in the order they put them.
+            focusTempId:
+              !hadBots && focusOwner?.kind === "new" ? focusOwner.tempId : undefined,
           },
-        },
-        setupImport: {
-          client: getSharedFluidBotsClient(),
-          undo: localUndoStorage(),
-          scan: mergedScan,
-          profile,
-          style: canonWorkingStyle(answers, projects, languageName(languageCode ?? "en")),
-          focusTempId: focusBotTempId(proposal, answers),
-        },
-      });
+        });
+
+      let { apply, importWarnings } = await launchWith(selections.projectAutoUnigit);
+      // The bots are there; a project that can't move now must never hold the
+      // person here. It stays where it is, and they are told so.
+      const stuck = new Set(apply.completed ? [] : apply.skippedProjects);
+      if (stuck.size > 0) {
+        const off = proposal.projects
+          .filter((project) => stuck.has(project.name))
+          .flatMap((project) => [onboardingProjectSelectionKey(project), project.slug]);
+        ({ apply, importWarnings } = await launchWith({
+          ...selections.projectAutoUnigit,
+          ...Object.fromEntries(off.map((key) => [key, false])),
+        }));
+      }
 
       await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
       await queryClient.invalidateQueries({ queryKey: SUMMON_STATE_QUERY_KEY });
 
       if (!apply.completed) {
-        // The bots are there; a project that can't move must never hold the person here.
-        setApplyError(
-          apply.skippedProjects.length > 0
-            ? `${joinNames([...new Set(apply.skippedProjects)])} didn’t move to the cloud. Try again, or take ${new Set(apply.skippedProjects).size === 1 ? "it" : "them"} out above.`
-            : "Some setup steps didn’t finish. Try again to complete them.",
-        );
-        return;
+        return {
+          ok: false,
+          error: "Some setup steps didn’t finish. Try again to complete them.",
+        };
+      }
+      if (stuck.size > 0) {
+        toastManager.add({
+          type: "info",
+          title: `${joinNames([...stuck])} ${stuck.size === 1 ? "stays" : "stay"} on your computer for now`,
+          description: "The copy to the cloud didn’t start. Turn it on later on the project’s page.",
+        });
       }
       if (importWarnings.length > 0) {
         toastManager.add({
@@ -555,49 +684,89 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           description: importWarnings.join(" "),
         });
       }
-      void navigate({
-        to: "/bots/$botId",
-        params: { botId: apply.mainBotId },
-        ...(apply.starterDocId ? { search: { doc: apply.starterDocId } } : {}),
-        replace: true,
-      });
+      const focusBotId =
+        focusOwner?.kind === "new" ? apply.botIdByTempId[focusOwner.tempId] : focusOwner?.botId;
+      const botId = (hadBots ? focusBotId : undefined) ?? apply.mainBotId;
+      return {
+        ok: true,
+        botId,
+        docId: botId === apply.mainBotId ? apply.starterDocId : null,
+      };
     } catch (error) {
-      setApplyError(
-        error instanceof Error && error.message.trim()
-          ? error.message
-          : "Couldn’t launch your workspace. Try again.",
-      );
-    } finally {
-      setLaunching(false);
+      return {
+        ok: false,
+        error:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : "Couldn’t launch your workspace. Try again.",
+      };
     }
-  }, [
-    aiAccount.plans,
-    aiAccount.setup,
-    answers,
-    botsBefore,
-    computers,
-    connectors,
-    languageCode,
-    launching,
-    mergedScan,
-    navigate,
-    proactivityEnabled,
-    projects,
-    queryClient,
-    quizNow,
-    rerun,
-    setup,
-    snap.manifests,
-    snap.proposal,
-    storeProjects,
-    updateSettings,
-    yourAi.isLoading,
-  ]);
+  };
+
+  const launch = () => {
+    // Plans still loading: the bots' models aren't final yet.
+    if (!snap.proposal || !setup.selections || launchInFlight || yourAi.isLoading) return;
+    launchTried.current = true;
+    setStartTried(true);
+    const going = runLaunch().then((end) => {
+      launchInFlight = null;
+      if (end.ok) {
+        finished.current = true;
+        clearCanonDraft();
+        forgetCanonSetup();
+        // Closed meanwhile: the person is somewhere else, so tell them instead of taking them away.
+        if (!open.current) {
+          const ready = toastManager.add({
+            type: "success",
+            title: "Your bots are ready",
+            actionProps: {
+              children: "Open",
+              onClick: () => {
+                toastManager.close(ready);
+                goToBot(end);
+              },
+            },
+          });
+        }
+      }
+      return end;
+    });
+    launchInFlight = going;
+    void follow(going);
+  };
+  // Closed while it was starting and opened again: wait for the same one.
+  const followRef = useRef(follow);
+  followRef.current = follow;
+  useEffect(() => {
+    if (launchInFlight) void followRef.current(launchInFlight);
+  }, []);
+
+  // ── Coming back ────────────────────────────────────────────────────────────
+  const { edits } = setup;
+  useEffect(() => {
+    // Nothing chosen yet: just looking in leaves no trace.
+    if (finished.current || (step === "ai" && !draft)) return;
+    saveCanonDraft({
+      step: resumeTo.current ?? step,
+      focus: answers.focus,
+      edits,
+      ...(startTried ? { startTried } : {}),
+    });
+  }, [answers.focus, draft, edits, startTried, step]);
 
   const later = useCallback(async () => {
-    if (!rerun) await updateSettings({ onboardingCompleted: true, machineOnboarded: true });
+    // Also when it was opened from Settings: on a device that never finished a
+    // first setup, Close would otherwise lead straight back here.
+    await updateSettings({ onboardingCompleted: true, machineOnboarded: true });
     void navigate({ to: "/", replace: true });
-  }, [navigate, rerun, updateSettings]);
+    if (step !== "ai" && !launchInFlight) {
+      toastManager.add({
+        type: "info",
+        title: "Your setup is saved",
+        description: "Go on from here any time: Settings, App, Workspace setup.",
+      });
+    }
+  }, [navigate, step, updateSettings]);
 
   const shownProposal = useRef<unknown>(null);
 
@@ -608,24 +777,27 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   };
   const go = (target: CanonStepId) => {
     if (!canReachStep(target, gate)) return;
+    resumeTo.current = null;
     if (target === "setup") startSetup();
     if (target === "review") shownProposal.current = snap.proposal;
     setStep(target);
   };
-  // A proposal that went away (a new run) can't stay on Review.
+  // A proposal that went away (a new run) can't stay on Bots or Start. Right
+  // after opening, the person's choices take one more moment than the bots.
+  const botsGone = !snap.proposal;
   useEffect(() => {
-    if (step === "review" && !gate.proposalReady && !launching) setStep("setup");
-  }, [gate.proposalReady, launching, step]);
+    if ((step === "review" || step === "start") && botsGone && !launching && !finished.current) {
+      setStep("setup");
+    }
+  }, [botsGone, launching, step]);
 
-  // The question is answered and the bots are ready: show them, no extra click.
-  // Once per proposal, so Back to this step stays here. While the question is
-  // open, a subscription is offered or something couldn't be read, the person
-  // moves on by the button.
+  // The bots are ready: show them, no extra click. Once per proposal, so Back
+  // to this step stays here. While a subscription is offered or something
+  // couldn't be read, the person moves on by the button.
   const readyToShow =
     step === "setup" &&
     canShowBotsByItself({
       proposalReady: gate.proposalReady,
-      questionOpen: questionId !== null,
       nudges: nudges.length,
       reads: snap.reads,
       designing: snap.designing,
@@ -635,7 +807,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     if (!readyToShow || shownProposal.current === snap.proposal) return;
     const timer = window.setTimeout(() => {
       shownProposal.current = snap.proposal;
-      setStep("review");
+      setStep(resumeTo.current === "start" ? "start" : "review");
+      resumeTo.current = null;
     }, 900);
     return () => window.clearTimeout(timer);
   }, [readyToShow, snap.proposal]);
@@ -693,12 +866,6 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           designError: snap.designError,
           designing: snap.designing,
           nudges,
-          quiz: quizView,
-          onAnswer: (id, optionId, text) => {
-            setAnswers((prev) => applyQuizAnswer(prev, id, optionId, text));
-            setEditing(null);
-          },
-          onChangeAnswer: setEditing,
           onRetry: botsUnread ? retryBots : setup.retry,
           onContinueWithout: setup.continueWithout,
           onConnectNudge: setAiDialog,
@@ -711,19 +878,47 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                 selections: setup.selections,
                 manifests: snap.manifests,
                 computerLabels,
-                unavailableSyncProjects,
-                existingBotNames,
+                connectorAccounts,
+                existingBots: botsBefore,
+                existingShortcuts,
                 accountSetup: aiAccount.setup,
                 aiPlans: aiAccount.plans,
                 modelsLoading: yourAi.isLoading,
                 shortcutConflicts: setup.shortcutConflicts,
-                launching,
-                applyProgress,
-                applyError,
                 onUpdateBot: setup.updateBot,
                 onPickBotModel: setup.pickBotModel,
+                onExtendBot: setup.setExtension,
+              }
+            : null
+        }
+        start={
+          snap.proposal && setup.selections
+            ? {
+                proposal: snap.proposal,
+                selections: setup.selections,
+                manifests: snap.manifests,
+                computerLabels,
+                unavailableSyncProjects,
+                hasComputer: botsUseOwnComputer({
+                  proposal: snap.proposal,
+                  selections: setup.selections,
+                  existingBots: botsBefore,
+                }),
+                focus: {
+                  options: focusOptions,
+                  picked: focusNow?.slug ?? null,
+                  effect:
+                    hadBots && focusOwner
+                      ? `${focusOwner.name} has it. Its chat opens as soon as setup is done.`
+                      : "Uno’s plan for your first week starts with it.",
+                },
+                launching,
+                startTried,
+                applyProgress,
+                applyError,
                 onToggleProject: setup.toggleProject,
-                onLaunch: () => void launch(),
+                onPickFocus: (slug) => setAnswers({ focus: slug }),
+                onLaunch: launch,
               }
             : null
         }

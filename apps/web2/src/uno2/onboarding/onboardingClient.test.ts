@@ -591,12 +591,14 @@ describe("Onboarding client & contract", () => {
       existing_bot_ids: [],
     });
 
+    // The main bot gets every computer, a project bot only those its project lives on.
+    expect(proposal.bots.find((bot) => bot.is_main)?.allowed_computers).toEqual([
+      "ephemeral",
+      "computer:395",
+      "computer:mac-mikhail",
+    ]);
     for (const bot of proposal.bots) {
-      expect(bot.allowed_computers).toEqual([
-        "ephemeral",
-        "computer:395",
-        "computer:mac-mikhail",
-      ]);
+      if (!bot.is_main) expect(bot.allowed_computers).toEqual(["ephemeral"]);
       expect(bot.allowed_computers).not.toContain("computer:11111111-2222-4333-8444-555555555555");
       expect(bot.allowed_computers).not.toContain("computer:22222222-3333-4444-8555-666666666666");
       expect(bot.allowed_computers).not.toContain("computer:33333333-4444-4555-8666-777777777777");
@@ -951,11 +953,8 @@ describe("who designed the team", () => {
     });
     expect(send).not.toHaveBeenCalled();
     expect(res.source).toBe("fallback");
-    expect(res.proposal.bots.map((b) => b.name)).toEqual(["Boss", "seersite", "Inbox"]);
-    expect(newBotsIn(res.proposal.bots, ["Boss", "Cooper"]).map((b) => b.name)).toEqual([
-      "seersite",
-      "Inbox",
-    ]);
+    expect(res.proposal.bots.map((b) => b.name)).toEqual(["Boss", "Inbox"]);
+    expect(newBotsIn(res.proposal.bots, ["Boss", "Cooper"]).map((b) => b.name)).toEqual(["Inbox"]);
   });
 
   it("desktop: a plain JSON answer works too", async () => {
@@ -974,8 +973,7 @@ describe("who designed the team", () => {
       expect(res.source).toBe("fallback");
       expect(res.proposal.bots.map((b) => b.name)).toEqual([
         "Uno",
-        "uno-project",
-        "seersite",
+        "Uno Project",
         "Inbox",
       ]);
     }

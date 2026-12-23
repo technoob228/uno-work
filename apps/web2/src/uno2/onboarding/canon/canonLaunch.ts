@@ -3,8 +3,8 @@
  * secrets), first dialog and starting workspace from the proposal, then
  * carry the person's agent setup (rules, skills, connections, memory) and
  * their quiz answers into the bots it created. Both parts are additive and
- * journaled, so Retry continues where it stopped. Neither writes to the bots
- * the person already had.
+ * journaled, so Retry continues where it stopped. A bot the person already had
+ * gets only the projects they saw and left on, nothing else.
  *
  * @module uno2/onboarding/canon/canonLaunch
  */
@@ -44,7 +44,7 @@ export interface CanonLaunchInput {
   readonly quiz: OnboardingQuizAnswers;
   readonly manifests: readonly OnboardingScanManifestV1[];
   readonly rerun: boolean;
-  /** The bots the person had when setup started: they stay exactly as they are. */
+  /** The bots the person had when setup started: only the agreed projects are added to them. */
   readonly existingBotIds: readonly string[];
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
   readonly applyDeps: OnboardingApplyDeps;

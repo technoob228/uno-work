@@ -19,7 +19,7 @@ import {
   useNavigate,
 } from "@tanstack/react-router";
 import { usePlanLimitsFollowSignIns } from "../planRoom/usePlanLimitsFollowSignIns";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { APP_DISPLAY_NAME } from "../branding";
@@ -62,10 +62,20 @@ import {
 } from "../components/ui/toast";
 import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { readLocalApi } from "../localApi";
-import { ensureClientSettingsHydrated, getClientSettings, useSettings } from "../hooks/useSettings";
+import {
+  ensureClientSettingsHydrated,
+  getClientSettings,
+  useSettings,
+  useUpdateSettings,
+} from "../hooks/useSettings";
 import { useFeatureFlag } from "../hooks/useFeatureFlags";
 import { resolveFeatureFlag } from "../featureFlags";
-import { decideFirstRunSetup, hasSeenWork2Setup } from "../components/onboarding/work2SetupOnce";
+import {
+  decideDeviceSetup,
+  decideFirstRunSetup,
+  hasSeenWork2Setup,
+  work2SetupSeenPatch,
+} from "../components/onboarding/work2SetupOnce";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKeyFromPath,
@@ -315,7 +325,15 @@ function RootRouteScreens() {
         return <Navigate to="/setup" search={{ step: "welcome" }} replace />;
       }
     } else {
-      return <Navigate to="/onboarding" replace />;
+      return (
+        <ToastProvider>
+          <AnchoredToastProvider>
+            {primaryEnvironmentAuthenticated ? <ServerStateBootstrap /> : null}
+            <EnvironmentConnectionManagerBootstrap />
+            <FirstRunOnThisDevice />
+          </AnchoredToastProvider>
+        </ToastProvider>
+      );
     }
   }
   if (
@@ -412,6 +430,32 @@ function RootRouteScreens() {
       </AnchoredToastProvider>
     </ToastProvider>
   );
+}
+
+/** How long a new device waits for the computer to say whether it is set up. */
+const DEVICE_SETUP_WAIT_MS = 6_000;
+
+/**
+ * This browser has never been through the setup. The computer may have been:
+ * then remember it here too, and the screen the person opened shows itself.
+ */
+function FirstRunOnThisDevice() {
+  const { updateSettings } = useUpdateSettings();
+  const machineOnboarded = useServerConfig()?.settings.machineOnboarded ?? null;
+  const [gaveUp, setGaveUp] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setGaveUp(true), DEVICE_SETUP_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const decision = decideDeviceSetup({ machineOnboarded, gaveUp });
+  useEffect(() => {
+    if (decision !== "enter") return;
+    void updateSettings({
+      onboardingCompleted: true,
+      ...work2SetupSeenPatch(getClientSettings().featureFlags),
+    });
+  }, [decision, updateSettings]);
+  return decision === "setup" ? <Navigate to="/onboarding" replace /> : <SplashScreen />;
 }
 
 function SummonMainWindowBridge() {

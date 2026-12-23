@@ -479,10 +479,19 @@ export function PlacesSidebar(props: {
   );
 }
 
-/** Icons, List or Columns. */
-export function ViewSwitch(props: {
+// ── Icons / List / Columns ───────────────────────────────────────────────────
+
+const VIEW_MODES = [
+  ["icons", LayoutGridIcon, "Icons"],
+  ["list", ListIcon, "List"],
+  ["columns", Columns3Icon, "Columns"],
+] as const;
+
+/** The view switch of the header. A phone has no Columns: there is no room for a second one. */
+export function FinderViewSwitch(props: {
   readonly mode: FinderViewMode;
-  readonly onMode: (mode: FinderViewMode) => void;
+  readonly withColumns: boolean;
+  readonly onChange: (mode: FinderViewMode) => void;
 }) {
   return (
     <div
@@ -490,32 +499,28 @@ export function ViewSwitch(props: {
       role="radiogroup"
       aria-label="View"
     >
-      {(
-        [
-          ["icons", LayoutGridIcon, "Icons"],
-          ["list", ListIcon, "List"],
-          ["columns", Columns3Icon, "Columns"],
-        ] as const
-      ).map(([mode, Icon, label]) => (
-        <button
-          key={mode}
-          type="button"
-          role="radio"
-          aria-checked={props.mode === mode}
-          aria-label={label}
-          title={label}
-          data-testid={`files2-view-${mode}`}
-          onClick={() => props.onMode(mode)}
-          className={cn(
-            "inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-md transition-colors [&_svg]:size-3.5",
-            props.mode === mode
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Icon />
-        </button>
-      ))}
+      {VIEW_MODES.filter(([mode]) => props.withColumns || mode !== "columns").map(
+        ([mode, Icon, label]) => (
+          <button
+            key={mode}
+            type="button"
+            role="radio"
+            aria-checked={props.mode === mode}
+            aria-label={label}
+            title={label}
+            data-testid={`files2-view-${mode}`}
+            onClick={() => props.onChange(mode)}
+            className={cn(
+              "inline-flex h-6 w-7 cursor-pointer items-center justify-center rounded-md transition-colors [&_svg]:size-3.5",
+              props.mode === mode
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Icon />
+          </button>
+        ),
+      )}
     </div>
   );
 }

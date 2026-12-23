@@ -112,7 +112,6 @@ import {
 import {
   PlacesSidebar,
   ResizeHandle,
-  ViewSwitch,
   clamp,
   readStoredJson,
   useElementWidth,
@@ -120,6 +119,7 @@ import {
   useStoredWidth,
   writeStoredJson,
   type ResizeCssVarTarget,
+  FinderViewSwitch,
 } from "./FinderChrome";
 import type { CloudProject } from "../../uno2/projectStoreClient";
 import { CloudFileViewer } from "./CloudFileViewer";
@@ -154,6 +154,7 @@ import {
   type FinderViewMode,
   cloudFolderIn,
   emptyFolderLine,
+  type FolderRef,
   type PlaceEntry,
 } from "./finderModel";
 import {
@@ -447,7 +448,9 @@ export function Uno2FilesView() {
   const trimmedQuery = query.trim();
   const [debouncedQuery] = useDebouncedValue(trimmedQuery, { wait: FILES2_SEARCH_DEBOUNCE_MS });
   const flat = location.place === "recents" || location.place === "shared" || trimmedQuery !== "";
-  const effectiveMode: FinderViewMode = flat && viewMode === "columns" ? "list" : viewMode;
+  // Columns need width: on a phone one column took half the screen and left the rest blank.
+  const effectiveMode: FinderViewMode =
+    (flat || narrow) && viewMode === "columns" ? "list" : viewMode;
 
   // ── The open folder's listing (Icons, List) ──
   const listingInput = useMemo(
@@ -1294,8 +1297,6 @@ export function Uno2FilesView() {
       </ul>
     ) : null;
 
-  const viewSwitch = <ViewSwitch mode={viewMode} onMode={setViewMode} />;
-
   const newMenu = canWrite ? (
     <Menu>
       <MenuTrigger
@@ -1451,7 +1452,7 @@ export function Uno2FilesView() {
         >
           <ArrowLeftIcon />
         </Button>
-        {fileBeside && history.index >= history.entries.length - 1 ? null : (
+        {narrow || (fileBeside && history.index >= history.entries.length - 1) ? null : (
           <Button
             size="icon-sm"
             variant="ghost"
@@ -1574,7 +1575,13 @@ export function Uno2FilesView() {
             compact={width < 900}
           />
         ) : null}
-        {hasOpenPreview ? null : viewSwitch}
+        {hasOpenPreview ? null : (
+          <FinderViewSwitch
+            mode={narrow ? effectiveMode : viewMode}
+            withColumns={!narrow}
+            onChange={setViewMode}
+          />
+        )}
         <div className={cn("relative", hasOpenPreview && "hidden")}>
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -1588,7 +1595,7 @@ export function Uno2FilesView() {
             }}
             placeholder="Search"
             aria-label="Search"
-            className={cn("ps-6", width < 900 ? "w-28" : "w-44")}
+            className={cn("ps-6", narrow ? "w-24" : width < 900 ? "w-28" : "w-44")}
             data-testid="files2-search"
           />
         </div>

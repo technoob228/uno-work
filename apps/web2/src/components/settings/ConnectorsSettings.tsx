@@ -325,7 +325,7 @@ function BotsWhoCanUseConnectors() {
           className="flex w-full cursor-pointer items-center gap-3 border-t border-border/60 px-4 py-2.5 text-left first:border-t-0 hover:bg-accent/40 sm:px-5"
         >
           <BotMonogram name={bot.name} size="md" />
-          <span className="w-28 shrink-0 truncate text-sm font-medium">{bot.name}</span>
+          <span className="w-28 shrink-0 truncate text-sm font-medium sm:w-44">{bot.name}</span>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             {botConnectorsLine(bot.connectors, severalAccounts)}
           </span>

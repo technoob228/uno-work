@@ -1,13 +1,12 @@
 /**
- * Last step · Your bots. One card per bot: what it does, why this person gets
- * it, which projects it sees and what it can use. Everything on a card is a
- * chip that one click takes away and one click brings back. Below, two plain
- * lines: how bots live, and which projects move to the cloud.
+ * Your bots. One card per new bot: what it does, why this person gets it (their
+ * own chats), which projects it sees and what it can use. Under them, the bots
+ * the person already has and the projects those get. Everything is a chip that
+ * one click takes away and one click brings back.
  *
  * @module components/onboarding/canon/CanonTeamStep
  */
-import { CheckIcon, CloudIcon, PlusIcon, ZapIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { isElectron } from "../../../env";
 import { cn } from "../../../lib/utils";
@@ -19,69 +18,42 @@ import {
   type YourAiPlan,
 } from "../../../uno2/aiSetup.logic";
 import type {
-  OnboardingApplyProgress,
   OnboardingBotReviewOverride,
   OnboardingReviewSelections,
 } from "../../../uno2/onboarding/onboardingApply";
-import {
-  onboardingProjectSelectionKey,
-  type OnboardingProposalV1,
-  type OnboardingProposedBot,
-  type OnboardingScanManifestV1,
+import type {
+  OnboardingProposalV1,
+  OnboardingProposedBot,
+  OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
 import { WHAT_SETUP_READS } from "../../../uno2/onboarding/canon/canonFlow";
 import {
+  type BotExtension,
   botReason,
-  botsLiveLine,
   connectorTitle,
+  type ExistingBotRef,
+  extensionReason,
   joinNames,
   newBotsIn,
   teamLead,
 } from "../../../uno2/onboarding/teamDesign";
+import { Kbd } from "../../ui/kbd";
 import { Skeleton } from "../../ui/skeleton";
 import { Switch } from "../../ui/switch";
 import { AiRolePicker } from "../../uno2/AiModelPicker";
-import { BotMonogram, QuietButton, TextAction } from "../../uno2/uno2Layout";
+import { BotMonogram, TextAction, Uno2Section } from "../../uno2/uno2Layout";
 import { ScanAuditDialog } from "../v2/StepAutoSetup";
 import { ShortcutCapturePill } from "../v2/StepReviewLaunch";
+import { AccessChip } from "./AccessChip";
 import { CanonStepTitle } from "./CanonShell";
-
-/** One thing a bot gets. On: a check, a click takes it away. Off: a plus, a click brings it back. */
-function AccessChip(props: {
-  readonly label: string;
-  readonly on: boolean;
-  readonly disabled?: boolean | undefined;
-  readonly title?: string | undefined;
-  readonly testId: string;
-  readonly onToggle: (on: boolean) => void;
-}) {
-  const Icon = props.on ? CheckIcon : PlusIcon;
-  return (
-    <button
-      type="button"
-      aria-pressed={props.on}
-      disabled={props.disabled}
-      title={props.title}
-      data-testid={props.testId}
-      onClick={() => props.onToggle(!props.on)}
-      className={cn(
-        "inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors disabled:cursor-default disabled:opacity-60",
-        props.on
-          ? "border-border bg-background text-foreground hover:bg-muted/60"
-          : "border-dashed border-border bg-transparent text-muted-foreground hover:text-foreground",
-      )}
-    >
-      <Icon className={cn("size-3 shrink-0", props.on && "text-success")} aria-hidden />
-      <span className="truncate">{props.label}</span>
-    </button>
-  );
-}
 
 function CardRow(props: { readonly label: string; readonly children: ReactNode }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="w-14 shrink-0 pt-1.5 text-xs text-muted-foreground">{props.label}</span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{props.children}</div>
+      <span className="w-16 shrink-0 pt-1.5 text-xs text-muted-foreground">{props.label}</span>
+      <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        {props.children}
+      </div>
     </div>
   );
 }
@@ -95,6 +67,8 @@ function BotCard(props: {
   readonly override: OnboardingBotReviewOverride;
   readonly reason: string | null;
   readonly projectName: (slug: string) => string;
+  readonly computerName: (hand: string) => string;
+  readonly connectorAccounts: Readonly<Record<string, readonly string[]>>;
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
   readonly modelsLoading: boolean;
@@ -110,7 +84,6 @@ function BotCard(props: {
     ? withPick(props.accountSetup, "work", override.modelPick, props.aiPlans).work
     : props.accountSetup.work;
   const ownComputers = bot.allowed_computers.filter(isOwnComputer);
-  const computersOn = override.allowed_computers.some(isOwnComputer);
   const connectors = [...new Set(bot.connectors)];
   const schedules = bot.starter_schedules.filter((s) => s.enabled);
   const skipped = override.skipped_schedules ?? [];
@@ -169,39 +142,55 @@ function BotCard(props: {
               ))}
             </CardRow>
           ) : null}
-          {connectors.length + ownComputers.length + schedules.length > 0 ? (
+          {connectors.length + ownComputers.length > 0 ? (
             <CardRow label="Can use">
-              {connectors.map((connector) => (
+              {connectors.map((connector) => {
+                const accounts = props.connectorAccounts[connector] ?? [];
+                return (
+                  <AccessChip
+                    key={connector}
+                    // Two Google accounts: the bot gets both, so the chip says so.
+                    label={
+                      accounts.length > 1
+                        ? `${connectorTitle(connector)} · ${accounts.length} accounts`
+                        : connectorTitle(connector)
+                    }
+                    title={accounts.length > 1 ? accounts.join(", ") : undefined}
+                    on={override.connectors.includes(connector)}
+                    testId={`team-app-${id}-${connector}`}
+                    onToggle={(on) =>
+                      props.onUpdate({
+                        connectors: on
+                          ? connectors.filter(
+                              (c) => c === connector || override.connectors.includes(c),
+                            )
+                          : without(override.connectors, connector),
+                      })
+                    }
+                  />
+                );
+              })}
+              {ownComputers.map((hand) => (
                 <AccessChip
-                  key={connector}
-                  label={connectorTitle(connector)}
-                  on={override.connectors.includes(connector)}
-                  testId={`team-app-${id}-${connector}`}
+                  key={hand}
+                  label={props.computerName(hand)}
+                  on={override.allowed_computers.includes(hand)}
+                  testId={`team-computer-${id}-${hand}`}
                   onToggle={(on) =>
                     props.onUpdate({
-                      connectors: on
-                        ? connectors.filter(
-                            (c) => c === connector || override.connectors.includes(c),
+                      allowed_computers: on
+                        ? bot.allowed_computers.filter(
+                            (one) => one === hand || override.allowed_computers.includes(one),
                           )
-                        : without(override.connectors, connector),
+                        : without(override.allowed_computers, hand),
                     })
                   }
                 />
               ))}
-              {ownComputers.length > 0 ? (
-                <AccessChip
-                  label={ownComputers.length === 1 ? "Your computer" : "Your computers"}
-                  on={computersOn}
-                  testId={`team-computers-${id}`}
-                  onToggle={(on) =>
-                    props.onUpdate({
-                      allowed_computers: on
-                        ? bot.allowed_computers
-                        : override.allowed_computers.filter((hand) => !isOwnComputer(hand)),
-                    })
-                  }
-                />
-              ) : null}
+            </CardRow>
+          ) : null}
+          {schedules.length > 0 ? (
+            <CardRow label="Will do">
               {schedules.map((schedule) => (
                 <AccessChip
                   key={schedule.name}
@@ -252,50 +241,100 @@ function BotCard(props: {
   );
 }
 
+/** A bot the person has: what it gets now, and why. Its own setup is not touched. */
+function ExtensionRow(props: {
+  readonly extension: BotExtension;
+  readonly projects: readonly string[];
+  readonly reason: string;
+  readonly shortcut: string | null;
+  readonly projectName: (slug: string) => string;
+  readonly onChange: (projects: readonly string[]) => void;
+}) {
+  const { extension } = props;
+  return (
+    <div
+      className="flex items-start gap-3 px-5 py-4"
+      data-testid={`team-extension-${extension.bot_id}`}
+    >
+      <BotMonogram
+        name={extension.name}
+        bot={{ id: extension.bot_id, emoji: extension.emoji ?? null }}
+        size="md"
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex min-w-0 items-center justify-between gap-3">
+          <h3 className="truncate text-sm font-semibold text-foreground">{extension.name}</h3>
+          {props.shortcut ? <Kbd>{props.shortcut}</Kbd> : null}
+        </div>
+        <CardRow label="Also sees">
+          {extension.projects.map((slug) => (
+            <AccessChip
+              key={slug}
+              label={props.projectName(slug)}
+              on={props.projects.includes(slug)}
+              testId={`team-extend-${extension.bot_id}-${slug}`}
+              onToggle={(on) =>
+                props.onChange(
+                  on
+                    ? extension.projects.filter((s) => s === slug || props.projects.includes(s))
+                    : without(props.projects, slug),
+                )
+              }
+            />
+          ))}
+        </CardRow>
+        <p className="text-[0.8125rem] leading-snug text-muted-foreground">{props.reason}</p>
+      </div>
+    </div>
+  );
+}
+
 export interface CanonTeamStepProps {
   readonly proposal: OnboardingProposalV1;
   readonly selections: OnboardingReviewSelections;
   readonly manifests: readonly OnboardingScanManifestV1[];
-  /** Names of the bots the person already has: kept, never shown as new. */
-  readonly existingBotNames: readonly string[];
+  /** The bots the person already has: kept, never shown as new. */
+  readonly existingBots: readonly ExistingBotRef[];
+  /** Their shortcuts in the desktop app, shown quietly so they are easy to remember. */
+  readonly existingShortcuts: Readonly<Record<string, string>>;
   readonly computerLabels: Readonly<Record<string, string>>;
-  /** Projects on a computer that isn't connected now: they can't move to the cloud yet. */
-  readonly unavailableSyncProjects: readonly string[];
+  /** App → its accounts: with more than one, a bot gets them all. */
+  readonly connectorAccounts: Readonly<Record<string, readonly string[]>>;
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
   readonly modelsLoading?: boolean | undefined;
   readonly shortcutConflicts: Readonly<Record<string, readonly string[]>>;
   readonly showDesktopShortcuts?: boolean | undefined;
-  readonly launching: boolean;
-  readonly applyProgress: OnboardingApplyProgress | null;
-  readonly applyError: string | null;
   readonly onUpdateBot: (tempId: string, patch: Partial<OnboardingBotReviewOverride>) => void;
   readonly onPickBotModel: (tempId: string, pick: AiPick | null) => void;
-  readonly onToggleProject: (key: string, on: boolean) => void;
-  readonly onLaunch: () => void;
+  readonly onExtendBot: (botId: string, projects: readonly string[]) => void;
 }
 
 export function CanonTeamStep(props: CanonTeamStepProps) {
   const [auditOpen, setAuditOpen] = useState(false);
-  // Right above the button that was pressed, and scrolled to if it is off screen.
-  const error = props.launching ? null : props.applyError;
-  const errorRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
-  }, [error]);
-  const bots = newBotsIn(props.proposal.bots, props.existingBotNames);
-  const { projects } = props.proposal;
-  const nameBySlug = new Map(projects.map((p) => [p.slug, p.name] as const));
-  const slugCount = (slug: string) => projects.filter((p) => p.slug === slug).length;
-  const hasComputer = props.proposal.bots.some((b) => b.allowed_computers.some(isOwnComputer));
+  const { existingBots } = props;
+  const bots = newBotsIn(
+    props.proposal.bots,
+    existingBots.map((bot) => bot.name),
+  );
+  const extensions = props.proposal.bot_extensions ?? [];
+  const extended = new Set(extensions.map((one) => one.bot_id));
+  const unchanged = existingBots.filter((bot) => !extended.has(bot.id)).map((bot) => bot.name);
+  const nameBySlug = new Map([
+    ...props.manifests.flatMap((m) => m.projects.map((p) => [p.slug, p.name] as const)),
+    ...props.proposal.projects.map((p) => [p.slug, p.name] as const),
+  ]);
+  const projectName = (slug: string) => nameBySlug.get(slug) ?? slug;
 
   return (
     <div className="flex flex-col gap-6" data-testid="canon-step-review">
       <CanonStepTitle
-        title={props.existingBotNames.length > 0 ? "Your new bots" : "Meet your bots"}
+        title={existingBots.length > 0 ? "Your bots" : "Meet your bots"}
         lead={
           <>
-            {teamLead(props.manifests)}{" "}
+            {existingBots.length > 0 && bots.length + extensions.length === 0
+              ? `${joinNames(existingBots.map((bot) => bot.name))} already cover your work. Nothing to add.`
+              : teamLead(props.manifests, { newBots: bots.length, extended: extensions.length })}{" "}
             {props.manifests.length > 0 ? (
               <TextAction onClick={() => setAuditOpen(true)} data-testid="team-open-audit">
                 What it read
@@ -305,97 +344,55 @@ export function CanonTeamStep(props: CanonTeamStepProps) {
         }
       />
 
-      {props.existingBotNames.length > 0 ? (
-        <p className="text-sm text-foreground" data-testid="team-kept">
-          {bots.length > 0
-            ? `You keep ${joinNames(props.existingBotNames)}.`
-            : `${joinNames(props.existingBotNames)} already cover this work. Nothing to add.`}
-        </p>
+      {bots.length > 0 ? (
+        <div className="flex flex-col gap-3" data-testid="team-bots">
+          {bots.map((bot) => {
+            const override = props.selections.bots[bot.temp_id];
+            return override ? (
+              <BotCard
+                key={bot.temp_id}
+                bot={bot}
+                override={override}
+                // The main bot's reason counts what it sees now; a project bot's says why it is offered.
+                reason={botReason(
+                  bot.is_main ? { ...bot, projects: override.projects } : bot,
+                  props.manifests,
+                )}
+                projectName={projectName}
+                computerName={(hand) => props.computerLabels[hand] ?? "Your computer"}
+                connectorAccounts={props.connectorAccounts}
+                accountSetup={props.accountSetup}
+                aiPlans={props.aiPlans}
+                modelsLoading={props.modelsLoading === true}
+                showShortcut={props.showDesktopShortcuts ?? isElectron}
+                shortcutTaken={Boolean(props.shortcutConflicts[bot.temp_id]?.length)}
+                onUpdate={(patch) => props.onUpdateBot(bot.temp_id, patch)}
+                onPickModel={(pick) => props.onPickBotModel(bot.temp_id, pick)}
+              />
+            ) : null;
+          })}
+        </div>
       ) : null}
 
-      <div className="flex flex-col gap-3" data-testid="team-bots">
-        {bots.map((bot) => {
-          const override = props.selections.bots[bot.temp_id];
-          return override ? (
-            <BotCard
-              key={bot.temp_id}
-              bot={bot}
-              override={override}
-              // The main bot's reason counts what it sees now; a project bot's says why it is offered.
-              reason={botReason(
-                bot.is_main ? { ...bot, projects: override.projects } : bot,
-                props.manifests,
-              )}
-              projectName={(slug) => nameBySlug.get(slug) ?? slug}
-              accountSetup={props.accountSetup}
-              aiPlans={props.aiPlans}
-              modelsLoading={props.modelsLoading === true}
-              showShortcut={props.showDesktopShortcuts ?? isElectron}
-              shortcutTaken={Boolean(props.shortcutConflicts[bot.temp_id]?.length)}
-              onUpdate={(patch) => props.onUpdateBot(bot.temp_id, patch)}
-              onPickModel={(pick) => props.onPickBotModel(bot.temp_id, pick)}
+      {existingBots.length > 0 && extensions.length > 0 ? (
+        <Uno2Section label="You already have" testId="team-extensions">
+          {extensions.map((extension) => (
+            <ExtensionRow
+              key={extension.bot_id}
+              extension={extension}
+              projects={props.selections.extensions?.[extension.bot_id] ?? extension.projects}
+              reason={extensionReason(extension, props.manifests)}
+              shortcut={props.existingShortcuts[extension.bot_id] ?? null}
+              projectName={projectName}
+              onChange={(projects) => props.onExtendBot(extension.bot_id, projects)}
             />
-          ) : null;
-        })}
-      </div>
-
-      <div className="flex flex-col gap-4 px-1 text-[0.8125rem] leading-snug text-foreground">
-        <p className="flex items-start gap-2.5" data-testid="team-how-bots-live">
-          <ZapIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-          {botsLiveLine(hasComputer)}
+          ))}
+        </Uno2Section>
+      ) : null}
+      {unchanged.length > 0 && bots.length + extensions.length > 0 ? (
+        <p className="px-1 text-[0.8125rem] text-muted-foreground" data-testid="team-kept">
+          {joinNames(unchanged)} {unchanged.length === 1 ? "stays as it is." : "stay as they are."}
         </p>
-        {projects.length > 0 ? (
-          <div className="flex items-start gap-2.5" data-testid="team-cloud-projects">
-            <CloudIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <div className="flex min-w-0 flex-col gap-2.5">
-              <p>
-                These projects move to the cloud and stay in sync, without your keys. Take out any
-                you want to keep only on your computer.
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {projects.map((project) => {
-                  const key = onboardingProjectSelectionKey(project);
-                  const offline = props.unavailableSyncProjects.includes(project.name);
-                  const computer =
-                    props.computerLabels[project.environment_id] ??
-                    props.manifests.find((m) => m.environment_id === project.environment_id)
-                      ?.environment_label;
-                  return (
-                    <AccessChip
-                      key={key}
-                      label={
-                        slugCount(project.slug) > 1 && computer
-                          ? `${project.name} · ${computer}`
-                          : project.name
-                      }
-                      on={
-                        !offline &&
-                        (props.selections.projectAutoUnigit[key] ??
-                          props.selections.projectAutoUnigit[project.slug]) === true
-                      }
-                      disabled={offline}
-                      title={offline ? "Its computer is offline" : undefined}
-                      testId={`team-cloud-${project.slug}`}
-                      onToggle={(on) => props.onToggleProject(key, on)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        ) : null}
-      </div>
-
-      {error ? (
-        <div
-          ref={errorRef}
-          className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/8 px-4 py-3 text-[0.8125rem] text-foreground"
-          role="alert"
-          data-testid="team-apply-error"
-        >
-          <span>{error}</span>
-          <QuietButton onClick={props.onLaunch}>Try again</QuietButton>
-        </div>
       ) : null}
 
       <ScanAuditDialog

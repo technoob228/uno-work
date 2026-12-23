@@ -1,30 +1,37 @@
 /**
  * Pure logic of the canonical Work 2.0 first-run setup
- * (UNO_WORK_2_CANONICAL_SCENARIO.md §2): five screens, AI → Computers →
- * Connectors → Auto-setup (with a live quiz) → Review.
+ * (UNO_WORK_2_CANONICAL_SCENARIO.md §2): AI → Computers → Apps → Auto-setup →
+ * Bots → What happens now.
  *
  * Nothing here talks to the network or React: rows, gates, honest read
- * states, the personal quiz and how its answers land in the setup.
+ * states, this week's project and how it lands in the setup. No step asks a
+ * question (founder, 21.12: "no dumb questions, let it all be automatic").
  *
  * @module uno2/onboarding/canon/canonFlow
  */
-import type { AiFamily } from "../../aiSetup.logic";
+import type { AiFamily, YourAiPlan } from "../../aiSetup.logic";
 import type { WorkingStyle } from "../magic/importPlan";
 import type { SetupAgentId, SetupScanV1 } from "../magic/setupScanTypes";
 import {
   aggregateProviderUsage,
   MISSING_SUBSCRIPTION_THRESHOLD_30D,
-  type MorningBriefTimeOption,
   type OnboardingProposalV1,
   type OnboardingQuizAnswers,
   type OnboardingScanManifestV1,
   type OnboardingScannedProject,
 } from "../onboardingContract";
-import { joinNames, rankProjects } from "../teamDesign";
+import type { OnboardingReviewSelections } from "../onboardingApply";
+import {
+  existingMainBot,
+  type ExistingBotRef,
+  joinNames,
+  newBotsIn,
+  rankProjects,
+} from "../teamDesign";
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
-export type CanonStepId = "ai" | "computers" | "connectors" | "setup" | "review";
+export type CanonStepId = "ai" | "computers" | "connectors" | "setup" | "review" | "start";
 
 export const CANON_STEPS: readonly { readonly id: CanonStepId; readonly label: string }[] = [
   { id: "ai", label: "AI" },
@@ -32,6 +39,7 @@ export const CANON_STEPS: readonly { readonly id: CanonStepId; readonly label: s
   { id: "connectors", label: "Apps" },
   { id: "setup", label: "Setup" },
   { id: "review", label: "Bots" },
+  { id: "start", label: "Start" },
 ];
 
 export function canonStepIndex(step: CanonStepId): number {
@@ -48,7 +56,7 @@ export interface CanonGateInput {
 /** Can the person move past `step`? Only AI is mandatory; Review needs a proposal. */
 export function canLeaveStep(step: CanonStepId, gate: CanonGateInput): boolean {
   if (step === "ai") return gate.aiReady;
-  if (step === "setup") return gate.proposalReady;
+  if (step === "setup" || step === "review") return gate.proposalReady;
   return true;
 }
 
@@ -246,8 +254,9 @@ export interface CanonConnectorRow {
 }
 
 /**
- * Connected first, then the rest in the canonical order. Microsoft shows
- * only when the account offers it (or one is already connected).
+ * Connected first, then the rest in the canonical order. An app the account
+ * says it can't connect yet is left out (Settings shows it as Soon): its
+ * Connect would only fail. Microsoft shows only when the account offers it.
  */
 export function buildConnectorRows(
   connectors: readonly CanonConnectorInput[],
@@ -256,7 +265,8 @@ export function buildConnectorRows(
     const mine = connectors.filter((c) => c.provider.toLowerCase() === spec.id);
     const connected = mine.filter((c) => c.connected);
     const offered = mine.some((c) => c.available !== false);
-    if (spec.id === "microsoft" && connected.length === 0 && !offered) return [];
+    const listed = mine.length > 0 || spec.id === "microsoft";
+    if (listed && connected.length === 0 && !offered) return [];
     const accounts = [
       ...new Set(connected.map((c) => (c.account ?? c.label ?? "").trim()).filter(Boolean)),
     ];
@@ -452,20 +462,14 @@ export function subscriptionNudges(input: {
   return [...out.values()];
 }
 
-/** Projects worth suggesting as this week's focus, most active first. */
+/** Projects worth putting first this week: the busiest of the last two weeks, then of the month. */
 export function focusCandidates(
   manifests: readonly OnboardingScanManifestV1[],
   max = 3,
 ): readonly Pick<OnboardingScannedProject, "slug" | "name">[] {
-  const bySlug = new Map<string, OnboardingScannedProject>();
-  for (const m of manifests) {
-    for (const p of m.projects) {
-      const prev = bySlug.get(p.slug);
-      if (!prev || p.session_count_30d > prev.session_count_30d) bySlug.set(p.slug, p);
-    }
-  }
-  return [...bySlug.values()]
-    .toSorted((a, b) => b.session_count_30d - a.session_count_30d)
+  return rankProjects(manifests)
+    .filter((p) => p.session_count_30d > 0)
+    .toSorted((a, b) => (b.session_count_14d ?? 0) - (a.session_count_14d ?? 0))
     .slice(0, max)
     .map((p) => ({ slug: p.slug, name: p.name }));
 }
@@ -490,9 +494,10 @@ export interface CanonPhasesInput {
   readonly designError: string | null;
   /** No computer could be read at all (none online, or the person has none). */
   readonly nothingToRead: boolean;
+  /** The bots the person already has: the rail names only what is new for them. */
+  readonly existingBotNames?: readonly string[] | undefined;
 }
 
-/** The three lines of the progress rail, each with what was really found. */
 /**
  * What a setup run is made from: a computer, app or bot that comes or goes
  * needs a new run, the same set keeps the one going. null = the person's bots
@@ -511,13 +516,25 @@ export function setupRunKey(input: {
 }
 
 /**
+ * The plan the bots start on hasn't told its models yet (the first moments
+ * after a reload): the app knows only older ones by heart, and a run started
+ * now would put the bots on one of those for good.
+ */
+export function plansSettling(input: {
+  readonly loading: boolean;
+  readonly plans: readonly Pick<YourAiPlan, "state" | "modelsNote">[];
+}): boolean {
+  if (input.loading) return true;
+  return input.plans.find((plan) => plan.state === "ready")?.modelsNote !== undefined;
+}
+
+/**
  * The bots are ready and nothing on the setup screen waits for the person, so
- * it can move on by itself. An error stays until they press a button, and a
+ * it moves on by itself. An error stays until they press a button, and a
  * read or a new design still going would change the bots under them.
  */
 export function canShowBotsByItself(input: {
   readonly proposalReady: boolean;
-  readonly questionOpen: boolean;
   readonly nudges: number;
   readonly reads: readonly CanonComputerRead[];
   readonly designing: boolean;
@@ -525,7 +542,6 @@ export function canShowBotsByItself(input: {
 }): boolean {
   return (
     input.proposalReady &&
-    !input.questionOpen &&
     input.nudges === 0 &&
     readsSettled(input.reads) &&
     failedReads(input.reads).length === 0 &&
@@ -562,6 +578,19 @@ export function phasesBeforeBotsKnown(failed: boolean): readonly CanonPhase[] {
   ];
 }
 
+/** What the rail says once the bots are picked. */
+function pickedBots(proposal: OnboardingProposalV1, existing: readonly string[]): string {
+  const made = newBotsIn(proposal.bots, existing).map((bot) => bot.name);
+  const extended = (proposal.bot_extensions ?? []).map((one) => one.name);
+  if (existing.length === 0) return joinNames(made);
+  const parts = [
+    made.length > 0 ? `New: ${joinNames(made)}` : null,
+    extended.length > 0 ? `More for ${joinNames(extended)}` : null,
+  ].filter((part) => part !== null);
+  return parts.length > 0 ? parts.join(" · ") : "The bots you have cover it";
+}
+
+/** The three lines of the progress rail, each with what was really found. */
 export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[] {
   const settled = readsSettled(input.reads);
   const failed = failedReads(input.reads);
@@ -580,7 +609,7 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
 
   const usage = agentUsage(input.scan, input.manifests);
   const historyDetail = input.nothingToRead
-    ? "No computer online to read, so setup uses your answers"
+    ? "No computer online to read, so setup uses your apps"
     : !settled && usage.length === 0
       ? "Reading recent sessions of Claude Code, Codex and Antigravity"
       : usage.length > 0
@@ -591,7 +620,7 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
         : failed.length > 0
           ? "Couldn’t read the history yet"
           : startsFresh(["setup", "projects"])
-            ? "Setup uses your answers and connected apps"
+            ? "Setup uses your connected apps"
             : "No agent sessions in the last 30 days";
 
   const found = rankProjects(input.manifests).map((p) => p.name);
@@ -619,7 +648,7 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
   const botsDetail = input.designError
     ? input.designError
     : input.proposal
-      ? joinNames(input.proposal.bots.map((b) => b.name))
+      ? pickedBots(input.proposal, input.existingBotNames ?? [])
       : "From what you work on";
 
   return [
@@ -639,120 +668,108 @@ export function buildCanonPhases(input: CanonPhasesInput): readonly CanonPhase[]
   ];
 }
 
-// ── Step 4: the personal quiz ────────────────────────────────────────────────
+// ── This week's project ──────────────────────────────────────────────────────
 
 /**
- * One question while setup runs: what matters this week (founder, 21.12: "no
- * dumb questions, let it all be automatic"). Everything else has a default the
- * person can change on the team screen or later.
+ * What goes first. Not a question: the busiest project is already picked, and
+ * the last screen shows it with what it changes. undefined = not touched.
  */
-export type CanonQuizId = "focus";
-
-export interface CanonQuizAnswers {
-  readonly focus?: { readonly slug?: string | undefined; readonly text?: string | undefined };
-  /** Not asked: "off" when the person takes the morning brief off the main bot's card. */
-  readonly day?: MorningBriefTimeOption;
+export interface CanonAnswers {
+  readonly focus?: string | undefined;
 }
 
-export interface CanonQuizOption {
-  readonly id: string;
-  readonly label: string;
-  readonly hint?: string | undefined;
+type FocusProject = Pick<OnboardingScannedProject, "slug" | "name">;
+
+/** The picked project, or the busiest one; null when nothing was found. */
+export function focusProject(
+  answers: CanonAnswers,
+  projects: readonly FocusProject[],
+): FocusProject | null {
+  return projects.find((p) => p.slug === answers.focus) ?? projects[0] ?? null;
 }
 
-export interface CanonQuizQuestion {
-  readonly id: CanonQuizId;
-  readonly title: string;
-  readonly options: readonly CanonQuizOption[];
-  /** Free text in addition to the options. */
-  readonly allowText: boolean;
-}
-
-export const CANON_QUIZ_ORDER: readonly CanonQuizId[] = ["focus"];
-
-export function buildQuizQuestion(
-  id: CanonQuizId,
-  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
-): CanonQuizQuestion {
-  return {
-    id,
-    title: "What matters most this week?",
-    options: projects.map((p) => ({ id: `project:${p.slug}`, label: p.name })),
-    allowText: true,
-  };
-}
-
-export function quizAnswered(id: CanonQuizId, answers: CanonQuizAnswers): boolean {
-  return id === "focus" && Boolean(answers.focus?.slug || answers.focus?.text?.trim());
-}
-
-export function nextQuizQuestion(answers: CanonQuizAnswers): CanonQuizId | null {
-  return CANON_QUIZ_ORDER.find((id) => !quizAnswered(id, answers)) ?? null;
-}
-
-export function applyQuizAnswer(
-  answers: CanonQuizAnswers,
-  id: CanonQuizId,
-  optionId: string | null,
-  text?: string,
-): CanonQuizAnswers {
-  if (id !== "focus") return answers;
-  const slug = optionId?.startsWith("project:") ? optionId.slice("project:".length) : undefined;
-  const clean = text?.trim();
-  return { ...answers, focus: { ...(slug ? { slug } : {}), ...(clean ? { text: clean } : {}) } };
-}
-
-export function focusName(
-  answers: CanonQuizAnswers,
-  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
-): string | undefined {
-  if (answers.focus?.slug) {
-    return projects.find((p) => p.slug === answers.focus?.slug)?.name ?? answers.focus.slug;
-  }
-  return answers.focus?.text?.trim() || undefined;
-}
-
-/** The quiz in the shape the setup service and apply already read. */
-export function quizToOnboardingAnswers(
+/** The setup's defaults with this week's project, in the shape the service and apply read. */
+export function canonQuizAnswers(
   base: OnboardingQuizAnswers,
-  answers: CanonQuizAnswers,
-  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
+  focus: FocusProject | null,
   languageCode: string | undefined,
 ): OnboardingQuizAnswers {
-  const day = answers.day ?? base.morning_brief_time;
-  const goal = focusName(answers, projects);
   return {
     ...base,
-    morning_brief_time: day,
-    enable_morning_brief: day !== "off",
-    weekly_goal: goal ?? base.weekly_goal ?? "",
+    weekly_goal: focus?.name ?? base.weekly_goal ?? "",
     lang: languageCode === "ru" ? "ru" : "en",
   };
 }
 
 /** How bots work with the person: always the best default (do the work, ask only at real forks). */
 export function canonWorkingStyle(
-  answers: CanonQuizAnswers,
-  projects: readonly Pick<OnboardingScannedProject, "slug" | "name">[],
+  focus: FocusProject | null,
   languageName: string,
 ): WorkingStyle {
-  const focus = focusName(answers, projects);
   return {
-    ...(focus ? { focusProject: focus } : {}),
+    ...(focus ? { focusProject: focus.name } : {}),
     reach: "here",
     freedom: "forks",
     languageName,
   };
 }
 
-/** The bot whose projects include the focus project: it goes right after the main bot. */
-export function focusBotTempId(
-  proposal: OnboardingProposalV1,
-  answers: CanonQuizAnswers,
-): string | undefined {
-  const slug = answers.focus?.slug;
-  if (!slug) return undefined;
-  return proposal.bots.find((b) => !b.is_main && b.projects.includes(slug))?.temp_id;
+/**
+ * Will a bot of this setup work on the person's own computer? Asked of the bots
+ * the person sees, so the last screen never promises what no bot was given.
+ */
+export function botsUseOwnComputer(input: {
+  readonly proposal: OnboardingProposalV1;
+  readonly selections: OnboardingReviewSelections;
+  readonly existingBots: readonly ExistingBotRef[];
+}): boolean {
+  const shown = newBotsIn(
+    input.proposal.bots,
+    input.existingBots.map((bot) => bot.name),
+  );
+  return shown.some((bot) => {
+    const kept = input.selections.bots[bot.temp_id];
+    if (!bot.is_main && kept?.included === false) return false;
+    return (kept?.allowed_computers ?? bot.allowed_computers).some((hand) =>
+      hand.startsWith("computer:"),
+    );
+  });
+}
+
+/** Who has this week's project once setup is done. */
+export type FocusBot =
+  | { readonly kind: "new"; readonly tempId: string; readonly name: string }
+  | { readonly kind: "existing"; readonly botId: string; readonly name: string };
+
+export function focusBot(input: {
+  readonly slug: string | undefined;
+  readonly proposal: OnboardingProposalV1;
+  readonly selections: OnboardingReviewSelections;
+  readonly existingBots: readonly ExistingBotRef[];
+}): FocusBot | null {
+  const { slug, selections } = input;
+  if (!slug) return null;
+  const made = newBotsIn(
+    input.proposal.bots,
+    input.existingBots.map((bot) => bot.name),
+  ).find((bot) => {
+    const kept = selections.bots[bot.temp_id];
+    return !bot.is_main && kept?.included !== false && (kept?.projects ?? bot.projects).includes(slug);
+  });
+  if (made) {
+    const name = selections.bots[made.temp_id]?.name ?? made.name;
+    return { kind: "new", tempId: made.temp_id, name };
+  }
+  const given = input.proposal.bot_extensions?.find((one) =>
+    (selections.extensions?.[one.bot_id] ?? one.projects).includes(slug),
+  );
+  const main = existingMainBot(input.existingBots);
+  const has = (bot: ExistingBotRef) => bot.projects.includes(slug) || bot.projects.includes("*");
+  const owner =
+    input.existingBots.find((bot) => bot.id === given?.bot_id) ??
+    input.existingBots.find((bot) => bot !== main && has(bot)) ??
+    (main && has(main) ? main : undefined);
+  return owner ? { kind: "existing", botId: owner.id, name: owner.name } : null;
 }
 
 // ── Step 4: small view models ────────────────────────────────────────────────
@@ -767,9 +784,4 @@ export function readChipState(read: CanonComputerRead): CanonReadChipState {
   if (read.setup === "reading" || read.projects === "reading") return "reading";
   if (isReadFailure(read.setup) || isReadFailure(read.projects)) return "failed";
   return read.setup === "ok" || read.projects === "ok" ? "read" : "skipped";
-}
-
-/** The option already picked for this question (so it shows selected after Change). */
-export function quizPicked(id: CanonQuizId, answers: CanonQuizAnswers): string | null {
-  return id === "focus" && answers.focus?.slug ? `project:${answers.focus.slug}` : null;
 }

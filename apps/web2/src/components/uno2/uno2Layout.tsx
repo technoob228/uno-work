@@ -191,16 +191,23 @@ export function Uno2Row(props: {
       <div
         className={cn(
           "flex gap-3.5",
-          setting ? "flex-col gap-3 sm:flex-row sm:items-center sm:gap-3.5" : "items-center",
+          setting
+            ? "flex-col gap-3 sm:flex-row sm:items-center sm:gap-3.5"
+            : // A phone: buttons that would squeeze the name go under it.
+              cn("items-center", !wrapTrailing && "max-sm:flex-wrap max-sm:gap-y-2"),
         )}
       >
         {props.leading}
-        <div className={wrapTrailing ? "shrink-0" : "min-w-0 flex-1"}>
+        <div
+          className={
+            wrapTrailing ? "shrink-0" : cn("min-w-0 flex-1", !setting && "max-sm:basis-40")
+          }
+        >
           <div className="flex min-w-0 items-center gap-1.5">
             <TitleTag
               className={cn(
                 "text-sm font-medium text-foreground",
-                setting || wrapTrailing ? "min-w-0" : "truncate",
+                setting || wrapTrailing ? "min-w-0" : "min-w-0 max-sm:break-words sm:truncate",
               )}
             >
               {props.title}
@@ -218,7 +225,7 @@ export function Uno2Row(props: {
             className={cn(
               "flex items-center gap-2",
               wrapTrailing ? "min-w-0 flex-1 justify-end" : "shrink-0",
-              setting && "w-full sm:w-auto sm:justify-end",
+              setting ? "w-full sm:w-auto sm:justify-end" : "max-sm:ml-auto",
             )}
           >
             {props.trailing}

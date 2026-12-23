@@ -284,6 +284,16 @@ export function sanitizeScanManifest(raw: unknown): OnboardingScanManifestV1 | n
         path: dirPath,
         auto_sync_eligible: p["auto_sync_eligible"] === true,
         session_count_30d: num(p["session_count_30d"], 0),
+        ...(typeof p["session_count_14d"] === "number"
+          ? { session_count_14d: num(p["session_count_14d"], 0) }
+          : {}),
+        ...(Array.isArray(p["recent_titles"])
+          ? {
+              recent_titles: p["recent_titles"]
+                .filter((t): t is string => typeof t === "string" && t.trim() !== "")
+                .slice(0, 3),
+            }
+          : {}),
         git_remote: typeof p["git_remote"] === "string" ? p["git_remote"] : null,
         stack_hints: Array.isArray(p["stack_hints"])
           ? p["stack_hints"].filter((s): s is string => typeof s === "string")
