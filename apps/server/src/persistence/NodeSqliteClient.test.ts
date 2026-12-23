@@ -9,6 +9,7 @@ import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import * as SqliteClient from "./NodeSqliteClient.ts";
+import { cannotWriteNow, whenWritable } from "./whenWritable.ts";
 
 const layer = it.layer(SqliteClient.layerMemory());
 
@@ -224,5 +225,87 @@ layer("NodeSqliteClient failed commit", (it) => {
       assert.deepEqual(yield* sql`SELECT id FROM chats ORDER BY id`, [{ id: 1 }, { id: 2 }]);
       assert.lengthOf(yield* sql`SELECT chat FROM lines`, 0);
     }),
+  );
+});
+
+layer("NodeSqliteClient full disk inside a nested transaction", (it) => {
+  it.effect("says that the disk is full, and keeps nothing of the transaction", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE entries(text TEXT)`;
+      yield* sql`PRAGMA max_page_count = 10`;
+      const big = "x".repeat(100_000);
+      const refused = yield* Effect.exit(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO entries(text) VALUES ('first')`;
+            yield* sql.withTransaction(sql`INSERT INTO entries(text) VALUES (${big})`);
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(refused));
+      if (Exit.isFailure(refused)) assert.isTrue(cannotWriteNow(Cause.squash(refused.cause)));
+
+      // SQLite has dropped the whole transaction: what goes on in it by
+      // mistake must not be saved on its own.
+      const wentOn = yield* Effect.exit(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* Effect.exit(sql.withTransaction(sql`INSERT INTO entries(text) VALUES (${big})`));
+            yield* sql`INSERT INTO entries(text) VALUES ('second')`;
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(wentOn));
+      assert.lengthOf(yield* sql`SELECT text FROM entries`, 0);
+
+      yield* sql.withTransaction(sql`INSERT INTO entries(text) VALUES ('third')`);
+      assert.deepEqual(yield* sql`SELECT text FROM entries`, [{ text: "third" }]);
+    }),
+  );
+});
+
+it.live("a lock that lasts does not stop the whole server while writes wait for it", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uno-sqlite-lock-lasts-"));
+  const filename = path.join(dir, "state.sqlite");
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`PRAGMA journal_mode = WAL`;
+    yield* sql`PRAGMA busy_timeout = 400`;
+    yield* sql`CREATE TABLE entries(id INTEGER PRIMARY KEY)`;
+    const other = new DatabaseSync(filename);
+    other.exec("BEGIN IMMEDIATE");
+
+    let last = Date.now();
+    const pauses: number[] = [];
+    const heart = setInterval(() => {
+      pauses.push(Date.now() - last);
+      last = Date.now();
+    }, 10);
+    const writers = yield* Effect.forkChild(
+      Effect.forEach(
+        [1, 2, 3, 4, 5],
+        (id) =>
+          whenWritable("a test", sql.withTransaction(sql`INSERT INTO entries(id) VALUES (${id})`)),
+        { concurrency: "unbounded" },
+      ),
+    );
+    yield* Effect.sleep("2500 millis");
+    other.exec("ROLLBACK");
+    other.close();
+    yield* Fiber.join(writers);
+    clearInterval(heart);
+
+    assert.lengthOf(yield* sql`SELECT id FROM entries`, 5);
+    // One full wait, as a CLI command next to the server needs; then only looks.
+    assert.lengthOf(
+      pauses.filter((ms) => ms > 250),
+      1,
+      `pauses: ${pauses.filter((ms) => ms > 50).join(", ")}`,
+    );
+    assert.deepEqual(yield* sql`PRAGMA busy_timeout`, [{ timeout: 400 }]);
+  }).pipe(
+    Effect.provide(SqliteClient.layer({ filename })),
+    Effect.ensuring(Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))),
   );
 });

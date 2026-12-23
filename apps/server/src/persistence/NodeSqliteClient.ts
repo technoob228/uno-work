@@ -278,6 +278,10 @@ export class ConnectionLock {
   }
 }
 
+const SQLITE_BUSY = 5;
+/** How long a write waits for a lock that has already outlasted a full wait. */
+const LOCKED_BUSY_TIMEOUT_MS = 5;
+
 const makeWithDatabase = Effect.fn("makeWithDatabase")(function* (
   options: SqliteClientConfig,
   openDatabase: () => DatabaseSync,
@@ -313,8 +317,39 @@ const makeWithDatabase = Effect.fn("makeWithDatabase")(function* (
       Duration.toMillis(Duration.fromInputUnsafe(options.prepareCacheTTL ?? Duration.minutes(10))),
     );
 
+    /**
+     * `busy_timeout` waits inside SQLite, and the whole server stands still
+     * with it. One full wait is worth it: a CLI command next to the server
+     * writes in less. When the lock outlasts it, the writes after it only look
+     * whether it is gone; each used to wait in full, one after another, and
+     * nobody could even press Stop (23.12).
+     */
+    let fullBusyTimeout: number | null = null;
+    const lockOutlastedTheWait = (cause: unknown) => {
+      const { errcode } = cause as { readonly errcode?: unknown };
+      if (fullBusyTimeout !== null || errcode !== SQLITE_BUSY) return;
+      const timeout = Number(db.prepare("PRAGMA busy_timeout").get()?.timeout ?? 0);
+      if (timeout <= LOCKED_BUSY_TIMEOUT_MS) return;
+      db.exec(`PRAGMA busy_timeout = ${LOCKED_BUSY_TIMEOUT_MS}`);
+      fullBusyTimeout = timeout;
+    };
+    const lockIsGone = () => {
+      if (fullBusyTimeout === null) return;
+      db.exec(`PRAGMA busy_timeout = ${fullBusyTimeout}`);
+      fullBusyTimeout = null;
+    };
+
+    /**
+     * On a full disk SQLite drops the whole transaction by itself, a nested
+     * one's outer one too. The outer one must not go on as if it were open:
+     * its next statements would be saved one by one, and it could not end.
+     */
+    let lastError: SqlError | null = null;
+    let droppedBecause: SqlError | null = null;
+
     const runStatement = (statement: StatementSync, params: ReadonlyArray<unknown>, raw: boolean) =>
       Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
+        if (droppedBecause !== null) return Effect.fail(droppedBecause);
         statement.setReadBigInts(Boolean(Context.get(fiber.context, Client.SafeIntegers)));
         try {
           if (hasRows(statement)) {
@@ -325,13 +360,14 @@ const makeWithDatabase = Effect.fn("makeWithDatabase")(function* (
           // already committed. A statement without rows returns nothing else.
           statement.setReadBigInts(true);
           const result = statement.run(...(params as any));
+          if (fullBusyTimeout !== null && Number(result.changes) > 0) lockIsGone();
           return Effect.succeed(raw ? (result as unknown as ReadonlyArray<any>) : []);
         } catch (cause) {
-          return Effect.fail(
-            new SqlError({
-              reason: classifyError(cause, "Failed to execute statement", "execute"),
-            }),
-          );
+          lockOutlastedTheWait(cause);
+          lastError = new SqlError({
+            reason: classifyError(cause, "Failed to execute statement", "execute"),
+          });
+          return Effect.fail(lastError);
         }
       });
 
@@ -344,6 +380,7 @@ const makeWithDatabase = Effect.fn("makeWithDatabase")(function* (
      * at the next BEGIN.
      */
     const endFailedCommit = Effect.sync(() => {
+      droppedBecause = null;
       if (noTransaction()) return;
       try {
         db.exec("ROLLBACK");
@@ -419,8 +456,18 @@ const makeWithDatabase = Effect.fn("makeWithDatabase")(function* (
       executeUnprepared(sql, params, rowTransform) {
         // BEGIN failed, or SQLite rolled back by itself (it does on a full
         // disk): an error here would hide the one that says what happened.
-        if (sql === "ROLLBACK" && noTransaction()) return Effect.succeed([]);
+        if (sql === "ROLLBACK" && noTransaction()) {
+          droppedBecause = null;
+          return Effect.succeed([]);
+        }
+        if (sql.startsWith("ROLLBACK TO SAVEPOINT") && noTransaction()) {
+          droppedBecause ??= lastError;
+          return Effect.succeed([]);
+        }
         const effect = runStatement(db.prepare(sql), params ?? [], false);
+        if (sql === "BEGIN IMMEDIATE" && fullBusyTimeout !== null) {
+          return Effect.tap(effect, () => Effect.sync(lockIsGone));
+        }
         if (sql === "COMMIT") return Effect.tapError(effect, () => endFailedCommit);
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },
