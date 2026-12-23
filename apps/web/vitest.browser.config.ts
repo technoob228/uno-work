@@ -11,9 +11,10 @@ export default defineConfig((env) =>
   mergeConfig(
     viteConfig(env),
     defineConfig({
-      // The tests need modules, not the app's page. One "GET /" from anything
-      // that looks at open ports made Vite compile the whole app, in the
-      // process that also drives the browser: a click waited out its 30 s.
+      // The test server has no app page to show. Uno Work looks into every new
+      // local port ("app discovery" asks for "/"), and Vite answered with the
+      // app's index.html and compiled the whole app for it: a minute of work in
+      // the process that also passes the clicks on, so any test could hang.
       appType: "custom",
       resolve: {
         alias: {
