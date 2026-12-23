@@ -530,6 +530,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   }, [computerEnvMap, snap.proposal]);
 
   const [launching, setLaunching] = useState(false);
+  const [startTried, setStartTried] = useState(draft?.startTried === true);
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
 
@@ -706,6 +707,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     // Plans still loading: the bots' models aren't final yet.
     if (!snap.proposal || !setup.selections || launchInFlight || yourAi.isLoading) return;
     launchTried.current = true;
+    setStartTried(true);
     const going = runLaunch().then((end) => {
       launchInFlight = null;
       if (end.ok) {
@@ -744,8 +746,13 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   useEffect(() => {
     // Nothing chosen yet: just looking in leaves no trace.
     if (finished.current || (step === "ai" && !draft)) return;
-    saveCanonDraft({ step: resumeTo.current ?? step, focus: answers.focus, edits });
-  }, [answers.focus, draft, edits, step]);
+    saveCanonDraft({
+      step: resumeTo.current ?? step,
+      focus: answers.focus,
+      edits,
+      ...(startTried ? { startTried } : {}),
+    });
+  }, [answers.focus, draft, edits, startTried, step]);
 
   const later = useCallback(async () => {
     // Also when it was opened from Settings: on a device that never finished a
@@ -905,6 +912,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                       : "Uno’s plan for your first week starts with it.",
                 },
                 launching,
+                startTried,
                 applyProgress,
                 applyError,
                 onToggleProject: setup.toggleProject,

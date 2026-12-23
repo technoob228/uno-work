@@ -59,6 +59,8 @@ export interface CanonStartStepProps {
     readonly effect: string;
   };
   readonly launching: boolean;
+  /** An earlier Start didn't finish: part of the list may be done already. */
+  readonly startTried?: boolean | undefined;
   readonly applyProgress: OnboardingApplyProgress | null;
   readonly applyError: string | null;
   readonly onToggleProject: (key: string, on: boolean) => void;
@@ -123,7 +125,9 @@ export function CanonStartStep(props: CanonStartStepProps) {
         lead={
           props.launching
             ? "Starting. This takes a few seconds."
-            : "Nothing has changed yet. Look once, then start."
+            : props.startTried
+              ? "The last start didn’t finish. Start again, nothing is added twice."
+              : "Nothing has changed yet. Look once, then start."
         }
       />
 

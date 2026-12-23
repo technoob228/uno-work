@@ -30,6 +30,9 @@ describe("where the person stopped", () => {
     const edits = { ...NO_EDITS, extensions: { uno: ["shop"] } };
     saveCanonDraft({ step: "start", focus: "shop", edits }, store, 1_000);
     expect(readCanonDraft(store, 2_000)).toEqual({ at: 1_000, step: "start", focus: "shop", edits });
+    // A Start that was cut short is remembered too.
+    saveCanonDraft({ step: "start", edits, startTried: true }, store, 1_000);
+    expect(readCanonDraft(store, 2_000)?.startTried).toBe(true);
     clearCanonDraft(store);
     expect(readCanonDraft(store, 2_000)).toBeNull();
   });

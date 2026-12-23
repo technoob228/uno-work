@@ -28,6 +28,8 @@ export interface CanonDraft {
   readonly step: CanonStepId;
   readonly focus?: string | undefined;
   readonly edits: CanonEdits;
+  /** Start was pressed and hasn't finished: some of it may be done already. */
+  readonly startTried?: boolean | undefined;
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -59,6 +61,7 @@ export function readCanonDraft(
       step,
       ...(typeof raw["focus"] === "string" ? { focus: raw["focus"] } : {}),
       edits: edits as unknown as CanonEdits,
+      ...(raw["startTried"] === true ? { startTried: true } : {}),
     };
   } catch {
     return null;

@@ -164,6 +164,16 @@ describe("canonical setup screens", () => {
     expect(html).toContain('data-testid="canon-launch"');
   });
 
+  it("after a Start that was cut short, it doesn't say that nothing has changed", () => {
+    const props = canonFixture("start", { desktop: false, advanced: null });
+    expect(screen("start")).toContain("Nothing has changed yet");
+    const html = render(
+      <CanonOnboardingView {...props} start={{ ...props.start!, startTried: true }} />,
+    );
+    expect(html).not.toContain("Nothing has changed yet");
+    expect(html).toContain("nothing is added twice");
+  });
+
   it("nothing is asked: this week’s project is picked, and says what it changes", () => {
     expect(screen("start")).toMatch(/aria-checked="true"[^>]*data-testid="start-focus-storefront"/);
     expect(screen("start")).toContain("Uno’s plan for your first week starts with it.");
