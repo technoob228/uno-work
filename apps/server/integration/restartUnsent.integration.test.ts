@@ -76,9 +76,9 @@ const until = (what: string, test: () => boolean) =>
 
 const notSentIn = (thread: OrchestrationThread) => messagesNotSent(thread.activities);
 
-const chatWith = (kind: Kind, first: string) =>
+const chatWith = (kind: Kind, first: string, options: { holdsWhenToldToGoOn?: boolean } = {}) =>
   Effect.gen(function* () {
-    const agent = yield* makeFailingAgent({ kind });
+    const agent = yield* makeFailingAgent({ kind, ...options });
     const before = yield* agent.startDaemon();
     yield* createProject(before, kind);
     const chat = yield* openChat(before, "chat", kind);
@@ -149,6 +149,29 @@ for (const how of ["stopped", "killed"] as const) {
     ),
   );
 }
+
+it.live(
+  "a message whose agent was killed when it went on after a restart says that it was cut off",
+  () =>
+    withServices(
+      Effect.gen(function* () {
+        const { startDaemon, notes, before, chat } = yield* chatWith("hermes", "on stop ignore", {
+          holdsWhenToldToGoOn: true,
+        });
+        yield* send(before, chat, "second", 2);
+        yield* Effect.sleep("500 millis");
+        const between = yield* startDaemon(yield* stopped(before));
+        yield* until("it is told to go on", () => notes("prompts").length === 2);
+        yield* between.waitForThread(chat, (thread) => thread.session?.activeTurnId != null);
+        const after = yield* startDaemon(yield* killed(between));
+        yield* until("the second goes", () => got(notes, "second").length === 1);
+        const thread = yield* after.waitForThread(chat, idle);
+        // On the person's own message: under Uno Work's note nobody would see it.
+        assert.deepEqual([...notSentIn(thread).keys()], ["msg-chat-1"]);
+        assert.deepEqual(got(notes, "ignore", "second"), ["ignore", "second"]);
+      }),
+    ),
+);
 
 it.live("a message that was with the agent already does not go again", () =>
   withServices(

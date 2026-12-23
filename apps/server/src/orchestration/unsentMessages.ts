@@ -143,7 +143,7 @@ export const mayResend = (
   downForMs <= RESEND_MAX_DOWN_MS;
 
 /** The message says so in the chat, and the person can send it again. Once per `id`. */
-export const markMessage = (mark: {
+const markMessage = (mark: {
   readonly id: string;
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
@@ -190,41 +190,72 @@ type TurnRequest = NonNullable<Effect.Success<ReturnType<typeof requestAt>>>;
  * again (connectorReplies.ts). By its command, not by its row there: once it
  * ran again the row is about the new one.
  */
-export const connectorWatches = ({ commandId }: Pick<OrchestrationEvent, "commandId">) =>
+const connectorWatches = ({ commandId }: Pick<OrchestrationEvent, "commandId">) =>
   OrchestrationCommandOriginConnectorKind.literals.some((kind) =>
     commandId?.startsWith(`${kind}:`),
   );
+
+/** Uno Work's own note "go on where you stopped" (selfUpdateTurnsRuntime.ts). */
+const isContinuation = ({ commandId }: Pick<OrchestrationEvent, "commandId">) =>
+  commandId?.startsWith(SELF_UPDATE_CONTINUE_COMMAND_PREFIX) === true;
+
+/**
+ * The person's message that the turn before `sequence` worked on. A turn that
+ * went on after a restart was asked for by a note, and the chat says nothing
+ * under those; the messages that still wait had no turn yet.
+ */
+const workedOnBefore = (threadId: ThreadId, sequence: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClientTag.SqlClient;
+    const [request] = yield* sql<{ readonly sequence: number }>`
+      SELECT sequence FROM orchestration_events
+      WHERE aggregate_kind = 'thread'
+        AND stream_id = ${threadId}
+        AND event_type = 'thread.turn-start-requested'
+        AND sequence < ${sequence}
+        AND COALESCE(command_id, '') NOT LIKE ${`${SELF_UPDATE_CONTINUE_COMMAND_PREFIX}%`}
+        AND json_extract(payload_json, '$.messageId') NOT IN (
+          SELECT message_id FROM unsent_messages WHERE thread_id = ${threadId}
+        )
+      ORDER BY sequence DESC
+      LIMIT 1
+    `;
+    return request === undefined ? undefined : yield* requestAt(request.sequence);
+  });
+
+/** The agent was restarted before it finished what `request` asked for: its message says so. */
+export const markCutOff = (request: TurnRequest) =>
+  Effect.gen(function* () {
+    const { threadId } = request.payload;
+    const asked = isContinuation(request)
+      ? yield* workedOnBefore(threadId, request.sequence)
+      : request;
+    if (asked === undefined || connectorWatches(asked)) return;
+    const { messageId } = asked.payload;
+    yield* markMessage({ id: `cut-off:${asked.sequence}`, threadId, messageId, cutOff: true });
+  });
 
 /**
  * The turn that ran when the daemon was killed: nobody tells its agent to go
  * on (after a clean stop selfUpdateTurnsRuntime.ts does), and the messages that
  * waited behind it take the chat further, over its "Stopped by a restart".
  */
-const markCutOff = (left: MessagesLeftUnsent, waiting: UnsentMessage) =>
+const markKilledTurn = (left: MessagesLeftUnsent, waiting: UnsentMessage) =>
   Effect.gen(function* () {
     const { threadId } = waiting;
     if (left.messages.find((message) => message.threadId === threadId) !== waiting) return;
     const sql = yield* SqlClientTag.SqlClient;
-    const [cut] = yield* sql<{ readonly sequence: number }>`
-      SELECT sequence FROM orchestration_events
+    const goesOn = yield* sql`
+      SELECT 1 FROM orchestration_events
       WHERE aggregate_kind = 'thread'
         AND stream_id = ${threadId}
-        AND event_type = 'thread.turn-start-requested'
-        AND sequence < ${waiting.sequence}
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_events AS later
-          WHERE later.aggregate_kind = 'thread'
-            AND later.stream_id = ${threadId}
-            AND later.sequence > ${waiting.sequence}
-            AND later.command_id LIKE ${`${SELF_UPDATE_CONTINUE_COMMAND_PREFIX}%`}
-        )
-      ORDER BY sequence DESC
+        AND sequence > ${waiting.sequence}
+        AND command_id LIKE ${`${SELF_UPDATE_CONTINUE_COMMAND_PREFIX}%`}
       LIMIT 1
     `;
-    const request = cut === undefined ? undefined : yield* requestAt(cut.sequence);
-    if (request === undefined || connectorWatches(request)) return;
-    const id = `cut-off:${request.sequence}`;
-    yield* markMessage({ id, threadId, messageId: request.payload.messageId, cutOff: true });
+    if (goesOn.length > 0) return;
+    const request = yield* workedOnBefore(threadId, waiting.sequence);
+    if (request !== undefined) yield* markCutOff(request);
   });
 
 /** The same request again: the chat gets no second copy of the message. */
@@ -280,7 +311,8 @@ export const sendMessagesLeftUnsent = (left: MessagesLeftUnsent) =>
           thread.archivedAt === null &&
           mayResend(message, Date.now() - left.downSince)
         ) {
-          if (left.working.has(message.threadId)) yield* Effect.ignore(markCutOff(left, message));
+          if (left.working.has(message.threadId))
+            yield* Effect.ignore(markKilledTurn(left, message));
           const sent = yield* Effect.exit(resend(message, request));
           if (sent._tag === "Success") return;
           if (Cause.hasInterruptsOnly(sent.cause)) return yield* Effect.failCause(sent.cause);
