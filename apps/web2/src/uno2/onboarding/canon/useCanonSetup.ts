@@ -1,6 +1,8 @@
 /**
  * React side of Step 4 and Review: owns one setup run (re-created when the
- * computers to read change), and the person's edits on the proposal.
+ * computers to read change), and the person's edits on the proposal. The run
+ * outlives the screen: closing the setup and opening it again finds the same
+ * bots, not a second reading from zero.
  *
  * @module uno2/onboarding/canon/useCanonSetup
  */
@@ -28,6 +30,7 @@ import {
   createCanonSetupRun,
   EMPTY_CANON_SETUP,
 } from "./canonSetupRun";
+import { type CanonEdits, NO_EDITS, withCanonEdits } from "./canonDraft";
 import { defaultBotModelPick, withDefaultModelPicks } from "./canonModelDefaults";
 
 export const LIVE_CANON_SETUP_IO: CanonSetupIo = {
@@ -42,33 +45,75 @@ export const LIVE_CANON_SETUP_IO: CanonSetupIo = {
   quietRetryDelayMs: 1_500,
 };
 
+interface KeptRun {
+  readonly key: string;
+  readonly request: CanonSetupRequest;
+  readonly run: CanonSetupRun;
+  snapshot: CanonSetupSnapshot;
+  listener: ((snapshot: CanonSetupSnapshot) => void) | null;
+}
+
+/** The setup going on in this window, shown or not. */
+let kept: KeptRun | null = null;
+
+/** The bots the person had when the setup going on was started; null = none is. */
+export const canonSetupStartedWith = (): CanonSetupRequest["existingBots"] | null =>
+  kept?.request.existingBots ?? null;
+
+/** Its bots are ready to look at. */
+export const canonSetupHasProposal = (): boolean => Boolean(kept?.snapshot.proposal);
+
+/** Setup is finished: the next opening starts fresh. */
+export function forgetCanonSetup(): void {
+  kept?.run.dispose();
+  kept = null;
+}
+
 export function useCanonSetup(options: {
   readonly occupiedShortcuts: ReadonlySet<string>;
   /** The person's plans: each bot starts on one of them (Uno AI only when none). */
   readonly aiPlans: readonly YourAiPlan[];
   readonly aiPrefs?: Pick<AccountAiPrefs, "mode" | "prefer"> | undefined;
+  /** Edits from an earlier visit. */
+  readonly edits?: CanonEdits | undefined;
   readonly io?: CanonSetupIo | undefined;
 }) {
   const io = options.io ?? LIVE_CANON_SETUP_IO;
-  const runRef = useRef<{ key: string; run: CanonSetupRun } | null>(null);
-  const [snapshot, setSnapshot] = useState<CanonSetupSnapshot>(EMPTY_CANON_SETUP);
+  const [snapshot, setSnapshot] = useState<CanonSetupSnapshot>(
+    () => kept?.snapshot ?? EMPTY_CANON_SETUP,
+  );
+  const [edits, setEdits] = useState<CanonEdits>(() => options.edits ?? NO_EDITS);
+  const editsRef = useRef(edits);
+  editsRef.current = edits;
   const [selections, setSelections] = useState<OnboardingReviewSelections | null>(null);
   const occupiedRef = useRef(options.occupiedShortcuts);
   occupiedRef.current = options.occupiedShortcuts;
   /** Bots whose model the person picked by hand: their pick never moves. */
   const handPickedRef = useRef<Set<string>>(new Set());
 
-  useEffect(() => () => runRef.current?.run.dispose(), []);
+  useEffect(() => {
+    if (kept) {
+      kept.listener = setSnapshot;
+      setSnapshot(kept.snapshot);
+    }
+    return () => {
+      if (kept) kept.listener = null;
+    };
+  }, []);
 
   /** Starts a run for these computers (true), or keeps the one already going for the same ones. */
   const ensureStarted = useCallback(
     (key: string, request: CanonSetupRequest): boolean => {
-      if (runRef.current?.key === key) return false;
-      runRef.current?.run.dispose();
+      if (kept?.key === key) return false;
+      kept?.run.dispose();
       // A new 404 must be asked again, not remembered from a crashed service.
       io.clearReadCache?.();
-      const run = createCanonSetupRun(request, io, setSnapshot);
-      runRef.current = { key, run };
+      const run = createCanonSetupRun(request, io, (next) => {
+        if (kept?.run !== run) return;
+        kept.snapshot = next;
+        kept.listener?.(next);
+      });
+      kept = { key, request, run, snapshot: EMPTY_CANON_SETUP, listener: setSnapshot };
       setSelections(null);
       run.start();
       return true;
@@ -80,9 +125,16 @@ export function useCanonSetup(options: {
   const proposal = snapshot.proposal;
   useEffect(() => {
     if (!proposal) return;
-    handPickedRef.current = new Set();
+    const mine = editsRef.current;
+    handPickedRef.current = new Set(
+      Object.entries(mine.bots).flatMap(([id, edit]) => (edit.modelPick ? [id] : [])),
+    );
     setSelections(
-      buildInitialReviewSelections(proposal, { occupiedShortcuts: occupiedRef.current }),
+      withCanonEdits(
+        buildInitialReviewSelections(proposal, { occupiedShortcuts: occupiedRef.current }),
+        proposal,
+        mine,
+      ),
     );
   }, [proposal]);
 
@@ -101,15 +153,19 @@ export function useCanonSetup(options: {
     );
   }, [aiPlans, prefsMode, prefsPrefer, proposal]);
 
-  const retry = useCallback(() => runRef.current?.run.retry(), []);
-  const continueWithout = useCallback(() => runRef.current?.run.continueWithout(), []);
+  const retry = useCallback(() => kept?.run.retry(), []);
+  const continueWithout = useCallback(() => kept?.run.continueWithout(), []);
   const profileSettled = useCallback(
     (): Promise<OnboardingProfileV1 | null> =>
-      runRef.current?.run.profileSettled() ?? Promise.resolve(null),
+      kept?.run.profileSettled() ?? Promise.resolve(null),
     [],
   );
 
   const updateBot = useCallback((tempId: string, patch: Partial<OnboardingBotReviewOverride>) => {
+    setEdits((prev) => ({
+      ...prev,
+      bots: { ...prev.bots, [tempId]: { ...prev.bots[tempId], ...patch } },
+    }));
     setSelections((prev) => {
       const current = prev?.bots[tempId];
       if (!prev || !current) return prev;
@@ -133,8 +189,15 @@ export function useCanonSetup(options: {
     [aiPlans, options.aiPrefs, proposal, updateBot],
   );
   const toggleProject = useCallback((key: string, on: boolean) => {
+    setEdits((prev) => ({ ...prev, projects: { ...prev.projects, [key]: on } }));
     setSelections((prev) =>
       prev ? { ...prev, projectAutoUnigit: { ...prev.projectAutoUnigit, [key]: on } } : prev,
+    );
+  }, []);
+  const setExtension = useCallback((botId: string, projects: readonly string[]) => {
+    setEdits((prev) => ({ ...prev, extensions: { ...prev.extensions, [botId]: projects } }));
+    setSelections((prev) =>
+      prev ? { ...prev, extensions: { ...prev.extensions, [botId]: projects } } : prev,
     );
   }, []);
   const shortcutConflicts = useMemo(
@@ -152,6 +215,8 @@ export function useCanonSetup(options: {
     updateBot,
     pickBotModel,
     toggleProject,
+    setExtension,
+    edits,
     shortcutConflicts,
   };
 }

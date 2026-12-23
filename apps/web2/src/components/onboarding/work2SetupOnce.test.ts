@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
+  decideDeviceSetup,
   decideFirstRunSetup,
   type FirstRunSetupInput,
   hasSeenWork2Setup,
@@ -92,5 +93,20 @@ describe("Work 2.0 setup: shown once after an update", () => {
       ),
     );
     expect(hasSeenWork2Setup(stored.featureFlags)).toBe(true);
+  });
+});
+
+describe("a second browser or phone on a computer that is set up", () => {
+  it("goes straight in instead of asking for the setup again", () => {
+    expect(decideDeviceSetup({ machineOnboarded: true, gaveUp: false })).toBe("enter");
+  });
+
+  it("waits for the computer's answer before showing the first step", () => {
+    expect(decideDeviceSetup({ machineOnboarded: null, gaveUp: false })).toBe("wait");
+  });
+
+  it("a new computer, or one that doesn't answer, gets the setup", () => {
+    expect(decideDeviceSetup({ machineOnboarded: false, gaveUp: false })).toBe("setup");
+    expect(decideDeviceSetup({ machineOnboarded: null, gaveUp: true })).toBe("setup");
   });
 });

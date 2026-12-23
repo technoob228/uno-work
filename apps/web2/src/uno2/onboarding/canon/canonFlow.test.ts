@@ -2,29 +2,33 @@ import { describe, expect, it } from "vitest";
 
 import { workingStyleSection } from "../magic/importPlan";
 import type { SetupScanV1 } from "../magic/setupScanTypes";
-import { createDefaultQuizAnswers, type OnboardingScanManifestV1 } from "../onboardingContract";
+import { buildInitialReviewSelections } from "../onboardingApply";
+import {
+  buildFallbackOnboardingProposal,
+  createDefaultQuizAnswers,
+  type OnboardingScanManifestV1,
+} from "../onboardingContract";
 import {
   agentUsage,
-  applyQuizAnswer,
+  botsUseOwnComputer,
   buildCanonPhases,
   buildComputerRows,
   buildConnectorRows,
-  buildQuizQuestion,
   canLeaveStep,
   canShowBotsByItself,
   canReachStep,
   canonAiReady,
-  CANON_QUIZ_ORDER,
+  canonQuizAnswers,
   canonWorkingStyle,
   type CanonComputerRead,
   computeHoursLine,
   failedReads,
+  focusBot,
   focusCandidates,
+  focusProject,
   mergeSetupScans,
   missingAiFamilies,
-  nextQuizQuestion,
-  quizPicked,
-  quizToOnboardingAnswers,
+  plansSettling,
   readChipState,
   readFailureText,
   readsNeedAttention,
@@ -195,6 +199,25 @@ describe("connectors", () => {
   });
 });
 
+describe("apps the account can't connect yet", () => {
+  it("are left out instead of offering a sign-in that fails", () => {
+    const rows = buildConnectorRows([
+      { provider: "google-drive", connected: false, available: false, account: null },
+      { provider: "gmail", connected: false, available: true, account: null },
+    ]);
+    expect(rows.map((r) => r.id)).toEqual(["gmail", "notion", "github"]);
+  });
+
+  it("stay while one is connected, and nothing is hidden when the list didn't load", () => {
+    expect(
+      buildConnectorRows([
+        { provider: "github", connected: true, available: false, account: "alex" },
+      ])[0]!.id,
+    ).toBe("github");
+    expect(buildConnectorRows([])).toHaveLength(4);
+  });
+});
+
 describe("reading the setup honestly", () => {
   const read = (patch: Partial<CanonComputerRead>): CanonComputerRead => ({
     computerId: "mac",
@@ -250,7 +273,7 @@ describe("reading the setup honestly", () => {
     });
     expect(phases[0]).toMatchObject({
       state: "done",
-      detail: "Setup uses your answers and connected apps",
+      detail: "Setup uses your connected apps",
     });
     expect(phases[1]).toMatchObject({
       state: "done",
@@ -353,47 +376,112 @@ describe("subscription nudge", () => {
   });
 });
 
-describe("personal quiz", () => {
-  const projects = focusCandidates([
-    manifest({ projects: [project("site", 4), project("uno", 90)] }),
-  ]);
+describe("this week’s project", () => {
+  const manifests = [
+    manifest({
+      projects: [
+        { ...project("site", 40), session_count_14d: 2 },
+        { ...project("uno", 30), session_count_14d: 25 },
+        project("asleep", 0),
+      ],
+    }),
+  ];
+  const projects = focusCandidates(manifests);
 
-  it("asks only personal questions, with found projects as focus options", () => {
+  it("the busiest of the last two weeks is picked already; the person can change it", () => {
     expect(projects.map((p) => p.slug)).toEqual(["uno", "site"]);
-    const q = buildQuizQuestion("focus", projects);
-    expect(q.options.map((o) => o.label)).toEqual(["UNO", "SITE"]);
-    expect(q.allowText).toBe(true);
-    // Founder, 21.12: "no dumb questions": everything else has a default.
-    expect(CANON_QUIZ_ORDER).toEqual(["focus"]);
+    expect(focusProject({}, projects)?.slug).toBe("uno");
+    expect(focusProject({ focus: "site" }, projects)?.slug).toBe("site");
+    // A project that is gone since: back to the busiest.
+    expect(focusProject({ focus: "gone" }, projects)?.slug).toBe("uno");
+    expect(focusProject({}, [])).toBeNull();
   });
 
-  it("one answer is enough, and it lands in the setup with the defaults", () => {
-    expect(nextQuizQuestion({})).toBe("focus");
-    const answers = applyQuizAnswer({}, "focus", "project:uno");
-    expect(nextQuizQuestion(answers)).toBeNull();
-    expect(quizToOnboardingAnswers(createDefaultQuizAnswers(), answers, projects, "ru")).toMatchObject(
-      {
-        communication_style: "direct_brief",
-        morning_brief_time: "09:00",
-        enable_morning_brief: true,
-        weekly_goal: "UNO",
-        lang: "ru",
-      },
-    );
-    expect(
-      quizToOnboardingAnswers(createDefaultQuizAnswers(), { day: "off" }, projects, "en"),
-    ).toMatchObject({ morning_brief_time: "off", enable_morning_brief: false });
+  it("lands in the setup with the defaults", () => {
+    const base = createDefaultQuizAnswers();
+    expect(canonQuizAnswers(base, projects[0]!, "ru")).toMatchObject({
+      communication_style: "direct_brief",
+      enable_morning_brief: true,
+      weekly_goal: "UNO",
+      lang: "ru",
+    });
+    expect(canonQuizAnswers(base, null, undefined)).toMatchObject({ weekly_goal: "", lang: "en" });
   });
 
   it("bots always do the work and ask only at real forks", () => {
-    const style = canonWorkingStyle({ focus: { text: "Launch" } }, projects, "English");
-    expect(style).toMatchObject({
-      freedom: "forks",
-      reach: "here",
-      focusProject: "Launch",
+    const style = canonWorkingStyle(projects[0]!, "English");
+    expect(style).toMatchObject({ freedom: "forks", reach: "here", focusProject: "UNO" });
+    expect(workingStyleSection(style)).toMatch(/Ask me only at real forks/);
+  });
+
+  it("knows which bot has it: a new one, one that gets it now, or one that had it", () => {
+    const existingBots = [
+      { id: "main", name: "Pilot", projects: ["home"] },
+      { id: "shop", name: "Shop", projects: ["shop"] },
+    ];
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [
+        manifest({
+          home_dir: "/home/me",
+          projects: [project("shop", 20), project("shop-api", 9), project("atlas", 30)],
+        }),
+      ],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [],
+      connected_connectors: [],
+      existing_bot_ids: ["main", "shop"],
+      existing_bots: existingBots,
     });
-    const text = workingStyleSection(style);
-    expect(text).toMatch(/Ask me only at real forks/);
+    const selections = buildInitialReviewSelections(proposal);
+    const ask = (slug: string, chosen = selections) =>
+      focusBot({ slug, proposal, selections: chosen, existingBots });
+    expect(ask("atlas")).toMatchObject({ kind: "new" });
+    expect(ask("shop-api")).toMatchObject({ kind: "existing", botId: "shop" });
+    expect(ask("shop")).toMatchObject({ kind: "existing", botId: "shop" });
+    // Taken away on the bots screen: nobody has it.
+    expect(ask("shop-api", { ...selections, extensions: { shop: [] } })).toBeNull();
+    expect(ask("nowhere")).toBeNull();
+  });
+
+  it("promises work on the person's computer only when a bot on screen got it", () => {
+    // The bot that leads already exists, so its card is not shown and does not count.
+    const existingBots = [{ id: "main", name: "Uno", projects: ["home"] }];
+    const proposalOn = (computer: string) =>
+      buildFallbackOnboardingProposal({
+        manifests: [manifest({ home_dir: "/home/me", projects: [project("atlas", 30)] })],
+        quiz: createDefaultQuizAnswers(),
+        connected_ai_sources: [],
+        connected_environments: [
+          { id: computer, label: "MacBook Pro", kind: "mac", bot_hand_id: "computer:mac" },
+        ],
+        connected_connectors: [],
+        existing_bot_ids: ["main"],
+        existing_bots: existingBots,
+      });
+    const there = proposalOn("mac-1");
+    const selections = buildInitialReviewSelections(there);
+    expect(botsUseOwnComputer({ proposal: there, selections, existingBots })).toBe(true);
+    // Switched off, or taken away from the bot: no promise.
+    const id = there.bots.find((bot) => bot.projects.includes("atlas") && !bot.is_main)!.temp_id;
+    const edited = (patch: object) => ({
+      ...selections,
+      bots: { ...selections.bots, [id]: { ...selections.bots[id]!, ...patch } },
+    });
+    for (const patch of [{ included: false }, { allowed_computers: ["ephemeral"] }]) {
+      expect(
+        botsUseOwnComputer({ proposal: there, selections: edited(patch), existingBots }),
+      ).toBe(false);
+    }
+    // The project lives elsewhere: this computer is not given to its bot.
+    const away = proposalOn("other-mac");
+    expect(
+      botsUseOwnComputer({
+        proposal: away,
+        selections: buildInitialReviewSelections(away),
+        existingBots,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -425,7 +513,6 @@ describe("when setup starts and moves on", () => {
     });
     const ready = {
       proposalReady: true,
-      questionOpen: false,
       nudges: 0,
       reads: [read("ok")],
       designing: false,
@@ -437,7 +524,6 @@ describe("when setup starts and moves on", () => {
     expect(canShowBotsByItself({ ...ready, reads: [read("reading")] })).toBe(false);
     expect(canShowBotsByItself({ ...ready, designing: true })).toBe(false);
     expect(canShowBotsByItself({ ...ready, designError: "Couldn’t design the bots." })).toBe(false);
-    expect(canShowBotsByItself({ ...ready, questionOpen: true })).toBe(false);
     expect(canShowBotsByItself({ ...ready, nudges: 1 })).toBe(false);
   });
 });
@@ -454,9 +540,16 @@ describe("setup step view models", () => {
     expect(readChipState({ ...base, setup: "ok", projects: "timeout" })).toBe("failed");
     expect(readChipState({ ...base, setup: "unsupported", projects: "error" })).toBe("failed");
   });
+});
 
-  it("keeps the picked option", () => {
-    expect(quizPicked("focus", applyQuizAnswer({}, "focus", "project:site"))).toBe("project:site");
-    expect(quizPicked("focus", applyQuizAnswer({}, "focus", null, "Launch"))).toBeNull();
+describe("coming back to setup after a reload", () => {
+  it("waits for the models of the plan the bots start on, not of the others", () => {
+    const listed = { state: "ready" as const };
+    const unlisted = { state: "ready" as const, modelsNote: "Updating models" };
+    expect(plansSettling({ loading: true, plans: [] })).toBe(true);
+    expect(plansSettling({ loading: false, plans: [unlisted, listed] })).toBe(true);
+    expect(plansSettling({ loading: false, plans: [listed, unlisted] })).toBe(false);
+    // Nothing connected: Uno AI, nothing to wait for.
+    expect(plansSettling({ loading: false, plans: [] })).toBe(false);
   });
 });

@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { KeyRoundIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { aiHoursSummary, unoAiPlanLine } from "../../account/aiHours";
 import { formatUsd } from "../../account/billingModel";
 import { cn } from "../../lib/utils";
 import { planUntilText } from "../../planRoom/planRoom.logic";
@@ -28,7 +29,7 @@ import { useYourAi } from "../../uno2/useAiSetup";
 import { useAISourcesMutations } from "../../uno2/useUno2Data";
 import { AntigravityIcon, ClaudeAI, OpenAI, UnoIcon } from "../Icons";
 import { Meter } from "../computer/computerUi";
-import { accountReachable, balanceQuery } from "../myuno/myUnoQueries";
+import { accountReachable, balanceQuery, subscriptionQuery } from "../myuno/myUnoQueries";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
@@ -257,16 +258,20 @@ function KeyRow(props: {
   );
 }
 
-/** Uno AI: always there with an Uno account, with the account's balance. */
+/** Uno AI: always there with an Uno account, with the AI time left and the account's balance. */
 function UnoAiRow() {
   const reachable = accountReachable();
   const balance = useQuery({ ...balanceQuery(), enabled: reachable }).data ?? null;
+  const plan = useQuery({ ...subscriptionQuery(), enabled: reachable });
+  const subscription = plan.data ?? null;
+  // Until the plan is read, the neutral words: never "no plan" to someone who has one.
+  const hours = plan.isSuccess ? aiHoursSummary({ subscription, balance }) : null;
   return (
     <Uno2Row
       testId="your-ai-uno"
       leading={<ProviderLogo family="uno" />}
       title="Uno AI"
-      description="Comes with your Uno plan"
+      description={unoAiPlanLine(hours, subscription !== null || !plan.isSuccess)}
       trailing={
         balance ? (
           <span

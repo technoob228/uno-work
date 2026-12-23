@@ -27,6 +27,7 @@ const applied = (
   widgetDocId: null,
   createdBotIds: ["bot-main", "bot-code"],
   keptBotIds: [],
+  extendedBotIds: [],
   botIdByTempId: { main: "bot-main", code: "bot-code" },
   syncedProjectCount: 2,
   skippedProjects: [],

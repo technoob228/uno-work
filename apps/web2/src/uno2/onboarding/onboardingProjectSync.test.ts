@@ -181,6 +181,31 @@ describe("onboarding project sync computer targeting (Finding 1)", () => {
   });
 });
 
+describe("the first copy of a project to the cloud", () => {
+  const envId = "env-mac" as EnvironmentId;
+  const projectId = "proj-1" as ProjectId;
+  const syncWith = (setEnabled: OnboardingSyncEnvironmentApi["projectSync"]["setEnabled"]) =>
+    createOnboardingProjectSyncDeps({
+      storeProjects: [{ id: projectId, environmentId: envId, cwd: "/Users/x/big" }],
+      computers: [{ id: "mac", environmentId: envId }],
+      readEnvApi: () => ({
+        orchestration: { dispatchCommand: vi.fn(async () => ({})) },
+        projectSync: { setEnabled },
+      }),
+      createProjectId: () => projectId,
+      createCommandId: () => "cmd" as CommandId,
+      firstCopyWaitMs: 5,
+    }).enableProjectSync!(projectId);
+
+  it("a big one goes on behind the desk instead of holding setup", async () => {
+    await expect(syncWith(() => new Promise(() => undefined))).resolves.toBe(true);
+  });
+
+  it("a refusal is still told", async () => {
+    await expect(syncWith(() => Promise.reject(new Error("no room")))).rejects.toThrow("no room");
+  });
+});
+
 describe("onboarding project path normalization and deduplication (Finding 6)", () => {
   it("matches ~/code/app against existing /Users/x/code/app on that computer without creating a duplicate project", async () => {
     const demo = createDemoFluidBotsStore();

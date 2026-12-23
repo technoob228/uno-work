@@ -12,6 +12,7 @@ import {
   formatAiMinutes,
   planAiHoursLine,
   planHasUnoAi,
+  unoAiPlanLine,
 } from "./aiHours";
 import { formatUsd, planLadder, planTitle } from "./billingModel";
 
@@ -228,5 +229,29 @@ describe("Fast unlimited, Smart in hours (plans always on)", () => {
     expect(aiFastLine(summary)).toBeNull();
     expect(aiHoursCaption(summary)).toBe("AI time · never expires");
     expect(aiHoursHeadline(summary)).toBe("87 h left");
+  });
+});
+
+describe("Uno AI in Settings", () => {
+  const left = (leftMinutes: number, fastUnlimited = false) => ({
+    unlimited: false,
+    leftMinutes,
+    monthlyHours: 100,
+    usedTodayMinutes: null,
+    premiumUsd: 0,
+    power: null,
+    ...(fastUnlimited ? { fastUnlimited: true, fastStandardSpeed: leftMinutes <= 0 } : {}),
+  });
+
+  it("says what is left, and plainly when it is used up", () => {
+    expect(unoAiPlanLine(left(5220), true)).toBe("Included in your plan · 87 h left");
+    expect(unoAiPlanLine(left(0), true)).toBe("Your AI time is used up.");
+    expect(unoAiPlanLine(left(0, true), true)).toMatch(/used up\. Fast keeps going/);
+  });
+
+  it("doesn't call it yours without a plan", () => {
+    expect(unoAiPlanLine(null, true)).toBe("Comes with your Uno plan");
+    expect(unoAiPlanLine(null, false)).toBe("Comes with an Uno plan");
+    expect(unoAiPlanLine(left(300), false)).toBe("AI time · 5 h left");
   });
 });

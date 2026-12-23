@@ -94,6 +94,8 @@ export interface OnboardingBotReviewOverride {
 export interface OnboardingReviewSelections {
   readonly bots: Readonly<Record<string, OnboardingBotReviewOverride>>;
   readonly projectAutoUnigit: Readonly<Record<string, boolean>>;
+  /** Bot the person has → the projects it gets from this setup (all offered unless taken out). */
+  readonly extensions?: Readonly<Record<string, readonly string[]>> | undefined;
   readonly includedWidgets: Readonly<Record<string, boolean>>;
   readonly includedPins: Readonly<Record<string, boolean>>;
 }
@@ -158,8 +160,10 @@ export interface ApplyOnboardingProposalInput {
   readonly rerun?: boolean;
   /**
    * The bots the person had when this setup started: nothing is written to
-   * them, except to finish the ones a first setup was interrupted on. Without
-   * the list a second setup still never adds projects, computers or folders.
+   * them, except to finish the ones a first setup was interrupted on, and to
+   * add the projects they were shown and left on (`selections.extensions`).
+   * Without the list a second setup still never adds projects, computers or
+   * folders.
    */
   readonly keepBotIds?: ReadonlySet<string> | undefined;
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
@@ -172,8 +176,10 @@ export interface ApplyOnboardingProposalResult {
   readonly starterDocId: string | null;
   readonly widgetDocId: string | null;
   readonly createdBotIds: readonly string[];
-  /** Bots that were there before and stay exactly as they are. */
+  /** Bots that were there before; only the projects the person agreed to were added. */
   readonly keptBotIds: readonly string[];
+  /** The bots of those that got projects now (or had them already on a retry). */
+  readonly extendedBotIds: readonly string[];
   readonly botIdByTempId: Readonly<Record<string, string>>;
   readonly syncedProjectCount: number;
   readonly skippedProjects: readonly string[];
@@ -403,7 +409,10 @@ function buildInitialReviewSelections(
   proposal.workspace_ui.pinned_items.forEach((pin, idx) => {
     includedPins[onboardingPinSelectionKey(pin, idx)] = true;
   });
-  return { bots, projectAutoUnigit, includedWidgets, includedPins };
+  const extensions = Object.fromEntries(
+    (proposal.bot_extensions ?? []).map((one) => [one.bot_id, one.projects] as const),
+  );
+  return { bots, projectAutoUnigit, extensions, includedWidgets, includedPins };
 }
 
 export { buildInitialReviewSelections };
@@ -1140,6 +1149,39 @@ export async function applyOnboardingProposal(
     return selections.bots[bot.temp_id]?.included !== false;
   });
 
+  // ── Step 2b: Projects for bots the person already has ────────────────────
+  // Added to a fresh read of the bot, so a project given to it meanwhile stays,
+  // and a retry changes nothing. Computers, apps and models are never touched.
+  const extendedBotIds: string[] = [];
+  for (const extension of proposal.bot_extensions ?? []) {
+    const bot = existingBotById.get(extension.bot_id);
+    const wanted = (selections.extensions?.[extension.bot_id] ?? extension.projects).filter(
+      (slug) => extension.projects.includes(slug),
+    );
+    if (!bot || wanted.length === 0) continue;
+    const added = bot.projects.includes("*")
+      ? []
+      : wanted.filter((slug) => !bot.projects.includes(slug));
+    if (added.length > 0) {
+      try {
+        const updated = await client.updateBot(bot.id, {
+          projects: [...bot.projects, ...added],
+          workspace_paths: {
+            ...buildBotWorkspacePaths(added, projectPathBySlug),
+            ...bot.workspace_paths,
+          },
+        });
+        existingBotById.set(bot.id, updated);
+      } catch (err) {
+        warnings.push(
+          `${bot.name} didn’t get ${added.join(", ")}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        continue;
+      }
+    }
+    extendedBotIds.push(bot.id);
+  }
+
   // ── Step 3: Seed Memory & Quiet Starter Schedules (journal-tracked) ──────
   report("memory_schedules", "Saving memory and schedules…", 2);
   for (const proposed of includedProposedBots) {
@@ -1475,6 +1517,9 @@ export async function applyOnboardingProposal(
           ...(orderChanged ? { bot_order: orderedBots } : {}),
           ...(pinsAdded || !preserveExistingWorkspace ? { pinned_items: mergedPins } : {}),
           ...(addedHomeBlocks.length > 0 ? { home: [...existingHome, ...addedHomeBlocks] } : {}),
+          // Setup's own layout: a "Preset: founder · Undo" row would name a
+          // choice the person was never asked about.
+          changed_by: { kind: "user", label: "Setup" },
           summary: "Workspace set up by Uno Auto-Setup",
         };
 
@@ -1595,6 +1640,7 @@ export async function applyOnboardingProposal(
     widgetDocId,
     createdBotIds,
     keptBotIds: [...keptBotIds],
+    extendedBotIds,
     botIdByTempId,
     syncedProjectCount,
     skippedProjects,

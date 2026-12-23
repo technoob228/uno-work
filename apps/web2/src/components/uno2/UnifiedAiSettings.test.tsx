@@ -127,6 +127,7 @@ vi.mock("../../account/unoAccount", () => ({
 vi.mock("../myuno/myUnoQueries", () => ({
   accountReachable: () => true,
   balanceQuery: () => ({ queryKey: ["balance"], queryFn: async () => null }),
+  subscriptionQuery: () => ({ queryKey: ["subscription"], queryFn: async () => null }),
 }));
 
 const { UnifiedAiSettings, HowUnoUsesThem } = await import("./UnifiedAiSettings");

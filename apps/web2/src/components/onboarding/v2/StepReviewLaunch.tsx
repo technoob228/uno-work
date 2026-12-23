@@ -59,6 +59,7 @@ import { Kbd } from "../../ui/kbd";
 import { Skeleton } from "../../ui/skeleton";
 import { Switch } from "../../ui/switch";
 import { AiRolePicker } from "../../uno2/AiModelPicker";
+import { formatSummonShortcutLabel } from "../../uno2/summonBar.logic";
 import {
   BotMonogram,
   PrimaryButton,
@@ -129,7 +130,7 @@ export function ShortcutCapturePill(props: {
         {recording ? (
           <span>Press keys…</span>
         ) : props.value ? (
-          <Kbd>{props.value}</Kbd>
+          <Kbd>{formatSummonShortcutLabel(props.value)}</Kbd>
         ) : (
           <span>None</span>
         )}
@@ -556,8 +557,9 @@ export function StepReviewLaunch(props: {
         >
           <div className="flex flex-col gap-2.5 px-4 py-3.5">
             <p className="text-xs text-muted-foreground">
-              Checked projects sync automatically. <code>.env</code> files and keys stay local; bots
-              ask for them only when a task needs them.
+              Checked projects sync automatically. <code>.env</code> files are not copied; keys from
+              them go to your private Uno vault and your other computers. Bots on your cloud
+              computer can use them without asking. Temporary computers don’t get them.
             </p>
             <div className="flex flex-col gap-2">
               {props.proposal.projects.map((project) => {

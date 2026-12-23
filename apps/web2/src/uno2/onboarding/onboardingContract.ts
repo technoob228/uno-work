@@ -15,7 +15,8 @@ import {
   onboardingProjectComparisonPath,
 } from "./onboardingPaths";
 import {
-  designSpecialists,
+  type BotExtension,
+  designTeam,
   type ExistingBotRef,
   existingMainBot,
   rankProjects,
@@ -54,6 +55,10 @@ export interface OnboardingScannedProject {
   readonly path: string;
   readonly auto_sync_eligible: boolean;
   readonly session_count_30d: number;
+  /** Chats of the last two weeks (absent from older computers). */
+  readonly session_count_14d?: number | undefined;
+  /** Titles of its newest chats, secrets taken out (absent from older computers). */
+  readonly recent_titles?: readonly string[] | undefined;
   /** Sanitized host/org/repo only — never credentials. */
   readonly git_remote: string | null;
   readonly stack_hints: readonly string[];
@@ -305,6 +310,8 @@ export interface OnboardingProposalV1 {
   readonly missing_ai_suggestions: readonly OnboardingMissingAiSuggestion[];
   readonly projects: readonly OnboardingProposedProject[];
   readonly bots: readonly OnboardingProposedBot[];
+  /** Projects for bots the person already has: added to theirs, nothing else changes. */
+  readonly bot_extensions?: readonly BotExtension[] | undefined;
   readonly workspace_ui: {
     readonly preset: "default" | "founder" | "developer" | "minimal";
     readonly pinned_items: readonly OnboardingProposedPinnedItem[];
@@ -554,41 +561,43 @@ export function resolveConnectedEnvBotHandId(env: OnboardingConnectedEnvRef): st
   return null;
 }
 
-/** The card the main bot greets with. */
+/** The card the main bot greets with. Colors are the page theme's own (`htmlRenderTheme`), light and dark. */
 export function welcomeCardHtml(bots: readonly { readonly name: string }[], goal: string): string {
   const botChipsHtml = bots
     .map(
       (b) =>
-        `<button type="button" onclick="window.uno && window.uno.send('How do I best start working with the ' + this.textContent.trim() + ' bot?')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:var(--uno-card,#ffffff);color:var(--uno-fg,#18181b);font-size:12px;cursor:pointer;"><span>${escapeHtml(b.name)}</span></button>`,
+        `<button type="button" onclick="window.uno && window.uno.send('How do I best start working with the ' + this.textContent.trim() + ' bot?')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--foreground);font-size:12px;cursor:pointer;"><span>${escapeHtml(b.name)}</span></button>`,
     )
     .join("");
 
   return `<!doctype html>
 <html>
-<body style="margin:0;padding:14px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
+<body style="margin:0;padding:14px;background:transparent;color:var(--foreground);">
   <div style="display:flex;flex-direction:column;gap:10px;">
     <div style="font-size:13px;font-weight:600;">Workspace ready · ${bots.length} ${bots.length === 1 ? "bot" : "bots"}</div>
-    <div style="font-size:12px;opacity:0.78;line-height:1.45;">${escapeHtml(goal || "Your weekly plan is open on the right. You can edit it together with the bot.")}</div>
+    <div style="font-size:12px;opacity:0.78;line-height:1.45;">${goal ? `This week: ${escapeHtml(goal)}` : "Your weekly plan is below. You can edit it together with the bot."}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;">${botChipsHtml}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;">
-      <button type="button" onclick="window.uno && window.uno.send('Summarize my projects and suggest 3 next steps')" style="padding:7px 12px;border-radius:8px;border:none;background:var(--uno-primary,#18181b);color:var(--uno-primary-fg,#ffffff);font-size:12px;font-weight:500;cursor:pointer;">Summarize my projects</button>
-      <button type="button" onclick="window.uno && window.uno.send('Show which apps and projects the bots can use now')" style="padding:7px 12px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:transparent;color:inherit;font-size:12px;cursor:pointer;">Check access</button>
+      <button type="button" onclick="window.uno && window.uno.send('Summarize my projects and suggest 3 next steps')" style="padding:7px 12px;border-radius:8px;border:none;background:var(--primary);color:var(--primary-foreground);font-size:12px;font-weight:500;cursor:pointer;">Summarize my projects</button>
+      <button type="button" onclick="window.uno && window.uno.send('Show which apps and projects the bots can use now')" style="padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:transparent;color:inherit;font-size:12px;cursor:pointer;">Check access</button>
     </div>
   </div>
 </body>
 </html>`;
 }
 
-/** The small "This week" widget. */
+/** The small "This week" widget: its card already carries the title. */
 export function weekWidgetHtml(goal: string): string {
   return `<!doctype html>
 <html>
-<body style="margin:0;padding:12px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
-  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">This week</div>
-  <div style="font-size:12px;opacity:0.8;line-height:1.45;">${escapeHtml(goal || "All bots are ready. Start a task or check finished work.")}</div>
+<body style="margin:0;padding:12px;background:transparent;color:var(--foreground);">
+  <div style="font-size:14px;line-height:1.5;">${escapeHtml(goal || "All bots are ready. Start a task or check finished work.")}</div>
 </body>
 </html>`;
 }
+
+/** Enough for everything active in a month; the rest stays on the computer until asked for. */
+const MAX_PROPOSED_PROJECTS = 12;
 
 /**
  * Deterministic local/fallback proposal generator used when the backend
@@ -611,6 +620,8 @@ export function buildFallbackOnboardingProposal(
     candidates.sort((a, b) => (rank.get(a.proj.slug) ?? 0) - (rank.get(b.proj.slug) ?? 0));
   }
 
+  const anyActive = !auto || candidates.some(({ proj }) => proj.session_count_30d > 0);
+
   for (const { manifest, proj } of candidates) {
     const normalizedPath = normalizeOnboardingProjectPath(proj.path, manifest.home_dir);
     if (!normalizedPath) continue;
@@ -619,14 +630,15 @@ export function buildFallbackOnboardingProposal(
       manifest.home_dir,
       manifest.environment_kind,
     );
-    if (seenProjectKeys.has(projKey) || proposedProjects.length >= 6) continue;
+    if (seenProjectKeys.has(projKey) || proposedProjects.length >= MAX_PROPOSED_PROJECTS) continue;
     seenProjectKeys.add(projKey);
     proposedProjects.push({
       slug: proj.slug,
       name: proj.name,
       environment_id: manifest.environment_id,
       path: normalizedPath,
-      auto_unigit: proj.auto_sync_eligible === true,
+      // Nothing is moved that the person didn't touch for a month, unless nothing is active.
+      auto_unigit: proj.auto_sync_eligible === true && (proj.session_count_30d > 0 || !anyActive),
       secrets_deferred: true,
       reason:
         proj.session_count_30d > 0
@@ -641,6 +653,18 @@ export function buildFallbackOnboardingProposal(
     .map((env) => resolveConnectedEnvBotHandId(env))
     .filter((hand): hand is string => hand !== null);
   const allHands = Array.from(new Set(["ephemeral", ...computerHands]));
+  // A project bot gets the computers its projects live on, not every computer.
+  const handByEnvironment = new Map(
+    req.connected_environments.map((env) => [env.id, resolveConnectedEnvBotHandId(env)] as const),
+  );
+  const handsFor = (slugs: readonly string[]): readonly string[] => [
+    ...new Set([
+      "ephemeral",
+      ...req.manifests
+        .filter((manifest) => manifest.projects.some((p) => slugs.includes(p.slug)))
+        .flatMap((manifest) => handByEnvironment.get(manifest.environment_id) ?? []),
+    ]),
+  ];
   const primarySource = req.connected_ai_sources[0];
   const defaultModelRec: OnboardingProposedModelRecommendation = {
     ...(primarySource
@@ -758,14 +782,18 @@ export function buildFallbackOnboardingProposal(
     connectors: readonly string[];
   }> = [];
 
+  let extensions: readonly BotExtension[] = [];
   if (auto) {
-    const team = designSpecialists({
+    const team = designTeam({
       manifests: req.manifests,
       projectSlugs,
       connectors: req.connected_connectors,
       existingBots: req.existing_bots,
     });
-    for (const spec of team) specialistBlueprints.push({ ...spec, emoji: nextFace() });
+    for (const spec of team.specialists) {
+      specialistBlueprints.push({ ...spec, emoji: nextFace() });
+    }
+    extensions = team.extensions;
   } else if (req.quiz.team_split === "by_project" && proposedProjects.length > 0) {
     const seenBotSlugs = new Set<string>();
     for (const proj of proposedProjects) {
@@ -844,7 +872,7 @@ export function buildFallbackOnboardingProposal(
       instruction: `You are the “${spec.name}” specialist bot. ${spec.role}. Always ask for secrets only when you need them, and put finished artifacts neatly on the shelf.`,
       duties: spec.duties,
       projects: spec.projects,
-      allowed_computers: allHands,
+      allowed_computers: auto ? handsFor(spec.projects) : allHands,
       default_hand: "ephemeral",
       connectors: spec.connectors,
       secrets_policy: "ask_on_demand",
@@ -921,6 +949,7 @@ export function buildFallbackOnboardingProposal(
     missing_ai_suggestions: detectMissingAiSuggestions(req.manifests, connectedFamilies),
     projects: proposedProjects,
     bots,
+    ...(extensions.length > 0 ? { bot_extensions: extensions } : {}),
     workspace_ui: {
       preset,
       pinned_items: [
@@ -968,7 +997,7 @@ export function buildFallbackOnboardingProposal(
         content: starterDocContent,
       },
       welcome_message: {
-        text: "Your workspace is ready, and your starter plan is open on the right. Pick a quick step below or tell me where to start.",
+        text: "Your workspace is ready, and your starter plan is below. Pick a quick step or tell me where to start.",
         html_block: {
           id: `welcome-card-${runId}`,
           title: "Workspace overview",

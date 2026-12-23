@@ -82,6 +82,10 @@ export interface OnboardingScannedProject {
   readonly path: string;
   readonly auto_sync_eligible: boolean;
   readonly session_count_30d: number;
+  /** Chats of the last two weeks: what setup says about a project ("28 chats in 2 weeks"). */
+  readonly session_count_14d?: number;
+  /** The newest chats by title, secrets taken out: shows the person what a bot is offered for. */
+  readonly recent_titles?: readonly string[];
   readonly git_remote: string | null;
   readonly stack_hints: readonly string[];
   readonly recent_commits: readonly OnboardingRecentCommit[];
@@ -127,10 +131,20 @@ const ONBOARDING_PEEK_HEAD_BYTES = 16 * 1024;
 const ONBOARDING_PEEK_TAIL_BYTES = 8 * 1024;
 const ZSTD_HEAD_BYTES = 64 * 1024;
 const CODEX_INDEX_MAX_BYTES = 2 * 1024 * 1024;
-const MAX_CLAUDE_FILES = 80;
-const MAX_CODEX_FILES = 80;
+/**
+ * Enough for a busy month: setup says these counts out loud, and a cap of 80
+ * turned 93 chats into 80 (23.12). Only the start and end of a file are read,
+ * newest first, and the scan's deadline still ends it.
+ */
+const MAX_CLAUDE_FILES = 400;
+const MAX_CODEX_FILES = 400;
 const MAX_SESSION_AGE_DAYS = 60;
 const RECENT_WINDOW_DAYS = 30;
+const FRESH_WINDOW_DAYS = 14;
+const MAX_PROJECT_TITLES = 3;
+const MAX_PROJECT_TITLE_CHARS = 80;
+/** The title the scan gives a chat that has none. */
+const UNTITLED_CHAT = /^(?:Claude Code|Codex|Antigravity) chat, \d{4}-\d{2}-\d{2}$/;
 const MAX_RECENT_SESSIONS = 40;
 const MAX_ACTIVE_CWDS = 15;
 const MAX_PROJECTS = 20;
@@ -724,6 +738,8 @@ async function inspectProjectDir(input: {
   readonly dirPath: string;
   readonly homeDir: string;
   readonly sessionCount30d: number;
+  readonly sessionCount14d: number;
+  readonly recentTitles: readonly string[];
   readonly isGit: boolean;
   readonly redactor: SecretRedactor;
 }): Promise<{
@@ -830,6 +846,8 @@ async function inspectProjectDir(input: {
     path: input.dirPath,
     auto_sync_eligible: isAutoSyncableFolderPath(input.dirPath, input.homeDir),
     session_count_30d: input.sessionCount30d,
+    session_count_14d: input.sessionCount14d,
+    ...(input.recentTitles.length > 0 ? { recent_titles: input.recentTitles } : {}),
     git_remote: gitRemote,
     stack_hints: [...stackSet].toSorted(),
     recent_commits: recentCommits,
@@ -994,7 +1012,30 @@ export interface OnboardingProjectCandidate {
   /** Canonical absolute project root (git root, worktrees collapsed). */
   readonly dirPath: string;
   readonly sessionCount30d: number;
+  readonly sessionCount14d: number;
+  /** Titles of its newest chats, already redacted. */
+  readonly recentTitles: readonly string[];
   readonly isGit: boolean;
+}
+
+/** What the chats of one project say: how many lately and what they were about. */
+function projectActivity(
+  sessions: ReadonlyArray<OnboardingSessionSignal>,
+  nowMs: number,
+): Pick<OnboardingProjectCandidate, "sessionCount14d" | "recentTitles"> {
+  const freshMs = nowMs - FRESH_WINDOW_DAYS * 86_400_000;
+  const titles = new Map<string, string>();
+  for (const s of sessions.toSorted((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))) {
+    if (titles.size >= MAX_PROJECT_TITLES) break;
+    // A chat without a title of its own says nothing about the work; one that had a key in it isn't for a card.
+    if (UNTITLED_CHAT.test(s.title) || s.title.includes("[redacted]")) continue;
+    const title = clampString(s.title.replaceAll(/\s+/g, " ").trim(), MAX_PROJECT_TITLE_CHARS);
+    if (title && !titles.has(title.toLowerCase())) titles.set(title.toLowerCase(), title);
+  }
+  return {
+    sessionCount14d: sessions.filter((s) => Date.parse(s.lastActiveAt) >= freshMs).length,
+    recentTitles: [...titles.values()],
+  };
 }
 
 /**
@@ -1020,6 +1061,7 @@ export async function discoverOnboardingProjectCandidates(input: {
 
   // Active cwds with 30-day counts from Phase A
   const rawCwdCounts = new Map<string, number>();
+  const chatsByCwd = new Map<string, Array<OnboardingSessionSignal>>();
   for (const s of input.sessions) {
     if (!s.cwd) continue;
     const ts = Date.parse(s.lastActiveAt);
@@ -1027,9 +1069,17 @@ export async function discoverOnboardingProjectCandidates(input: {
     const rawCwd = path.resolve(s.cwd);
     const resolvedCwd = await fsp.realpath(rawCwd).catch(() => rawCwd);
     rawCwdCounts.set(resolvedCwd, (rawCwdCounts.get(resolvedCwd) ?? 0) + weight);
+    if (weight > 0) {
+      const chats = chatsByCwd.get(resolvedCwd);
+      if (chats) chats.push(s);
+      else chatsByCwd.set(resolvedCwd, [s]);
+    }
   }
 
-  const candidateMap = new Map<string, { sessionCount30d: number; isGit: boolean }>();
+  const candidateMap = new Map<
+    string,
+    { sessionCount30d: number; isGit: boolean; chats: ReadonlyArray<OnboardingSessionSignal> }
+  >();
 
   // 1. Top 15 active cwds from Phase A (collapsing subdirs & git worktrees to canonical root)
   const rankedCwds = [...rawCwdCounts.entries()]
@@ -1051,6 +1101,7 @@ export async function discoverOnboardingProjectCandidates(input: {
     candidateMap.set(canonical, {
       sessionCount30d: (prev?.sessionCount30d ?? 0) + count30d,
       isGit: (prev?.isGit ?? false) || resolved.isGit,
+      chats: [...(prev?.chats ?? []), ...(chatsByCwd.get(cwdPath) ?? [])],
     });
   }
 
@@ -1092,7 +1143,7 @@ export async function discoverOnboardingProjectCandidates(input: {
       const canonical = await fsp.realpath(childPath).catch(() => childPath);
       if (!isSafeOnboardingProjectDir(canonical, homeDir)) continue;
       if (!candidateMap.has(canonical)) {
-        candidateMap.set(canonical, { sessionCount30d: 0, isGit: true });
+        candidateMap.set(canonical, { sessionCount30d: 0, isGit: true, chats: [] });
       }
     }
   }
@@ -1104,6 +1155,7 @@ export async function discoverOnboardingProjectCandidates(input: {
       if (cwdPath === repoRoot || cwdPath.startsWith(`${repoRoot}${path.sep}`)) {
         if (!rankedCwds.some(([r]) => r === cwdPath)) {
           meta.sessionCount30d += count30d;
+          meta.chats = [...meta.chats, ...(chatsByCwd.get(cwdPath) ?? [])];
         }
         break;
       }
@@ -1121,6 +1173,7 @@ export async function discoverOnboardingProjectCandidates(input: {
     .map(([dirPath, meta]) => ({
       dirPath,
       sessionCount30d: meta.sessionCount30d,
+      ...projectActivity(meta.chats, input.nowMs),
       isGit: meta.isGit,
     }));
 
@@ -1235,6 +1288,8 @@ export async function runOnboardingScan(
         dirPath: candidate.dirPath,
         homeDir,
         sessionCount30d: candidate.sessionCount30d,
+        sessionCount14d: candidate.sessionCount14d,
+        recentTitles: candidate.recentTitles,
         isGit: candidate.isGit,
         redactor,
       });

@@ -1633,7 +1633,7 @@ function destinationCopy(
       return {
         title: destination.label,
         body: `A private copy in your ${destination.label} account${alsoOnUno ? ", and on all your computers" : ""}.`,
-        detail: `${destinationRepository(destination, folder)} · private · remote origin · push and pull by themselves, commits are yours · keys stay out`,
+        detail: `${destinationRepository(destination, folder)} · private · remote origin · push and pull by themselves, commits are yours · keys in Uno, not there`,
       };
     case "here":
       return {
@@ -1709,7 +1709,8 @@ function DestinationPicker(props: {
       </RadioGroup>
       {props.value.kind === "host" && !devMode ? (
         <p className="text-xs text-muted-foreground">
-          Saved versions go there by themselves. Keys stay out.
+          Saved versions go there by themselves. Keys from .env files go to your private Uno vault
+          instead.
         </p>
       ) : null}
     </fieldset>

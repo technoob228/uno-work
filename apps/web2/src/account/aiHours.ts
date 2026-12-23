@@ -155,6 +155,21 @@ export function aiHoursCaption(summary: AiHoursSummary): string {
   return "AI time · never expires";
 }
 
+/**
+ * Uno AI in Settings → AI: what the plan still has, in the words the setup
+ * used a minute ago ("87 h left"), and plainly when it's used up.
+ */
+export function unoAiPlanLine(hours: AiHoursSummary | null, hasPlan: boolean): string {
+  if (!hours) return hasPlan ? "Comes with your Uno plan" : "Comes with an Uno plan";
+  if (hours.unlimited || hours.leftMinutes === null) {
+    return "Included in your plan · unlimited AI time";
+  }
+  if (hours.leftMinutes > 0) {
+    return `${hasPlan ? "Included in your plan" : "AI time"} · ${formatAiMinutes(hours.leftMinutes)} left`;
+  }
+  return aiFastLine(hours) ?? "Your AI time is used up.";
+}
+
 /** "87 h left" / "Unlimited AI". */
 export function aiHoursHeadline(summary: AiHoursSummary): string {
   if (summary.unlimited || summary.leftMinutes === null) return "Unlimited AI";
