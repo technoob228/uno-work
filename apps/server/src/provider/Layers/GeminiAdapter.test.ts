@@ -184,7 +184,7 @@ it.effect("Full access answers the shell prompt itself", () =>
   }),
 );
 
-it.effect("a refused API key comes back as a failed turn with Google's own words", () =>
+it.live("a refused API key comes back as a failed turn with Google's own words", () =>
   Effect.gen(function* () {
     const machine = yield* makeMachine(API_KEY_SETTINGS);
     const env = { ...machine.env, GEMINI_API_KEY: "test-key" };

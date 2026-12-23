@@ -72,6 +72,12 @@ export interface ProviderServiceShape {
   ) => Effect.Effect<void, ProviderServiceError>;
 
   /**
+   * Bring up the chat's session if its agent is gone. Waits for one that is
+   * already on its way.
+   */
+  readonly reviveSession: (threadId: ThreadId) => Effect.Effect<void, ProviderServiceError>;
+
+  /**
    * Stop a provider session.
    */
   readonly stopSession: (

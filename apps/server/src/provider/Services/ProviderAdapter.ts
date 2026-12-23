@@ -23,6 +23,7 @@ import type {
 import type { Effect } from "effect";
 import type { Stream } from "effect";
 
+import type { ProviderAdapterRequestError } from "../Errors.ts";
 import type { HarnessSandboxPlan } from "../../sandbox/harnessSandbox.ts";
 import type { CommandGuardPlan } from "./CommandGuardPolicy.ts";
 import type { ComputerWorkspacePlan } from "./ComputerWorkspacePolicy.ts";
@@ -102,9 +103,14 @@ export interface ProviderAdapterShape<TError> {
 
   /**
    * Send a turn to an active provider session.
+   *
+   * `startNextSession` is for an adapter that keeps a message waiting for the
+   * turn before it: when the agent dies in that turn, the message goes to the
+   * next session. False: the person pressed Stop or closed the chat meanwhile.
    */
   readonly sendTurn: (
     input: ProviderSendTurnInput,
+    startNextSession?: Effect.Effect<boolean, ProviderAdapterRequestError>,
   ) => Effect.Effect<ProviderTurnStartResult, TError>;
 
   /**

@@ -25,7 +25,19 @@ import {
   type ProviderSession,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import { Cause, Effect, Layer, Option, PubSub, Ref, Schema, SchemaIssue, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  PubSub,
+  Ref,
+  Schema,
+  SchemaIssue,
+  Semaphore,
+  Stream,
+} from "effect";
 
 import {
   increment,
@@ -60,6 +72,7 @@ import {
   type CommandGuardPlan,
 } from "../Services/CommandGuardPolicy.ts";
 import { ProviderAdapterRegistry } from "../Services/ProviderAdapterRegistry.ts";
+import { providerFailureDetail } from "../startedTurn.ts";
 import { ProviderService, type ProviderServiceShape } from "../Services/ProviderService.ts";
 import {
   ProviderSessionDirectory,
@@ -523,6 +536,20 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     () => reconcileInstanceSubscriptions,
   ).pipe(Effect.forkScoped);
 
+  // Several can ask for a chat's session at once; one start serves them all.
+  const recoveryLocks = new Map<ThreadId, Semaphore.Semaphore>();
+  const oneRecoveryAtATime = (threadId: ThreadId) => {
+    const lock = recoveryLocks.get(threadId) ?? Semaphore.makeUnsafe(1);
+    recoveryLocks.set(threadId, lock);
+    return lock.withPermit;
+  };
+
+  // A message that waits for the chat's next agent to start. Stop or closing the
+  // chat calls it off, and the agent on its way with it.
+  const awaitingAgent = new Map<ThreadId, Deferred.Deferred<void>>();
+  // How many times the chat was closed: what waited in it then waits no more.
+  const closings = new Map<ThreadId, number>();
+
   const recoverSessionForThread = Effect.fn("recoverSessionForThread")(function* (input: {
     readonly binding: ProviderRuntimeBinding;
     readonly operation: string;
@@ -666,7 +693,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     const recovered = yield* recoverSessionForThread({
       binding,
       operation: input.operation,
-    });
+    }).pipe(oneRecoveryAtATime(input.threadId));
     return {
       adapter: recovered.adapter,
       instanceId,
@@ -766,7 +793,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       maxLive,
     });
     for (const victim of victims) {
-      yield* stopSession({ threadId: ThreadId.make(victim) }).pipe(
+      yield* stopSessionNow({ threadId: ThreadId.make(victim) }).pipe(
         Effect.tap(() =>
           Effect.logInfo("provider.session.evicted", {
             threadId: victim,
@@ -785,7 +812,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     }
   });
 
-  const startSession: ProviderServiceShape["startSession"] = Effect.fn("startSession")(
+  const startSessionNow: ProviderServiceShape["startSession"] = Effect.fn("startSession")(
     function* (threadId, rawInput) {
       const parsed = yield* decodeInputOrValidationError({
         operation: "ProviderService.startSession",
@@ -914,6 +941,16 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     },
   );
 
+  const startSession: ProviderServiceShape["startSession"] = (threadId, input) =>
+    startSessionNow(threadId, input).pipe(oneRecoveryAtATime(threadId));
+
+  const reviveSession: ProviderServiceShape["reviveSession"] = (threadId) =>
+    resolveRoutableSession({
+      threadId,
+      operation: "ProviderService.reviveSession",
+      allowRecovery: true,
+    }).pipe(Effect.asVoid);
+
   /**
    * Before a turn on a live session: if the chat's sandbox decision changed
    * since the session started (its assistant's projects were narrowed or
@@ -1019,23 +1056,44 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       "provider.interaction_mode": input.interactionMode,
       "provider.attachment_count": input.attachments.length,
     });
+    const closingsBefore = closings.get(input.threadId);
     let metricProvider = "unknown";
     let metricModel = input.modelSelection?.model;
     return yield* Effect.gen(function* () {
       yield* reconcileHarnessSandbox(input.threadId);
       yield* reconcileComputerWorkspace(input.threadId);
-      const routed = yield* resolveRoutableSession({
+      const route = resolveRoutableSession({
         threadId: input.threadId,
         operation: "ProviderService.sendTurn",
         allowRecovery: true,
       });
+      const routed = yield* route;
       metricProvider = routed.adapter.provider;
       metricModel = input.modelSelection?.model;
       yield* Effect.annotateCurrentSpan({
         "provider.kind": routed.adapter.provider,
         ...(input.modelSelection?.model ? { "provider.model": input.modelSelection.model } : {}),
       });
-      const turn = yield* routed.adapter.sendTurn(input);
+      const startNextSession = Effect.gen(function* () {
+        if (closings.get(input.threadId) !== closingsBefore) return false;
+        const calledOff = yield* Deferred.make<void>();
+        awaitingAgent.set(input.threadId, calledOff);
+        yield* Effect.raceFirst(route, Deferred.await(calledOff));
+        return !(yield* Deferred.isDone(calledOff));
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => awaitingAgent.delete(input.threadId))),
+        Effect.catchCause((cause) =>
+          Effect.fail(
+            new ProviderAdapterRequestError({
+              provider: routed.adapter.provider,
+              method: "session/start",
+              detail: providerFailureDetail(cause),
+              cause: Cause.squash(cause),
+            }),
+          ),
+        ),
+      );
+      const turn = yield* routed.adapter.sendTurn(input, startNextSession);
       yield* directory.upsert({
         threadId: input.threadId,
         provider: routed.adapter.provider,
@@ -1082,10 +1140,11 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       });
       let metricProvider = "unknown";
       return yield* Effect.gen(function* () {
+        const awaiting = awaitingAgent.get(input.threadId);
         const routed = yield* resolveRoutableSession({
           threadId: input.threadId,
           operation: "ProviderService.interruptTurn",
-          allowRecovery: true,
+          allowRecovery: awaiting === undefined,
         });
         metricProvider = routed.adapter.provider;
         yield* Effect.annotateCurrentSpan({
@@ -1094,7 +1153,10 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           "provider.thread_id": input.threadId,
           "provider.turn_id": input.turnId,
         });
-        yield* routed.adapter.interruptTurn(routed.threadId, input.turnId);
+        const interrupt = routed.adapter.interruptTurn(routed.threadId, input.turnId);
+        yield* awaiting === undefined
+          ? interrupt
+          : interrupt.pipe(Effect.ignore, Effect.andThen(Deferred.succeed(awaiting, undefined)));
         yield* analytics.record("provider.turn.interrupted", {
           provider: routed.adapter.provider,
         });
@@ -1182,7 +1244,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     );
   });
 
-  const stopSession: ProviderServiceShape["stopSession"] = Effect.fn("stopSession")(
+  const stopSessionNow: ProviderServiceShape["stopSession"] = Effect.fn("stopSession")(
     function* (rawInput) {
       const input = yield* decodeInputOrValidationError({
         operation: "ProviderService.stopSession",
@@ -1231,6 +1293,16 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       );
     },
   );
+
+  const stopSession: ProviderServiceShape["stopSession"] = (input) =>
+    Effect.suspend(() => {
+      closings.set(input.threadId, (closings.get(input.threadId) ?? 0) + 1);
+      const awaiting = awaitingAgent.get(input.threadId);
+      return awaiting === undefined ? Effect.void : Deferred.succeed(awaiting, undefined);
+    }).pipe(
+      // After a start under way, or its session would stay.
+      Effect.andThen(stopSessionNow(input).pipe(oneRecoveryAtATime(input.threadId))),
+    );
 
   const listSessions: ProviderServiceShape["listSessions"] = Effect.fn("listSessions")(
     function* () {
@@ -1411,6 +1483,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     interruptTurn,
     respondToRequest,
     respondToUserInput,
+    reviveSession,
     stopSession,
     listSessions,
     getCapabilities,

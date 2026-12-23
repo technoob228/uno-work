@@ -354,6 +354,13 @@ const make = Effect.gen(function* () {
    */
   const turnsInFlight = new Map<string, number>();
 
+  /** A dead agent's chat reads "stopped" while a message in it waits for the next one. */
+  const holdsAgent = (
+    thread: OrchestrationThread,
+  ): thread is OrchestrationThread & { readonly session: OrchestrationSession } =>
+    thread.session !== null &&
+    (thread.session.status !== "stopped" || turnsInFlight.has(String(thread.id)));
+
   const appendProviderFailureActivity = (input: {
     readonly threadId: ThreadId;
     readonly kind:
@@ -550,13 +557,20 @@ const make = Effect.gen(function* () {
         .pipe(Effect.map((sessions) => sessions.find((session) => session.threadId === threadId)));
 
     let activeSession = yield* resolveActiveSession(threadId);
+    // A message that waited behind a dead agent brings up the next one itself:
+    // this message joins it there. A start of its own would end that agent.
+    const held = holdsAgent(thread);
+    if (activeSession === undefined && turnsInFlight.has(String(threadId))) {
+      yield* providerService.reviveSession(threadId).pipe(Effect.ignore);
+      activeSession = yield* resolveActiveSession(threadId);
+    }
     const priorAssistantReplyCount = thread.messages.filter(
       (msg) => msg.role === "assistant" && msg.text.trim().length > 0,
     ).length;
     if (
       shouldStartFreshBotMicrothread({
         isBotConversation: isAssistantChat,
-        hasActiveSession: activeSession !== undefined,
+        hasActiveSession: activeSession !== undefined || turnsInFlight.has(String(threadId)),
         priorAssistantReplyCount,
       })
     ) {
@@ -585,10 +599,7 @@ const make = Effect.gen(function* () {
       sessionStartSelections.delete(threadId);
       activeSession = undefined;
     }
-    const activeThreadSession =
-      thread.session !== null && thread.session.status !== "stopped" && activeSession
-        ? thread.session
-        : null;
+    const activeThreadSession = held && activeSession ? thread.session : null;
     if (
       activeThreadSession !== null &&
       activeSession !== undefined &&
@@ -767,8 +778,7 @@ const make = Effect.gen(function* () {
         });
       });
 
-    const existingSessionThreadId =
-      thread.session && thread.session.status !== "stopped" && activeSession ? thread.id : null;
+    const existingSessionThreadId = held && activeSession ? thread.id : null;
     if (existingSessionThreadId) {
       const runtimeModeChanged = thread.runtimeMode !== thread.session?.runtimeMode;
       const cwdChanged = effectiveCwd !== activeSession?.cwd;
@@ -1597,8 +1607,7 @@ const make = Effect.gen(function* () {
       });
       return;
     }
-    const hasSession = thread.session && thread.session.status !== "stopped";
-    if (!hasSession) {
+    if (!holdsAgent(thread)) {
       return yield* appendProviderFailureActivity({
         threadId: event.payload.threadId,
         kind: "provider.turn.interrupt.failed",
@@ -1778,7 +1787,7 @@ const make = Effect.gen(function* () {
 
     yield* dropHeldTurnStarts(thread.id);
     const now = event.payload.createdAt;
-    if (thread.session && thread.session.status !== "stopped") {
+    if (holdsAgent(thread)) {
       yield* providerService.stopSession({ threadId: thread.id });
     }
 
@@ -1816,7 +1825,7 @@ const make = Effect.gen(function* () {
     switch (event.type) {
       case "thread.runtime-mode-set": {
         const thread = yield* resolveThread(event.payload.threadId);
-        if (!thread?.session || thread.session.status === "stopped") {
+        if (!thread || !holdsAgent(thread)) {
           return;
         }
         const cachedModelSelection = threadModelSelections.get(event.payload.threadId);

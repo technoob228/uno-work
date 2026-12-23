@@ -66,7 +66,7 @@ import {
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
 } from "../Errors.ts";
-import { endAcpTurn } from "../startedTurn.ts";
+import { endAcpTurn, RESTARTED_MID_TURN, sessionAfterDeath } from "../startedTurn.ts";
 import { acpPermissionResponse, mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { isUnoBillingFailureReply, normalizeUnoBillingErrorMessage } from "../unoBilling.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
@@ -305,10 +305,16 @@ interface HermesSessionContext {
   /** The prompt holding the prompt lock (interruptTurn may have to drop it). */
   inFlightPrompt: InFlightPrompt | undefined;
   stopped: boolean;
-  /** The agent's process ended by itself: the next message starts a new session (`hasSession`). */
-  agentGone: boolean;
-  /** The turn the person pressed Stop in: whatever its prompt fails with, it was stopped. */
-  stoppedTurnId: TurnId | undefined;
+  /** Stopped to make way for a new session of the same chat. */
+  replaced: boolean;
+  /**
+   * Why this session takes no more messages: its process ended by itself,
+   * ignored Stop, or lost the session. The next message starts a new one
+   * (`hasSession`), and the one that waited here goes there too.
+   */
+  spent: string | undefined;
+  /** How many times the person pressed Stop: a turn that saw it change was stopped, not broken. */
+  stops: number;
   /** LLM provider the hermes process was started with (env is per process). */
   readonly llmProvider: AssistantLlmProvider;
   /** Hermes' own provider id of that process (`openai-api`, `openai-codex`, the Claude plugin). */
@@ -709,6 +715,7 @@ export function makeHermesAdapter(
             input.modelSelection?.instanceId === boundInstanceId ? input.modelSelection : undefined;
           const existing = sessions.get(input.threadId);
           if (existing && !existing.stopped) {
+            existing.replaced = true;
             yield* stopSessionInternal(existing);
           }
 
@@ -1154,8 +1161,9 @@ export function makeHermesAdapter(
             lastTurnId: undefined,
             inFlightPrompt: undefined,
             stopped: false,
-            agentGone: false,
-            stoppedTurnId: undefined,
+            replaced: false,
+            spent: undefined,
+            stops: 0,
             llmProvider,
             hermesProvider,
             handoffPending: resumeSessionId === undefined || started.sessionId !== resumeSessionId,
@@ -1340,11 +1348,9 @@ export function makeHermesAdapter(
           sessionScopeTransferred = true;
           const live = ctx;
           yield* acp.awaitTermination.pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                live.agentGone = true;
-              }),
-            ),
+            Effect.map((error) => {
+              live.spent = `Hermes stopped: ${error.message}`;
+            }),
             Effect.forkIn(sessionScope),
           );
 
@@ -1461,7 +1467,7 @@ export function makeHermesAdapter(
         ctx.session = { ...ctx.session, activeTurnId: undefined, updatedAt: yield* nowIso };
       });
 
-    const sendTurn: HermesAdapterShape["sendTurn"] = (input) =>
+    const sendTurn: HermesAdapterShape["sendTurn"] = (input, startNextSession) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
         const turnId = TurnId.make(crypto.randomUUID());
@@ -1571,8 +1577,33 @@ export function makeHermesAdapter(
         return yield* withPromptLock(
           input.threadId,
           Effect.gen(function* () {
-            // Сессия могла быть перезапущена, пока ждали лок.
-            const liveCtx = yield* requireSession(input.threadId);
+            // Сессия могла быть перезапущена, пока ждали лок; её новый старт
+            // держит лок чата — дождёмся его.
+            const waitedFor = yield* withThreadLock(
+              input.threadId,
+              Effect.sync(() => sessions.get(input.threadId) ?? ctx),
+            );
+            const liveCtx =
+              waitedFor.spent === undefined && !waitedFor.replaced
+                ? waitedFor
+                : yield* sessionAfterDeath({
+                    provider: PROVIDER,
+                    reason: waitedFor.spent ?? RESTARTED_MID_TURN,
+                    startNextSession,
+                    liveSession: () => {
+                      const next = sessions.get(input.threadId);
+                      return next?.spent === undefined ? next : undefined;
+                    },
+                  });
+            // The chat was closed, or the message called off, while it waited.
+            if (liveCtx === undefined || liveCtx.stopped) {
+              return {
+                threadId: input.threadId,
+                turnId,
+                resumeCursor: waitedFor.session.resumeCursor,
+              };
+            }
+            const stopsAtStart = liveCtx.stops;
             yield* offerRuntimeEvent({
               type: "turn.started",
               ...(yield* makeEventStamp()),
@@ -1693,6 +1724,7 @@ export function makeHermesAdapter(
                         },
               });
               if (sessionLost) {
+                liveCtx.spent = HERMES_SESSION_LOST_MESSAGE;
                 yield* Effect.logWarning("Hermes does not know the session; restarting it", {
                   threadId: input.threadId,
                   turnId,
@@ -1718,7 +1750,8 @@ export function makeHermesAdapter(
                 agentName: "Hermes",
                 acp: liveCtx.acp,
                 sessionClosed: () => liveCtx.stopped,
-                stoppedByPerson: () => liveCtx.stoppedTurnId === turnId,
+                sessionReplaced: () => liveCtx.replaced,
+                stoppedByPerson: () => liveCtx.stops !== stopsAtStart,
                 emitEnd: (payload) =>
                   Effect.gen(function* () {
                     yield* endTurn(liveCtx, turnId);
@@ -1746,7 +1779,7 @@ export function makeHermesAdapter(
     const interruptTurn: HermesAdapterShape["interruptTurn"] = (threadId) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(threadId);
-        ctx.stoppedTurnId = ctx.inFlightPrompt?.turnId;
+        ctx.stops += 1;
         yield* settlePendingApprovalsAsCancelled(ctx.pendingApprovals);
         yield* Effect.ignore(
           ctx.acp.cancel.pipe(
@@ -1787,6 +1820,7 @@ export function makeHermesAdapter(
             errorMessage: "Hermes did not stop after cancel; session restarted.",
           },
         });
+        ctx.spent = "Hermes did not stop when asked";
         yield* Deferred.succeed(inFlight.abort, undefined);
         yield* Deferred.await(inFlight.settled);
         yield* withThreadLock(
@@ -1867,7 +1901,7 @@ export function makeHermesAdapter(
     const hasSession: HermesAdapterShape["hasSession"] = (threadId) =>
       Effect.gen(function* () {
         const c = sessions.get(threadId);
-        if (c === undefined || c.stopped || c.agentGone) return false;
+        if (c === undefined || c.stopped || c.spent !== undefined) return false;
         // Between turns only: a new session replaces it on the next message.
         if (!c.ownerOnly || c.activeTurnId !== undefined) return true;
         return !(yield* closedToOutsiders(threadId, c.inAssistantWorkspace));
