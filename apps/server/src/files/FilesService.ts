@@ -70,6 +70,7 @@ import {
   type FilesDriveTelegramLinkInput,
   FILES_SHARE_ROUTE_PREFIX,
 } from "@t3tools/contracts";
+import { DRIVE_NOT_CONNECTED } from "@t3tools/shared/unoDrive";
 import { Context, Effect, Layer, Option, Result } from "effect";
 
 import { FileSharesRepository, type FileShareRow } from "../persistence/Services/FileShares.ts";
@@ -325,9 +326,6 @@ export function toFilesShare(row: FileShareRow): FilesShare {
     urlPath: `${FILES_SHARE_ROUTE_PREFIX}/${row.token}`,
   };
 }
-
-const NOT_LINKED =
-  "Connect this computer to your Uno account to use Uno Drive (Settings → Account).";
 
 export const makeFilesService = (
   options: { readonly root?: string; readonly cloud?: Partial<CloudDeps> } = {},
@@ -665,7 +663,7 @@ export const makeFilesService = (
       Effect.flatMap((token) =>
         token.length > 0
           ? Effect.succeed<CloudDeps>({ ...options.cloud, token })
-          : Effect.fail(new FilesError({ message: NOT_LINKED })),
+          : Effect.fail(new FilesError({ message: DRIVE_NOT_CONNECTED })),
       ),
     );
     const withCloud = <A>(fallback: string, run: (deps: CloudDeps) => Promise<A>) =>
@@ -678,7 +676,7 @@ export const makeFilesService = (
         token.length === 0
           ? Effect.succeed<FilesCloudState>({
               available: false,
-              message: NOT_LINKED,
+              message: DRIVE_NOT_CONNECTED,
               usedBytes: 0,
               quotaBytes: 0,
               overQuota: false,
