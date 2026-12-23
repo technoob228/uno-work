@@ -1,12 +1,13 @@
 /**
- * What can land on a chat: files from the computer, or other chats from the
- * sidebar (their transcript goes along as a file the agent opens when it needs
+ * What can land on a chat: files from the desktop or from Files, or other chats
+ * from the sidebar (their transcript goes along as a file the agent opens when it needs
  * it, so a long chat costs nothing until then; works across computers).
  */
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
 import { ensureEnvironmentApi } from "../../environmentApi";
+import { type DraggedFiles, FILE_DRAG_TYPE, readDraggedFiles } from "../files2/moveByDrag";
 
 const CHAT_DRAG_MIME = "application/x-uno-chats";
 const MAX_TITLE_IN_FILE_NAME = 60;
@@ -28,8 +29,15 @@ export function carriesFiles(dataTransfer: DataTransfer): boolean {
   return dataTransfer.types.includes("Files");
 }
 
+/** Files picked up in Files (the screen or the panel), not on the desktop. */
+function carriesComputerFiles(dataTransfer: DataTransfer): boolean {
+  return dataTransfer.types.includes(FILE_DRAG_TYPE);
+}
+
 export function acceptsChatDrop(dataTransfer: DataTransfer): boolean {
-  return carriesChats(dataTransfer) || carriesFiles(dataTransfer);
+  return (
+    carriesChats(dataTransfer) || carriesFiles(dataTransfer) || carriesComputerFiles(dataTransfer)
+  );
 }
 
 function isChatRef(value: unknown): value is ScopedThreadRef {
@@ -73,6 +81,18 @@ export async function chatTranscriptFile(ref: ScopedThreadRef): Promise<File> {
 export interface ComposerDrop {
   readonly files: ReadonlyArray<File>;
   readonly chats: ReadonlyArray<ScopedThreadRef>;
+  /** From Files: read on their computer when the box takes them. */
+  readonly computerFiles?: DraggedFiles | undefined;
+}
+
+/** Everything a drop carries for a chat; null when there is nothing for it. */
+export function readComposerDrop(dataTransfer: DataTransfer): ComposerDrop | null {
+  const files = Array.from(dataTransfer.files);
+  const chats = readChatDrag(dataTransfer);
+  const computerFiles = readDraggedFiles(dataTransfer) ?? undefined;
+  return files.length > 0 || chats.length > 0 || computerFiles
+    ? { files, chats, computerFiles }
+    : null;
 }
 
 /** A bot's message box in the same store (a chat's key is `environment:thread`). */
@@ -96,6 +116,7 @@ export const useComposerDropStore = create<ComposerDropState>((set, get) => ({
         [composerKey]: {
           files: [...(current?.files ?? []), ...drop.files],
           chats: [...(current?.chats ?? []), ...drop.chats],
+          computerFiles: drop.computerFiles ?? current?.computerFiles,
         },
       },
     }));

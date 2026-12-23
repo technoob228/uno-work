@@ -13,7 +13,7 @@ import { useThreadSelectionStore } from "../../threadSelectionStore";
 import {
   acceptsChatDrop,
   botComposerDropKey,
-  readChatDrag,
+  readComposerDrop,
   useComposerDropStore,
   writeChatDrag,
 } from "../chat/chatDrop";
@@ -47,12 +47,11 @@ export function useSidebarChatDrag(threadRef: ScopedThreadRef) {
       event.preventDefault();
       event.stopPropagation();
       const targetKey = scopedThreadKey(threadRef);
-      const chats = readChatDrag(event.dataTransfer).filter(
-        (chat) => scopedThreadKey(chat) !== targetKey,
-      );
-      const files = Array.from(event.dataTransfer.files);
-      if (chats.length === 0 && files.length === 0) return;
-      useComposerDropStore.getState().offer(targetKey, { files, chats });
+      const drop = readComposerDrop(event.dataTransfer);
+      if (!drop) return;
+      const chats = drop.chats.filter((chat) => scopedThreadKey(chat) !== targetKey);
+      if (chats.length === 0 && drop.files.length === 0 && !drop.computerFiles) return;
+      useComposerDropStore.getState().offer(targetKey, { ...drop, chats });
       void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
     },
     [navigate, threadRef],
@@ -87,10 +86,9 @@ export function useBotChatDrop(botId: string, onOpen: () => void) {
       if (!acceptsChatDrop(event.dataTransfer)) return;
       event.preventDefault();
       event.stopPropagation();
-      const chats = readChatDrag(event.dataTransfer);
-      const files = Array.from(event.dataTransfer.files);
-      if (chats.length === 0 && files.length === 0) return;
-      useComposerDropStore.getState().offer(botComposerDropKey(botId), { files, chats });
+      const drop = readComposerDrop(event.dataTransfer);
+      if (!drop) return;
+      useComposerDropStore.getState().offer(botComposerDropKey(botId), drop);
       onOpen();
     },
     "data-chat-drop-target": dropTarget ? "" : undefined,
