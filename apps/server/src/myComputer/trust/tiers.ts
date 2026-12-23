@@ -111,10 +111,10 @@ function everydayPush(args: ReadonlyArray<Word>): boolean {
   if (!literal(args)) return false;
   const words = args.map((word) => word.text);
   if (words.some((text) => text.startsWith("-") && !PUSH_FLAGS.has(text))) return false;
-  const [remote, ...refs] = words.filter((text) => !text.startsWith("-"));
-  return (
-    (remote === undefined || REMOTE_NAME.test(remote)) && refs.every((ref) => PUSH_REF.test(ref))
-  );
+  // The first is the remote, the rest are what goes there.
+  return words
+    .filter((text) => !text.startsWith("-"))
+    .every((text, index) => (index === 0 ? REMOTE_NAME : PUSH_REF).test(text));
 }
 
 /** Packages named one by one, with only these flags: no address, path, or other folder. */
