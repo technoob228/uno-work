@@ -267,12 +267,12 @@ describe("runUnoTranscriptionStream", () => {
       commit: true,
     });
 
-    fakeWs.emit("message", {
-      data: JSON.stringify({
-        message_type: "committed_transcript",
-        text: "Поставь встречу на 10:30",
-      }),
-    });
+    // The provider says the final phrase twice: plain, then with word times.
+    for (const message_type of ["committed_transcript", "committed_transcript_with_timestamps"]) {
+      fakeWs.emit("message", {
+        data: JSON.stringify({ message_type, text: "Поставь встречу на 10:30" }),
+      });
+    }
     await runPromise;
 
     expect(events.map((e) => e.type)).toEqual(["ready", "partial", "committed", "done"]);
