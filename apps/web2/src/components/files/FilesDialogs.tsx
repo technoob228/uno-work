@@ -149,7 +149,7 @@ export function DeleteDialog({
   const detail =
     folders > 0
       ? "Folders are deleted with everything inside them. This can't be undone, and any share links to them stop working."
-      : "This can't be undone, and any share links to it stop working.";
+      : `This can't be undone, and any share links to ${entries.length === 1 ? "it" : "them"} stop working.`;
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>

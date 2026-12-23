@@ -36,6 +36,7 @@ import {
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { parentOf, searchFromLocation, type FinderLocation } from "./finderModel";
+import { moveFiles } from "./moveByDrag";
 import type { FinderProject } from "./useFinderData";
 import type { FilesRouteSearch } from "../files/filesRouteSearch";
 
@@ -43,8 +44,11 @@ export type Files2Dialog =
   | { readonly type: "none" }
   | { readonly type: "newFolder"; readonly environmentId: EnvironmentId; readonly parent: string }
   | { readonly type: "rename"; readonly environmentId: EnvironmentId; readonly entry: FilesEntry }
-  | { readonly type: "move"; readonly environmentId: EnvironmentId; readonly entry: FilesEntry }
-  | { readonly type: "delete"; readonly environmentId: EnvironmentId; readonly entry: FilesEntry }
+  | {
+      readonly type: "move" | "delete";
+      readonly environmentId: EnvironmentId;
+      readonly entries: readonly FilesEntry[];
+    }
   | { readonly type: "share"; readonly environmentId: EnvironmentId; readonly entry: FilesEntry }
   | { readonly type: "driveShare"; readonly key: string; readonly name: string }
   | { readonly type: "driveDelete"; readonly key: string; readonly name: string }
@@ -65,6 +69,8 @@ export function Uno2FilesDialogs(props: {
   readonly setPlace: (next: FilesRouteSearch) => void;
   readonly select: (id: string | null) => void;
   readonly locationOfFsPath: (environmentId: string, folder: string) => FinderLocation;
+  /** They are moved or deleted: nothing is marked anymore. */
+  readonly onGone: () => void;
 }) {
   const { dialog, onClose, hand, driveBucket, location, openFilePath, selectedId } = props;
   const queryClient = useQueryClient();
@@ -147,42 +153,39 @@ export function Uno2FilesDialogs(props: {
       />
       <DeleteDialog
         open={dialog.type === "delete"}
-        entries={dialog.type === "delete" ? [dialog.entry] : []}
+        entries={dialog.type === "delete" ? dialog.entries : []}
         onOpenChange={(open) => !open && onClose()}
         onConfirm={async () => {
           if (dialog.type !== "delete") return;
-          dispatchFlushDocumentBuffers(dialog.entry.path);
-          const result = await filesApi(dialog.environmentId).delete({
-            paths: [dialog.entry.path],
-          });
+          const paths = dialog.entries.map((entry) => entry.path);
+          for (const path of paths) dispatchFlushDocumentBuffers(path);
+          const result = await filesApi(dialog.environmentId).delete({ paths });
           await invalidateFileMutation(queryClient, {
             environmentId: dialog.environmentId,
-            paths: [dialog.entry.path],
-            directories: [parentOf(dialog.entry.path)],
+            paths,
+            directories: [...new Set(paths.map(parentOf))],
             includeRecent: true,
             includeShares: result.revokedShares > 0,
           });
-          if (openFilePath === dialog.entry.path) props.setPlace(searchFromLocation(location));
-          toastManager.add({ type: "success", title: `Deleted “${dialog.entry.name}”` });
+          props.onGone();
+          if (openFilePath && paths.includes(openFilePath)) {
+            props.setPlace(searchFromLocation(location));
+          }
+          const what = paths.length === 1 ? `“${dialog.entries[0]!.name}”` : `${paths.length} items`;
+          toastManager.add({ type: "success", title: `Deleted ${what}` });
         }}
       />
       {dialog.type === "move" ? (
         <MoveFor
           environmentId={dialog.environmentId}
-          entry={dialog.entry}
+          entries={dialog.entries}
           onClose={onClose}
-          onMoved={(moved) => {
-            void invalidateFileMutation(queryClient, {
-              environmentId: dialog.environmentId,
-              paths: [dialog.entry.path, moved],
-              directories: [parentOf(dialog.entry.path), parentOf(moved)],
-              includeRecent: true,
-              includeShares: true,
-            });
-            if (openFilePath === dialog.entry.path) {
-              const movedLocation = props.locationOfFsPath(dialog.environmentId, parentOf(moved));
-              props.setPlace(searchFromLocation(movedLocation, moved));
-            }
+          onMoved={(folder, moved) => {
+            props.onGone();
+            const openNow = openFilePath ? moved.get(openFilePath) : undefined;
+            if (!openNow) return;
+            const movedLocation = props.locationOfFsPath(dialog.environmentId, folder);
+            props.setPlace(searchFromLocation(movedLocation, openNow));
           }}
         />
       ) : null}
@@ -245,34 +248,31 @@ export function Uno2FilesDialogs(props: {
 /** Move to…: the folder picker of Files, from the computer's home. */
 function MoveFor(props: {
   readonly environmentId: EnvironmentId;
-  readonly entry: FilesEntry;
+  readonly entries: readonly FilesEntry[];
   readonly onClose: () => void;
-  readonly onMoved: (path: string) => void;
+  /** The folder they are in now, and where each one is by where it was. */
+  readonly onMoved: (folder: string, moved: ReadonlyMap<string, string>) => void;
 }) {
+  const queryClient = useQueryClient();
   const home = useQuery(filesListQueryOptions(props.environmentId, null, false));
   const root = home.data?.rootPath;
-  if (!root) return null;
+  const first = props.entries[0];
+  if (!root || !first) return null;
   return (
     <MoveDialog
       open
       environmentId={props.environmentId}
       rootPath={root}
-      startPath={parentOf(props.entry.path)}
-      entries={[props.entry]}
+      startPath={parentOf(first.path)}
+      entries={props.entries}
       onOpenChange={(open) => !open && props.onClose()}
       onMove={async (destination) => {
-        dispatchFlushDocumentBuffers(props.entry.path);
-        const result = await filesApi(props.environmentId).move({
-          paths: [props.entry.path],
-          destinationPath: destination,
-        });
-        const movedPath = result.entries[0]?.path ?? props.entry.path;
-        dispatchFilePathChanged({
-          environmentId: props.environmentId,
-          oldPath: props.entry.path,
-          newPath: movedPath,
-        });
-        props.onMoved(movedPath);
+        const paths = props.entries.map((entry) => entry.path);
+        for (const path of paths) dispatchFlushDocumentBuffers(path);
+        props.onMoved(
+          destination,
+          await moveFiles(queryClient, props.environmentId, paths, destination),
+        );
       }}
     />
   );
