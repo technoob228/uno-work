@@ -137,6 +137,8 @@ export interface OnboardingApplyDeps {
   readonly refreshUi?: () => Promise<void>;
   readonly accountAiSetup?: AiSetup | null;
   readonly aiPlans?: readonly YourAiPlan[];
+  /** Writes two accounts of one app out by address; without it apps go as they are. */
+  readonly connectorGrants?: (ids: readonly string[]) => readonly string[];
 }
 
 export class OnboardingApplyReadError extends Error {
@@ -915,7 +917,8 @@ export async function applyOnboardingProposal(
     // A computer the person took away can't stay the one the bot works on.
     const proposedHand = sanitizeOnboardingDefaultHand(proposed.default_hand);
     const defaultHand = allowedComputers.includes(proposedHand) ? proposedHand : "ephemeral";
-    const connectors = override?.connectors ?? proposed.connectors;
+    const chosenConnectors = override?.connectors ?? proposed.connectors;
+    const connectors = deps.connectorGrants?.(chosenConnectors) ?? chosenConnectors;
     const routingRules = resolveBotRoutingRules(
       proposed,
       override?.modelPick ?? null,

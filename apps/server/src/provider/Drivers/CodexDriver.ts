@@ -21,6 +21,8 @@
  *
  * @module provider/Drivers/CodexDriver
  */
+import * as NodePath from "node:path";
+
 import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { Duration, Effect, FileSystem, Option, Path, Schema, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -37,6 +39,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { checkCodexProviderStatus, makePendingCodexProvider } from "../Layers/CodexProvider.ts";
 import { ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
+import { fileTrace } from "../signInTrace.ts";
 import type { ProviderDriver, ProviderInstance } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
@@ -174,6 +177,11 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
+      const authFile = NodePath.join(
+        homeLayout.effectiveHomePath ??
+          (processEnv.CODEX_HOME?.trim() || homeLayout.sharedHomePath),
+        "auth.json",
+      );
       const snapshot = yield* makeManagedServerProvider<CodexSettings>({
         getSettings: Effect.succeed(effectiveConfig),
         streamSettings: Stream.never,
@@ -181,6 +189,7 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
         initialSnapshot: (settings) => stampIdentity(makePendingCodexProvider(settings)),
         checkProvider,
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
+        signInWatch: { trace: Effect.promise(() => fileTrace(authFile)) },
       }).pipe(
         Effect.mapError(
           (cause) =>

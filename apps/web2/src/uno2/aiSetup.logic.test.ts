@@ -142,7 +142,56 @@ describe("Your AI: everything the person has, each account once", () => {
     expect(
       modelGroupsForRole("work", plans).find((group) => group.source === plans[0]!.key)
         ?.unavailable,
-    ).toBe("Not added for bots");
+    ).toBe("Only on MacBook");
+  });
+
+  it("a plan saved from the person's Mac is that Mac's, not one the bots can use anywhere", () => {
+    const { plans } = buildYourAi({
+      ...none,
+      sources: [
+        source({
+          id: "agy",
+          label: "Antigravity · Personal",
+          provider: "gemini",
+          account_tag: "personal",
+          computer_id: "env-mac",
+          harness_host_label: "Mac",
+        }),
+      ],
+      computers: [
+        cloudComputer,
+        { id: "env-mac", name: "MacBook Air", kind: "mac", environmentId: "env-mac" },
+      ],
+    });
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({
+      state: "local",
+      sourceId: "agy",
+      place: { kind: "computer", name: "MacBook Air" },
+    });
+    expect(autoSetup(plans, DEFAULT_ACCOUNT_AI_PREFS).work.source).toBe("uno");
+  });
+
+  it("the same account on the Mac and in the cloud is one plan the bots can use", () => {
+    const signIns = [
+      signIn({
+        driver: "antigravity",
+        email: "me@example.com",
+        environmentId: "env-mac",
+        computerName: "MacBook",
+      }),
+      signIn({ driver: "antigravity", email: "me@example.com" }),
+    ];
+    const { plans } = buildYourAi({
+      ...none,
+      computers: [
+        cloudComputer,
+        { id: "env-mac", name: "MacBook", kind: "mac", environmentId: "env-mac" },
+      ],
+      signIns,
+    });
+    expect(plans.map((plan) => [plan.title, plan.state])).toEqual([["Antigravity", "ready"]]);
+    expect(plans[0]!.place).toMatchObject({ kind: "computer", name: "uno-work" });
   });
 
   it("lists a plan Home's limits know about even when the computer's agents are not read yet", () => {
@@ -432,6 +481,36 @@ describe("Model groups: where each model comes from", () => {
       ["Claude (misha@getuno.xyz)", null, ["Opus 5.5"]],
       ["ChatGPT", "Sign in needed", ["GPT-6 Astra"]],
     ]);
+  });
+
+  it("says which model is on its way while Claude Code updates itself", () => {
+    const models = [{ slug: "claude-opus-5-5", name: "Opus 5.5" }];
+    const [thread] = threadModelGroups([
+      {
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        signedIn: true,
+        email: null,
+        models,
+        updatingForModel: "Opus 5.6",
+      },
+    ]);
+    expect(thread!.note).toBe("Updating for Opus 5.6");
+
+    const notesFor = (updatingForModel: string | null, listed: typeof models) =>
+      modelGroupsForRole(
+        "work",
+        buildYourAi({
+          ...none,
+          signIns: [signIn({ driver: "claudeAgent", models: listed, updatingForModel })],
+        }).plans,
+      )[0]!.note;
+    expect(notesFor("Opus 5.6", models)).toBe("Updating for Opus 5.6");
+    expect(notesFor(null, models)).toBeUndefined();
+    expect(notesFor(null, [])).toBe("Updating models");
   });
 
   it("prefers console GET /api/v1/ai/sources/{id}/models when available and falls back to sign-ins", () => {

@@ -376,6 +376,19 @@ function meetsMinimumVersion(slug: string, version: string | null | undefined): 
   return requirement ? supportsVersion(version, requirement.version) : true;
 }
 
+/**
+ * A built-in model the installed Claude Code is too old to run. A list put
+ * together from several snapshots (the built-in one a server starts with, the
+ * cached one, the checked one) must not carry it over: the check left it out
+ * on purpose, and picking it would only fail. Unknown version — no.
+ */
+export function claudeModelNeedsNewerCli(
+  slug: string,
+  version: string | null | undefined,
+): boolean {
+  return Boolean(version) && !meetsMinimumVersion(slug, version);
+}
+
 // ── Ids and names ───────────────────────────────────────────────────
 
 /** `claude-sonnet-5[1m]` → `claude-sonnet-5`, `claude-haiku-4-5-20251001` → `claude-haiku-4-5`. */
@@ -595,6 +608,8 @@ export interface ClaudeModelList {
    * too old for and doesn't list; undefined when it runs them all.
    */
   readonly upgradeMessage: string | undefined;
+  /** That model's name; undefined together with `upgradeMessage`. */
+  readonly missingModel: string | undefined;
 }
 
 /**
@@ -636,6 +651,7 @@ export function buildClaudeModelList(input: {
   const versionLabel = input.version ? `v${input.version}` : "the installed version";
   return {
     models,
+    missingModel: missing?.name,
     upgradeMessage: missing
       ? `Claude Code ${versionLabel} is too old for ${missing.name}. Upgrade to v${missing.version} or newer to access it.`
       : undefined,

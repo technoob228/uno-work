@@ -65,6 +65,8 @@ export const AI_FAMILY_NAME: Readonly<Record<AiFamily, string>> = {
   grok: "Grok",
 };
 
+export const AI_FAMILIES = Object.keys(AI_FAMILY_NAME) as readonly AiFamily[];
+
 /** Strongest first: what "best for each job" reaches for. */
 const FAMILY_ORDER: Readonly<Record<AiFamily, number>> = {
   claude: 0,
@@ -154,17 +156,32 @@ export function familyModels(
   listed: readonly SnapshotModel[] = [],
 ): readonly AiModelOption[] {
   if (family === "grok") return [];
-  const seen = new Set<string>();
-  const models = listed
-    .filter((model) => {
-      if (!model.slug || SONNET.test(model.slug) || SONNET.test(model.name)) return false;
-      if (seen.has(model.slug)) return false;
-      seen.add(model.slug);
-      return true;
-    })
-    .toSorted((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true))
+  const bySlug = new Map<string, SnapshotModel>();
+  for (const model of listed) {
+    if (!model.slug || SONNET.test(model.slug) || SONNET.test(model.name)) continue;
+    const seen = bySlug.get(model.slug);
+    if (!seen) bySlug.set(model.slug, model);
+    else if (model.isDefault === true && seen.isDefault !== true) {
+      bySlug.set(model.slug, { ...seen, isDefault: true });
+    }
+  }
+  const models = [...bySlug.values()]
+    .toSorted(
+      (a, b) =>
+        Number(b.isDefault === true) - Number(a.isDefault === true) ||
+        (a.isDefault === true ? strength(family, a.slug) - strength(family, b.slug) : 0),
+    )
     .map((model) => ({ id: model.slug, label: modelLabel(model.slug, model.name) }));
   return models.length > 0 ? models : familyFallbackModels(family);
+}
+
+/**
+ * Two computers with different CLI versions each recommend a model of their
+ * own: the newer one goes first. A model this build doesn't know is newer.
+ */
+function strength(family: AiFamily, slug: string): number {
+  const driver = family === "claude" ? "claudeAgent" : family === "chatgpt" ? "codex" : "";
+  return (STRONG_MODELS_BY_DRIVER[driver] ?? []).indexOf(slug);
 }
 
 /** Every model listed for a family across the person's computers (a saved plan's list). */
@@ -183,8 +200,11 @@ export function familyCatalog(
 // ── Your AI ──────────────────────────────────────────────────────────────────
 
 /**
- * `local` — signed in only on the person's own Mac or PC, not saved for bots:
- * chats on that computer run on it, bots can't.
+ * `local` — the plan lives on the person's own Mac or PC (saved on the account
+ * from there, or only found signed in there): it is a part of that computer.
+ * Bots live in the cloud and don't think with it; they reach it only by
+ * working on that computer (Misha 22.12: "why is Antigravity Ready when it is
+ * on the MacBook? What good is it?").
  */
 export type YourAiState = "ready" | "local" | "signin" | "starting" | "resting" | "paused";
 
@@ -199,6 +219,8 @@ export interface ComputerSignIn {
   /** The sign-in's own words: `Claude Max`, `ChatGPT Pro`. */
   readonly accountLabel: string | null;
   readonly models: readonly SnapshotModel[];
+  /** The newer model that arrives with the CLI update under way there. */
+  readonly updatingForModel?: string | null;
 }
 
 /** Home's "AI plan limits" for one account (pooled across computers). */
@@ -332,6 +354,8 @@ export interface YourAiPlan {
   readonly roomPercent: number | null;
   readonly windows: PlanNumbers["windows"];
   readonly models: readonly AiModelOption[];
+  /** `models` aren't the final list yet, in words (`Updating for Opus 5.6`). */
+  readonly modelsNote?: string;
 }
 
 export interface YourAiKey {
@@ -367,7 +391,8 @@ function sourceState(source: AISource, nowMs: number): YourAiState {
 function sourcePlace(source: AISource, computers: readonly HostComputer[]): YourAiPlace {
   if (isCloudSessionSource(source) || source.kind !== "harness_host") return { kind: "cloud" };
   const computer = findSourceHostComputer(source, computers);
-  const name = source.harness_host_label?.trim() || computer?.name || null;
+  // The computer's own name now, not the one saved with the plan ("Mac").
+  const name = computer?.name || source.harness_host_label?.trim() || null;
   if (
     sourceHostKind(source, computers) === "token_vm" ||
     computer?.isHarnessHost === true ||
@@ -502,7 +527,12 @@ export function buildYourAi(input: {
   const plans: YourAiPlan[] = [];
   const keys: YourAiKey[] = [];
   const usedNumbers = new Set<string>();
-  const covered: { family: AiFamily; environmentId: string | null; email: string | null }[] = [];
+  const covered: {
+    family: AiFamily;
+    environmentId: string | null;
+    email: string | null;
+    forBots: boolean;
+  }[] = [];
   // Bots reach a cloud computer by themselves; a laptop's own sign-in they don't.
   const botsReach = (environmentId: string | null) =>
     input.computers.some(
@@ -540,8 +570,13 @@ export function buildYourAi(input: {
       matchNumbersByOnlyOne(family, input.numbers, usedNumbers);
     if (plan) usedNumbers.add(plan.id);
     const email = plan?.email ?? null;
-    covered.push({ family, environmentId: hostEnvironmentId, email });
-    const state = sourceState(source, input.nowMs);
+    const saved = sourceState(source, input.nowMs);
+    const onOwnComputer =
+      place.kind === "computer" &&
+      source.harness_host_box_id == null &&
+      !botsReach(hostEnvironmentId);
+    const state: YourAiState = onOwnComputer && saved === "ready" ? "local" : saved;
+    covered.push({ family, environmentId: hostEnvironmentId, email, forBots: !onOwnComputer });
     plans.push({
       key: `src:${source.id}`,
       family,
@@ -555,25 +590,32 @@ export function buildYourAi(input: {
       priority: source.priority,
       roomPercent: plan?.roomPercent ?? null,
       windows: plan?.windows ?? [],
-      models: (() => {
+      ...(() => {
         const fromConsole = sourceApiModels(input.modelsBySourceId?.[source.id]);
-        return fromConsole.length > 0 ? fromConsole : familyModels(family, catalog[family]);
+        return fromConsole.length > 0
+          ? { models: fromConsole }
+          : listedModels(family, catalog[family]);
       })(),
     });
   }
 
   // A sign-in that doesn't say whose it is can't be told from a plan of its
-  // family already listed: it is that plan, not "Claude" a second time.
+  // family already listed: it is that plan, not "Claude" a second time. Except
+  // one bots can use, next to one only the person's own computer can.
   const isCovered = (family: AiFamily, environmentId: string | null, email: string | null) =>
     covered.some(
       (entry) =>
         entry.family === family &&
-        (email === null ||
+        ((email === null && (entry.forBots || !botsReach(environmentId))) ||
           lower(entry.email) === lower(email) ||
           (environmentId !== null && entry.environmentId === environmentId)),
     );
 
-  for (const signIn of input.signIns) {
+  // One account on a cloud computer and on the person's own is the cloud one.
+  const signIns = input.signIns.toSorted(
+    (a, b) => Number(botsReach(b.environmentId)) - Number(botsReach(a.environmentId)),
+  );
+  for (const signIn of signIns) {
     const family = familyOfDriver(signIn.driver);
     if (!family || !signIn.signedIn) continue;
     const plan = numbersFor(
@@ -591,7 +633,8 @@ export function buildYourAi(input: {
       continue;
     }
     if (plan) usedNumbers.add(plan.id);
-    covered.push({ family, environmentId: signIn.environmentId, email });
+    const forBots = botsReach(signIn.environmentId);
+    covered.push({ family, environmentId: signIn.environmentId, email, forBots });
     plans.push(
       foundPlan({
         family,
@@ -600,8 +643,8 @@ export function buildYourAi(input: {
         email,
         place: { kind: "computer", name: signIn.computerName, environmentId: signIn.environmentId },
         numbers: plan,
-        models: familyModels(family, signIn.models),
-        forBots: botsReach(signIn.environmentId),
+        ...listedModels(family, signIn.models, signIn.updatingForModel),
+        forBots,
       }),
     );
   }
@@ -616,7 +659,8 @@ export function buildYourAi(input: {
           : "chatgpt";
     const environmentId = entry.environmentIds[0] ?? null;
     if (isCovered(family, environmentId, entry.email)) continue;
-    covered.push({ family, environmentId, email: entry.email });
+    const forBots = entry.environmentIds.some((id) => botsReach(id));
+    covered.push({ family, environmentId, email: entry.email, forBots });
     plans.push(
       foundPlan({
         family,
@@ -629,13 +673,31 @@ export function buildYourAi(input: {
           environmentId,
         },
         numbers: entry,
-        models: familyModels(family, catalog[family]),
-        forBots: entry.environmentIds.some((id) => botsReach(id)),
+        ...listedModels(family, catalog[family]),
+        forBots,
       }),
     );
   }
 
   return { plans, keys };
+}
+
+/** What a picker says while a newer model is on its way with the CLI's own update. */
+const updatingFor = (model: string) => `Updating for ${model}`;
+
+/** A plan's models, and a note while the list isn't final. */
+function listedModels(
+  family: AiFamily,
+  listed: readonly SnapshotModel[] = [],
+  updatingForModel?: string | null,
+): Pick<YourAiPlan, "models" | "modelsNote"> {
+  const modelsNote = updatingForModel
+    ? updatingFor(updatingForModel)
+    : // Nobody has listed them yet: these are only the known ones.
+      listed.length === 0 && FAMILY_HARNESS[family] !== null
+      ? "Updating models"
+      : null;
+  return { models: familyModels(family, listed), ...(modelsNote ? { modelsNote } : {}) };
 }
 
 /** The one plan of a family Home knows about, when nothing else tells them apart. */
@@ -678,6 +740,7 @@ function foundPlan(input: {
   readonly place: YourAiPlace;
   readonly numbers: PlanNumbers | null;
   readonly models: readonly AiModelOption[];
+  readonly modelsNote?: string | undefined;
   /** Bots can work where it is signed in. */
   readonly forBots: boolean;
 }): YourAiPlan {
@@ -698,6 +761,7 @@ function foundPlan(input: {
     roomPercent: input.numbers?.roomPercent ?? null,
     windows: input.numbers?.windows ?? [],
     models: input.models,
+    ...(input.modelsNote ? { modelsNote: input.modelsNote } : {}),
   };
 }
 
@@ -966,17 +1030,24 @@ export interface ModelGroup {
   readonly family?: AiSourceFamily | undefined;
   /** Why it can't be picked now (`Resting`, `Sign in needed`); null — it can. */
   readonly unavailable: string | null;
+  /** The list isn't the final one yet (`Updating models`). */
+  readonly note?: string;
   readonly models: readonly AiModelOption[];
 }
 
-const STATE_WORDS: Readonly<Record<YourAiState, string | null>> = {
+const STATE_WORDS: Readonly<Record<Exclude<YourAiState, "local">, string | null>> = {
   ready: null,
-  local: "Not added for bots",
   signin: "Sign in needed",
   starting: "Starting",
   resting: "Resting",
   paused: "Paused",
 };
+
+/** Why a plan can't be picked now; null — it can. */
+function unavailableWords(plan: Pick<YourAiPlan, "state" | "place">): string | null {
+  if (plan.state !== "local") return STATE_WORDS[plan.state];
+  return `Only on ${plan.place.kind === "computer" ? plan.place.name : "your computer"}`;
+}
 
 /**
  * Where a role's models come from, each source its own group: every plan
@@ -1007,7 +1078,8 @@ export function modelGroupsForRole(
         label: planSourceLabel(plan),
         shortLabel: plan.title,
         family: plan.family,
-        unavailable: STATE_WORDS[plan.state],
+        unavailable: unavailableWords(plan),
+        ...(plan.modelsNote ? { note: plan.modelsNote } : {}),
         models: plan.models,
       }),
     );
@@ -1563,6 +1635,8 @@ export interface ThreadAgent {
   readonly signedIn: boolean;
   readonly email: string | null;
   readonly models: readonly SnapshotModel[];
+  /** The newer model that arrives with the CLI update under way there. */
+  readonly updatingForModel?: string | null;
 }
 
 /**
@@ -1596,6 +1670,7 @@ export function threadModelGroups(
               : agent.displayName,
         family: agent.driver === "uno" ? "uno" : (family ?? "uno"),
         unavailable: ready ? null : "Sign in needed",
+        ...(agent.updatingForModel ? { note: updatingFor(agent.updatingForModel) } : {}),
         models: agent.models
           .filter((model) => !SONNET.test(model.slug))
           .map((model) => ({ id: model.slug, label: modelLabel(model.slug, model.name) })),

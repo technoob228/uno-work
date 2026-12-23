@@ -1582,6 +1582,10 @@ async function ensureSavedEnvironmentConnection(
         activeRecord = prepared.record;
       }
 
+      // The first dial too: until the computer answers over HTTP it used to
+      // stay "disconnected", and lists took its silence for "nothing there".
+      setRuntimeConnecting(activeRecord.environmentId);
+
       const activeBearerToken = bearerToken;
       const client =
         options?.client ??

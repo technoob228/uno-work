@@ -508,6 +508,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
         ]);
       });
 
+      it("does not carry over a Claude model the checked Claude Code is too old for", () => {
+        const model = (slug: string, isCustom = false) => ({
+          slug,
+          name: slug,
+          isCustom,
+          capabilities: createModelCapabilities({ optionDescriptors: [] }),
+        });
+        const checked = {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-23T00:00:00.000Z",
+          version: "2.1.352",
+          models: [model("claude-opus-5-5")],
+          slashCommands: [],
+          skills: [],
+        } as const satisfies ServerProvider;
+        // What the server starts with, before anybody asked Claude Code.
+        const pending = {
+          ...checked,
+          version: null,
+          models: [
+            model("claude-opus-5-6"),
+            model("claude-opus-5-5"),
+            model("claude-seen-earlier-1"),
+          ],
+        } satisfies ServerProvider;
+        const slugs = (next: ServerProvider) =>
+          mergeProviderSnapshot(pending, next).models.map((entry) => entry.slug);
+
+        // Opus 5.6 needs 2.1.354; a model seen earlier still stays.
+        assert.deepStrictEqual(slugs(checked), ["claude-opus-5-5", "claude-seen-earlier-1"]);
+        // Updated: it comes with the check itself, first.
+        assert.deepStrictEqual(
+          slugs({
+            ...checked,
+            version: "2.1.356",
+            models: [model("claude-opus-5-6"), model("claude-opus-5-5")],
+          }),
+          ["claude-opus-5-6", "claude-opus-5-5", "claude-seen-earlier-1"],
+        );
+      });
+
       it("fills missing capabilities from the previous provider snapshot", () => {
         const previousProvider = {
           instanceId: ProviderInstanceId.make("cursor"),

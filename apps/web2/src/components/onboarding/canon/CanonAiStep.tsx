@@ -13,6 +13,8 @@ import {
   type CanonAiFamily,
   type CanonAiSourceRow,
 } from "../../../uno2/onboarding/canon/canonFlow";
+import type { AiRowWaits } from "../../../uno2/aiRowWaits";
+import { Skeleton } from "../../ui/skeleton";
 import { ProviderLogo } from "../../uno2/AISourcesView";
 import { QuietButton, StatusDot, TextAction, Uno2Row, Uno2Section } from "../../uno2/uno2Layout";
 import { CanonStepTitle } from "./CanonShell";
@@ -28,9 +30,21 @@ export function ReadyMark(props: { readonly label?: string }) {
   );
 }
 
+/** A source is slow to answer: the row stays calm and says so. */
+function StillChecking(props: { readonly text: string | undefined }) {
+  return (
+    <span className="text-xs text-muted-foreground" title={props.text}>
+      Still checking
+    </span>
+  );
+}
+
 export function CanonAiStep(props: {
-  readonly unoAi: { readonly ready: boolean; readonly line: string };
+  readonly unoAi: { readonly ready: boolean; readonly line: string; readonly loading?: boolean };
   readonly sources: readonly CanonAiSourceRow[];
+  /** Rows not settled yet: neither "Connect" nor "Ready" is known. */
+  readonly waits?: AiRowWaits;
+  readonly checkingText?: string;
   readonly onConnect: (choice: CanonConnectChoice) => void;
 }) {
   const keys = props.sources.filter((s) => s.family === "key");
@@ -49,6 +63,8 @@ export function CanonAiStep(props: {
           trailing={
             props.unoAi.ready ? (
               <ReadyMark />
+            ) : props.unoAi.loading ? (
+              <Skeleton className="h-4 w-16 rounded" />
             ) : (
               <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                 <StatusDot tone="off" />
@@ -66,6 +82,19 @@ export function CanonAiStep(props: {
       >
         {CANON_AI_FAMILIES.flatMap((spec) => {
           const mine = props.sources.filter((s) => s.family === spec.family);
+          const wait = props.waits?.[spec.family];
+          if (wait === "loading") {
+            return [
+              <Uno2Row
+                key={spec.family}
+                testId={`canon-ai-loading-${spec.family}`}
+                leading={<ProviderLogo family={spec.family} />}
+                title={spec.title}
+                description={spec.pitch}
+                trailing={<Skeleton className="h-8 w-24 rounded-lg" />}
+              />,
+            ];
+          }
           if (mine.length === 0) {
             return [
               <Uno2Row
@@ -75,13 +104,17 @@ export function CanonAiStep(props: {
                 title={spec.title}
                 description={spec.pitch}
                 trailing={
-                  <QuietButton
-                    onClick={() => props.onConnect(spec.family)}
-                    data-testid={`canon-ai-connect-${spec.family}`}
-                  >
-                    <PlusIcon />
-                    Connect
-                  </QuietButton>
+                  wait ? (
+                    <StillChecking text={props.checkingText} />
+                  ) : (
+                    <QuietButton
+                      onClick={() => props.onConnect(spec.family)}
+                      data-testid={`canon-ai-connect-${spec.family}`}
+                    >
+                      <PlusIcon />
+                      Connect
+                    </QuietButton>
+                  )
                 }
               />,
             ];
@@ -99,7 +132,9 @@ export function CanonAiStep(props: {
               }
               description={source.line}
               trailing={
-                source.state === "ready" ? (
+                wait ? (
+                  <StillChecking text={props.checkingText} />
+                ) : source.state === "ready" ? (
                   <ReadyMark />
                 ) : source.state === "local" ? (
                   <QuietButton
