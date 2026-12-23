@@ -118,16 +118,67 @@ export async function waitFor(what, probe, timeoutMs = 20_000, intervalMs = 100)
   }
 }
 
-/** Answers the cloud calls the app makes at launch, so no test reaches a real server. */
-export async function startCloudStub() {
+/**
+ * Answers the cloud calls the app makes at launch, so no test reaches a real
+ * server. With `bot` it also has one, as most people do: `heard` is what it was told.
+ */
+export async function startCloudStub({ bot } = {}) {
+  const heard = [];
+  const talk = [];
+  const now = new Date().toISOString();
+  const profile = bot && {
+    id: bot,
+    name: bot,
+    emoji: "🐻",
+    role: "assistant",
+    projects: [],
+    allowed_computers: ["*"],
+    model_roles: { voice: "voice", worker: "coder", distill: "distill" },
+    engine: "fluid",
+    onboarding: { status: "completed" },
+    created_at: now,
+    updated_at: now,
+  };
+  const botAnswer = (req, said) => {
+    const path = req.url.split("?")[0].replace("/api/v1/work/bots", "");
+    if (path === "/health") return { ok: true };
+    if (path === "/v1/bots") return { bots: [profile] };
+    if (path === `/v1/bots/${bot}`) return { bot: profile };
+    if (path === `/v1/bots/${bot}/stream`) return { messages: talk, active_tasks: [] };
+    if (path === `/v1/bots/${bot}/messages` && req.method === "POST") {
+      heard.push(said.text);
+      const say = (sender, text) => {
+        const seq = talk.length + 1;
+        const message = { seq, id: `m${seq}`, sender, text, created_at: new Date().toISOString() };
+        talk.push(message);
+        return message;
+      };
+      return {
+        user_message: say("user", said.text),
+        reply: say("bot", "Heard."),
+        spawned_tasks: [],
+        steered_tasks: [],
+        memory_updates: [],
+      };
+    }
+    return { ok: true, tasks: [], messages: [] };
+  };
   const server = createHttpServer((req, res) => {
-    const missing = req.url === "/api/v1/work/bots/health";
-    res.writeHead(missing ? 404 : 200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(missing ? { error: "not_found" } : { ok: true, boxes: [], sites: [] }));
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const forBots = req.url.startsWith("/api/v1/work/bots");
+      const missing = !bot && req.url === "/api/v1/work/bots/health";
+      res.writeHead(missing ? 404 : 200, { "Content-Type": "application/json" });
+      if (missing) return res.end(JSON.stringify({ error: "not_found" }));
+      if (forBots && bot) return res.end(JSON.stringify(botAnswer(req, JSON.parse(body || "{}"))));
+      res.end(JSON.stringify({ ok: true, boxes: [], sites: [] }));
+    });
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   return {
     url: `http://127.0.0.1:${server.address().port}`,
+    heard,
     close: () => new Promise((done) => server.close(done)),
   };
 }

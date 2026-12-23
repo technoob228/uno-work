@@ -238,6 +238,47 @@ const scenarios = {
     return { usable, quit: first.closed().ms };
   },
 
+  async "with a bot, as most people have: written and sent before the server"({ start, shot }) {
+    const cloud = await startCloudStub({ bot: "Cooper" });
+    try {
+      const port = await pickFreePort();
+      const first = await start({ port, cloud });
+      await mounted(await mainPage(first));
+      await first.close();
+
+      const run = await start({ port, cloud, serverDelayMs: 12_000 });
+      const page = await mainPage(run);
+      const box = page
+        .locator(
+          '[data-testid="home-universal-composer"] [data-testid="composer-editor"], [data-testid="home-universal-composer"] textarea',
+        )
+        .first();
+      await box.waitFor({ state: "visible", timeout: 10_000 });
+      const usable = run.since();
+      await box.click();
+      await page.keyboard.type("to the bot, before the server");
+      assert((await hands(page)).status === "starting", "the server was there already");
+      await shot(page, "bot-typed-before-the-server");
+      await page.keyboard.press("Enter");
+      await waitFor("the bot was told", async () => cloud.heard.length > 0, 8_000);
+      const early = (await hands(page)).status === "starting";
+      await shot(page, "bot-sent-before-the-server");
+      await handsAre(page, "ready");
+      await waitFor("the reply on screen", async () =>
+        (await page.evaluate(() => document.body.innerText)).includes("Heard."),
+      );
+      await sleep(4_000);
+      await shot(page, "bot-sent-after");
+      assert(
+        JSON.stringify(cloud.heard) === JSON.stringify(["to the bot, before the server"]),
+        `the bot was told ${JSON.stringify(cloud.heard)}`,
+      );
+      return { usable, toldBeforeTheServer: early };
+    } finally {
+      await cloud.close();
+    }
+  },
+
   async "sent before the server: one chat, one message, one folder"({ start, workspace, shot }) {
     const port = await pickFreePort();
     const first = await start({ port });
@@ -567,12 +608,12 @@ async function play(name, cloud) {
         mkdirSync(logDir, { recursive: true });
         await page.screenshot({ path: join(logDir, `${file}.png`) });
       },
-      start: async ({ serverDelayMs = 0, windowFirst = true, port } = {}) => {
+      start: async ({ serverDelayMs = 0, windowFirst = true, port, cloud: own } = {}) => {
         const settings = { ...workspace.readSettings(), windowFirst };
         writeFileSync(workspace.settingsPath, JSON.stringify(settings));
         run = await launchApp(workspace, {
           port: port ?? (await pickFreePort()),
-          cloudUrl: cloud.url,
+          cloudUrl: (own ?? cloud).url,
           serverDelayMs,
         });
         runs.push(run);
@@ -581,6 +622,10 @@ async function play(name, cloud) {
     });
     const boxes = errorBoxes(workspace);
     assert(boxes.length === 0, "the app showed an error box");
+    for (const page of run?.app.windows() ?? []) {
+      const words = await page.evaluate(() => document.body.innerText).catch(() => "");
+      assert(!words.includes("Something went wrong"), `the interface broke: ${words}`);
+    }
     if (run && !run.exited()) await run.close();
     assert(!runs.some((each) => each.closed()?.forced), "the app did not quit");
     return { name, ok: true, ms: Date.now() - startedAt, details };
