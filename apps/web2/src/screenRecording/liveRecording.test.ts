@@ -371,3 +371,29 @@ describe("a recording sent while it goes on", () => {
     expect(await live.cancel()).toBe(false);
   });
 });
+
+describe("the recorder gave nothing back at Done", () => {
+  const live = (on: ReturnType<typeof disk>) => {
+    const recording = new LiveRecording("r1", {
+      homePath: async () => "/home/me",
+      writeFile: on.writeFile,
+      fileSize: on.fileSize,
+      removePaths: vi.fn(async () => ({})),
+    } as unknown as PipelineDeps);
+    recording.begin({ mainName: "a.webm", cameraName: null, projectCwd: null, date: new Date(2026, 11, 23) });
+    return recording;
+  };
+
+  it("what was sent while recording stays, and its place is known", async () => {
+    const on = disk();
+    const recording = live(on);
+    recording.pushMain(bytes(1000, 1));
+    const path = await recording.keep();
+    expect(path).toMatch(/^\/home\/me\/Recordings\/.*a\.webm$/);
+    expect(on.files.get(path!)?.length).toBe(1000);
+  });
+
+  it("nothing was sent: no place to name", async () => {
+    expect(await live(disk()).keep()).toBeNull();
+  });
+});

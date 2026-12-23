@@ -196,6 +196,19 @@ function stopAll(stream: MediaStream | null | undefined) {
   }
 }
 
+/** A recorder that never says it stopped: Done goes on with what was recorded. */
+const STOP_WAIT_MS = 10_000;
+/** The last key frames being made into pictures; without them Done goes on too. */
+const FRAMES_WAIT_MS = 5_000;
+
+async function atMost(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  await Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
 interface Capture {
   readonly blobs: Blob[];
   readonly recorder: MediaRecorder;
@@ -669,12 +682,17 @@ export class ScreenRecorder {
           }
         }
       }
-      await Promise.all([
-        main.stopped,
-        ...this.agentParts.map((part) => part.capture.stopped),
-        ...(rawCamera ? [rawCamera.stopped] : []),
-      ]);
-      await this.parts.tracker?.finish().catch(() => undefined);
+      await atMost(
+        Promise.all([
+          main.stopped,
+          ...this.agentParts.map((part) => part.capture.stopped),
+          ...(rawCamera ? [rawCamera.stopped] : []),
+        ]),
+        STOP_WAIT_MS,
+      );
+      if (this.parts.tracker) {
+        await atMost(this.parts.tracker.finish(), FRAMES_WAIT_MS).catch(() => undefined);
+      }
       this.release();
       const mainType = baseMimeType(main.recorder.mimeType || this.parts.mainMime);
       const blob = new Blob(main.blobs, { type: mainType });

@@ -325,9 +325,23 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       let result;
       try {
         result = await current.stop();
-      } finally {
+      } catch (error) {
         recorder = null;
+        // The screen, the camera and the microphone are let go of, and the bar with them.
+        current.cancel();
+        set({ session: IDLE });
+        const kept = (await streamed?.keep().catch(() => null)) ?? null;
+        const reason = (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");
+        notify({
+          kind: "error",
+          title: "Couldn't finish the recording",
+          description: kept
+            ? `${reason} What was saved while recording is in ${kept}`
+            : `${reason} Nothing of it was kept.`,
+        });
+        return;
       }
+      recorder = null;
       set({ session: IDLE });
       if (by === "limit") {
         notify({
