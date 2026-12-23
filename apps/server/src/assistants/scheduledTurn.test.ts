@@ -33,8 +33,14 @@ interface World {
   readonly sent: Array<{ chats: number; text: string }>;
   readonly resolveInputs: Array<Record<string, unknown>>;
   reply: string | null;
-  /** The turn runs on until somebody stops it; `waits` — for the person's Allow. */
-  readonly running?: { readonly waits: boolean };
+  /** The turn (`turn-1`) runs on until somebody stops it; `open` — unanswered requests of the chat. */
+  readonly running?: { readonly open: ReadonlyArray<OpenRequest> };
+}
+
+interface OpenRequest {
+  readonly kind: "approval.requested" | "user-input.requested";
+  readonly requestId: string;
+  readonly turnId: string | null;
 }
 
 function makeLayer(
@@ -51,6 +57,7 @@ function makeLayer(
     isRunning()
       ? { status: "running", activeTurnId: "turn-1", updatedAt: requestedAt }
       : { status: "ready", activeTurnId: null, updatedAt: requestedAt };
+  const open = () => (isRunning() ? (world.running?.open ?? []) : []);
   const threads = options.mainChat
     ? [
         {
@@ -81,15 +88,23 @@ function makeLayer(
               : Option.some({
                   ...thread,
                   session: session(),
-                  hasPendingApprovals: world.running?.waits === true && isRunning(),
-                  hasPendingUserInput: false,
+                  hasPendingApprovals: open().some((one) => one.kind === "approval.requested"),
+                  hasPendingUserInput: open().some((one) => one.kind === "user-input.requested"),
                 } as never);
           }),
         getThreadDetailById: () =>
           Effect.sync(() =>
             Option.some({
               session: session(),
-              activities: [],
+              activities: open().map(({ kind, requestId, turnId }) => ({
+                id: `activity-${requestId}`,
+                tone: "info",
+                kind,
+                summary: "Waiting",
+                payload: { requestId, questions: [{ id: "answer", question: "Which one?" }] },
+                turnId,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              })),
               messages:
                 requestedAt !== null && world.reply !== null
                   ? [
@@ -333,16 +348,24 @@ describe("scheduled assistant turn", () => {
     const MAIN_CHAT = { mainChat: true, projectId: "assistant-home" };
     const interrupts = (world: World) =>
       world.dispatched.filter((command) => command.type === "thread.turn.interrupt");
+    const ALLOW: OpenRequest = {
+      kind: "approval.requested",
+      requestId: "allow-1",
+      turnId: "turn-1",
+    };
 
-    it("a turn that waits for an Allow is stopped, so the next run gets the chat", async () => {
-      const world: World = { ...freshWorld(null), running: { waits: true } };
-      const result = await runTurn(world, MAIN_CHAT, "assistant:assistant-home", 0.05);
-      expect(result).toMatchObject({ _tag: "Success", success: { status: "timeout" } });
-      expect(interrupts(world)).toMatchObject([{ threadId: MAIN, turnId: "turn-1" }]);
-    });
+    it.each<OpenRequest>([ALLOW, { ...ALLOW, kind: "user-input.requested" }])(
+      "a turn that waits for the person ($kind) is stopped, so the next run gets the chat",
+      async (request) => {
+        const world: World = { ...freshWorld(null), running: { open: [request] } };
+        const result = await runTurn(world, MAIN_CHAT, "assistant:assistant-home", 0.05);
+        expect(result).toMatchObject({ _tag: "Success", success: { status: "timeout" } });
+        expect(interrupts(world)).toMatchObject([{ threadId: MAIN, turnId: "turn-1" }]);
+      },
+    );
 
     it("so is an automation's turn in a chat", async () => {
-      const world: World = { ...freshWorld(null), running: { waits: true } };
+      const world: World = { ...freshWorld(null), running: { open: [ALLOW] } };
       const result = await Effect.runPromise(
         Effect.gen(function* () {
           const turns = yield* AssistantScheduledTurns;
@@ -358,8 +381,21 @@ describe("scheduled assistant turn", () => {
       expect(interrupts(world)).toHaveLength(1);
     });
 
-    it("a turn that still works goes on, as before", async () => {
-      const world: World = { ...freshWorld(null), running: { waits: false } };
+    // A question card (`ask_user`) never holds a turn: its answer is the next message.
+    it.each<{ readonly what: string; readonly open: ReadonlyArray<OpenRequest> }>([
+      { what: "nothing open", open: [] },
+      { what: "an Allow left by a dead turn", open: [{ ...ALLOW, turnId: "turn-0" }] },
+      { what: "an Allow of no turn", open: [{ ...ALLOW, turnId: null }] },
+      {
+        what: "an old question card",
+        open: [{ kind: "user-input.requested", requestId: "uno-ask:1", turnId: "turn-0" }],
+      },
+      {
+        what: "a question card of this turn",
+        open: [{ kind: "user-input.requested", requestId: "uno-ask:2", turnId: "turn-1" }],
+      },
+    ])("a turn that still works goes on, as before: $what", async ({ open }) => {
+      const world: World = { ...freshWorld(null), running: { open } };
       const result = await runTurn(world, MAIN_CHAT, "assistant:assistant-home", 0.05);
       expect(result).toMatchObject({ _tag: "Success", success: { status: "timeout" } });
       expect(interrupts(world)).toEqual([]);

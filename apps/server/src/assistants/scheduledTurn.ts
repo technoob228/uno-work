@@ -34,6 +34,7 @@ import { askHoldsOnAgent } from "@t3tools/shared/handoff";
 import { SCHEDULED_TASK_PREFIX } from "@t3tools/shared/secretRequestCopy";
 import { Context, Data, Effect, Layer, Option } from "effect";
 
+import { deriveRuntimeRequests } from "../compat/v2/mapThread.ts";
 import { currentAssistantModelSelection } from "../manager/assistantEngineSelection.ts";
 import { ASSISTANT_THREAD_RUNTIME_MODE } from "../manager/connectorBindings.ts";
 import { decidePendingReply, isNoReply, stoppedText } from "../manager/connectorReplies.ts";
@@ -44,6 +45,7 @@ import { OrchestrationEngineService } from "../orchestration/Services/Orchestrat
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurns.ts";
 import { assistantAccessDepsOption, readAssistantRuntimeMode } from "./assistantAccess.ts";
+import { isAskCardRequest } from "./askCards.ts";
 import { assistantProjectOfCaller } from "./schedules.ts";
 
 export const OUTSIDE_TEXT_REFUSED =
@@ -288,14 +290,22 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
     /**
      * The run's time is up while its turn waits for the person's Allow: the
      * turn is stopped (and its request with it), or the chat would stay busy
-     * and the next runs would be skipped. A turn that still works goes on.
+     * and the next runs would be skipped. A turn that still works goes on,
+     * whatever else waits in the chat: a request of a turn that is dead, a
+     * question card (its answer is the next message, no turn waits for it).
      */
     const stopIfItWaits = (threadId: ThreadId, turnId: string | null) =>
       Effect.gen(function* () {
         if (turnId === null) return;
-        const shell = Option.getOrNull(yield* projections.getThreadShellById(threadId));
-        if (shell?.session?.activeTurnId !== turnId) return;
-        if (!shell.hasPendingApprovals && !shell.hasPendingUserInput) return;
+        const detail = Option.getOrNull(yield* projections.getThreadDetailById(threadId));
+        if (detail?.session?.activeTurnId !== turnId) return;
+        const waits = deriveRuntimeRequests(detail.activities).some(
+          (request) =>
+            request.status === "pending" &&
+            request.turnId === turnId &&
+            !isAskCardRequest(request.id),
+        );
+        if (!waits) return;
         yield* engine.dispatch(
           {
             type: "thread.turn.interrupt",
