@@ -9,6 +9,7 @@ import path from "node:path";
 
 import type { FilesPublishSiteResult } from "@t3tools/contracts";
 import { asksFirstCategory } from "@t3tools/shared/assistantPreset";
+import { newCopyFolder } from "@t3tools/shared/sharedCopy";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -864,6 +865,8 @@ describe("drive_share_link with people", () => {
     expect(new Set(keys).size).toBe(2);
     for (const [index, key] of keys.entries()) {
       expect(key).toMatch(/^Shared\/[0-9a-f]{32}\/plan\.pdf$/);
+      // The folder is marked with the name: "Delete copy" is offered for this file only.
+      expect(key.slice(-17, -9)).toBe(newCopyFolder("plan.pdf").slice(-8));
       expect(key).toBe(`${copies[index]!.prefix}plan.pdf`);
     }
   });

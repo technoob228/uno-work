@@ -1,6 +1,7 @@
 import "../../index.css";
 
 import { EnvironmentId, type FilesDriveShare } from "@t3tools/contracts";
+import { newCopyFolder } from "@t3tools/shared/sharedCopy";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -8,8 +9,7 @@ import { page } from "vitest/browser";
 
 import { DriveLinks } from "./DriveLinks";
 
-const FOLDER = `Shared/${"a1".repeat(16)}/`;
-const COPY = `${FOLDER}offer.pdf`;
+const COPY = `${newCopyFolder("offer.pdf")}/offer.pdf`;
 
 const drive = vi.hoisted(() => ({ files: [] as string[], shares: [] as unknown[] }));
 
@@ -30,7 +30,7 @@ vi.mock("../files/filesApi", async (importOriginal) => ({
           .map((key) => ({ prefix: key.slice(0, key.lastIndexOf("/") + 1), name: "" })),
         objects: under
           .filter((key) => !key.slice(prefix.length).includes("/"))
-          .map((key) => ({ key, name: "", size: 2_097_152, modifiedAt: "2026-12-23T07:08:00" })),
+          .map((key) => ({ key, name: "", size: 2_097_152, modifiedAt: "2026-12-21T07:08:00" })),
         truncated: false,
         listingSupported: true,
       };
@@ -72,8 +72,8 @@ async function openLinks() {
 beforeEach(() => {
   drive.files = [COPY, "Shared/old.pdf"];
   drive.shares = [
-    link(9, "Reports/new.pdf", { createdAt: "2026-12-23T09:00:00" }),
-    link(5, COPY),
+    link(9, "Reports/new.pdf", { createdAt: "2026-12-21T09:00:00" }),
+    link(5, COPY, { createdAt: "2026-12-21T07:07:00" }),
     link(2, "Reports/older.pdf", { createdAt: "2026-12-20T09:00:00" }),
   ];
 });

@@ -156,7 +156,9 @@ export async function driveShareCreate(
 
 export async function driveShareList(deps: CloudDeps): Promise<{ shares: FilesDriveShare[] }> {
   const list = rec(await call(deps, "/api/v1/drive/shares"))["shares"];
-  return { shares: Array.isArray(list) ? list.map(parseDriveShare) : [] };
+  // Never "no links": copies would then look unused while their links still work.
+  if (!Array.isArray(list)) throw new CloudError("The console didn't return the list of links.");
+  return { shares: list.map(parseDriveShare) };
 }
 
 export async function driveShareRevoke(deps: CloudDeps, id: number): Promise<{ ok: boolean }> {

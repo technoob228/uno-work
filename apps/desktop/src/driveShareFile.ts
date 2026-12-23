@@ -223,7 +223,7 @@ export async function shareLocalFileViaDrive(
     path: "/api/v1/drive/upload-link",
     // A folder of its own for each link: the console tells files apart by name only
     // while the older copy is still there.
-    body: { folder: newCopyFolder() },
+    body: { folder: newCopyFolder(file.realPath) },
   });
   if (link.status !== 200) {
     return {

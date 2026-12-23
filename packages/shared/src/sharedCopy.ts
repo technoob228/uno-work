@@ -29,11 +29,24 @@ const COPY_KEY = new RegExp(`^(?:${COPY_FOLDERS})/(?:${OWN_FOLDER}/)?([^/]+)$`);
 const OWN_COPY_KEY = new RegExp(`^${SHARED_COPIES_FOLDER}/${OWN_FOLDER}/[^/]+$`);
 const OWN_FOLDER_IN_KEY = new RegExp(`^(${COPY_FOLDERS})/${OWN_FOLDER}/`);
 
-/** A folder for one link: `Shared/<128 random bits>`, no slash at the end. */
-export function newCopyFolder(parent: string = SHARED_COPIES_FOLDER): string {
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+/** Eight hex digits that say which file name a copy's folder was made for (FNV-1a). */
+function nameMark(name: string): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(name.normalize("NFC"))) {
+    hash = Math.imul(hash ^ byte, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * A folder for one link to a copy of `path`, no slash at the end:
+ * `Shared/<96 random bits><mark of the file's name>`. The mark is how the copy
+ * is told later from a file the person has put into that folder.
+ */
+export function newCopyFolder(path: string, parent: string = SHARED_COPIES_FOLDER): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const random = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${parent}/${random}`;
+  return `${parent}/${random}${nameMark(fileNameOf(path))}`;
 }
 
 /** The name a copy gets: the file's name on disk (the upload uses the basename). */
@@ -76,7 +89,7 @@ export async function uploadSharedCopy(
   linkKey?: string,
 ): Promise<string> {
   const folder =
-    linkKey === undefined ? newCopyFolder() : linkKey.slice(0, linkKey.lastIndexOf("/"));
+    linkKey === undefined ? newCopyFolder(path) : linkKey.slice(0, linkKey.lastIndexOf("/"));
   const key = copyKeyIn(folder, path);
   if (linkKey !== undefined && key !== linkKey) {
     throw new Error("This link is to another file. Make a new link.");
@@ -201,11 +214,33 @@ export interface LinkCopyApi {
 
 /** Copies without a link read at a time: each one is a request of its own. */
 const LEFT_COPIES_SHOWN = 20;
+/** A younger copy may still be waiting for its link. */
+const LINK_IS_MADE_WITHIN_MS = 10 * 60_000;
 const OWN_FOLDER_PREFIX = new RegExp(`^${SHARED_COPIES_FOLDER}/${OWN_FOLDER}/$`);
 
 /** A copy in Uno Drive that no link opens anymore. */
 export interface CopyWithoutLink extends CopyLeft {
   readonly modifiedAt: string | null;
+}
+
+/**
+ * The copy a link's folder holds, when that is certain. Deleting is for good,
+ * so a folder is passed over when it has anything else in it, or a file of
+ * another name, or one that is too new to say its link is off.
+ */
+function loneCopyIn(
+  folder: string,
+  listing: Omit<FilesCloudListResult, "bucket" | "prefix">,
+  now: number,
+): CopyWithoutLink | null {
+  const [object, ...others] = listing.objects;
+  if (!object || others.length > 0 || listing.folders.length > 0) return null;
+  if (!listing.listingSupported || listing.truncated) return null;
+  const { key, size, modifiedAt } = object;
+  const name = key.slice(folder.length);
+  if (!OWN_COPY_KEY.test(key) || !folder.endsWith(`${nameMark(name)}/`)) return null;
+  const age = modifiedAt === null ? Number.NaN : now - Date.parse(modifiedAt);
+  return age >= LINK_IS_MADE_WITHIN_MS ? { key, size, modifiedAt } : null;
 }
 
 /**
@@ -217,8 +252,9 @@ export async function copiesWithoutLink(
     readonly cloudList: (input: {
       readonly bucketId: number;
       readonly prefix: string;
-    }) => Promise<Pick<FilesCloudListResult, "folders" | "objects">>;
+    }) => Promise<Omit<FilesCloudListResult, "bucket" | "prefix">>;
   },
+  now: number = Date.now(),
 ): Promise<{ readonly copies: ReadonlyArray<CopyWithoutLink>; readonly more: number }> {
   const none = { copies: [], more: 0 };
   const drive = await api.driveState();
@@ -232,14 +268,15 @@ export async function copiesWithoutLink(
   if (shares.length >= LISTED_LINKS_MAX) return none;
   const linked = new Set(shares.map(({ key }) => key.slice(0, key.lastIndexOf("/") + 1)));
   const left = own.filter((folder) => !linked.has(folder.prefix));
-  const listings = await Promise.all(
-    left.slice(0, LEFT_COPIES_SHOWN).map(({ prefix }) => api.cloudList({ bucketId, prefix })),
+  const found = await Promise.all(
+    left
+      .slice(0, LEFT_COPIES_SHOWN)
+      .map(async ({ prefix }) =>
+        loneCopyIn(prefix, await api.cloudList({ bucketId, prefix }), now),
+      ),
   );
   return {
-    copies: listings
-      .flatMap((listing) => listing.objects)
-      .filter((object) => OWN_COPY_KEY.test(object.key))
-      .map(({ key, size, modifiedAt }) => ({ key, size, modifiedAt })),
+    copies: found.filter((copy) => copy !== null),
     more: Math.max(0, left.length - LEFT_COPIES_SHOWN),
   };
 }

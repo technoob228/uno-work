@@ -6,13 +6,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { uploadSharedCopy } from "@t3tools/shared/sharedCopy";
+import { copiesWithoutLink, deleteLinkCopy, uploadSharedCopy } from "@t3tools/shared/sharedCopy";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { driveLinkForFile } from "../manager/largeFileLink.ts";
-import { copyToCloud } from "./cloudStorage.ts";
+import { cloudDelete, cloudList, copyToCloud } from "./cloudStorage.ts";
 import { fakeCloud } from "./cloudStorage.testkit.ts";
-import { driveShareCreate } from "./drive.ts";
+import { driveShareCreate, driveShareList, driveShareRevoke } from "./drive.ts";
 
 let root: string;
 beforeEach(async () => {
@@ -25,6 +25,7 @@ afterEach(async () => {
 function consoleWithLinks() {
   const cloud = fakeCloud();
   const links: Array<{ id: number; key: string; people: boolean }> = [];
+  const answers = { links: (): unknown => ({ shares: [...links] }) };
   const deps = {
     ...cloud.deps,
     fetchJson: async (token: string, path: string, init?: RequestInit) => {
@@ -45,6 +46,12 @@ function consoleWithLinks() {
           url: `https://uno.test/d/${link.id}`,
         };
       }
+      if (path === "/api/v1/drive/shares") return answers.links();
+      if (path.startsWith("/api/v1/drive/shares/") && init?.method === "DELETE") {
+        const at = links.findIndex(({ id }) => path.endsWith(`/${id}`));
+        links.splice(at, 1);
+        return { ok: true };
+      }
       return cloud.deps.fetchJson!(token, path, init);
     },
   };
@@ -60,13 +67,19 @@ function consoleWithLinks() {
       readonly bucketId: number;
       readonly prefix: string;
     }) => copyToCloud(deps, input),
+    driveShareList: () => driveShareList(deps),
+    driveShareRevoke: ({ id }: { readonly id: number }) => driveShareRevoke(deps, id),
+    cloudList: (input: { readonly bucketId: number; readonly prefix: string }) =>
+      cloudList(deps, input),
+    cloudDelete: (input: { readonly bucketId: number; readonly key: string }) =>
+      cloudDelete(deps, input.bucketId, input.key),
   };
   const share = async (path: string, emails?: string[]) => {
     const key = await uploadSharedCopy(api, path);
     const link = await driveShareCreate(deps, { key, ...(emails ? { emails } : {}) });
     return { id: link.id, key };
   };
-  return { deps, api, links, openAsStranger, share, objects: cloud.objects };
+  return { deps, api, answers, links, openAsStranger, share, objects: cloud.objects };
 }
 
 async function twoFilesWithOneName() {
@@ -122,5 +135,33 @@ describe("each link opens its own copy", () => {
     expect(uno.openAsStranger(1)).toBe("price list");
     expect(uno.openAsStranger(2)).toBe("only for Ana");
     expect(uno.links.every((link) => link.key.endsWith("/report.pdf"))).toBe(true);
+  });
+});
+
+describe("Delete copy", () => {
+  it("is offered for the copy of a link that is off, and deletes that one", async () => {
+    const uno = consoleWithLinks();
+    const { forAll, forAna } = await twoFilesWithOneName();
+    const first = await uno.share(forAll);
+    const second = await uno.share(forAna);
+    expect((await copiesWithoutLink(uno.api)).copies).toEqual([]);
+    await uno.api.driveShareRevoke({ id: first.id });
+    expect((await copiesWithoutLink(uno.api)).copies.map(({ key }) => key)).toEqual([first.key]);
+    await deleteLinkCopy(uno.api, first.key);
+    expect([...uno.objects.keys()]).toEqual([second.key]);
+  });
+
+  it.each([
+    ["no list", {}],
+    ["nothing", null],
+    ["null for the list", { shares: null }],
+  ])("the console answers with %s: that isn't 'no links'", async (_, answer) => {
+    const uno = consoleWithLinks();
+    const { forAll } = await twoFilesWithOneName();
+    const { key } = await uno.share(forAll);
+    uno.answers.links = () => answer;
+    await expect(copiesWithoutLink(uno.api)).rejects.toThrow(/list of links/);
+    await expect(deleteLinkCopy(uno.api, key)).rejects.toThrow(/list of links/);
+    expect(uno.objects.has(key)).toBe(true);
   });
 });
