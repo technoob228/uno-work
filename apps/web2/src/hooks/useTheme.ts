@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
+import { ownStorage } from "../uno2/ownStorage";
+import { samplesOnly } from "../uno2/sampleData";
+
 type Theme = "light" | "dark" | "system";
 type ThemeSnapshot = {
   theme: Theme;
@@ -24,7 +27,7 @@ function emitChange() {
 }
 
 function hasThemeStorage() {
-  return typeof window !== "undefined" && typeof localStorage !== "undefined";
+  return ownStorage() !== null;
 }
 
 function getSystemDark() {
@@ -32,8 +35,9 @@ function getSystemDark() {
 }
 
 function getStored(): Theme {
-  if (!hasThemeStorage()) return DEFAULT_THEME_SNAPSHOT.theme;
-  const raw = localStorage.getItem(STORAGE_KEY);
+  const storage = ownStorage();
+  if (!storage) return DEFAULT_THEME_SNAPSHOT.theme;
+  const raw = storage.getItem(STORAGE_KEY);
   if (raw === "light" || raw === "dark" || raw === "system") return raw;
   return DEFAULT_THEME_SNAPSHOT.theme;
 }
@@ -107,7 +111,7 @@ function applyTheme(theme: Theme, suppressTransitions = false) {
 }
 
 function syncDesktopTheme(theme: Theme) {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || samplesOnly()) return;
   const bridge = window.desktopBridge;
   if (!bridge || lastDesktopTheme === theme) {
     return;
@@ -157,6 +161,7 @@ function subscribe(listener: () => void): () => void {
 
   // Listen for storage changes from other tabs
   const handleStorage = (e: StorageEvent) => {
+    if (samplesOnly()) return;
     if (e.key === STORAGE_KEY) {
       applyTheme(getStored(), true);
       emitChange();
@@ -179,8 +184,9 @@ export function useTheme() {
     theme === "system" ? (snapshot.systemDark ? "dark" : "light") : theme;
 
   const setTheme = useCallback((next: Theme) => {
-    if (!hasThemeStorage()) return;
-    localStorage.setItem(STORAGE_KEY, next);
+    const storage = ownStorage();
+    if (!storage) return;
+    storage.setItem(STORAGE_KEY, next);
     applyTheme(next, true);
     emitChange();
   }, []);

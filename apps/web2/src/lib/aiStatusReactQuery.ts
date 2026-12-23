@@ -8,6 +8,7 @@ import type { EnvironmentId, UnoAiStatus } from "@t3tools/contracts";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { ensureEnvironmentApi } from "../environmentApi";
+import { samplesOnly } from "../uno2/sampleData";
 
 /** While a chat works, the busy notice asks this often. */
 export const AI_STATUS_POLL_MS = 15_000;
@@ -28,11 +29,14 @@ export function aiStatusQueryOptions(
   options: AiStatusQueryFlags = {},
 ) {
   const pollMs = options.poll ? AI_STATUS_POLL_MS : (options.pollMs ?? 0);
+  const inSamples = samplesOnly();
   return queryOptions({
     queryKey: ["uno-ai", "status", environmentId] as const,
     queryFn: (): Promise<UnoAiStatus> =>
-      ensureEnvironmentApi(environmentId!).unoComputer.appAiStatus(),
-    enabled: environmentId !== null && options.enabled !== false,
+      samplesOnly()
+        ? Promise.resolve({ status: "unavailable" } as UnoAiStatus)
+        : ensureEnvironmentApi(environmentId!).unoComputer.appAiStatus(),
+    enabled: !inSamples && environmentId !== null && options.enabled !== false,
     refetchInterval: pollMs > 0 ? pollMs : false,
     staleTime: pollMs > 0 ? pollMs : 60_000,
     retry: false,

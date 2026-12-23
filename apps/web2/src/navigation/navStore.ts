@@ -16,6 +16,8 @@
  */
 import { create } from "zustand";
 
+import { ownStorage } from "../uno2/ownStorage";
+
 /** What the sidebar (or the rail's panel) shows. */
 export type SidebarMode = "chats" | "files" | "apps" | "inbox" | "home";
 
@@ -34,7 +36,7 @@ const LAYOUT_STORAGE_KEY = "uno:nav-layout";
 function readStored<T extends string>(key: string, allowed: ReadonlyArray<T>, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = ownStorage()?.getItem(key) ?? null;
     return allowed.includes(raw as T) ? (raw as T) : fallback;
   } catch {
     return fallback;
@@ -43,7 +45,7 @@ function readStored<T extends string>(key: string, allowed: ReadonlyArray<T>, fa
 
 function writeStored(key: string, value: string) {
   try {
-    window.localStorage.setItem(key, value);
+    ownStorage()?.setItem(key, value);
   } catch {
     // private mode: the choice lasts for the session
   }

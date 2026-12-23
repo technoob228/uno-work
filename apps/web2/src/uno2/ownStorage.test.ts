@@ -8,10 +8,20 @@ const SRC = fileURLToPath(new URL("..", import.meta.url));
 /** Outside those folders, and still about the bots: the last one, their tabs and docs, Home's hints. */
 const OUTSIDE = [
   "appCommands/AppCommandRuntime.tsx",
+  "clientPersistenceStorage.ts",
   "components/files2/FinderChrome.tsx",
+  "components/preview/PanelTabStrip.tsx",
+  "components/preview/PreviewPane.tsx",
   "components/preview/previewTabPersistence.ts",
+  "components/sidebar/sidebarDState.ts",
+  "devMode.ts",
+  "hooks/useLocalStorage.ts",
+  "hooks/useSettings.ts",
+  "hooks/useTheme.ts",
+  "inbox/inboxBellStore.ts",
   "lib/heldValue.ts",
   "navigation/desktopTabs.ts",
+  "navigation/navStore.ts",
 ];
 
 function sources(dir: string): string[] {

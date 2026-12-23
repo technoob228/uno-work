@@ -36,6 +36,7 @@ import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { useOpenApp } from "../../navigation/useOpenApp";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
+import { ownStorage } from "../../uno2/ownStorage";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import { CHAT_DOCK_INSET_VAR } from "../chat/chatDock.logic";
 import { previewFileHasCodeEditor } from "../codeEditor/codeEditorPolicy";
@@ -118,7 +119,7 @@ const MIN_PREVIEW_WIDTH = 22 * 16;
 function readStoredWidth(): number {
   if (typeof window === "undefined") return DEFAULT_PREVIEW_WIDTH;
   try {
-    const raw = window.localStorage.getItem(PREVIEW_WIDTH_STORAGE_KEY);
+    const raw = ownStorage()?.getItem(PREVIEW_WIDTH_STORAGE_KEY) ?? null;
     if (!raw) return DEFAULT_PREVIEW_WIDTH;
     const parsed = Number(raw);
     return Number.isFinite(parsed) ? parsed : DEFAULT_PREVIEW_WIDTH;
@@ -546,7 +547,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       setDefaultWidth(rounded);
       if (typeof window === "undefined") return;
       try {
-        window.localStorage.setItem(PREVIEW_WIDTH_STORAGE_KEY, String(rounded));
+        ownStorage()?.setItem(PREVIEW_WIDTH_STORAGE_KEY, String(rounded));
       } catch {
         // Ignore storage errors.
       }

@@ -11,6 +11,7 @@ import { EyeIcon, XIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { readLocalApi } from "../../localApi";
+import { samplesOnly } from "../../uno2/sampleData";
 import type { BotActivePanelContext } from "../../uno2/types";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -105,7 +106,7 @@ export function useComposerEyes(input: { readonly listening: boolean }): {
       if (!look) return null;
       const camera = cameraRef.current ?? cameraStill();
       drop();
-      const describe = readLocalApi()?.server.describeScreen;
+      const describe = samplesOnly() ? undefined : readLocalApi()?.server.describeScreen;
       return look.then(async ({ screen, unseen }) => {
         const parts = await Promise.all([
           readScreenSummary({

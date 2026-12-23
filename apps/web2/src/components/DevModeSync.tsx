@@ -10,6 +10,7 @@ import {
 } from "../environments/runtime";
 import { updateEnvironmentSettings } from "../environments/settings/serverSettings";
 import { useServerConfig } from "../rpc/serverState";
+import { samplesOnly } from "../uno2/sampleData";
 
 /**
  * Keeps Dev mode the same on this device and every computer it can reach.
@@ -26,6 +27,8 @@ export function DevModeSync() {
   const tried = useRef(new Set<string>());
 
   useEffect(() => {
+    // `?demo=1`: toggling dev mode in a sample tab must not push to real computers.
+    if (samplesOnly()) return;
     const background = new Set(
       Object.values(savedRegistry)
         .filter((record) => record.autoConnected === true)

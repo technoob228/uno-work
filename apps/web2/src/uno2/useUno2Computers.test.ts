@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TASK_STATUS_LABEL } from "../components/uno2/BotTaskTrace";
 import { HAND_PROTOCOL_V1 } from "./handProtocol";
@@ -205,5 +205,44 @@ describe("deduplicating the same Mac between Work daemon and My computers helper
 
     expect(classifyComputerForBot(localUuidOnly)).toBe("local_only");
     expect(botHandIdForComputer(localUuidOnly)).toBeNull();
+  });
+});
+
+describe("sample computers gate", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  async function loadComputersForSearch(search: string) {
+    vi.resetModules();
+    vi.stubGlobal("window", { location: { search } });
+    return await import("./useUno2Computers");
+  }
+
+  it("never shows sample computers without ?demo=1, even with no account and no machines", async () => {
+    const mod = await loadComputersForSearch("");
+    expect(mod.shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: false })).toBe(
+      false,
+    );
+    expect(mod.shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: true })).toBe(
+      false,
+    );
+    expect(mod.shouldShowSampleComputers({ liveComputerCount: 1, accountConnected: false })).toBe(
+      false,
+    );
+  });
+
+  it("shows sample computers in ?demo=1 only when no real machines or account are connected", async () => {
+    const mod = await loadComputersForSearch("?demo=1");
+    expect(mod.shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: false })).toBe(
+      true,
+    );
+    expect(mod.shouldShowSampleComputers({ liveComputerCount: 1, accountConnected: false })).toBe(
+      false,
+    );
+    expect(mod.shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: true })).toBe(
+      false,
+    );
   });
 });

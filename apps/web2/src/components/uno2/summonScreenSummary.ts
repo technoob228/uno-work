@@ -10,6 +10,7 @@
  */
 import type { DesktopFrontmostAppInfo } from "@t3tools/contracts";
 
+import { samplesOnly } from "../../uno2/sampleData";
 import { refersToScreen } from "./summonLiveBrain";
 
 /** Not about the screen: a short wait, counted from the start of the turn (the router runs meanwhile). */
@@ -51,7 +52,9 @@ export async function readScreenSummary(input: {
   readonly unseen?: string | null;
   readonly waitMs?: number;
 }): Promise<string | null> {
-  const { screen, describe } = input;
+  const { screen } = input;
+  // `?demo=1`: never send screen/camera frames to the vision reader.
+  const describe = samplesOnly() ? undefined : input.describe;
   const fromAx = screenSummaryFromAx(input.frontmost);
   // No words at all is "What's on my screen right now?".
   const asksAboutScreen =

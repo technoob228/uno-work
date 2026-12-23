@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import { addressWithoutSamples } from "../../uno2/leaveSamples";
+import { Dialog, DialogPopup } from "../ui/dialog";
+import { Sheet, SheetPopup } from "../ui/sheet";
 import { SampleTabLine } from "./SampleTabLine";
 
 function Screen() {
@@ -61,6 +63,41 @@ describe("SampleTabLine", () => {
       expect(document.documentElement.dataset.sampleTab).toBeUndefined();
     });
   }
+
+  it("stays visible and clickable over an open dialog and a mobile sheet", async () => {
+    await page.viewport(360, 700);
+    root = document.createElement("div");
+    root.id = "root";
+    document.body.append(root);
+    const onLeave = vi.fn();
+    const screen = await render(
+      <>
+        <Dialog open>
+          <DialogPopup>Dialog body</DialogPopup>
+        </Dialog>
+        <SampleTabLine onLeave={onLeave} />
+      </>,
+      { container: root },
+    );
+
+    await expect.element(page.getByTestId("sample-tab-line")).toBeVisible();
+    await page.getByRole("button", { name: "Leave samples" }).click();
+    expect(onLeave).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(
+      <>
+        <Sheet open>
+          <SheetPopup side="left">Mobile sidebar</SheetPopup>
+        </Sheet>
+        <SampleTabLine onLeave={onLeave} />
+      </>,
+    );
+
+    await expect.element(page.getByTestId("sample-tab-line")).toBeVisible();
+    await page.getByRole("button", { name: "Leave samples" }).click();
+    expect(onLeave).toHaveBeenCalledTimes(2);
+    await screen.unmount();
+  });
 
   it("leaves to Home without the samples", () => {
     expect(addressWithoutSamples("https://app.uno4.work/bots/scout?demo=1&x=2", false)).toBe(

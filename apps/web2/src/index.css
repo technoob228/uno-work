@@ -312,6 +312,20 @@ body {
   html[data-sample-tab] #root :is(.min-h-dvh, .min-h-svh) {
     min-height: calc(100dvh - var(--sample-line)) !important;
   }
+  /* Portals mount on body outside #root: keep their backdrops and viewports above the sample line. */
+  html[data-sample-tab]
+    :is(
+      [data-slot="dialog-backdrop"],
+      [data-slot="dialog-viewport"],
+      [data-slot="sheet-backdrop"],
+      [data-slot="sheet-viewport"],
+      [data-slot="alert-dialog-backdrop"],
+      [data-slot="alert-dialog-viewport"],
+      [data-slot="command-dialog-backdrop"],
+      [data-slot="command-dialog-viewport"]
+    ) {
+    bottom: var(--sample-line);
+  }
 }
 
 body::after {
