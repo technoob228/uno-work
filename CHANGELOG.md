@@ -8,6 +8,12 @@
 
 ---
 
+## v0.0.228 — 2026-12-23
+
+- **A chat no longer hangs in Working.** When an agent answers a message with an error, or its process ends, the chat stops and says why. Write again and the agent starts anew. Stop always ends as stopped, not as a failure.
+- **Share lists every link to a file.** Links from this computer, links to copies of the file in Uno Drive and links to the folder it is in: who can open each, when it was made, how many times it was opened, and Stop sharing. A copy that may be of another file with the same name stands apart. When Uno Drive doesn't answer, the window says some links may be missing.
+- **Drafts.** A draft that holds only a file stays in the list after the page reloads, marked "Attach again".
+
 ## v0.0.227 — 2026-12-23
 
 - **A file stays with its chat.** A file attached to a message you have not sent no longer leaves with a question asked from Home or from another chat. Each chat keeps its own files and text, on every computer.
