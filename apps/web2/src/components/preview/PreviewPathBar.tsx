@@ -117,8 +117,8 @@ export function PathBar({
   const toggleLabels = useMemo(() => {
     if (file.kind === "html" || file.kind === "mermaid" || file.kind === "svg") {
       return isSourceView
-        ? { aria: "Show editor and preview", tip: "Edit", showEye: false }
-        : { aria: "Preview only", tip: "Preview only", showEye: true };
+        ? { aria: "Preview only", tip: "Preview only", showEye: true }
+        : { aria: "Show source", tip: "Source", showEye: false };
     }
     if (file.kind === "text" || file.kind === "json") {
       return isSourceView
