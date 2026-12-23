@@ -31,6 +31,8 @@ export interface Word {
 export interface Redirect {
   readonly op: string;
   readonly target: Word;
+  /** `<<`: the text given to the command. */
+  readonly body?: string | undefined;
 }
 
 export interface Segment {
@@ -38,6 +40,11 @@ export interface Segment {
   readonly redirects: ReadonlyArray<Redirect>;
   /** Its input comes from the previous command through a pipe. */
   readonly piped: boolean;
+  /** What ends it: `|`, `&`, `;`, … (null: the end of the line or a bracket). */
+  readonly end: string | null;
+  /** `(` opened right before it and `)` closed right after: a `cd` stays inside. */
+  readonly opens: number;
+  readonly closes: number;
 }
 
 export interface ParsedShell {
@@ -103,6 +110,7 @@ interface Pending {
   readonly delimiter: string;
   readonly stripTabs: boolean;
   readonly quoted: boolean;
+  readonly word?: Word;
 }
 
 /** `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"` (not `1<<2`). */
@@ -190,6 +198,8 @@ export function parseShell(source: string, home: string): ParsedShell {
   let parens = false;
   let hiddenCode = false;
   let broken = false;
+  /** A heredoc's text, by its delimiter. */
+  const bodies = new Map<Word, string>();
   let i = 0;
   /** The next word is a heredoc's delimiter. */
   let delimiterNext: { stripTabs: boolean } | null = null;
@@ -212,6 +222,7 @@ export function parseShell(source: string, home: string): ParsedShell {
       }
       if (!closed) broken = true;
       const text = body.join("\n");
+      if (doc.word !== undefined) bodies.set(doc.word, text);
       if (!doc.quoted && (text.includes("$(") || text.includes("`"))) hiddenCode = true;
     }
   };
@@ -456,6 +467,7 @@ export function parseShell(source: string, home: string): ParsedShell {
         delimiter: word.text,
         stripTabs: delimiterNext.stripTabs,
         quoted: word.quoted,
+        word,
       });
       delimiterNext = null;
     }
@@ -471,9 +483,11 @@ export function parseShell(source: string, home: string): ParsedShell {
   let redirects: Array<Redirect> = [];
   let piped = false;
   let nextPiped = false;
-  const flush = () => {
+  let opens = 0;
+  const flush = (end: string | null = null) => {
     if (words.length > 0 || redirects.length > 0) {
-      segments.push({ words, redirects, piped });
+      segments.push({ words, redirects, piped, end, opens, closes: 0 });
+      opens = 0;
     }
     words = [];
     redirects = [];
@@ -488,17 +502,30 @@ export function parseShell(source: string, home: string): ParsedShell {
     }
     if (CONTROL_OPS.has(token.op)) {
       nextPiped = token.op === "|" || token.op === "|&";
-      flush();
+      const count = segments.length;
+      flush(token.op);
+      // `(cd x) | y`, `(cd x) &`: the operator ends what the bracket closed.
+      const last = segments[count - 1];
+      if (segments.length === count && last !== undefined && last.closes > 0 && last.end === null) {
+        segments[count - 1] = { ...last, end: token.op };
+      }
       continue;
     }
     if (token.op === "(" || token.op === ")") {
       flush();
+      if (token.op === "(") opens += 1;
+      else if (opens > 0) opens -= 1;
+      else {
+        const last = segments[segments.length - 1];
+        if (last !== undefined)
+          segments[segments.length - 1] = { ...last, closes: last.closes + 1 };
+      }
       continue;
     }
     if (REDIRECT_OPS.has(token.op)) {
       const target = tokens[t + 1];
       if (target?.kind === "word") {
-        redirects.push({ op: token.op, target: target.word });
+        redirects.push({ op: token.op, target: target.word, body: bodies.get(target.word) });
         t += 1;
       } else {
         broken = true;

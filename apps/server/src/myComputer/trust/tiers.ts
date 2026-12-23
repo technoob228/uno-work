@@ -30,6 +30,7 @@ import {
   type PathOp,
 } from "./pathPolicy.ts";
 import { assignmentName, parseShell, type Segment, type Word } from "./shellParse.ts";
+import { TRANSFERS, transferFiles } from "./transferFiles.ts";
 
 export interface TierResult {
   readonly tier: MyComputerTier;
@@ -679,7 +680,7 @@ interface State {
 }
 
 const UNREAD_DANGER =
-  /\bsudo\b|\bdoas\b|\bssh\b|\bscp\b|\.ssh\b|\.env\b|\bid_\w+|\bpush\b|\bosascript\b|\bsecurity\b|\blaunchctl\b|\brm\b/;
+  /\b(sudo|doas|ssh|scp|sftp|id_\w+|push|publish|deploy|osascript|security|launchctl|rm|shred|srm|chown|vercel|netlify|heroku|flyctl|railway|aws|gcloud|doctl|hcloud|pulumi|stripe|pbpaste|screencapture|sendmail)\b|\.(ssh|env|aws|kube|gnupg|netrc|npmrc|pypirc)\b/;
 
 export function commandTier(command: string, ctx: TierContext, depth = 0): TierResult {
   if (depth > MAX_DEPTH) return r("ask", "commands nested too deep to check");
@@ -706,8 +707,31 @@ export function commandTier(command: string, ctx: TierContext, depth = 0): TierR
     result = higher(result, commandTier(inner, ctx, depth + 1));
   }
   const state: State = { cwd: ctx.cwd };
+  // A `cd` in `( )`, before a `|` or in what `&` sends away doesn't move the rest.
+  const outer: Array<{ cwd: string | null; list: string | null }> = [];
+  /** Where the current `a && b || c` began. */
+  let list = state.cwd;
   for (const segment of parsed.segments) {
+    for (let open = 0; open < segment.opens; open += 1) outer.push({ cwd: state.cwd, list });
+    let before = state.cwd;
     result = higher(result, segmentTier(segment, state, ctx, depth));
+    for (let close = 0; close < segment.closes; close += 1) {
+      const kept = outer.pop();
+      if (kept === undefined) break;
+      before = kept.cwd;
+      state.cwd = kept.cwd;
+      list = kept.list;
+    }
+    if (segment.end === "|" || segment.end === "|&") {
+      // `{ cd x; ls; } | y`: which `cd` was inside isn't followed.
+      state.cwd = GROUP_END.has(segment.words[0]?.text ?? "") ? null : before;
+      continue;
+    }
+    // The last of a pipe runs here in zsh, apart in bash.
+    if (segment.piped && state.cwd !== before) state.cwd = null;
+    if (segment.end === "&&" || segment.end === "||") continue;
+    if (segment.end === "&") state.cwd = list;
+    list = state.cwd;
   }
   if (parsed.segments.length === 0 && parsed.substitutions.length === 0) {
     return higher(result, r("free", "nothing to run"));
@@ -831,8 +855,29 @@ const KEYWORDS = new Set([
   "time",
 ]);
 
+/** What closes a group of commands. */
+const GROUP_END = new Set(["}", "done", "fi", "esac"]);
+
+/** `bash <<EOF`, `sh <<< "x"`: the text is a command line of its own. */
+function fedScriptTier(
+  segment: Segment,
+  state: State,
+  ctx: TierContext,
+  depth: number,
+): TierResult {
+  const toShell = segment.words.some((word) =>
+    SHELLS.has(lower(word.text.slice(word.text.lastIndexOf("/") + 1))),
+  );
+  if (!toShell) return FREE;
+  return segment.redirects.reduce<TierResult>((acc, { op, target, body }) => {
+    const script = op === "<<<" ? target.text : body;
+    if (script === undefined) return acc;
+    return higher(acc, commandTier(script, { ...ctx, cwd: state.cwd ?? ctx.cwd }, depth + 1));
+  }, FREE);
+}
+
 function segmentTier(segment: Segment, state: State, ctx: TierContext, depth: number): TierResult {
-  let result: TierResult = FREE;
+  let result: TierResult = fedScriptTier(segment, state, ctx, depth);
   for (const redirect of segment.redirects) {
     result = higher(result, redirectTier(redirect.op, redirect.target, state, ctx));
   }
@@ -951,6 +996,15 @@ function programTier(
     return FREE;
   }
 
+  if ((key === "source" || key === ".") && args.length === 1 && VENV_ACTIVATE.test(args[0]!.text)) {
+    // `source .venv/bin/activate && pip install x`: the install stays an everyday one.
+    const venv = higher(
+      r("ask", "turning on a virtualenv"),
+      pathTier(args[0]!, "read", state, ctx),
+    );
+    return literal(args) && venv.tier === "ask" ? { ...venv, everyday: true } : venv;
+  }
+  if (TRANSFERS.has(key)) return transferTier(key, args, state, ctx);
   if (SHELLS.has(key)) return shellTier(args, piped, state, ctx, depth);
   if (key === "eval") {
     return higher(
@@ -988,6 +1042,21 @@ function programTier(
   if (key in ASK_PROGRAMS) return r("ask", ASK_PROGRAMS[key]!);
   return r("ask", `${name}, not a known command`);
 }
+
+/** The project's own `.venv/bin/activate`, `venv/bin/activate`. */
+const VENV_ACTIVATE = /^(\.\/)?([\w-][\w.-]*\/)*\.?v?env[\w-]*\/bin\/activate(\.\w+)?$/;
+
+/** curl and wget: the request, and each file it sends or writes. */
+const transferTier = (
+  key: string,
+  args: ReadonlyArray<Word>,
+  state: State,
+  ctx: TierContext,
+): TierResult =>
+  transferFiles(key, args).reduce<TierResult>(
+    (acc, { path, op }) => higher(acc, pathTier(path, op, state, ctx)),
+    r("ask", ASK_PROGRAMS[key]!),
+  );
 
 /** Programs whose plain push or install is everyday work. */
 const EVERYDAY_PROGRAMS = new Set([
@@ -1677,6 +1746,15 @@ const GIT_LOCAL_WRITE = new Set([
   "update-index",
   "maintenance",
 ]);
+const CONFIG_VERBS = new Set([
+  "get",
+  "set",
+  "list",
+  "unset",
+  "edit",
+  "rename-section",
+  "remove-section",
+]);
 const GIT_CONFIG_CODE =
   /^(alias\.|core\.|url\.|http\.|https\.|credential|protocol\.|gpg\.|filter\.|diff\.|merge\.|sequence\.|uploadpack\.|receive\.|remote\.[^.]+\.(receivepack|uploadpack|proxy|url|pushurl|mirror|push)|push\.|branch\.[^.]+\.(pushremote|remote)|include|includeif|pager\.|interactive\.|sendemail\.|submodule\.|safe\.)/i;
 
@@ -1732,8 +1810,16 @@ function gitTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Tie
   if (sub === "filter-branch" || sub === "filter-repo")
     return higher(result, r("always", `git ${sub} (rewrites history)`));
   if (sub === "config") {
-    const values = positional(rest);
+    // `git config set core.x y` is the newer way to say `git config core.x y`.
+    const verb = CONFIG_VERBS.has(rest[0]?.text ?? "") ? rest[0]!.text : null;
+    const values = positional(verb === null ? rest : rest.slice(1));
+    if (verb === "edit" || hasFlag(rest, "--edit", "-e"))
+      return higher(result, r("ask", "editing git settings"));
+    if (verb?.endsWith("section") === true || hasFlag(rest, "--rename-section", "--remove-section"))
+      return higher(result, r("always", "changing a section of git settings"));
     const reading =
+      verb === "get" ||
+      verb === "list" ||
       hasFlag(
         rest,
         "--get",
@@ -1744,7 +1830,8 @@ function gitTier(args: ReadonlyArray<Word>, state: State, ctx: TierContext): Tie
         "--show-origin",
         "--show-scope",
         "--get-urlmatch",
-      ) || values.length <= 1;
+      ) ||
+      (verb === null && values.length <= 1 && !hasFlag(rest, "--unset", "--unset-all"));
     if (reading) return higher(higher(result, FREE), where);
     if (hasFlag(rest, "--global", "--system", "--file", "-f"))
       return higher(result, r("always", "changing git settings outside the project"));
