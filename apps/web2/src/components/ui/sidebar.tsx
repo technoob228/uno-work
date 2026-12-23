@@ -24,7 +24,9 @@ import { Schema } from "effect";
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const SIDEBAR_WIDTH = "16rem";
-const SIDEBAR_WIDTH_MOBILE = "calc(100vw - var(--spacing(3)))";
+// Inline styles get no Tailwind `--spacing()`: the old value was invalid and the drawer shrank to its
+// content, so long names were cut at 170px of a 390px phone.
+const SIDEBAR_WIDTH_MOBILE = "min(20rem, 82vw)";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH = 16 * 16;
 

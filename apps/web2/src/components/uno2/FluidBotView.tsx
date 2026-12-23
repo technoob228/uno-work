@@ -1528,10 +1528,10 @@ export function FluidBotView(props: {
                 <Menu>
                   <MenuTrigger
                     data-testid="bot-header-switcher"
-                    className="no-drag inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 pe-2 transition-colors hover:bg-muted data-[popup-open]:bg-muted"
+                    className="no-drag inline-flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 pe-2 transition-colors hover:bg-muted data-[popup-open]:bg-muted"
                   >
                     <BotMonogram name={activeBot.name} bot={activeBot} size="md" />
-                    <span className="whitespace-nowrap text-sm font-semibold text-foreground">
+                    <span className="truncate text-sm font-semibold text-foreground">
                       {activeBot.name}
                     </span>
                     <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -1573,13 +1573,13 @@ export function FluidBotView(props: {
                   </MenuPopup>
                 </Menu>
               ) : (
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   <BotMonogram name={activeBot.name} bot={activeBot} size="md" />
-                  <h1 className="whitespace-nowrap text-sm font-semibold">{activeBot.name}</h1>
+                  <h1 className="truncate text-sm font-semibold">{activeBot.name}</h1>
                 </div>
               )}
               <BotShortcutHint botId={activeBot.id} />
-              <span className="min-w-0 flex-1" />
+              <span className="min-w-0 flex-1 max-sm:hidden" />
               <BotReviewPill
                 now={taskSections.now}
                 reviewOpen={reviewOpen}

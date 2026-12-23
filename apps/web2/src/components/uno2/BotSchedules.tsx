@@ -197,7 +197,7 @@ export function NewScheduleDialog(props: {
               {cron
                 ? timing.preset === "custom"
                   ? `Runs ${describeCron(cron).replace(/^Custom · /, "on cron ")}`
-                  : `Runs ${labelForTiming(timing)} (your local time)`
+                  : `Runs ${labelForTiming(timing).replace(/^(Daily|Weekdays)/, (word) => word.toLowerCase())} (your local time)`
                 : "Check the time"}
             </p>
           </div>

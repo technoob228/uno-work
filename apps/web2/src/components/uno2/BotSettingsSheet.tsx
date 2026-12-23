@@ -210,10 +210,10 @@ export function BotSettingsSheet(props: {
     <Sheet open={effectiveOpen} onOpenChange={handleOpenChange}>
       <SheetPopup
         side="right"
-        className="w-[min(46rem,82vw)] max-w-none"
+        className="w-[min(46rem,82vw)] max-w-none max-sm:col-span-full max-sm:w-full max-sm:border-s-0"
         data-testid="bot-settings-sheet"
       >
-        <SheetPanel className="px-6 pt-6 pb-8">
+        <SheetPanel className="px-6 pt-6 pb-8 max-sm:px-4">
           <SheetTitle className="sr-only">
             {props.bot ? `${props.bot.name} settings` : "Bot settings"}
           </SheetTitle>
