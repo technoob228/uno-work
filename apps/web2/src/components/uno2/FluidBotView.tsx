@@ -38,10 +38,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import {
-  appendQuotesToPrompt,
-  type ChatQuote,
-} from "../../lib/chatQuotes";
+import { appendQuotesToPrompt, type ChatQuote } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
@@ -74,6 +71,7 @@ import { registerChatResend } from "../../uno2/resendUnsentMessages";
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
+import { findTaskGroup, groupKey, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import {
   getSharedFluidBotsClient,
@@ -82,11 +80,9 @@ import {
 } from "../../uno2/fluidBotsClient";
 import { humanTasksQueryKeys, useBotOnboardingActions } from "../../uno2/humanTasksApi";
 import { useCaptureLater } from "../../uno2/laterApi";
-import { useBotBursts, useBurstActions } from "../../uno2/sharedBoardApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
   BotActivePanelContext,
-  BotBurst,
   BotChoiceCard,
   BotChoiceOption,
   BotMessage,
@@ -100,7 +96,6 @@ import {
   useBotMutations,
   useBotStream,
   useBotTasks,
-  useConnectedComputers,
   useFluidBots,
   useFluidBotsAccessKey,
   writeLastBotId,
@@ -135,17 +130,14 @@ import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
-import {
-  BotInterimStatusLine,
-  BotPersistedInterimTag,
-  resolveLiveReplyPresentation,
-} from "./BotInterimStatus";
+import { BotInterimStatusLine, resolveLiveReplyPresentation } from "./BotInterimStatus";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent } from "./BotMessageContent";
 import { BotProjectsContext } from "./botProjectsContext";
 import { BotReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
-import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
+import { BotTaskLine } from "./BotTaskLine";
+import { providerLabel } from "./BotTaskTrace";
 import { formatTime, type UnsentActions, UserMessageBubble } from "./BotUserMessage";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import { SummonLiveVisualStrip } from "./SummonLiveVisualStrip";
@@ -158,6 +150,14 @@ import {
   Uno2TopBar,
 } from "./uno2Layout";
 import { BotShortcutHint } from "./BotShortcutHint";
+import {
+  type ChatTasks,
+  isAnswerInWords,
+  isTaskReport,
+  messageTasks,
+  TaskLinks,
+  TaskReportCard,
+} from "./TaskReport";
 import { tasksOfBot, useTaskApp } from "./useTaskApp";
 import { BotLoadErrorCard } from "./BotLoadErrorCard";
 import { useBotFind } from "./useBotFind";
@@ -281,58 +281,10 @@ export function BotThinkingIndicator(props: { readonly startedAt: string }) {
 
 // ── Messages ─────────────────────────────────────────────────────────────────
 
-/** The newest attempt at this task: itself, or the one that was started again after it. */
-export function latestAttempt(taskId: string, taskById: ReadonlyMap<string, BotTask>): string {
-  for (const task of taskById.values()) {
-    if (task.retry_of === taskId && task.id !== taskId) {
-      // Each step is a later task, so the walk ends.
-      return latestAttempt(task.id, taskById);
-    }
-  }
-  return taskId;
-}
-
-function TaskLinks(props: {
-  readonly message: BotMessage;
-  readonly taskById: ReadonlyMap<string, BotTask>;
-  readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
-  readonly onOpenTask: (taskId: string) => void;
-}) {
-  const shownIn = props.latestTaskMessageByTaskId;
-  const taskIds = (props.message.task_ids ?? [])
-    .filter((taskId) => !shownIn || shownIn.get(taskId) === props.message.id)
-    .flatMap((taskId) => {
-      // Started again, the work goes on in a new task: a failure it got over is not news.
-      const now = latestAttempt(taskId, props.taskById);
-      return now !== taskId && shownIn?.has(now) ? [] : [now];
-    });
-  if (taskIds.length === 0) return null;
-  return (
-    <div className="mt-3 flex flex-wrap gap-2">
-      {taskIds.map((taskId) => {
-        const task = props.taskById.get(taskId);
-        return (
-          <button
-            key={taskId}
-            type="button"
-            onClick={() => props.onOpenTask(taskId)}
-            className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <ListChecksIcon className="size-3.5 shrink-0" />
-            <span className="truncate text-foreground/85">{task?.title ?? "Task"}</span>
-            {task ? <span className="shrink-0">· {TASK_STATUS_LABEL[task.status]}</span> : null}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function MessageItem(props: {
   readonly message: BotMessage;
   readonly taskById: ReadonlyMap<string, BotTask>;
-  readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
-  readonly onOpenTask: (taskId: string) => void;
+  readonly chatTasks: ChatTasks;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
   readonly onConfirmOnboarding?:
     | ((card: BotChoiceCard, instruction: string) => Promise<void>)
@@ -353,6 +305,20 @@ function MessageItem(props: {
 
   if (message.sender === "user") {
     return <UserMessageBubble message={message} notSent={props.notSent} />;
+  }
+
+  const shownTasks = messageTasks(message, props.chatTasks);
+  const answer = isAnswerInWords(message, props.chatTasks.groupOf);
+  if (!answer && isTaskReport(message, props.chatTasks.groupOf)) {
+    // What came later about the same task shows it: nothing is told twice.
+    if (shownTasks.length === 0) return null;
+    return (
+      <div className="flex flex-col gap-2" data-testid={`bot-message-${message.id}`}>
+        {shownTasks.map((group) => (
+          <TaskReportCard key={group.task.id} group={group} onOpen={props.chatTasks.onOpen} />
+        ))}
+      </div>
+    );
   }
 
   const displayText = dedupeChoiceCardText(message.text, message.cards);
@@ -415,7 +381,13 @@ function MessageItem(props: {
     }
     return (
       <div data-testid={`bot-message-${message.id}`} data-message-id={message.id}>
-        {systemText ? (
+        {/* The engine puts the task's name on top; it is in the link right below. */}
+        {systemText && answer ? (
+          <div data-thread-find-text>
+            <BotMessageContent text={systemText.replace(/^\*\*[^*\n]+\*\*\n+(?=\S)/, "")} />
+          </div>
+        ) : null}
+        {systemText && !answer ? (
           <div className="mb-2 text-xs text-muted-foreground" data-thread-find-text>
             <BotMessageContent
               text={systemText}
@@ -424,14 +396,7 @@ function MessageItem(props: {
           </div>
         ) : null}
         {extras}
-        <TaskLinks
-          message={message}
-          taskById={props.taskById}
-          {...(props.latestTaskMessageByTaskId
-            ? { latestTaskMessageByTaskId: props.latestTaskMessageByTaskId }
-            : {})}
-          onOpenTask={props.onOpenTask}
-        />
+        <TaskLinks groups={shownTasks} onOpen={props.chatTasks.onOpen} />
       </div>
     );
   }
@@ -454,16 +419,8 @@ function MessageItem(props: {
           {fallbackLine}
         </p>
       ) : null}
-      <BotPersistedInterimTag message={message} taskById={props.taskById} />
       {extras}
-      <TaskLinks
-        message={message}
-        taskById={props.taskById}
-        {...(props.latestTaskMessageByTaskId
-          ? { latestTaskMessageByTaskId: props.latestTaskMessageByTaskId }
-          : {})}
-        onOpenTask={props.onOpenTask}
-      />
+      <TaskLinks groups={shownTasks} onOpen={props.chatTasks.onOpen} />
       {footnote || message.text.trim() ? (
         <div className="mt-1.5 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           {footnote ? (
@@ -583,11 +540,8 @@ export function FluidBotView(props: {
   const streamQuery = useBotStream(botId, { fastPoll: isThinking });
   const queryClient = useQueryClient();
   const tasksQuery = useBotTasks(botId);
-  const burstsQuery = useBotBursts(botId);
   const onboardingActions = useBotOnboardingActions(botId);
-  const computers = useConnectedComputers();
   const { sendMessage, steerTask } = useBotMutations();
-  const { closeOrCancelBurst } = useBurstActions();
   const workspaceEnvironmentId = useWorkspaceEnvironmentId();
   const envProjectById = useStore(
     (state) => selectEnvironmentState(state, workspaceEnvironmentId).projectById,
@@ -597,6 +551,7 @@ export function FluidBotView(props: {
     [activeBot, envProjectById, workspaceEnvironmentId],
   );
   const reviewOpen = useBotReviewPanelStore((state) => state.open);
+  const reviewedTask = useBotReviewPanelStore((state) => state.task);
   const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const openReview = useBotReviewPanelStore((state) => state.openReview);
   const openTaskPage = useBotReviewPanelStore((state) => state.openTask);
@@ -738,35 +693,11 @@ export function FluidBotView(props: {
     () => tasksQuery.data ?? streamQuery.data?.active_tasks ?? [],
     [streamQuery.data?.active_tasks, tasksQuery.data],
   );
-  const allBursts = useMemo(() => {
-    const byId = new Map<string, BotBurst>();
-    for (const burst of burstsQuery.data ?? []) byId.set(burst.id, burst);
-    for (const burst of streamQuery.data?.bursts ?? []) byId.set(burst.id, burst);
-    return [...byId.values()];
-  }, [burstsQuery.data, streamQuery.data?.bursts]);
   const activeTasks = useMemo(() => allTasks.filter(isActiveBotTask), [allTasks]);
-  const finishedTasks = useMemo(
-    () => allTasks.filter((task) => !isActiveBotTask(task)),
-    [allTasks],
-  );
   const taskById = useMemo(
     () => new Map(allTasks.map((task) => [task.id, task] as const)),
     [allTasks],
   );
-
-  // Tasks whose unanswered choice card is already shown in the latest non-user message:
-  // keep ActiveTasksBar calm instead of auto-expanding a duplicate question/buttons box.
-  const inlineChoiceTaskIds = useMemo(() => {
-    const ids = new Set<string>();
-    const latestNonUser = displayMessages.findLast((msg) => msg.sender !== "user");
-    if (!latestNonUser?.cards) return ids;
-    for (const card of latestNonUser.cards) {
-      if (card.kind === "choice" && card.task_id && !card.selected && !card.closed) {
-        ids.add(card.task_id);
-      }
-    }
-    return ids;
-  }, [displayMessages]);
 
   // ── Timeline follow (v1 timelineFollow + ResizeObserver) ───────────────────
 
@@ -1056,7 +987,10 @@ export function FluidBotView(props: {
         const stream = await getSharedFluidBotsClient()
           .getStream(targetBotId, { limit: 50 })
           .catch(() => null);
-        if (stream && messageLanded(stream.messages, { ...optimistic, text }, options?.displayText)) {
+        if (
+          stream &&
+          messageLanded(stream.messages, { ...optimistic, text }, options?.displayText)
+        ) {
           dropUnsentMessage(targetBotId, optimistic.id);
           queryClient.setQueryData(uno2QueryKeys.botStream(targetBotId), stream);
           if (maxBotMessageSeq(stream.messages) <= baselineBotSeq) {
@@ -1097,7 +1031,11 @@ export function FluidBotView(props: {
         setQuotes((current) => (current.length === 0 ? options.restoreQuotesOnError! : current));
       }
       if (!options?.quiet) {
-        toastManager.add({ type: "error", title: "Message not sent", description: errorText(error) });
+        toastManager.add({
+          type: "error",
+          title: "Message not sent",
+          description: errorText(error),
+        });
       }
       return false;
     } finally {
@@ -1144,10 +1082,7 @@ export function FluidBotView(props: {
   useEffect(() => {
     if (!botId) return;
     return watchUnsentMessages(botId, (message) =>
-      setOptimisticMessages((prev) => [
-        ...prev.filter((item) => item.id !== message.id),
-        message,
-      ]),
+      setOptimisticMessages((prev) => [...prev.filter((item) => item.id !== message.id), message]),
     );
   }, [botId]);
 
@@ -1344,15 +1279,28 @@ export function FluidBotView(props: {
     [displayMessages],
   );
 
-  const latestTaskMessageByTaskId = useMemo(() => {
-    const map = new Map<string, string>();
+  // The same rows as in the task list, from the freshest answer about this bot.
+  const chatGroups = useMemo(
+    () => (activeBot ? groupTasks([activeBot], { [activeBot.id]: allTasks }) : []),
+    [activeBot, allTasks],
+  );
+  const chatTasks = useMemo((): Omit<ChatTasks, "onOpen"> => {
+    const groupOf = (taskId: string) => {
+      const task = taskById.get(taskId);
+      if (!activeBot || !task) return null;
+      return findTaskGroup(chatGroups, activeBot.id, taskId) ?? singleGroup(activeBot, task);
+    };
+    const lastMessageOf = new Map<string, string>();
     for (const msg of displayMessages) {
       // The person's own words may carry the task they started; its link is on the bot's line.
       if (msg.sender === "user") continue;
-      for (const id of msg.task_ids ?? []) map.set(id, msg.id);
+      for (const id of msg.task_ids ?? []) {
+        const group = groupOf(id);
+        if (group) lastMessageOf.set(groupKey(group), msg.id);
+      }
     }
-    return map;
-  }, [displayMessages]);
+    return { groupOf, lastMessageOf };
+  }, [activeBot, chatGroups, displayMessages, taskById]);
 
   // The reply being written: "Thinking" or the 2s interim status + ETA while
   // slow tools run, then the streamed words, then the persisted reply.
@@ -1382,7 +1330,7 @@ export function FluidBotView(props: {
             created_at: liveStartedAt ?? new Date().toISOString(),
           }}
           taskById={taskById}
-          onOpenTask={openTask}
+          chatTasks={{ ...chatTasks, onOpen: openTask }}
           onChoose={choose}
           onSendPrompt={sendPrompt}
           onOpenDoc={openDoc}
@@ -1423,6 +1371,9 @@ export function FluidBotView(props: {
   const { sections: taskSections } = tasksOfBot(useTaskApp(ready), botId ?? null);
   // What was said here and became no task is kept in Later.
   useCaptureLater(ready ? botId : null, streamQuery.data?.messages);
+  // The panel's start page lists the bot's tasks too.
+  const listOpen = reviewOpen ? reviewedTask === null : panel.open && !panel.activeTab;
+  const shownInPanel = listOpen ? "list" : reviewOpen ? reviewedTask : null;
   const toggleReviewBoard = () => {
     if (!reviewOpen) return showInPanel(openReview);
     closeReview();
@@ -1766,8 +1717,7 @@ export function FluidBotView(props: {
                       key={message.id}
                       message={message}
                       taskById={taskById}
-                      latestTaskMessageByTaskId={latestTaskMessageByTaskId}
-                      onOpenTask={openTask}
+                      chatTasks={{ ...chatTasks, onOpen: openTask }}
                       onChoose={choose}
                       onConfirmOnboarding={confirmOnboarding}
                       onSendPrompt={sendPrompt}
@@ -1933,53 +1883,11 @@ export function FluidBotView(props: {
                       activeTabId={panel.activeTab?.id ?? null}
                       panelOpen={panel.open}
                     />
-                    <ActiveTasksBar
+                    <BotTaskLine
                       botId={activeBot.id}
-                      botName={activeBot.name}
-                      botEmoji={activeBot.emoji}
-                      activeTasks={activeTasks}
-                      finishedTasks={finishedTasks}
-                      bursts={allBursts}
-                      computers={computers}
-                      expanded={false}
-                      opensPanel
-                      onExpandedChange={() => showInPanel(openReview)}
-                      focusTaskId={null}
-                      inlineChoiceTaskIds={inlineChoiceTaskIds}
-                      busy={steerTask.isPending || closeOrCancelBurst.isPending}
-                      onCloseOrCancelBurst={(burstId, mode, fallbackTaskIds) => {
-                        void closeOrCancelBurst
-                          .mutateAsync({
-                            botId: activeBot.id,
-                            burstId,
-                            mode,
-                            fallbackTaskIds,
-                          })
-                          .catch((error) => {
-                            toastManager.add({
-                              type: "error",
-                              title: mode === "cancel" ? "Couldn't stop burst" : "Couldn't close burst",
-                              description: errorText(error),
-                            });
-                          });
-                      }}
-                      onSteer={async (task, text) => {
-                        try {
-                          await steer(task.id, text);
-                          toastManager.add({
-                            type: "success",
-                            title: task.status === "waiting_user" ? "Answer sent" : "Sent to the task",
-                          });
-                        } catch (error) {
-                          toastManager.add({
-                            type: "error",
-                            title: "Not sent",
-                            description: errorText(error),
-                          });
-                          throw error;
-                        }
-                      }}
-                      onStop={stopTask}
+                      now={taskSections.now}
+                      shown={shownInPanel}
+                      onOpen={() => showInPanel(openReview)}
                     />
                   </div>
                 </div>

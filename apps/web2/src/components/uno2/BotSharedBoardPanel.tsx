@@ -4,7 +4,7 @@
  * - `BotReviewPill`: the quiet way in from the bot's header (`2 working · 1 for you`).
  * - `BotSharedBoardPanel`: the list — Now (what matters first), Later (put aside,
  *   or said in a chat and never started) and Done — or one task's page
- *   (`TaskPage`): the result, its proof, Accept / Not right.
+ *   (`TaskPage`): what was done, the result, Accept / Ask to fix / Later.
  *
  * It lies over the panel's tabs, so Back returns to what was open there. The
  * Ready shelf next to Tasks shows only with the `proactivity` flag on.
@@ -12,8 +12,8 @@
  * @module components/uno2/BotSharedBoardPanel
  */
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { ArrowLeftIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
@@ -22,28 +22,18 @@ import {
   type TaskLocation,
   useBotReviewPanelStore,
 } from "../../uno2/botReviewPanelStore";
-import { formatRelativeTime } from "../../uno2/botSchedules.logic";
-import { plainHumanTaskLine } from "../../uno2/humanTasksApi";
 import { useDeliverablesShelf } from "../../uno2/proactive/useProactive";
 import {
   findTaskGroup,
-  outcomeLabel,
-  outcomeTone,
   singleGroup,
   type TaskAppGroup,
   taskPillLabel,
 } from "../../uno2/taskApp.logic";
 import { DeliverablesShelfPanel } from "./DeliverablesShelfPanel";
-import { FeedbackBox, TaskPage } from "./TaskPage";
-import { BotMonogram, QuietButton, StatusDot, TextAction } from "./uno2Layout";
-import {
-  type LaterEntry,
-  type TaskAppData,
-  tasksOfBot,
-  useLaterEntryActions,
-  useParkTask,
-  useTaskApp,
-} from "./useTaskApp";
+import { TaskPage } from "./TaskPage";
+import { LaterWordsRow, TaskRow, TaskSection } from "./TaskRows";
+import { StatusDot, TextAction } from "./uno2Layout";
+import { type TaskAppData, tasksOfBot, useParkTask, useTaskApp } from "./useTaskApp";
 
 /** The way into Tasks from the bot's header; nothing while nothing is going on. */
 export function BotReviewPill(props: {
@@ -53,9 +43,7 @@ export function BotReviewPill(props: {
 }) {
   const label = taskPillLabel(props.now);
   if (!label) return null;
-  const forYou = props.now.some(({ outcome }) =>
-    ["waiting", "ready", "failed"].includes(outcome.state),
-  );
+  const forYou = props.now.some(({ outcome }) => outcome.state !== "working");
   return (
     <button
       type="button"
@@ -74,130 +62,6 @@ export function BotReviewPill(props: {
       <StatusDot tone={forYou ? "attention" : "ok"} />
       <span className="truncate">{label}</span>
     </button>
-  );
-}
-
-const ROW_CLASS =
-  "flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60";
-
-function TaskRow(props: {
-  readonly group: TaskAppGroup;
-  readonly closed?: boolean;
-  readonly onOpen: () => void;
-}) {
-  const { bot, task, title, outcome, updatedMs } = props.group;
-  const line = plainHumanTaskLine(outcome.text ?? undefined);
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={props.onOpen}
-        data-testid={`task-row-${task.id}`}
-        data-state={outcome.state}
-        // ui-primitives-ok: a list row
-        className={ROW_CLASS}
-      >
-        <BotMonogram name={bot.name} bot={bot} className="mt-px" />
-        <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-[0.8125rem] leading-snug font-medium break-words text-foreground">
-            {title}
-          </span>
-          {line && !props.closed ? (
-            <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
-              {line}
-            </span>
-          ) : null}
-          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <StatusDot tone={outcomeTone(outcome)} />
-            {outcomeLabel(outcome, props.closed ?? false)} ·{" "}
-            {formatRelativeTime(new Date(updatedMs).toISOString())}
-          </span>
-        </span>
-      </button>
-    </li>
-  );
-}
-
-/** Words from a chat that no task picked up: start them, answer, or let them go. */
-function LaterWordsRow(props: { readonly entry: LaterEntry }) {
-  const { bot, item } = props.entry;
-  const [open, setOpen] = useState(false);
-  const { busy, start, drop } = useLaterEntryActions(props.entry);
-  return (
-    <li>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        data-testid={`later-row-${item.id}`}
-        // ui-primitives-ok: a list row
-        className={ROW_CLASS}
-      >
-        <BotMonogram name={bot.name} bot={bot} className="mt-px" />
-        <span className="min-w-0 flex-1">
-          <span
-            className={cn(
-              "block text-[0.8125rem] leading-snug break-words text-foreground",
-              !open && "line-clamp-2",
-            )}
-          >
-            {item.text}
-          </span>
-          <span className="mt-0.5 block text-xs text-muted-foreground">
-            You said this, nobody started it
-            {item.at ? ` · ${formatRelativeTime(item.at)}` : ""}
-          </span>
-        </span>
-      </button>
-      {open ? (
-        <div className="flex flex-col gap-2 pb-2 ps-9 pe-2">
-          <div className="flex items-center gap-2">
-            <QuietButton
-              disabled={busy}
-              onClick={() => void start()}
-              data-testid={`later-start-${item.id}`}
-            >
-              {busy ? "Sending…" : "Start now"}
-            </QuietButton>
-            <TextAction
-              disabled={busy}
-              onClick={() => void drop()}
-              data-testid={`later-drop-${item.id}`}
-              className="px-1.5 text-[0.8125rem]"
-            >
-              Not needed
-            </TextAction>
-          </div>
-          <FeedbackBox placeholder="Say what to do with it…" busy={busy} onSend={start} />
-        </div>
-      ) : null}
-    </li>
-  );
-}
-
-function Section(props: {
-  readonly title: string;
-  readonly count: number;
-  readonly testId: string;
-  readonly defaultOpen?: boolean;
-  readonly children: ReactNode;
-}) {
-  const [open, setOpen] = useState(props.defaultOpen ?? false);
-  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
-  return (
-    <section data-testid={props.testId}>
-      <TextAction
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        data-testid={`${props.testId}-toggle`}
-        className="w-full px-2 py-1.5"
-      >
-        <Chevron />
-        {props.title}
-        <span className="font-normal tabular-nums">{props.count}</span>
-      </TextAction>
-      {open ? props.children : null}
-    </section>
   );
 }
 
@@ -220,7 +84,10 @@ export function TaskListBody(props: {
     ));
   const laterCount = sections.later.length + later.length;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3" data-testid="task-list">
+    <div
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 py-3"
+      data-testid="task-list"
+    >
       <section data-testid="tasks-now">
         <h4 className="px-2 pb-1 text-xs font-medium text-muted-foreground">Now</h4>
         {sections.now.length > 0 ? (
@@ -237,14 +104,14 @@ export function TaskListBody(props: {
       </section>
       <div className="mt-3 flex flex-col gap-1 border-t border-border/60 pt-2">
         {laterCount > 0 ? (
-          <Section title="Later" count={laterCount} testId="tasks-later" defaultOpen>
+          <TaskSection title="Later" count={laterCount} testId="tasks-later" defaultOpen>
             <ul className="flex flex-col">
               {rows(sections.later)}
               {later.map((entry) => (
                 <LaterWordsRow key={`${entry.bot.id}:${entry.item.id}`} entry={entry} />
               ))}
             </ul>
-          </Section>
+          </TaskSection>
         ) : null}
         {laterFailed ? (
           <p className="px-2 py-1 text-xs text-muted-foreground">
@@ -252,9 +119,9 @@ export function TaskListBody(props: {
           </p>
         ) : null}
         {sections.done.length > 0 ? (
-          <Section title="Done" count={sections.done.length} testId="tasks-done">
+          <TaskSection title="Done" count={sections.done.length} testId="tasks-done">
             <ul className="flex flex-col">{rows(sections.done.slice(0, DONE_SHOWN), true)}</ul>
-          </Section>
+          </TaskSection>
         ) : null}
       </div>
     </div>

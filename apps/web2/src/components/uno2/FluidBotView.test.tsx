@@ -23,12 +23,8 @@ vi.mock("../ui/sidebar", () => ({
 
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
-const {
-  BotThinkingIndicator,
-  FluidBotView,
-  liveReplyVisible,
-  messageFallbackLine,
-} = await import("./FluidBotView");
+const { BotThinkingIndicator, FluidBotView, liveReplyVisible, messageFallbackLine } =
+  await import("./FluidBotView");
 const { clearAllAwaitingRepliesForTests, markBotAwaitingReply } =
   await import("../../uno2/botStreamState");
 const { PreviewPaneProvider } = await import("../preview/PreviewPaneContext");
@@ -56,6 +52,9 @@ describe("FluidBotView", () => {
     queryClient.setQueryData(uno2QueryKeys.bots, bots);
     queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), stream);
     queryClient.setQueryData(uno2QueryKeys.botTasks("cooper"), tasks);
+    queryClient.setQueryData([...uno2QueryKeys.allBotTasks, bots.map((bot) => bot.id).join(",")], {
+      cooper: tasks,
+    });
 
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
@@ -328,7 +327,7 @@ describe("FluidBotView", () => {
     expect(html).toContain("Load earlier messages");
   });
 
-  it("renders system task completion messages with TaskLinks and deduplicates choice card text", async () => {
+  it("shows a finished task as its card and deduplicates choice card text", async () => {
     const { demo, queryClient } = await cooperClient();
     const stream = await demo.getStream("cooper");
     const tasks = await demo.listTasks("cooper");
@@ -343,7 +342,19 @@ describe("FluidBotView", () => {
         status: "done",
         role_tier: "coder",
         rules: [],
-        summary: "All good",
+        summary: "All good: docs/backups.md",
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: "task_words",
+        bot_id: "cooper",
+        title: "Today's chats",
+        mode: "focused",
+        status: "done",
+        role_tier: "coder",
+        rules: [],
+        summary: "Two talks today.\n\n- Prices\n- Letters",
         created_at: now,
         updated_at: now,
       },
@@ -355,8 +366,16 @@ describe("FluidBotView", () => {
           id: "sys_task_done",
           seq: 100,
           sender: "system",
-          text: "Finished **Verify backups**.",
+          text: "**Verify backups**\nAll good: docs/backups.md, says the engine",
           task_ids: ["task_finished_1"],
+          created_at: now,
+        },
+        {
+          id: "sys_task_words",
+          seq: 100,
+          sender: "system",
+          text: "**Today's chats**\nTwo talks today.\n\n- Prices\n- Letters",
+          task_ids: ["task_words"],
           created_at: now,
         },
         {
@@ -382,10 +401,15 @@ describe("FluidBotView", () => {
         <FluidBotView botId="cooper" />
       </QueryClientProvider>,
     );
-    // System message keeps TaskLinks and parses markdown!
+    // The end of a task is its card; the engine's own words about it are not printed.
     expect(html).toContain('data-testid="bot-message-sys_task_done"');
-    expect(html).toContain("<strong>Verify backups</strong>");
-    expect(html).toContain("· Done");
+    expect(html).toContain('data-testid="task-report-task_finished_1"');
+    expect(html).toContain("All good");
+    expect(html).not.toContain("says the engine");
+    // An answer in words is read whole, with its lists and without a heading of its own.
+    expect(html).toMatch(/<p>Two talks today\.<\/p>\s*<ul>\s*<li>Prices/);
+    expect(html).toContain('data-testid="task-link-task_words"');
+    expect(html).not.toContain("<strong>Today");
     // Duplicate question is rendered ONCE (inside the card), and terminal task locks card as Closed.
     expect(html.match(/Proceed with cleanup\?/g)?.length).toBe(1);
     expect(html).toContain('data-testid="bot-choice-closed"');

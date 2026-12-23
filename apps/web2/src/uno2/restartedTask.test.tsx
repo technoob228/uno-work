@@ -1,32 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { BotMessage, BotStreamResponse, BotTask } from "./types";
 import { streamRefetchMs } from "./useUno2Data";
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
-vi.mock("../components/sidebar/SidebarShowButton", () => ({ SidebarShowButton: () => null }));
-
-const { latestAttempt } = await import("../components/uno2/FluidBotView");
-
-const task = (id: string, retry_of?: string) =>
-  ({ id, status: "running", ...(retry_of ? { retry_of } : {}) }) as BotTask;
+const task = (id: string) => ({ id, status: "running" }) as BotTask;
 const stream = (created_at: string, active: BotTask[] = []) =>
   ({
     messages: [{ created_at } as BotMessage],
     active_tasks: active,
   }) as unknown as BotStreamResponse;
-
-describe("a task the bot started again", () => {
-  it("is shown as the attempt that goes on now", () => {
-    const tasks = new Map(
-      [task("third", "second"), task("other"), task("second", "first"), task("first")].map(
-        (item) => [item.id, item] as const,
-      ),
-    );
-    expect(latestAttempt("first", tasks)).toBe("third");
-    expect(latestAttempt("other", tasks)).toBe("other");
-  });
-});
 
 describe("how often the talk is asked for", () => {
   const now = Date.parse("2026-12-23T02:00:00Z");

@@ -641,6 +641,8 @@ export interface BotTask {
   readonly goal?: string;
   readonly project?: string;
   readonly mode: BotTaskMode;
+  /** Finished without changing or making anything: its answer is words. */
+  readonly only_looked?: boolean;
   readonly status: BotTaskStatus;
   readonly role_tier: BotTaskRoleTier;
   readonly target_hand?: string;
@@ -653,6 +655,10 @@ export interface BotTask {
   readonly error?: string;
   /** The earlier attempt this task runs again. */
   readonly retry_of?: string;
+  /** It fell and went on by itself once more: what had stopped it. */
+  readonly second_try?: { readonly error: string; readonly at: string };
+  /** What the person said was wrong with that attempt. */
+  readonly feedback?: string;
   /** Set while `waiting_user`: what the task asks. */
   readonly waiting_question?: string;
   readonly waiting_options?: readonly BotChoiceOption[];

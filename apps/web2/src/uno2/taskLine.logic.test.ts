@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   describeTaskLine,
+  failuresOnScreen,
   freshFailures,
   readSeenFailures,
   rememberSeenFailures,
 } from "./taskLine.logic";
-import type { BotTask } from "./types";
+import { groupTasks } from "./taskApp.logic";
+import type { BotProfile, BotTask } from "./types";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
 const task = (id: string, status: BotTask["status"], extra?: Partial<BotTask>): BotTask => ({
@@ -25,46 +27,76 @@ const task = (id: string, status: BotTask["status"], extra?: Partial<BotTask>): 
 
 afterEach(() => vi.unstubAllGlobals());
 
+const rows = (...tasks: BotTask[]) =>
+  groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: tasks });
+
 describe("describeTaskLine", () => {
   it("says nothing without tasks", () => {
-    expect(describeTaskLine([], [], [])).toBeNull();
+    expect(describeTaskLine([], [])).toBeNull();
+  });
+
+  it("tells another go after a fall from the first one", () => {
+    const second_try = { error: "HTTP 502", at: "2026-12-22T09:30:00Z" };
+    expect(describeTaskLine(rows(task("Build", "running", { second_try })), [])).toEqual({
+      text: "Trying again: Build",
+      tone: "quiet",
+    });
   });
 
   it("puts what needs the person first, then failures, then the work", () => {
     const running = task("Build", "running");
-    const waiting = task("Rollout", "waiting_user");
-    const failed = task("Deploy", "failed");
-    expect(describeTaskLine([running, waiting], [], [failed])).toEqual({
+    const failed = rows(task("Deploy", "failed"));
+    expect(describeTaskLine(rows(running, task("Rollout", "waiting_user")), failed)).toEqual({
       text: "Needs your answer: Rollout",
       tone: "attention",
     });
-    expect(describeTaskLine([running], [], [failed])).toEqual({
+    expect(describeTaskLine(rows(running), failed)).toEqual({
       text: "Didn't finish: Deploy",
       tone: "attention",
     });
-    expect(describeTaskLine([running], [], [])).toEqual({
+    expect(describeTaskLine(rows(running), [])).toEqual({
       text: "Working on: Build",
       tone: "quiet",
     });
-    expect(describeTaskLine([running, task("Docs", "queued")], [], [])?.text).toBe(
+    expect(describeTaskLine(rows(running, task("Docs", "queued")), [])?.text).toBe(
       "Working on 2 tasks",
     );
   });
 
-  it("leaves the bot's inner sub-tasks out", () => {
-    expect(describeTaskLine([task("x", "running", { parent_task_id: "p" })], [], [])).toBeNull();
+  it("counts what the list shows: helpers' tasks and repeats of one request are not rows", () => {
+    expect(describeTaskLine(rows(task("x", "running", { parent_task_id: "p" })), [])).toBeNull();
+    const twice = rows(
+      task("a", "failed", { wish: "Fix the login page" }),
+      task("b", "failed", { wish: "Fix the login page", created_at: "2026-12-22T09:20:00Z" }),
+    );
+    expect(describeTaskLine(twice, freshFailures(twice, new Set(), NOW))?.text).toBe(
+      `Didn't finish: ${twice[0]!.title}`,
+    );
   });
 });
 
 describe("freshFailures", () => {
   it("keeps only failures of the last day the person has not seen", () => {
-    const tasks = [
+    const now = rows(
       task("new", "failed"),
       task("seen", "failed"),
       task("old", "failed", { updated_at: "2026-12-20T09:00:00Z" }),
       task("done", "done"),
-    ];
-    expect(freshFailures(tasks, new Set(["seen"]), NOW).map((item) => item.id)).toEqual(["new"]);
+    );
+    expect(freshFailures(now, new Set(["seen"]), NOW).map((row) => row.task.id)).toEqual(["new"]);
+  });
+
+  it("a failure is seen once its row or its page is open, also a page opened on an earlier try", () => {
+    const failures = rows(
+      task("third", "failed", { retry_of: "second", created_at: "2026-12-22T09:20:00Z" }),
+      task("second", "failed", { retry_of: "first", created_at: "2026-12-22T09:10:00Z" }),
+      task("first", "failed"),
+      task("other", "failed"),
+    );
+    expect(failuresOnScreen(failures, null)).toEqual([]);
+    expect(failuresOnScreen(failures, "list")).toHaveLength(2);
+    expect(failuresOnScreen(failures, { taskId: "first" })).toEqual(["third"]);
+    expect(failuresOnScreen(failures, { taskId: "other" })).toEqual(["other"]);
   });
 
   it("remembers what was seen, per bot", () => {
