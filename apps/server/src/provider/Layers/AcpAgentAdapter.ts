@@ -35,6 +35,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   type ThreadId,
+  type TurnCompletedPayload,
   TurnId,
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -68,7 +69,13 @@ import {
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
 } from "../Errors.ts";
-import { endStartedTurn } from "../startedTurn.ts";
+import {
+  agentDeath,
+  endReplacedTurn,
+  endStartedTurn,
+  RESTARTED_MID_TURN,
+  sessionAfterDeath,
+} from "../startedTurn.ts";
 import { mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
@@ -314,6 +321,8 @@ interface SessionContext {
    */
   openToolCalls: Map<string, AcpToolCallState>;
   stopped: boolean;
+  /** Stopped to make way for a new session of the same chat. */
+  replaced: boolean;
   /** Done when `stopped` is set: with the reason when the agent ended by itself. */
   readonly ended: Deferred.Deferred<string | undefined>;
 }
@@ -526,7 +535,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             );
             return Effect.logWarning("acp agent ended by itself").pipe(
               Effect.annotateLogs({ provider: PROVIDER, threadId: ctx.threadId, detail }),
-              Effect.andThen(stopSessionInternal(ctx, detail)),
+              // With the lock: the next session starts once this one is put away.
+              Effect.andThen(withThreadLock(ctx.threadId, stopSessionInternal(ctx, detail))),
             );
           }),
         ),
@@ -643,6 +653,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
 
           const existing = sessions.get(input.threadId);
           if (existing && !existing.stopped) {
+            existing.replaced = true;
             yield* stopSessionInternal(existing);
           }
 
@@ -988,6 +999,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             lastEmittedPromptUsage: undefined,
             openToolCalls: new Map(),
             stopped: false,
+            replaced: false,
             ended: yield* Deferred.make<string | undefined>(),
             pendingHarnessInstructions: joinNotes(
               resumeSessionId !== undefined && started.sessionId === resumeSessionId
@@ -1170,7 +1182,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         }).pipe(Effect.scoped),
       );
 
-    const sendTurn: AcpAgentAdapterShape["sendTurn"] = (input) =>
+    const sendTurn: AcpAgentAdapterShape["sendTurn"] = (input, startNextSession) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(input.threadId);
         const refused = profile.refusePrompt?.(input.input ?? "");
@@ -1250,7 +1262,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           turnId,
           resumeCursor: liveCtx.session.resumeCursor,
         });
-        const endAsStopped = (liveCtx: SessionContext) =>
+        const emitEnd = (payload: TurnCompletedPayload) =>
           Effect.gen(function* () {
             yield* offerRuntimeEvent({
               type: "turn.completed",
@@ -1258,10 +1270,12 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               provider: PROVIDER,
               threadId: input.threadId,
               turnId,
-              payload: { state: "cancelled", stopReason: "cancelled" },
+              payload,
             });
-            return turnResult(liveCtx);
           });
+
+        const endAsStopped = (liveCtx: SessionContext) =>
+          Effect.as(emitEnd({ state: "cancelled", stopReason: "cancelled" }), turnResult(liveCtx));
 
         const runTurn = (liveCtx: SessionContext) =>
           Effect.gen(function* () {
@@ -1428,9 +1442,12 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         ) =>
           Deferred.await(endedCtx.ended).pipe(
             Effect.flatMap((reason) => {
-              if (reason === undefined) return Effect.succeed(turnResult(endedCtx));
+              if (reason === undefined && (stoppedByPerson() || !endedCtx.replaced)) {
+                return Effect.succeed(turnResult(endedCtx));
+              }
               // Some agents answer Stop by leaving: nothing broke.
               if (stoppedByPerson()) return stopped;
+              if (reason === undefined) return endReplacedTurn(PROVIDER, emitEnd);
               return Effect.fail(
                 new ProviderAdapterRequestError({
                   provider: PROVIDER,
@@ -1443,32 +1460,43 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
 
         return yield* withPromptLock(
           input.threadId,
-          Effect.suspend(() => {
+          Effect.gen(function* () {
             // Another session may be here by now, or none: the agent can die on
-            // the message this one waited for.
-            const liveCtx = sessions.get(input.threadId) ?? ctx;
+            // the message this one waited for. A session on its way up holds
+            // the thread's lock.
+            let liveCtx = yield* withThreadLock(
+              input.threadId,
+              Effect.sync(() => sessions.get(input.threadId) ?? ctx),
+            );
             if (liveCtx.stopped) {
-              return whenSessionEnds(liveCtx, Effect.succeed(turnResult(liveCtx)));
+              const reason = yield* Deferred.await(liveCtx.ended);
+              if (stoppedByPerson() || (reason === undefined && !liveCtx.replaced)) {
+                return turnResult(liveCtx);
+              }
+              const next = yield* sessionAfterDeath({
+                provider: PROVIDER,
+                reason: reason ?? RESTARTED_MID_TURN,
+                startNextSession,
+                liveSession: () => sessions.get(input.threadId),
+              });
+              if (next === undefined) return turnResult(liveCtx);
+              liveCtx = next;
             }
+            const session = liveCtx;
+            const withItsSession = whenSessionEnds(session, endAsStopped(session));
             // The prompt ends with its session, or it would hold the lock
             // of this chat for an agent that is gone.
-            return Effect.raceFirst(
-              runTurn(liveCtx),
-              whenSessionEnds(liveCtx, endAsStopped(liveCtx)),
-            ).pipe(
-              endStartedTurn((payload) =>
-                Effect.gen(function* () {
-                  yield* offerRuntimeEvent({
-                    type: "turn.completed",
-                    ...(yield* makeEventStamp()),
-                    provider: PROVIDER,
-                    threadId: input.threadId,
-                    turnId,
-                    payload,
-                  });
-                }),
+            return yield* Effect.raceFirst(
+              runTurn(session).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.flatMap(agentDeath(session.acp), (death) => {
+                    if (Option.isSome(death)) return withItsSession;
+                    return stoppedByPerson() ? endAsStopped(session) : Effect.failCause(cause);
+                  }),
+                ),
               ),
-            );
+              withItsSession,
+            ).pipe(endStartedTurn(emitEnd));
           }),
         );
       });

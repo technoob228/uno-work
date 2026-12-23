@@ -11,6 +11,10 @@ export default defineConfig((env) =>
   mergeConfig(
     viteConfig(env),
     defineConfig({
+      // The tests need modules, not the app's page. One "GET /" from anything
+      // that looks at open ports made Vite compile the whole app, in the
+      // process that also drives the browser: a click waited out its 30 s.
+      appType: "custom",
       resolve: {
         alias: {
           "~": srcPath,

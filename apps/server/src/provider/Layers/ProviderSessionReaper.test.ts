@@ -156,6 +156,7 @@ describe("ProviderSessionReaper", () => {
       sendTurn: () => unsupported(),
       interruptTurn: () => unsupported(),
       respondToRequest: () => unsupported(),
+      reviveSession: () => Effect.void,
       respondToUserInput: () => unsupported(),
       stopSession,
       listSessions: () => Effect.succeed([]),

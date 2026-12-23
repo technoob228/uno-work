@@ -4,6 +4,7 @@
  * to stay "Working" for ever: the error was written past the queue of the
  * agent's events, and the turn's start, still in that queue, came after it.
  */
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -43,37 +44,51 @@ const instanceOf = (kind: Kind) => defaultInstanceIdForDriver(ProviderDriverKind
 
 /** An ACP agent that does what the message says. */
 const AGENT = `
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+const note = (name, text = "") => appendFileSync(process.argv[1] + "." + name, text + "\\n");
+if (existsSync(process.argv[1] + ".broken")) process.exit(4);
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
 const configOptions = [{ id: "model", name: "Model", category: "model", type: "select",
   currentValue: "default", options: [{ value: "default", name: "Default" }] }];
-let waiting;
+const waiting = [];
 createInterface({ input: process.stdin }).on("line", (line) => {
   const msg = JSON.parse(line);
-  if (msg.method === "session/cancel" && waiting?.how === "leave") process.exit(3);
-  if (msg.method === "session/cancel" && waiting) return send({ id: waiting.id, error: { code: -32000, message: "aborted" } });
+  if (msg.method === "session/cancel") {
+    if (waiting.some(({ how }) => how === "leave")) process.exit(3);
+    for (const { id, how } of waiting.splice(0)) {
+      if (how === "refuse") send({ id, error: { code: -32000, message: "aborted" } });
+    }
+  }
   if (msg.id === undefined) return;
-  if (msg.method === "initialize") return send({ id: msg.id, result: { protocolVersion: 1,
-    agentCapabilities: { loadSession: true }, agentInfo: { name: "failing", version: "1" }, authMethods: [] } });
+  if (msg.method === "initialize") return void setTimeout(() => send({ id: msg.id, result: { protocolVersion: 1,
+    agentCapabilities: { loadSession: true }, agentInfo: { name: "failing", version: "1" }, authMethods: [] } }),
+    existsSync(process.argv[1] + ".slow") ? 1000 : 0);
   if (msg.method === "session/new") return send({ id: msg.id, result: { sessionId: "s-" + process.pid, configOptions } });
   if (msg.method !== "session/prompt") return send({ id: msg.id, result: { configOptions } });
   const text = msg.params.prompt.map((block) => block.text ?? "").join(" ");
+  note("prompts", process.pid + " " + text);
+  if (text.includes("exit for good")) return void setTimeout(() => { note("broken"); process.exit(3); }, 700);
+  if (text.includes("next one is slow")) return void setTimeout(() => { note("slow"); process.exit(3); }, 700);
   if (text.includes("exit at once")) { process.stderr.write("out of memory\\n"); process.exit(3); }
   if (text.includes("answer nonsense")) return send({ id: msg.id, result: {} });
-  const refuse = () => send({ id: msg.id, error: { code: -32000, message: "quota is over" } });
+  const refuse = () => { send({ id: msg.id, error: { code: -32000, message: "quota is over" } }); note("refused"); };
   if (text.includes("refuse at once")) return refuse();
   if (text.includes("refuse later")) return void setTimeout(refuse, 700);
   if (text.includes("exit later")) return void setTimeout(() => process.exit(3), 700);
-  const stop = /on stop (refuse|leave)/.exec(text);
-  if (stop) return void (waiting = { id: msg.id, how: stop[1] });
+  const stop = /on stop (refuse|leave|ignore)/.exec(text);
+  if (stop) return void waiting.push({ id: msg.id, how: stop[1] });
   send({ method: "session/update", params: { sessionId: msg.params.sessionId, update: {
-    sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All good." } } } });
+    sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All good: " + text.slice(-7) } } } });
   setTimeout(() => send({ id: msg.id, result: { stopReason: "end_turn" } }), 300);
 });
 `;
 
+/** What the agent wrote down, a line each: every prompt it got (with its process), every refusal, its last word. */
+type AgentNotes = (name: "prompts" | "refused" | "slow") => ReadonlyArray<string>;
+
 const withFailingAgent = <A, E>(
-  use: (harness: OrchestrationIntegrationHarness) => Effect.Effect<A, E>,
+  use: (harness: OrchestrationIntegrationHarness, notes: AgentNotes) => Effect.Effect<A, E>,
   options: { readonly source?: string; readonly kind?: Kind } = {},
 ) =>
   Effect.gen(function* () {
@@ -93,6 +108,7 @@ const withFailingAgent = <A, E>(
       kind === "hermes"
         ? yield* makeHermesAdapter(Schema.decodeSync(HermesSettings)({ binaryPath }), {
             environment,
+            interruptSettleTimeoutMs: 700,
           })
         : kind === "cursor"
           ? yield* makeCursorAdapter(Schema.decodeSync(CursorSettings)({ binaryPath }), {
@@ -115,7 +131,15 @@ const withFailingAgent = <A, E>(
             defaultModelSelection: { instanceId: instanceOf(kind), model: "default" },
             createdAt: new Date().toISOString(),
           })
-          .pipe(Effect.andThen(use(harness))),
+          .pipe(
+            Effect.andThen(
+              use(harness, (name) =>
+                existsSync(`${agent}.${name}`)
+                  ? readFileSync(`${agent}.${name}`, "utf8").trimEnd().split("\n")
+                  : [],
+              ),
+            ),
+          ),
       (harness) => harness.dispose,
     );
   }).pipe(
@@ -169,6 +193,25 @@ const send = (
     runtimeMode: "full-access",
     createdAt: new Date().toISOString(),
   });
+
+const pressStop = (harness: OrchestrationIntegrationHarness, threadId: ThreadId, nth = 1) =>
+  harness.engine.dispatch({
+    type: "thread.turn.interrupt",
+    commandId: CommandId.make(`cmd-stop-${nth}`),
+    threadId,
+    createdAt: new Date().toISOString(),
+  });
+
+const closeChat = (harness: OrchestrationIntegrationHarness, threadId: ThreadId) =>
+  harness.engine.dispatch({
+    type: "thread.session.stop",
+    commandId: CommandId.make("cmd-close"),
+    threadId,
+    createdAt: new Date().toISOString(),
+  });
+
+const detailOf = (activity: OrchestrationThread["activities"][number]) =>
+  (activity.payload as { readonly detail?: string }).detail;
 
 const failuresIn = (thread: OrchestrationThread) =>
   thread.activities.filter((activity) => activity.kind === "provider.turn.start.failed").length;
@@ -318,12 +361,7 @@ for (const kind of KINDS) {
             );
             // The agent has the message by then.
             yield* Effect.sleep("400 millis");
-            yield* harness.engine.dispatch({
-              type: "thread.turn.interrupt",
-              commandId: CommandId.make("cmd-stop"),
-              threadId: chat,
-              createdAt: new Date().toISOString(),
-            });
+            yield* pressStop(harness, chat);
             yield* Effect.sleep("1500 millis");
             const stopped = yield* harness.waitForThread(chat, () => true);
             assert.include(["ready", "stopped"], stopped.session?.status);
@@ -339,24 +377,157 @@ for (const kind of KINDS) {
   }
 }
 
-it.live("a message that waited for a dying agent says why it was not sent", () =>
-  withFailingAgent((harness) =>
-    Effect.gen(function* () {
-      const chat = yield* openChat(harness, "waited");
-      yield* send(harness, chat, "exit later");
-      yield* harness.waitForThread(chat, (thread) => thread.session?.status === "running");
-      yield* send(harness, chat, "hello", 2);
-      const thread = yield* harness.waitForThread(chat, (thread) => failuresIn(thread) === 2);
-      yield* Effect.sleep("500 millis");
-      for (const activity of thread.activities) {
-        if (activity.kind !== "provider.turn.start.failed") continue;
-        assert.match(JSON.stringify(activity.payload), /Failing stopped: .*code 3/);
-      }
-      assert.equal((yield* harness.waitForThread(chat, () => true)).session?.status, "error");
+/** The chat runs its first message, and the agent has it. */
+const startedWith = (harness: OrchestrationIntegrationHarness, kind: Kind, text: string) =>
+  Effect.gen(function* () {
+    const chat = yield* openChat(harness, "chat", kind);
+    yield* send(harness, chat, text);
+    yield* harness.waitForThread(
+      chat,
+      (thread) => thread.session?.status === "running" && thread.session.activeTurnId !== null,
+    );
+    yield* Effect.sleep("300 millis");
+    return chat;
+  });
 
-      yield* send(harness, chat, "hello again", 3);
-      yield* harness.waitForThread(chat, answered);
-    }),
+const replies = (thread: OrchestrationThread) =>
+  thread.messages.flatMap((message) => (message.role === "assistant" ? [message.text] : []));
+
+const errorsShown = (harness: OrchestrationIntegrationHarness, chat: ThreadId) =>
+  Effect.map(sessionsOf(harness, chat), (states) =>
+    states.flatMap((state) => (state.status === "error" ? [state.lastError] : [])),
+  );
+
+for (const kind of KINDS) {
+  it.live(`${kind}: Stop right after the agent refused the message stops the chat`, () =>
+    withFailingAgent(
+      (harness, notes) =>
+        Effect.gen(function* () {
+          const chat = yield* startedWith(harness, kind, "refuse later");
+          while (notes("refused").length === 0) yield* Effect.sleep("5 millis");
+          yield* Effect.sleep("30 millis");
+          yield* pressStop(harness, chat);
+          yield* Effect.sleep("1 second");
+          const stopped = yield* harness.waitForThread(chat, () => true);
+          assert.equal(stopped.session?.status, "ready");
+          assert.isNull(stopped.session?.lastError ?? null);
+          assert.equal(failuresIn(stopped), 0);
+        }),
+      { kind },
+    ),
+  );
+
+  it.live(`${kind}: a chat closed in the middle of its turn shows no error`, () =>
+    withFailingAgent(
+      (harness) =>
+        Effect.gen(function* () {
+          const chat = yield* startedWith(harness, kind, "on stop refuse");
+          yield* closeChat(harness, chat);
+          yield* Effect.sleep("1 second");
+          const closed = yield* harness.waitForThread(chat, () => true);
+          assert.equal(closed.session?.status, "stopped");
+          assert.deepEqual(yield* errorsShown(harness, chat), []);
+          assert.equal(failuresIn(closed), 0);
+        }),
+      { kind },
+    ),
+  );
+
+  it.live(`${kind}: a message sent into a turn that fails is answered, and the chat is well`, () =>
+    withFailingAgent(
+      (harness) =>
+        Effect.gen(function* () {
+          const chat = yield* startedWith(harness, kind, "refuse later");
+          yield* send(harness, chat, "hello", 2);
+          yield* harness.waitForThread(
+            chat,
+            (thread) => failuresIn(thread) === 1 && replies(thread).length === 1,
+          );
+          yield* Effect.sleep("1 second");
+          const thread = yield* harness.waitForThread(chat, () => true);
+          assert.equal(thread.session?.status, "ready");
+          assert.isNull(thread.session?.lastError ?? null);
+          assert.equal(failuresIn(thread), 1);
+        }),
+      { kind },
+    ),
+  );
+
+  it.live(`${kind}: Stop ends two messages at once, and neither has failed`, () =>
+    withFailingAgent(
+      (harness) =>
+        Effect.gen(function* () {
+          const chat = yield* startedWith(harness, kind, "on stop refuse");
+          yield* send(harness, chat, "on stop refuse", 2);
+          yield* Effect.sleep("300 millis");
+          yield* pressStop(harness, chat);
+          // Hermes goes on to the one that waited.
+          yield* Effect.sleep("500 millis");
+          yield* pressStop(harness, chat, 2);
+          yield* Effect.sleep("1500 millis");
+          const thread = yield* harness.waitForThread(chat, () => true);
+          assert.equal(thread.session?.status, "ready");
+          assert.deepEqual(yield* errorsShown(harness, chat), []);
+          assert.equal(failuresIn(thread), 0);
+        }),
+      { kind },
+    ),
+  );
+}
+
+// Cursor gets a message at once, in the middle of a turn too: none waits.
+for (const kind of [CUSTOM_HARNESS_DRIVER_KIND, "hermes"] as const) {
+  it.live(`${kind}: messages that waited for a dying agent go to the new one, once each`, () =>
+    withFailingAgent(
+      (harness, notes) =>
+        Effect.gen(function* () {
+          const chat = yield* startedWith(harness, kind, "exit later");
+          yield* send(harness, chat, "hello 2", 2);
+          yield* send(harness, chat, "hello 3", 3);
+          const thread = yield* harness.waitForThread(
+            chat,
+            (thread) => answered(thread) && replies(thread).length === 2,
+          );
+          assert.deepEqual(replies(thread), ["All good: hello 2", "All good: hello 3"]);
+          assert.equal(failuresIn(thread), 1);
+          const [first, ...rest] = notes("prompts").map((line) => line.split(" ")[0]);
+          assert.equal(rest.length, 2);
+          assert.equal(new Set(rest).size, 1, "one new agent for both");
+          assert.notInclude(rest, first);
+        }),
+      { kind },
+    ),
+  );
+
+  it.live(`${kind}: a message that waited is not lost in silence when no agent starts`, () =>
+    withFailingAgent(
+      (harness) =>
+        Effect.gen(function* () {
+          const chat = yield* startedWith(harness, kind, "exit for good");
+          yield* send(harness, chat, "hello", 2);
+          const thread = yield* harness.waitForThread(chat, (thread) => failuresIn(thread) === 2);
+          assert.equal(thread.session?.status, "error");
+          assert.isNotEmpty(thread.session?.lastError);
+        }),
+      { kind },
+    ),
+  );
+}
+
+it.live("hermes: a message that waited goes to a new agent when the old one ignores Stop", () =>
+  withFailingAgent(
+    (harness, notes) =>
+      Effect.gen(function* () {
+        const chat = yield* startedWith(harness, "hermes", "on stop ignore");
+        yield* send(harness, chat, "hello 2", 2);
+        yield* Effect.sleep("300 millis");
+        yield* pressStop(harness, chat);
+        const thread = yield* harness.waitForThread(chat, answered);
+        assert.deepEqual(replies(thread), ["All good: hello 2"]);
+        assert.equal(failuresIn(thread), 0);
+        assert.equal(new Set(notes("prompts").map((line) => line.split(" ")[0])).size, 2);
+      }),
+    { kind: "hermes" },
   ),
 );
 
@@ -384,3 +555,91 @@ it.live("a chat reads failed when the agent exits before it says a word", () =>
     { source: `process.stderr.write("no licence\\n"); process.exit(3);` },
   ),
 );
+
+for (const kind of [CUSTOM_HARNESS_DRIVER_KIND, "hermes"] as const) {
+  for (const [name, press, status] of [
+    ["Stop", pressStop, "ready"],
+    ["closing the chat", closeChat, "stopped"],
+  ] as const) {
+    it.live(`${kind}: ${name} calls off a message while its new agent is on its way`, () =>
+      withFailingAgent(
+        (harness, notes) =>
+          Effect.gen(function* () {
+            const chat = yield* startedWith(harness, kind, "next one is slow");
+            yield* send(harness, chat, "hello", 2);
+            while (notes("slow").length === 0) yield* Effect.sleep("5 millis");
+            yield* Effect.sleep("400 millis");
+            yield* press(harness, chat);
+            // At once, not when the agent is up.
+            yield* Effect.sleep("300 millis");
+            assert.deepEqual(yield* harness.providerService.listSessions(), []);
+            assert.equal((yield* harness.waitForThread(chat, () => true)).session?.status, status);
+            yield* Effect.sleep("2 seconds");
+            const later = yield* harness.waitForThread(chat, () => true);
+            assert.equal(later.session?.status, status);
+            assert.equal(failuresIn(later), 1);
+            assert.equal(notes("prompts").length, 1);
+            assert.deepEqual(yield* harness.providerService.listSessions(), []);
+          }),
+        { kind },
+      ),
+    );
+  }
+}
+
+for (const kind of [CUSTOM_HARNESS_DRIVER_KIND, "hermes"] as const) {
+  // While the new agent starts (1 s), and in the message it then works on.
+  for (const wait of [300, 1300]) {
+    it.live(
+      `${kind}: a message sent ${wait} ms after the agent died joins the one that waited`,
+      () =>
+        withFailingAgent(
+          (harness, notes) =>
+            Effect.gen(function* () {
+              const chat = yield* startedWith(harness, kind, "next one is slow");
+              yield* send(harness, chat, "hello 2", 2);
+              while (notes("slow").length === 0) yield* Effect.sleep("5 millis");
+              yield* Effect.sleep(wait);
+              yield* send(harness, chat, "hello 3", 3);
+              yield* Effect.sleep("3 seconds");
+              const thread = yield* harness.waitForThread(chat, () => true);
+              assert.deepEqual(replies(thread), ["All good: hello 2", "All good: hello 3"]);
+              assert.equal(notes("prompts").length, 3);
+              assert.equal(thread.session?.status, "ready");
+              assert.equal(failuresIn(thread), 1);
+            }),
+          { kind },
+        ),
+    );
+  }
+}
+
+for (const kind of KINDS) {
+  it.live(`${kind}: a message whose agent was restarted for another access says so`, () =>
+    withFailingAgent(
+      (harness) =>
+        Effect.gen(function* () {
+          const chat = yield* startedWith(harness, kind, "on stop refuse");
+          yield* harness.engine.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("cmd-access"),
+            threadId: chat,
+            runtimeMode: "approval-required",
+            createdAt: new Date().toISOString(),
+          });
+          yield* Effect.sleep("2 seconds");
+          const thread = yield* harness.waitForThread(chat, () => true);
+          assert.equal(thread.session?.status, "ready");
+          assert.isNull(thread.session?.activeTurnId ?? null);
+          assert.deepEqual(yield* errorsShown(harness, chat), []);
+          assert.deepEqual(
+            thread.activities.flatMap((activity) =>
+              activity.kind === "provider.turn.start.failed" ? [detailOf(activity)] : [],
+            ),
+            ["The agent was restarted before it finished this message."],
+          );
+        }),
+      { kind },
+    ),
+  );
+}
