@@ -917,8 +917,8 @@ export function Uno2FilesView() {
   const moveInto: NonNullable<ItemHandlers["onMoveInto"]> = async (moved, folder) => {
     flushOpenFile();
     const to = await moveDraggedFiles(queryClient, moved, folder);
-    if (to === null) return;
     marks.clear();
+    if (to === null) return;
     const openNow = search.file ? to.paths.get(search.file) : undefined;
     if (!openNow) return;
     setPlace(searchFromLocation(locationOfFsPath(to.environmentId, to.folder), openNow));

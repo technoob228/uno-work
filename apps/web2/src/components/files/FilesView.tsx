@@ -381,12 +381,25 @@ export function FilesBrowser({
     });
     if (search.file === entry.path) openFile(renamed);
   };
+  /** Several files may stop midway: what is done already has to show. */
+  const refreshAndRethrow =
+    (entries: ReadonlyArray<FilesEntry>, destination?: string) =>
+    (error: unknown): never => {
+      const paths = entries.map((entry) => entry.path);
+      void invalidateFileMutation(queryClient, {
+        environmentId,
+        paths,
+        directories: [...paths.map(dirname), ...(destination ? [destination] : [])],
+        includeRecent: true,
+        includeShares: true,
+      });
+      throw error;
+    };
   const moveEntries = async (entries: ReadonlyArray<FilesEntry>, destination: string) => {
     if (search.file) dispatchFlushDocumentBuffers(search.file);
-    const result = await filesApi(environmentId).move({
-      paths: entries.map((entry) => entry.path),
-      destinationPath: destination,
-    });
+    const result = await filesApi(environmentId)
+      .move({ paths: entries.map((entry) => entry.path), destinationPath: destination })
+      .catch(refreshAndRethrow(entries, destination));
     for (let i = 0; i < entries.length; i += 1) {
       const sourceEntry = entries[i];
       const movedEntry =
@@ -417,9 +430,9 @@ export function FilesBrowser({
   };
   const deleteEntries = async (entries: ReadonlyArray<FilesEntry>) => {
     if (search.file) dispatchFlushDocumentBuffers(search.file);
-    const result = await filesApi(environmentId).delete({
-      paths: entries.map((entry) => entry.path),
-    });
+    const result = await filesApi(environmentId)
+      .delete({ paths: entries.map((entry) => entry.path) })
+      .catch(refreshAndRethrow(entries));
     await invalidateFileMutation(queryClient, {
       environmentId,
       paths: entries.map((entry) => entry.path),

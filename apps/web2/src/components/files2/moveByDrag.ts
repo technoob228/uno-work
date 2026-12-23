@@ -78,7 +78,7 @@ export async function moveDraggedFiles(
   } catch (error) {
     toastManager.add({
       type: "error",
-      title: `Couldn't move ${what}`,
+      title: `Couldn't move ${moved.paths.length > 1 ? `all ${what}` : what}`,
       description: error instanceof Error ? error.message : String(error),
     });
     return null;
@@ -92,10 +92,21 @@ export async function moveFiles(
   paths: readonly string[],
   destination: string,
 ): Promise<ReadonlyMap<string, string>> {
-  const result = await filesApi(environmentId).move({
-    paths: [...paths],
-    destinationPath: destination,
-  });
+  const refresh = (changed: readonly string[]) =>
+    invalidateFileMutation(queryClient, {
+      environmentId,
+      paths: changed,
+      directories: [...new Set(paths.map(parentOfPath)), destination],
+      includeRecent: true,
+      includeShares: true,
+    });
+  const result = await filesApi(environmentId)
+    .move({ paths: [...paths], destinationPath: destination })
+    .catch((error: unknown) => {
+      // It may have stopped midway: some of them are in the new folder already.
+      void refresh(paths);
+      throw error;
+    });
   const now = new Map(
     paths.map((path, index) => [
       path,
@@ -103,13 +114,7 @@ export async function moveFiles(
     ]),
   );
   for (const [oldPath, newPath] of now) dispatchFilePathChanged({ environmentId, oldPath, newPath });
-  await invalidateFileMutation(queryClient, {
-    environmentId,
-    paths: [...now.keys(), ...now.values()],
-    directories: [...new Set(paths.map(parentOfPath)), destination],
-    includeRecent: true,
-    includeShares: true,
-  });
+  await refresh([...now.keys(), ...now.values()]);
   return now;
 }
 

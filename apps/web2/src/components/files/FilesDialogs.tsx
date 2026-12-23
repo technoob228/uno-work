@@ -28,11 +28,21 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { toastManager } from "../ui/toast";
 import { breadcrumbs, dirname } from "./fileTypes";
 import { filesListQueryOptions } from "./filesApi";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+/** Several at once may stop midway, and then the dialog lists files that are gone: it closes. */
+function sayNotAll(verb: "move" | "delete", count: number, error: unknown) {
+  toastManager.add({
+    type: "error",
+    title: `Couldn't ${verb} all ${count} items`,
+    description: errorText(error),
+  });
 }
 
 export function NameDialog({
@@ -171,7 +181,10 @@ export function DeleteDialog({
                 await onConfirm();
                 onOpenChange(false);
               } catch (deleteError) {
-                setError(errorText(deleteError));
+                if (entries.length > 1) {
+                  onOpenChange(false);
+                  sayNotAll("delete", entries.length, deleteError);
+                } else setError(errorText(deleteError));
               } finally {
                 setPending(false);
               }
@@ -309,7 +322,10 @@ export function MoveDialog({
                 await onMove(path);
                 onOpenChange(false);
               } catch (moveError) {
-                setError(errorText(moveError));
+                if (entries.length > 1) {
+                  onOpenChange(false);
+                  sayNotAll("move", entries.length, moveError);
+                } else setError(errorText(moveError));
               } finally {
                 setPending(false);
               }

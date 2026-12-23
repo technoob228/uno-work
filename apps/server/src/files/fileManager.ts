@@ -397,6 +397,12 @@ export async function renameEntry(
   return { from: source, entry: await statResolved(rootReal, landed) };
 }
 
+export interface MovedEntry {
+  readonly from: string;
+  readonly entry: FilesEntry;
+}
+
+/** One after another; `moved` has those already there, also when it stops midway. */
 export async function moveEntries(
   rootReal: string,
   input: {
@@ -404,44 +410,49 @@ export async function moveEntries(
     readonly destinationPath: string;
     readonly onConflict?: FilesConflictPolicy | undefined;
   },
-): Promise<ReadonlyArray<{ readonly from: string; readonly entry: FilesEntry }>> {
+  moved: Array<MovedEntry> = [],
+): Promise<ReadonlyArray<MovedEntry>> {
   const destinationDir = await resolveInsideRoot(rootReal, input.destinationPath);
   if (!(await fsPromises.stat(destinationDir)).isDirectory()) {
     throw new FilesPathError("not_a_folder", "Items can only be moved into a folder.");
   }
-  const moved: Array<{ from: string; entry: FilesEntry }> = [];
-  for (const rawPath of input.paths) {
-    const source = await resolveInsideRoot(rootReal, rawPath);
-    if (source === rootReal) {
-      throw new FilesPathError("forbidden", "The home folder can't be moved.");
-    }
-    if (isSameOrInside(destinationDir, source)) {
-      throw new FilesPathError(
-        "forbidden",
-        `“${nodePath.basename(source)}” can't be moved into itself.`,
+  try {
+    for (const rawPath of input.paths) {
+      const source = await resolveInsideRoot(rootReal, rawPath);
+      if (source === rootReal) {
+        throw new FilesPathError("forbidden", "The home folder can't be moved.");
+      }
+      if (isSameOrInside(destinationDir, source)) {
+        throw new FilesPathError(
+          "forbidden",
+          `“${nodePath.basename(source)}” can't be moved into itself.`,
+        );
+      }
+      if (nodePath.dirname(source) === destinationDir) {
+        moved.push({ from: source, entry: await statResolved(rootReal, source) });
+        continue;
+      }
+      const landed = await placeAt(
+        source,
+        nodePath.join(destinationDir, nodePath.basename(source)),
+        input.onConflict ?? "keepBoth",
       );
+      invalidateListFolderCache(nodePath.dirname(source));
+      invalidateListFolderCache(source);
+      moved.push({ from: source, entry: await statResolved(rootReal, landed) });
     }
-    if (nodePath.dirname(source) === destinationDir) {
-      moved.push({ from: source, entry: await statResolved(rootReal, source) });
-      continue;
-    }
-    const landed = await placeAt(
-      source,
-      nodePath.join(destinationDir, nodePath.basename(source)),
-      input.onConflict ?? "keepBoth",
-    );
-    invalidateListFolderCache(nodePath.dirname(source));
-    invalidateListFolderCache(source);
-    moved.push({ from: source, entry: await statResolved(rootReal, landed) });
+  } finally {
+    invalidateListFolderCache(destinationDir);
+    invalidateFilesRecentCache();
   }
-  invalidateListFolderCache(destinationDir);
-  invalidateFilesRecentCache();
   return moved;
 }
 
+/** One after another; `deleted` has those already gone, also when it stops midway. */
 export async function deleteEntries(
   rootReal: string,
   paths: ReadonlyArray<string>,
+  deleted: Array<string> = [],
 ): Promise<ReadonlyArray<string>> {
   const resolved: string[] = [];
   for (const rawPath of paths) {
@@ -452,12 +463,17 @@ export async function deleteEntries(
     resolved.push(target);
   }
   for (const target of resolved) {
-    await fsPromises.rm(target, { recursive: true, force: true });
-    invalidateListFolderCache(nodePath.dirname(target));
-    invalidateListFolderCache(target);
+    try {
+      await fsPromises.rm(target, { recursive: true, force: true });
+    } finally {
+      // Also when it failed: a part of the folder may be gone.
+      invalidateListFolderCache(nodePath.dirname(target));
+      invalidateListFolderCache(target);
+      invalidateFilesRecentCache();
+    }
+    deleted.push(target);
   }
-  invalidateFilesRecentCache();
-  return resolved;
+  return deleted;
 }
 
 export async function searchByName(
