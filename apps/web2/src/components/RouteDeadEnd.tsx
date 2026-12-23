@@ -35,7 +35,7 @@ function GoHome() {
 export function PageNotFound() {
   return (
     <DeadEnd testId="page-not-found">
-      <p className="text-[15px]">There's no page at this address.</p>
+      <p>There's no page at this address.</p>
       <GoHome />
     </DeadEnd>
   );
@@ -44,7 +44,7 @@ export function PageNotFound() {
 export function ChatDidNotOpen() {
   return (
     <DeadEnd testId="thread-route-dead-end">
-      <p className="max-w-sm text-[15px]">
+      <p className="max-w-sm">
         This chat isn't opening. It may be deleted, or its computer is off.
       </p>
       <GoHome />
