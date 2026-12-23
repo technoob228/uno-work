@@ -35,8 +35,14 @@ describe("the recording bar's window", () => {
   });
 
   it("is exactly as large as the bar the page measured, zoom counted", () => {
-    expect(readRecordingBarSize({ width: 228.4, height: 46 }, 1)).toEqual({ width: 229, height: 46 });
-    expect(readRecordingBarSize({ width: 200, height: 46 }, 1.5)).toEqual({ width: 300, height: 69 });
+    expect(readRecordingBarSize({ width: 228.4, height: 46 }, 1)).toEqual({
+      width: 229,
+      height: 46,
+    });
+    expect(readRecordingBarSize({ width: 200, height: 46 }, 1.5)).toEqual({
+      width: 300,
+      height: 69,
+    });
     for (const wrong of [null, "10", {}, { width: 0, height: 46 }, { width: NaN, height: 1 }]) {
       expect(readRecordingBarSize(wrong, 1)).toBeNull();
     }

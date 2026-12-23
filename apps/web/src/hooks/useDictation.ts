@@ -361,9 +361,7 @@ export function useDictation(callbacks: {
           }
           case "partial": {
             take.partial = tidyDictationText(event.text);
-            callbacksRef.current.onLiveUpdate?.(
-              joinHeardPhrases(take.committed, take.partial),
-            );
+            callbacksRef.current.onLiveUpdate?.(joinHeardPhrases(take.committed, take.partial));
             break;
           }
           case "committed": {
