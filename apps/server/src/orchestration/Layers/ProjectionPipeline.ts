@@ -1,8 +1,10 @@
 import {
   ApprovalRequestId,
   type ChatAttachment,
+  type MessageId,
   type OrchestrationEvent,
   ThreadId,
+  type TurnId,
 } from "@t3tools/contracts";
 import { settleTurnsAfterSession } from "@t3tools/shared/turnSettlement";
 import { Effect, FileSystem, Layer, Option, Path, Stream } from "effect";
@@ -1381,6 +1383,27 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
       });
     });
 
+    /**
+     * The message a turn answers. "The last message taken" is only a guess: of
+     * two quick ones it is the second, which still waits, and the next server
+     * would believe that it had its turn (undeliveredMessages.ts). So the inbox
+     * is asked first; it knows nothing about old events that are read again.
+     */
+    const messageOfTurn = Effect.fn("messageOfTurn")(function* (
+      event: Extract<OrchestrationEvent, { type: "thread.session-set" | "thread.message-sent" }>,
+      turn: { readonly turnId: TurnId; readonly isNew: boolean },
+      lastTaken: MessageId | null,
+    ) {
+      const owed = (yield* turnStartInbox.list()).filter(
+        (row) => row.threadId === event.payload.threadId && row.sequence < event.sequence,
+      );
+      if (owed.length === 0) return lastTaken;
+      const own =
+        owed.find((row) => row.turnId === turn.turnId) ??
+        (turn.isNew ? owed.find((row) => row.turnId === null) : undefined);
+      return own?.messageId ?? null;
+    });
+
     const applyThreadTurnsProjection: ProjectorDefinition["apply"] = Effect.fn(
       "applyThreadTurnsProjection",
     )(function* (event, _attachmentSideEffects) {
@@ -1419,6 +1442,9 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
           const pendingTurnStart = yield* projectionTurnRepository.getPendingTurnStartByThreadId({
             threadId: event.payload.threadId,
           });
+          const lastTaken = Option.isSome(pendingTurnStart)
+            ? pendingTurnStart.value.messageId
+            : null;
           if (Option.isSome(existingTurn)) {
             const nextState =
               existingTurn.value.state === "completed" || existingTurn.value.state === "error"
@@ -1429,7 +1455,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
               state: nextState,
               pendingMessageId:
                 existingTurn.value.pendingMessageId ??
-                (Option.isSome(pendingTurnStart) ? pendingTurnStart.value.messageId : null),
+                (yield* messageOfTurn(event, { turnId, isNew: false }, lastTaken)),
               sourceProposedPlanThreadId:
                 existingTurn.value.sourceProposedPlanThreadId ??
                 (Option.isSome(pendingTurnStart)
@@ -1455,9 +1481,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
             yield* projectionTurnRepository.upsertByTurnId({
               turnId,
               threadId: event.payload.threadId,
-              pendingMessageId: Option.isSome(pendingTurnStart)
-                ? pendingTurnStart.value.messageId
-                : null,
+              pendingMessageId: yield* messageOfTurn(event, { turnId, isNew: true }, lastTaken),
               sourceProposedPlanThreadId: Option.isSome(pendingTurnStart)
                 ? pendingTurnStart.value.sourceProposedPlanThreadId
                 : null,
@@ -1516,7 +1540,11 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
           yield* projectionTurnRepository.upsertByTurnId({
             turnId: event.payload.turnId,
             threadId: event.payload.threadId,
-            pendingMessageId: null,
+            pendingMessageId: yield* messageOfTurn(
+              event,
+              { turnId: event.payload.turnId, isNew: false },
+              null,
+            ),
             sourceProposedPlanThreadId: null,
             sourceProposedPlanId: null,
             assistantMessageId: event.payload.messageId,

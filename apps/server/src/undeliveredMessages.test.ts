@@ -395,6 +395,45 @@ it.layer(layer)("undelivered messages", (it) => {
       }),
   );
 
+  // Two quick messages: the record of the first one's turn names the last message
+  // taken. Read as "the second had its turn", it went without a word.
+  it.effect("a message that waits behind a running turn is not that turn's", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      yield* chat.say("one");
+      yield* chat.say("two");
+      yield* chat.has("one", "turn-1");
+      yield* chat.session("running", "turn-1");
+      assert.deepStrictEqual(yield* chat.owed, ["two"]);
+      assert.deepStrictEqual(yield* nextServer(), []);
+      assert.deepStrictEqual(yield* chat.told, [[UNDELIVERED_MESSAGE_SUMMARY, "two"]]);
+    }),
+  );
+
+  // The agent woke by itself (background work): nobody's message started that turn.
+  it.effect("a message that waits behind the agent's own turn is not that turn's", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      yield* chat.session("running", "turn-own");
+      yield* chat.say("one");
+      yield* chat.session("running", "turn-own");
+      assert.deepStrictEqual(yield* nextServer(), []);
+      assert.deepStrictEqual(yield* chat.told, [[UNDELIVERED_MESSAGE_SUMMARY, "one"]]);
+    }),
+  );
+
+  // The server went down between "the turn runs" and the note who has it.
+  it.effect("the turn is on record, whose it is not noted yet: the oldest message has it", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      yield* chat.say("one");
+      yield* chat.say("two");
+      yield* chat.session("running", "turn-1");
+      assert.deepStrictEqual(yield* nextServer(), []);
+      assert.deepStrictEqual(yield* chat.told, [[UNDELIVERED_MESSAGE_SUMMARY, "two"]]);
+    }),
+  );
+
   it.effect("Telegram asks again by itself: the chat says nothing", () =>
     Effect.gen(function* () {
       const chat = yield* makeChat;
