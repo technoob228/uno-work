@@ -114,13 +114,13 @@ const makeChat = Effect.gen(function* () {
   return {
     threadId,
     detail,
-    say: (text: string, origin?: OrchestrationCommandOrigin) =>
+    say: (text: string, origin?: OrchestrationCommandOrigin, id = text) =>
       send(
         {
           type: "thread.turn.start",
           threadId,
           message: {
-            messageId: MessageId.make(`${name}:${text}`),
+            messageId: MessageId.make(`${name}:${id}`),
             role: "user",
             text,
             attachments: [],
@@ -184,8 +184,13 @@ const makeChat = Effect.gen(function* () {
 });
 
 /** What the next server does before it takes commands (makeServerRuntimeStartup). */
-const nextServer = (
-  input: { readonly asked?: ReadonlyArray<string>; readonly telegram?: ReadonlyArray<string> } = {},
+const nextServer = <E, R>(
+  input: {
+    readonly asked?: ReadonlyArray<string>;
+    readonly telegram?: ReadonlyArray<string>;
+    /** What the person does before the server gets to its lists. */
+    readonly meanwhile?: Effect.Effect<unknown, E, R>;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const stateDir = mkdtempSync(join(tmpdir(), "uno-undelivered-state-"));
@@ -199,6 +204,7 @@ const nextServer = (
     yield* Effect.gen(function* () {
       const undelivered = yield* readUndeliveredMessages;
       yield* reconcileProviderSessions(undelivered);
+      yield* input.meanwhile ?? Effect.void;
       yield* continueTurnsAfterRestartWith({ stateDir, undelivered });
       yield* tellMessagesTheRestartLost(undelivered);
     }).pipe(
@@ -431,6 +437,50 @@ it.layer(layer)("undelivered messages", (it) => {
       yield* chat.session("running", "turn-1");
       assert.deepStrictEqual(yield* nextServer(), []);
       assert.deepStrictEqual(yield* chat.told, [[UNDELIVERED_MESSAGE_SUMMARY, "two"]]);
+    }),
+  );
+
+  // The updater put the old version back, which knows no inbox, and the chat
+  // went on there. The row is still here when the new version comes days later.
+  it.effect("a message the chat has long gone on from is neither told nor sent", () =>
+    Effect.gen(function* () {
+      const chat = yield* makeChat;
+      const inbox = yield* TurnStartInbox;
+      yield* chat.say("old");
+      const row = (yield* inbox.list()).find((entry) => entry.threadId === chat.threadId)!;
+      yield* inbox.settle(row);
+      yield* chat.say("next day");
+      yield* chat.has("next day", "turn-1");
+      yield* chat.session("running", "turn-1");
+      yield* inbox.accept(row);
+      assert.deepStrictEqual(yield* chat.owed, ["old"]);
+
+      assert.deepStrictEqual(yield* nextServer({ asked: [chat.threadId] }), []);
+      assert.deepStrictEqual(yield* chat.told, []);
+      // The turn that did run was cut off: the note about it is all there is.
+      assert.strictEqual(yield* chat.notes, 1);
+      assert.notInclude(yield* chat.owed, "old");
+      yield* chat.stop();
+    }),
+  );
+
+  // The next server waits up to three minutes for the updater's word first.
+  it.effect("the person was faster and sent it again: it is not told and not sent twice", () =>
+    Effect.gen(function* () {
+      for (const asked of [false, true]) {
+        const chat = yield* makeChat;
+        yield* chat.say("do it");
+        yield* chat.say("and this");
+        const again = yield* nextServer({
+          ...(asked ? { asked: [chat.threadId] } : {}),
+          meanwhile: chat.say("do it ", undefined, "do it, again"),
+        });
+        assert.deepStrictEqual(again, asked ? ["and this"] : []);
+        assert.deepStrictEqual(
+          yield* chat.told,
+          asked ? [] : [[UNDELIVERED_MESSAGE_SUMMARY, "and this"]],
+        );
+      }
     }),
   );
 

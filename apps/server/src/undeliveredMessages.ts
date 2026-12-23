@@ -14,6 +14,9 @@
  *   send it again, and the chat that waits for it would wait for ever: that one
  *   is handed over once more, by itself.
  *
+ * Neither for a message that is settled without them: the chat has gone on from
+ * it (`goneOnFrom`), or the person was faster and sent it again (`sentAgain`).
+ *
  * Either way the chat first reads as cut off by a restart
  * (`reconcileProviderSessions`), so whoever waits for it is not left waiting.
  */
@@ -25,7 +28,10 @@ import { isBetweenChats } from "./orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProviderCommandReactor } from "./orchestration/Services/ProviderCommandReactor.ts";
-import { ProjectionTurnRepository } from "./persistence/Services/ProjectionTurns.ts";
+import {
+  type ProjectionTurn,
+  ProjectionTurnRepository,
+} from "./persistence/Services/ProjectionTurns.ts";
 import { type AcceptedTurnStart, TurnStartInbox } from "./persistence/Services/TurnStartInbox.ts";
 
 export const UNDELIVERED_MESSAGE_SUMMARY =
@@ -38,7 +44,7 @@ export const UNDELIVERED_NEWS_SUMMARY =
 /** What the last server left, and what this one already did about it. */
 export interface UndeliveredMessages {
   readonly rows: ReadonlyArray<AcceptedTurnStart>;
-  /** Handed over again (event sequences). */
+  /** Handed over again, or by the person themselves (event sequences). */
   readonly handedOver: Set<number>;
 }
 
@@ -55,6 +61,48 @@ export const messagesOnTheirWay = Effect.gen(function* () {
   return inbox === undefined ? [] : yield* inbox.list();
 });
 
+/** What the person wrote in the chat after this message, and the message itself. */
+const messageAndLater = (row: AcceptedTurnStart) =>
+  Effect.gen(function* () {
+    const query = yield* ProjectionSnapshotQuery;
+    const thread = Option.getOrNull(yield* query.getThreadDetailById(row.threadId));
+    const messages = thread?.messages ?? [];
+    const at = messages.findIndex((message) => message.id === row.messageId);
+    return {
+      message: messages[at],
+      later: at < 0 ? [] : messages.slice(at + 1).filter((message) => message.role === "user"),
+    };
+  });
+
+/**
+ * A later message of the chat had its turn. Messages go to the agent in their
+ * order, so this one is history: an older version ran in between (the updater
+ * put it back) and knew nothing of this list, or the note that the agent has
+ * the message could not be written.
+ */
+const goneOnFrom = (row: AcceptedTurnStart, turns: ReadonlyArray<ProjectionTurn>) =>
+  Effect.gen(function* () {
+    const answered = new Set(
+      turns.flatMap((turn) => (turn.turnId === null ? [] : [turn.pendingMessageId])),
+    );
+    if (answered.size === 0) return false;
+    return (yield* messageAndLater(row)).later.some((message) => answered.has(message.id));
+  });
+
+/** The person saw no answer and sent the same again before we got to it. */
+const sentAgain = (row: AcceptedTurnStart) =>
+  messageAndLater(row).pipe(
+    Effect.map(
+      ({ message, later }) =>
+        message !== undefined &&
+        later.some(
+          (other) =>
+            other.text.trim() === message.text.trim() &&
+            (other.attachments?.length ?? 0) === (message.attachments?.length ?? 0),
+        ),
+    ),
+  );
+
 /**
  * Read before the reactors start: from then on the inbox holds new messages
  * too. A message whose turn did start is not lost, the turn was cut off; that
@@ -65,18 +113,17 @@ export const readUndeliveredMessages = Effect.gen(function* () {
   if (inbox === undefined) return NO_UNDELIVERED_MESSAGES;
   const turns = yield* ProjectionTurnRepository;
   const rows = yield* Effect.filter(yield* inbox.list(), (row) =>
-    turns.listByThreadId({ threadId: row.threadId }).pipe(
-      Effect.map((all) =>
-        all.some(
-          (turn) =>
-            turn.turnId !== null &&
-            (turn.turnId === row.turnId || turn.pendingMessageId === row.messageId),
-        ),
-      ),
-      Effect.flatMap((started) =>
-        started ? inbox.settle(row).pipe(Effect.as(false)) : Effect.succeed(true),
-      ),
-    ),
+    Effect.gen(function* () {
+      const all = yield* turns.listByThreadId({ threadId: row.threadId });
+      const started = all.some(
+        (turn) =>
+          turn.turnId !== null &&
+          (turn.turnId === row.turnId || turn.pendingMessageId === row.messageId),
+      );
+      if (!started && !(yield* goneOnFrom(row, all))) return true;
+      yield* inbox.settle(row);
+      return false;
+    }),
   );
   return { rows, handedOver: new Set<number>() } satisfies UndeliveredMessages;
 }).pipe(
@@ -118,12 +165,17 @@ export const deliverAgain = (undelivered: UndeliveredMessages, threadId: string)
   Effect.gen(function* () {
     const reactor = yield* ProviderCommandReactor;
     if (reactor.deliverAgain === undefined) return false;
+    const inbox = yield* inboxService;
     let handedOver = false;
     for (const row of undelivered.rows) {
       if (row.threadId !== threadId || !neverDelivered(row)) continue;
       const event = yield* requestOf(row);
       if (event === null) continue;
       undelivered.handedOver.add(row.sequence);
+      if (inbox !== undefined && (yield* sentAgain(row))) {
+        yield* inbox.settle(row);
+        continue;
+      }
       yield* reactor.deliverAgain(event);
       handedOver = true;
     }
@@ -153,6 +205,10 @@ export const tellUndeliveredMessages = <E, R>(
         let typed = false;
         for (const row of left) {
           if (row.threadId !== threadId) continue;
+          if (neverDelivered(row) && (yield* sentAgain(row))) {
+            yield* inbox.settle(row);
+            continue;
+          }
           const event = neverDelivered(row) && !resent ? yield* requestOf(row) : null;
           const betweenChats = isBetweenChats(event?.metadata.origin);
           // Once: it may be what took the server down.
