@@ -48,9 +48,12 @@ export async function withStoragePlaces<T>(
   );
 
   const inPage = async <R>(port: number, script: string): Promise<R> => {
-    const { webContents } = new WebContentsView({
+    // Held by name until the end: a view nobody refers to is collected as garbage, and its page
+    // goes with it in the middle of loading ("ERR_FAILED").
+    const view = new WebContentsView({
       webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
+    const { webContents } = view;
     const left = TOTAL_TIMEOUT_MS - (Date.now() - startedAt);
     const timeoutMs = Math.max(LAST_TIMEOUT_MS, Math.min(STEP_TIMEOUT_MS, left));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -65,7 +68,7 @@ export async function withStoragePlaces<T>(
       ]);
     } finally {
       clearTimeout(timer);
-      if (!webContents.isDestroyed()) webContents.close();
+      if (!webContents.isDestroyed()) view.webContents.close();
     }
   };
   const change = async (port: number, script: string) => {
