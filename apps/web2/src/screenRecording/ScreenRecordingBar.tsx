@@ -116,7 +116,10 @@ export function ScreenRecordingBar() {
             paused ? "bg-muted-foreground" : "animate-pulse bg-red-500",
           )}
         />
-        <span data-testid="recording-time">{formatClock(elapsed)}</span>
+        {/* One width for every digit: the bar and its window don't twitch each second. */}
+        <span data-testid="recording-time" className="inline-block min-w-[4ch]">
+          {formatClock(elapsed)}
+        </span>
         {nearLimit ? (
           <span className="text-xs font-normal text-amber-600 dark:text-amber-400">
             · stops at {formatClock(RECORDING_MAX_MS)}
