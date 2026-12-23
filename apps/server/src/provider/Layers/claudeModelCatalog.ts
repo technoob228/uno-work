@@ -376,6 +376,19 @@ function meetsMinimumVersion(slug: string, version: string | null | undefined): 
   return requirement ? supportsVersion(version, requirement.version) : true;
 }
 
+/**
+ * A built-in model the installed Claude Code is too old to run. A list put
+ * together from several snapshots (the built-in one a server starts with, the
+ * cached one, the checked one) must not carry it over: the check left it out
+ * on purpose, and picking it would only fail. Unknown version — no.
+ */
+export function claudeModelNeedsNewerCli(
+  slug: string,
+  version: string | null | undefined,
+): boolean {
+  return Boolean(version) && !meetsMinimumVersion(slug, version);
+}
+
 // ── Ids and names ───────────────────────────────────────────────────
 
 /** `claude-sonnet-5[1m]` → `claude-sonnet-5`, `claude-haiku-4-5-20251001` → `claude-haiku-4-5`. */

@@ -48,6 +48,7 @@ import { ProviderRegistry, type ProviderRegistryShape } from "../Services/Provid
 import {
   hydrateCachedProvider,
   isCachedProviderCorrelated,
+  needsNewerCli,
   orderProviderSnapshots,
   readProviderStatusCache,
   resolveProviderStatusCachePath,
@@ -76,6 +77,8 @@ const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean 
 const mergeProviderModels = (
   previousModels: ReadonlyArray<ServerProvider["models"][number]>,
   nextModels: ReadonlyArray<ServerProvider["models"][number]>,
+  /** A model the refreshed harness can't run any more, or not yet. */
+  isOutOfReach: (model: ServerProvider["models"][number]) => boolean,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
   if (nextModels.length === 0 && previousModels.length > 0) {
     return previousModels;
@@ -93,7 +96,10 @@ const mergeProviderModels = (
     };
   });
   const nextSlugs = new Set(nextModels.map((model) => model.slug));
-  return [...mergedModels, ...previousModels.filter((model) => !nextSlugs.has(model.slug))];
+  return [
+    ...mergedModels,
+    ...previousModels.filter((model) => !nextSlugs.has(model.slug) && !isOutOfReach(model)),
+  ];
 };
 
 export const mergeProviderSnapshot = (
@@ -104,7 +110,9 @@ export const mergeProviderSnapshot = (
     ? nextProvider
     : {
         ...nextProvider,
-        models: mergeProviderModels(previousProvider.models, nextProvider.models),
+        models: mergeProviderModels(previousProvider.models, nextProvider.models, (model) =>
+          needsNewerCli(nextProvider, model),
+        ),
       };
 
 export const haveProvidersChanged = (
