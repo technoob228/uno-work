@@ -14,6 +14,7 @@ import { getRouter } from "./router";
 import { APP_DISPLAY_NAME } from "./branding";
 import { handleUncaughtRenderError } from "./fatalRecovery";
 import { installPreloadErrorReload } from "./staleBundle";
+import { installServerFetch } from "./windowFirst/serverFetch";
 import { syncDocumentWindowControlsOverlayClass } from "./lib/windowControlsOverlay";
 import { syncDocumentFullscreenClass } from "./lib/windowFullscreen";
 import { BotShortcutPickerControl } from "./components/uno2/BotShortcutSection";
@@ -43,6 +44,8 @@ if (DEMO) {
 // A tab still on the previous bundle asks for chunks that are gone after an
 // update: reload once into the current one instead of a broken screen.
 installPreloadErrorReload();
+// "Window first": the desktop window may open before the computer's server.
+installServerFetch();
 
 // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
 // The demo's route is in the hash too; its page query is the demo's world.

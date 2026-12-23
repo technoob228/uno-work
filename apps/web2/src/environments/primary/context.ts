@@ -46,7 +46,8 @@ function createPrimaryKnownEnvironment(input: {
   );
 }
 
-async function fetchPrimaryEnvironmentDescriptor(): Promise<ExecutionEnvironmentDescriptor> {
+/** What the server says about itself, without making it the page's computer yet. */
+export async function askPrimaryEnvironmentDescriptor(): Promise<ExecutionEnvironmentDescriptor> {
   return retryTransientBootstrap(async () => {
     const response = await fetch(
       resolvePrimaryEnvironmentHttpUrl(SERVER_ENVIRONMENT_DESCRIPTOR_PATH),
@@ -58,10 +59,14 @@ async function fetchPrimaryEnvironmentDescriptor(): Promise<ExecutionEnvironment
       });
     }
 
-    const descriptor = (await response.json()) as ExecutionEnvironmentDescriptor;
-    writePrimaryEnvironmentDescriptor(descriptor);
-    return descriptor;
+    return (await response.json()) as ExecutionEnvironmentDescriptor;
   });
+}
+
+async function fetchPrimaryEnvironmentDescriptor(): Promise<ExecutionEnvironmentDescriptor> {
+  const descriptor = await askPrimaryEnvironmentDescriptor();
+  writePrimaryEnvironmentDescriptor(descriptor);
+  return descriptor;
 }
 
 export function readPrimaryEnvironmentDescriptor(): ExecutionEnvironmentDescriptor | null {

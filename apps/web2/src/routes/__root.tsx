@@ -93,12 +93,15 @@ import { startOutboxFlusher } from "../outbox/outboxFlusher";
 import { startQueuedMessageSender } from "../queuedMessageSender";
 import { configureClientTracing } from "../observability/clientTracing";
 import {
-  ensurePrimaryEnvironmentReady,
   getPrimaryKnownEnvironment,
-  resolveInitialServerAuthGateState,
   updatePrimaryEnvironmentDescriptor,
   usePrimaryEnvironmentId,
 } from "../environments/primary";
+import { HandsDownNotice } from "../windowFirst/HandsDownNotice";
+import { isWindowFirst } from "../windowFirst/hands";
+import { markInterfaceMounted, markInterfaceShown } from "../windowFirst/interfaceMarks";
+import { openPrimaryComputer } from "../windowFirst/primaryComputer";
+import { StartingScreen } from "../windowFirst/StartingScreen";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { isWebLite } from "../lite/flag";
 import { isWebApp } from "../webMode";
@@ -153,10 +156,9 @@ export const Route = createRootRouteWithContext<{
       };
     }
 
-    const [primaryDescriptor, , authGateState] = await Promise.all([
-      ensurePrimaryEnvironmentReady(),
+    const [{ descriptor: primaryDescriptor, authGateState }] = await Promise.all([
+      openPrimaryComputer(),
       ensureClientSettingsHydrated(),
-      resolveInitialServerAuthGateState(),
     ]);
     // The welcome / server config pick this same computer ~0.5 s later
     // (EventRouter); until then every screen keyed on the active computer drew
@@ -202,7 +204,7 @@ export const Route = createRootRouteWithContext<{
   // While beforeLoad talks to the machine, keep showing the same splash as
   // index.html's boot shell — React has already replaced it, and without a
   // pending view the first visit rendered a blank page until it resolved.
-  pendingComponent: SplashScreen,
+  pendingComponent: () => (isWindowFirst() ? <StartingScreen /> : <SplashScreen />),
   pendingMs: 0,
   pendingMinMs: 0,
   errorComponent: RootRouteErrorView,
@@ -266,9 +268,8 @@ function RootRouteScreens() {
   // before the browser paints it (lib/bootShell.ts).
   useLayoutEffect(() => {
     hideBootShell();
-    // The real app shell is up (not the error/fatal screen): the desktop
-    // shell's over-the-air UI health check reads this (apps/desktop/src/uiOta).
-    document.documentElement.dataset.unoMounted = "1";
+    // The real app shell is up (not the error/fatal screen).
+    markInterfaceMounted();
   }, []);
 
   useEffect(() => {
@@ -400,6 +401,7 @@ function RootRouteScreens() {
         {primaryEnvironmentAuthenticated ? <SlowRpcAckToastCoordinator /> : null}
         {primaryEnvironmentAuthenticated ? <StaleBundleNotice /> : null}
         <UiUpdatedNotice />
+        <HandsDownNotice />
         {primaryEnvironmentAuthenticated ? (
           <WebSocketConnectionSurface>{appShell}</WebSocketConnectionSurface>
         ) : (
@@ -540,6 +542,7 @@ function HostedStaticEnvironmentBootstrap() {
 function RootRouteErrorView({ error, reset }: ErrorComponentProps) {
   useLayoutEffect(() => {
     hideBootShell();
+    markInterfaceShown();
   }, []);
   const message = errorMessage(error);
   const details = errorDetails(error);

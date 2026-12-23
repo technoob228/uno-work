@@ -6,6 +6,8 @@ import {
   CONNECTION_ATTENTION_MS,
   CONNECTION_GRACE_MS,
   CONNECTION_OFFLINE_MS,
+  HANDS_GRACE_MS,
+  HANDS_SLOW_MS,
   type ConnectionFacts,
   agoLabel,
   describeConnection,
@@ -203,5 +205,46 @@ describe("connectionDot (Misha 10.11: red only when the computer can't be reache
   it("is amber, not red, when memory or disk is near full", () => {
     expect(connectionDot("connected", true)).toBe("bg-warning");
     expect(connectionDot("connected", false)).toBe("bg-success");
+  });
+});
+
+describe("the desktop app's own server, started by the app (window first)", () => {
+  const hands = (
+    status: "starting" | "restarting" | "down",
+    waited: number,
+    reason: string | null = null,
+  ) => facts({ link: "first", downSince: null, hands: { status, since: NOW - waited, reason } });
+
+  it("says that it starts, not that the connection is lost", () => {
+    expect(describeConnection(hands("starting", 2_000))).toMatchObject({
+      kind: "starting",
+      chip: "Starting…",
+      attention: false,
+      action: null,
+    });
+    expect(describeConnection(hands("restarting", 2_000)).chip).toBe("Restarting…");
+  });
+
+  it("a restart shorter than a second changes nothing on the chip", () => {
+    expect(describeConnection(hands("restarting", HANDS_GRACE_MS - 1)).chip).toBeNull();
+  });
+
+  it("owns up when it takes long, without asking for anything", () => {
+    const slow = describeConnection(hands("starting", HANDS_SLOW_MS));
+    expect(slow.line).toBe("Still starting — longer than usual");
+    expect(slow.attention).toBe(false);
+  });
+
+  it("not running: the reason and one thing to do", () => {
+    expect(
+      describeConnection(hands("down", 0, "It stopped several times in a row.")),
+    ).toMatchObject({
+      kind: "not-started",
+      chip: "Not running",
+      line: "Uno Work isn't running on it. It stopped several times in a row.",
+      attention: true,
+      action: "start",
+    });
+    expect(connectionDot("not-started", false)).toBe("bg-warning");
   });
 });

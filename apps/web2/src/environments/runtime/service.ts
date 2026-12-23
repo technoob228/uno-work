@@ -94,6 +94,8 @@ import { recordWsConnectionOpened } from "../../rpc/wsConnectionState";
 import { WsTransport } from "../../rpc/wsTransport";
 import { backgroundComputerMayDial, waitBackgroundComputerAwake } from "./backgroundComputers";
 import { PRIMARY_GATE_KEY, releaseEconomyGate, waitEconomyGate } from "../../rpc/economyGate";
+import { whenHandsReady } from "../../windowFirst/hands";
+import { whenComputerConfirmed } from "../../windowFirst/primaryComputer";
 import { createWsRpcClient, type WsRpcClient } from "../../rpc/wsRpcClient";
 import { appendVersionMismatchHint, resolveServerConfigVersionMismatch } from "../../versionSkew";
 import {
@@ -1279,6 +1281,9 @@ function createPrimaryEnvironmentClient(
       // here instead of dialing — a reconnect would wake it (economyGate.ts).
       async () => {
         await waitEconomyGate(PRIMARY_GATE_KEY);
+        // "Window first": the page may be here before the computer's server.
+        await whenHandsReady();
+        await whenComputerConfirmed();
         return wsBaseUrl;
       },
       {

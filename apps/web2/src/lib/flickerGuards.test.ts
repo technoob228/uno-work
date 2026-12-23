@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import { hideBootShell } from "./bootShell";
-import { isFirstSnapshotPending } from "./firstSnapshot";
+import { FIRST_SNAPSHOT_MAX_WAIT_MS, graceLeftMs, isFirstSnapshotPending } from "./firstSnapshot";
 import { pickShownValue } from "./heldValue";
+
+describe("graceLeftMs", () => {
+  it("counts from the moment there was somebody to answer", () => {
+    expect(graceLeftMs(0, 3_000)).toBe(FIRST_SNAPSHOT_MAX_WAIT_MS - 3_000);
+    expect(graceLeftMs(0, 60_000)).toBe(0);
+    // The page opened long before the computer's server came up (window first).
+    expect(graceLeftMs(59_000, 60_000)).toBe(FIRST_SNAPSHOT_MAX_WAIT_MS - 1_000);
+  });
+
+  it("never runs out while the server isn't up yet", () => {
+    expect(graceLeftMs(null, 600_000)).toBe(Infinity);
+  });
+});
 
 describe("isFirstSnapshotPending", () => {
   it("waits while a known computer hasn't sent its chats", () => {

@@ -2,6 +2,7 @@
 /**
  * Where the seconds of a launch go: starts the REAL built app a few times and
  * prints when each step happened. Needs a display (`xvfb-run -a` on Linux).
+ * One launch before them is not counted: people start the app they already have.
  *
  *   node scripts/window-launch-timing.mjs [--runs=3] [--server-delay=0,8000] [--env=NAME=value] [--window-first]
  *
@@ -33,12 +34,12 @@ const env = Object.fromEntries(
 requireBuild();
 const cloud = await startCloudStub();
 
-async function measure(delay) {
-  const workspace = createWorkspace("timing", {
-    windowFirst: process.argv.includes("--window-first"),
-  });
+const inPage = (page, check) => page.evaluate(check);
+const mounted = () => document.documentElement.dataset.unoMounted === "1";
+
+async function measure(workspace, port, delay) {
   const run = await launchApp(workspace, {
-    port: await pickFreePort(),
+    port,
     cloudUrl: cloud.url,
     serverDelayMs: delay,
     env,
@@ -51,35 +52,49 @@ async function measure(delay) {
       await waitFor(name, probe, 60_000, 20);
       steps[name] = run.since();
     };
-    await mark("first paint (splash or app)", () =>
-      page.evaluate(() => performance.getEntriesByName("first-contentful-paint").length > 0),
-    );
-    await mark("app mounted", () =>
-      page.evaluate(() => document.documentElement.dataset.unoMounted === "1"),
-    );
-    await mark("window shown", () =>
-      run.app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().some((w) => w.isVisible()),
+    await Promise.all([
+      mark("window shown", () =>
+        run.app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().some((w) => w.isVisible()),
+        ),
       ),
-    );
-    await mark("server session", () =>
-      page.evaluate(
-        async () => (await fetch("/api/auth/session").then((r) => r.json())).authenticated === true,
+      mark("first paint (splash or app)", () =>
+        inPage(page, () => performance.getEntriesByName("first-contentful-paint").length > 0),
       ),
-    );
+      mark("can type a message", () =>
+        inPage(page, () => {
+          const composer = document.querySelector('[data-testid="home-composer"]');
+          return composer !== null && document.getElementById("boot-shell") === null;
+        }),
+      ),
+      mark("app confirmed by the server", () => inPage(page, mounted)),
+      mark("signed in", () =>
+        inPage(
+          page,
+          async () =>
+            (await fetch("/api/auth/session").then((r) => r.json())).authenticated === true,
+        ),
+      ),
+    ]);
     Object.assign(steps, launchSteps(workspace, run.startedAt));
     return steps;
   } finally {
     await run.close();
-    workspace.cleanup();
   }
 }
 
+const workspace = createWorkspace("timing", {
+  windowFirst: process.argv.includes("--window-first"),
+});
+const port = await pickFreePort();
 const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
 try {
+  await measure(workspace, port, 0);
   for (const delay of delays) {
     const results = [];
-    for (let index = 0; index < runs; index += 1) results.push(await measure(delay));
+    for (let index = 0; index < runs; index += 1) {
+      results.push(await measure(workspace, port, delay));
+    }
     console.log(`\nserver held for ${delay} ms, median of ${runs}:`);
     const names = Object.keys(results[0]).toSorted(
       (a, b) => median(results.map((r) => r[a])) - median(results.map((r) => r[b])),
@@ -92,5 +107,6 @@ try {
     }
   }
 } finally {
+  workspace.cleanup();
   await cloud.close();
 }

@@ -8,9 +8,11 @@
  *
  * Imitations, not the real thing: a slow server is held before its first line,
  * a computer's sleep is SIGSTOP + the `resume` event, an older server is this
- * one with the shell's channel taken away.
+ * one with the shell's channel taken away. The "network" scenarios are real but
+ * need their own network namespace (Linux; see .github/workflows/window-first.yml).
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -29,6 +31,8 @@ import {
 } from "./lib/desktop-e2e.mjs";
 
 const logDir = process.env.WINDOW_FIRST_E2E_LOG_DIR;
+/** Inside an own network namespace (see the workflow): a real network to take away. */
+const ownNetwork = process.env.WINDOW_FIRST_E2E_OWN_NETWORK === "1";
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -58,7 +62,141 @@ const oneServer = async (run) => {
   return pids[0];
 };
 
+const visible = (page, testId) =>
+  page.evaluate((id) => {
+    const element = document.querySelector(`[data-testid="${id}"]`);
+    return element !== null && element.getClientRects().length > 0;
+  }, testId);
+const sees = (page, testId, timeoutMs = 15_000) =>
+  waitFor(`${testId} on screen`, () => visible(page, testId), timeoutMs, 50);
+const text = (page, testId) =>
+  page.evaluate((id) => document.querySelector(`[data-testid="${id}"]`)?.innerText ?? "", testId);
+const windowShown = (run) =>
+  run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible()));
+const setNetwork = (up) =>
+  execFileSync("ip", ["link", "set", "uno-e2e", up ? "up" : "down"], { stdio: "inherit" });
+
 const scenarios = {
+  async "first start: says that it starts"({ start, shot }) {
+    const run = await start({ serverDelayMs: 8_000 });
+    const page = await mainPage(run);
+    await sees(page, "window-first-starting");
+    await waitFor("words about the start", async () =>
+      /Starting/.test(await text(page, "window-first-starting")),
+    );
+    assert(await windowShown(run), "the window is not shown to the person");
+    assert((await hands(page)).status === "starting", "the server was there already");
+    await shot(page, "first-start");
+    await mounted(page);
+    assert(!(await visible(page, "window-first-starting")), "still says that it starts");
+    await sees(page, "home-composer");
+    await shot(page, "first-start-ready");
+  },
+
+  async "later start: the app at once, the server after"({ start, shot }) {
+    const port = await pickFreePort();
+    const first = await start({ port });
+    await mounted(await mainPage(first));
+    await first.close();
+
+    const run = await start({ port, serverDelayMs: 10_000 });
+    const page = await mainPage(run);
+    await markPage(page);
+    await sees(page, "home-composer");
+    const usable = run.since();
+    await page.fill('[data-testid="home-composer"]', "typed before the server");
+    assert((await hands(page)).status === "starting", "the server was there already");
+    assert(await windowShown(run), "the window is not shown to the person");
+    await waitFor("Starting… in the computer chip", async () =>
+      /Starting/.test(await page.evaluate(() => document.body.innerText)),
+    );
+    await shot(page, "later-start");
+    assert(
+      await page.evaluate(() => document.documentElement.dataset.unoMounted !== "1"),
+      "called confirmed before the server answered",
+    );
+    await mounted(page);
+    await waitFor("the chip says nothing again", async () =>
+      page.evaluate(() => !/Starting…/.test(document.body.innerText)),
+    );
+    assert(await samePage(page), "the page was reloaded on the way");
+    const typed = await page.inputValue('[data-testid="home-composer"]');
+    assert(typed === "typed before the server", `the text is gone: ${JSON.stringify(typed)}`);
+    assert(await signedIn(page), "not signed in");
+    await shot(page, "later-start-ready");
+    return { usable };
+  },
+
+  async "later start, but it is another computer now"({ start, workspace }) {
+    const port = await pickFreePort();
+    const first = await start({ port });
+    const page = await mainPage(first);
+    await mounted(page);
+    const remembered = (target) =>
+      target.evaluate(
+        () => JSON.parse(localStorage.getItem("uno:window-first:computer") ?? "{}").environmentId,
+      );
+    const before = await remembered(page);
+    assert(before, "nothing remembered after the first start");
+    await first.close();
+    rmSync(join(workspace.stateDir, "environment-id"));
+
+    const run = await start({ port, serverDelayMs: 5_000 });
+    const second = await mainPage(run);
+    await sees(second, "home-composer");
+    await markPage(second);
+    await waitFor("the page starts over", async () => !(await samePage(second)), 30_000);
+    await mounted(second);
+    const after = await remembered(second);
+    assert(after && after !== before, "still remembers the computer that is gone");
+  },
+
+  async "open app: the server is gone for good, then back"({ start, workspace, shot }) {
+    const run = await start();
+    const page = await mainPage(run);
+    await mounted(page);
+    await sees(page, "home-composer");
+    await markPage(page);
+    setServerKind(workspace, "broken", true);
+    process.kill(await oneServer(run), "SIGKILL");
+    await handsAre(page, "restarting", 5_000);
+    await page.fill('[data-testid="home-composer"]', "typed while it was away");
+    await sees(page, "hands-down-notice", 45_000);
+    assert(/several times/.test(await text(page, "hands-down-notice")), "the reason is not said");
+    await shot(page, "server-gone");
+    setServerKind(workspace, "broken", false);
+    await page.click('[data-testid="hands-down-notice"] button:has-text("Try again")');
+    await handsAre(page, "ready");
+    await waitFor("the notice is gone", async () => !(await visible(page, "hands-down-notice")));
+    assert(await samePage(page), "the page was reloaded");
+    const typed = await page.inputValue('[data-testid="home-composer"]');
+    assert(typed === "typed while it was away", `the text is gone: ${JSON.stringify(typed)}`);
+    assert(await signedIn(page), "signed out");
+  },
+
+  async "network: starts without any, keeps working when it comes and goes"({ start, shot }) {
+    if (!ownNetwork) return "skipped: needs its own network namespace";
+    setNetwork(false);
+    const run = await start();
+    const page = await mainPage(run);
+    await mounted(page);
+    await markPage(page);
+    const online = () => page.evaluate(() => navigator.onLine);
+    assert((await online()) === false, "the network was there");
+    const server = await oneServer(run);
+    await sees(page, "home-composer");
+    await shot(page, "no-network");
+    for (const up of [true, false, true]) {
+      setNetwork(up);
+      await waitFor(`online: ${up}`, async () => (await online()) === up);
+      await sleep(2_000);
+      assert(await signedIn(page), "the computer's own server is not reached");
+      assert((await hands(page)).status === "ready", "the network changed the server's state");
+    }
+    assert((await oneServer(run)) === server, "the server was restarted");
+    assert(await samePage(page), "the page was reloaded");
+  },
+
   async "opens before the server"({ start, workspace }) {
     const run = await start({ serverDelayMs: 6_000 });
     const page = await mainPage(run);
@@ -82,7 +220,8 @@ const scenarios = {
     process.kill(await oneServer(run), "SIGKILL");
     await handsAre(page, "restarting", 5_000);
     const second = await run.app.evaluate(async ({ BrowserWindow }) => {
-      const response = await fetch(BrowserWindow.getAllWindows()[0].webContents.getURL());
+      const pages = BrowserWindow.getAllWindows().map((window) => window.webContents.getURL());
+      const response = await fetch(pages.find((url) => url.startsWith("http") && !url.includes("/summon")));
       return { status: response.status, html: (await response.text()).includes("/assets2/") };
     });
     assert(second.status === 200 && second.html, "no page while the server is away");
@@ -106,7 +245,7 @@ const scenarios = {
     assert(await signedIn(page), "signed out");
   },
 
-  async "server cannot start, then can"({ start, workspace }) {
+  async "server cannot start, then can"({ start, workspace, shot }) {
     setServerKind(workspace, "broken", true);
     const run = await start();
     const page = await mainPage(run);
@@ -119,8 +258,12 @@ const scenarios = {
     );
     assert(workspace.readSettings().uno2Enabled === true, "2.0 was switched off");
     assert(!run.exited(), "the app quit");
+    await waitFor("a way out", async () =>
+      /Try again/.test(await text(page, "window-first-starting")),
+    );
+    await shot(page, "cannot-start");
     setServerKind(workspace, "broken", false);
-    await page.evaluate(() => window.desktopBridge.hands.retry());
+    await page.click('[data-testid="window-first-starting"] button:has-text("Try again")');
     await handsAre(page, "ready");
     await mounted(page);
     await oneServer(run);
@@ -183,6 +326,11 @@ async function play(name, cloud) {
   try {
     const details = await scenarios[name]({
       workspace,
+      shot: async (page, file) => {
+        if (!logDir) return;
+        mkdirSync(logDir, { recursive: true });
+        await page.screenshot({ path: join(logDir, `${file}.png`) });
+      },
       start: async ({ serverDelayMs = 0, windowFirst = true, port } = {}) => {
         const settings = { ...workspace.readSettings(), windowFirst };
         writeFileSync(workspace.settingsPath, JSON.stringify(settings));

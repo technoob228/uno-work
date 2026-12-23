@@ -23,6 +23,7 @@ import { useReconnectEnvironment } from "../../../hooks/useReconnectEnvironment"
 import { isEconomyGateHeld, subscribeEconomyGate } from "../../../rpc/economyGate";
 import { useWsConnectionStatus } from "../../../rpc/wsConnectionState";
 import { useEconomyPill, wakeEconomyComputer } from "../../economy/EconomyPresence";
+import { retryHands, useHands } from "../../../windowFirst/hands";
 import { toastManager } from "../../ui/toast";
 import { reconnectPrimaryNow } from "../../WebSocketConnectionSurface";
 import {
@@ -61,9 +62,13 @@ type Facts = Omit<ConnectionFacts, "now" | "confirmingRestart">;
 function usePrimaryFacts(): Facts {
   const ws = useWsConnectionStatus();
   const economy = useEconomyPill();
+  const hands = useHands();
+  const handsAway =
+    hands !== null && hands.status !== "ready" ? { ...hands, status: hands.status } : null;
   return {
+    hands: handsAway,
     link:
-      ws.phase === "connected"
+      ws.phase === "connected" && !handsAway
         ? "connected"
         : ws.hasConnected || ws.phase === "disconnected"
           ? "down"
@@ -230,6 +235,10 @@ export function useComputerConnection(
             reconnectInMs,
           );
         });
+        return;
+      }
+      if (action === "start") {
+        retryHands();
         return;
       }
       if (action === "wake") {

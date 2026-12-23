@@ -256,6 +256,7 @@ function markRank(live: Live | null, asleep: boolean): MarkRank {
       return live.strained ? 1 : 2;
     case "connecting":
     case "waking":
+    case "starting":
     case "no-network":
       return 2;
     case "reconnecting":
@@ -263,6 +264,7 @@ function markRank(live: Live | null, asleep: boolean): MarkRank {
     case "sign-in":
     // Online, but Uno Work on it isn't answering: amber, like the dot (0.0.189).
     case "not-responding":
+    case "not-started":
       return 1;
     case "lost":
       return 0;

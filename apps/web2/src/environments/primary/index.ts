@@ -1,4 +1,5 @@
 export {
+  askPrimaryEnvironmentDescriptor,
   getPrimaryKnownEnvironment,
   readPrimaryEnvironmentDescriptor,
   resetPrimaryEnvironmentDescriptorForTests,

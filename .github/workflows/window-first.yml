@@ -57,6 +57,21 @@ jobs:
       - name: Scenarios (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node scripts/window-first-e2e.mjs
+      # A network of its own, so that it can really go away without the runner losing its own.
+      - name: Network scenarios (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          WINDOW_FIRST_E2E_OWN_NETWORK: "1"
+        run: |
+          sudo --preserve-env env "PATH=$PATH" "HOME=$HOME" unshare --net bash -euc '
+            ip link set lo up
+            ip link add uno-e2e type dummy
+            ip addr add 10.99.0.2/24 dev uno-e2e
+            ip link set uno-e2e up
+            ip route add default via 10.99.0.1
+            xvfb-run --auto-servernum node scripts/window-first-e2e.mjs network:
+          '
+          sudo chown -R "$USER" window-first-logs || true
       - name: Scenarios (macOS)
         if: runner.os == 'macOS'
         run: node scripts/window-first-e2e.mjs
@@ -67,7 +82,7 @@ jobs:
           run node scripts/window-launch-timing.mjs --runs=3 --server-delay=0,8000
           run node scripts/window-launch-timing.mjs --runs=3 --server-delay=0,8000 --window-first
       - uses: actions/upload-artifact@v7
-        if: ${{ failure() }}
+        if: ${{ !cancelled() }}
         with:
           name: window-first-logs-${{ matrix.os }}
           path: window-first-logs
