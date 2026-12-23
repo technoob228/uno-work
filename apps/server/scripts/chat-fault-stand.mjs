@@ -827,21 +827,26 @@ const scenarios = {
 
   /**
    * A message comes while the agent is at a long command, and the server goes
-   * down before the agent got to it. Codex only: its stand-in holds the message
+   * down, or the agent dies, before the agent got to it. Codex only: its stand-in holds the message
    * back as the real agents do.
    */
   async joined(c, check) {
     if (!NAMES.includes("codex")) return;
-    for (const signal of ["SIGTERM", "SIGKILL"]) {
+    const ends = {
+      SIGTERM: "after an update the agent hears what came while it worked",
+      SIGKILL: "after a crash the chat says what the agent may have missed",
+      agent: "an agent whose process died hears it when it goes on",
+    };
+    for (const signal of Object.keys(ends)) {
       const threadId = await c.create("codex", `joined ${signal}`);
       await c.say(threadId, "work 6 FIRST");
       await sleep(2000);
       const id = await c.say(threadId, "say SECOND");
       await sleep(1000);
       const before = c.journal().length;
-      await c.stop(signal);
+      if (signal !== "agent") await c.stop(signal);
       c.killAgents();
-      await c.start();
+      if (signal !== "agent") await c.start();
       const heard = async () => {
         const { threads } = await c.snapshot();
         const thread = threads.find((entry) => entry.id === threadId);
@@ -862,10 +867,8 @@ const scenarios = {
         now = await heard();
       }
       check(
-        signal === "SIGTERM"
-          ? "codex: after an update the agent hears what came while it worked"
-          : "codex: after a crash the chat says what the agent may have missed",
-        signal === "SIGTERM" ? now.agent && !now.chat : now.chat && !now.agent,
+        `codex: ${ends[signal]}`,
+        signal === "SIGKILL" ? now.chat && !now.agent : now.agent && !now.chat,
         JSON.stringify(now),
       );
     }

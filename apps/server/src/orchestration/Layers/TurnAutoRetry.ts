@@ -1,8 +1,14 @@
-import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { isPlanLimitText } from "@t3tools/shared/planLimitRules";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
 import {
   decideTurnAutoRetry,
+  restartNoteUnseen,
   turnAutoRetryNoteBody,
   type TurnAutoRetryDecision,
 } from "@t3tools/shared/turnErrorRetry";
@@ -15,6 +21,8 @@ import {
 import { systemCommandOrigin } from "../commandOrigin.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
 import { patientEngine } from "../patientDispatch.ts";
+import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
+import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import {
   TURN_AUTO_RETRY_COMMAND_PREFIX,
@@ -22,6 +30,7 @@ import {
   TurnAutoRetry,
   type TurnAutoRetryShape,
 } from "../Services/TurnAutoRetry.ts";
+import { maybeUnseen } from "../unseenMessages.ts";
 
 type ScheduledRetry = Extract<TurnAutoRetryDecision, { retry: true }>;
 
@@ -72,6 +81,7 @@ export const makeTurnAutoRetryLayer = (options: TurnAutoRetryLayerOptions = {}) 
     Effect.gen(function* () {
       const engine = patientEngine(yield* OrchestrationEngineService);
       const projections = yield* ProjectionSnapshotQuery;
+      const turnRepository = yield* ProjectionTurnRepository;
       const layerScope = yield* Scope.Scope;
       const chains = new Map<string, ChainState>();
       const delayOf = options.delayMs ?? ((decision: ScheduledRetry) => decision.delayMs);
@@ -119,6 +129,27 @@ export const makeTurnAutoRetryLayer = (options: TurnAutoRetryLayerOptions = {}) 
           });
         });
 
+      /** What went with the agent's process; an agent that still runs has it. */
+      const lostWithAgent = (threadId: ThreadId, decision: ScheduledRetry) =>
+        Effect.gen(function* () {
+          if (decision.kind !== "agent-stopped") return [];
+          const thread = Option.getOrNull(yield* projections.getThreadDetailById(threadId));
+          const turnId = thread?.latestTurn?.turnId;
+          if (!thread || !turnId) return [];
+          const turns = yield* turnRepository.listByThreadId({ threadId });
+          return maybeUnseen(thread.messages, turns, turnId);
+        }).pipe(
+          // The turn goes on without it rather than not at all.
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(cause)
+              : Effect.logWarning("turn auto-retry: could not read what the agent missed", {
+                  threadId,
+                  cause: Cause.pretty(cause),
+                }).pipe(Effect.as([])),
+          ),
+        );
+
       const send = (threadId: ThreadId, decision: ScheduledRetry, error: string) =>
         Effect.gen(function* () {
           const chain = chains.get(threadId);
@@ -140,6 +171,7 @@ export const makeTurnAutoRetryLayer = (options: TurnAutoRetryLayerOptions = {}) 
             chains.delete(threadId);
             return;
           }
+          const unseen = yield* lostWithAgent(threadId, decision);
           const createdAt = new Date().toISOString();
           yield* engine.dispatch(
             {
@@ -149,8 +181,15 @@ export const makeTurnAutoRetryLayer = (options: TurnAutoRetryLayerOptions = {}) 
               message: {
                 messageId: MessageId.make(crypto.randomUUID()),
                 role: "user",
-                text: `${UNO_WORK_NOTE_PREFIX}${turnAutoRetryNoteBody(decision)}`,
-                attachments: [],
+                text: [
+                  `${UNO_WORK_NOTE_PREFIX}${turnAutoRetryNoteBody(decision)}`,
+                  ...(unseen.length > 0
+                    ? [restartNoteUnseen(unseen.map((message) => message.text))]
+                    : []),
+                ].join(" "),
+                attachments: unseen
+                  .flatMap((message) => message.attachments ?? [])
+                  .slice(-PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
               },
               runtimeMode: shell.runtimeMode,
               interactionMode: shell.interactionMode,
@@ -244,6 +283,6 @@ export const makeTurnAutoRetryLayer = (options: TurnAutoRetryLayerOptions = {}) 
 
       return { onTurnFailed, onTurnSucceeded, isPending, start } satisfies TurnAutoRetryShape;
     }),
-  );
+  ).pipe(Layer.provide(ProjectionTurnRepositoryLive));
 
 export const TurnAutoRetryLive = makeTurnAutoRetryLayer();

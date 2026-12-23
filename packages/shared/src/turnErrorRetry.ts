@@ -224,10 +224,10 @@ export const RESTART_NOTE_WAS_WAITING =
   "You were waiting for the person's answer or approval, and it did not come: ask again, don't decide for them.";
 
 /**
- * Added to either note: what was sent to the agent while it worked. Claude and
- * Codex keep such a message in memory until their next step (behind a long
- * command that is minutes), and a restart takes it with them; tried with both,
- * 23.12. Whether they got to it can't be told, hence the last sentence.
+ * Added to either note, and to the one after an agent's process died: what was
+ * sent to the agent while it worked. Claude and Codex keep such a message in
+ * memory until their next step (behind a long command that is minutes), and it
+ * goes with their process; tried with both, 23.12. Whether they got to it can't be told, hence the last sentence.
  */
 export function restartNoteUnseen(messages: ReadonlyArray<string>): string {
   const texts = messages

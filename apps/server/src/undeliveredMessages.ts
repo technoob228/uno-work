@@ -33,6 +33,7 @@ import { isBetweenChats } from "./orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProviderCommandReactor } from "./orchestration/Services/ProviderCommandReactor.ts";
+import { maybeUnseen } from "./orchestration/unseenMessages.ts";
 import {
   type ProjectionTurn,
   ProjectionTurnRepository,
@@ -117,35 +118,6 @@ const sentAgain = (row: AcceptedTurnStart) =>
         message !== undefined && later.some((other) => isSameMessage(message, other)),
     ),
   );
-
-/**
- * What came to a chat while the turn `turnId` ran and the agent may not have
- * read. An answer that begins after a message may still be one the agent was
- * at when it came; the second one is not.
- */
-export const maybeUnseen = (
-  messages: ReadonlyArray<OrchestrationMessage>,
-  turns: ReadonlyArray<ProjectionTurn>,
-  turnId: string,
-): ReadonlyArray<OrchestrationMessage> => {
-  const asked = turns.find((turn) => turn.turnId === turnId)?.pendingMessageId ?? null;
-  const from = messages.findIndex((message) =>
-    asked === null ? message.turnId === turnId : message.id === asked,
-  );
-  if (from < 0) return [];
-  // Without a turn yet it is the last request only: the message joined this one.
-  const ofTurns = new Set(
-    turns.flatMap((turn) => (turn.turnId === null ? [] : [turn.pendingMessageId])),
-  );
-  const unseen: OrchestrationMessage[] = [];
-  let answers = 0;
-  for (const message of messages.slice(from + 1).toReversed()) {
-    if (message.role === "assistant") answers += 1;
-    if (answers > 1) break;
-    if (message.role === "user" && !ofTurns.has(message.id)) unseen.unshift(message);
-  }
-  return unseen;
-};
 
 /** The chats whose turn this restart cut off, with what came during it. */
 const readUnseen = (waiting: ReadonlySet<string>) =>

@@ -630,6 +630,53 @@ describe("ProviderRuntimeIngestion", () => {
       });
     };
 
+    // Codex and Claude hold it in memory until their next step (unseenMessages.ts).
+    it("an agent whose process died hears what came while it worked", async () => {
+      const harness = await createHarness({ autoRetryDelayMs: 20 });
+      const say = (text: string) =>
+        Effect.runPromise(
+          harness.engine.dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.make(`cmd-say-${text}`),
+            threadId: asThreadId("thread-1"),
+            message: {
+              messageId: MessageId.make(`message-${text}`),
+              role: "user",
+              text,
+              attachments: [],
+            },
+            interactionMode: "default",
+            runtimeMode: "full-access",
+            createdAt: new Date().toISOString(),
+          }),
+        );
+      const emit = (type: "turn.started" | "turn.completed", payload?: Record<string, unknown>) =>
+        harness.emit({
+          type,
+          eventId: asEventId(`evt-${type}`),
+          provider: ProviderDriverKind.make("codex"),
+          threadId: asThreadId("thread-1"),
+          createdAt: new Date().toISOString(),
+          turnId: asTurnId("turn-1"),
+          ...(payload ? { payload } : {}),
+        } as never);
+      await say("Build it");
+      emit("turn.started");
+      await harness.drain();
+      await say("And the tests too");
+      emit("turn.completed", {
+        state: "failed",
+        errorMessage: "Codex App Server exited with code 137.",
+      });
+      const thread = await waitForThread(harness.readModel, (entry) =>
+        entry.messages.some((message) => message.text.startsWith("(Uno Work) Your process")),
+      );
+      const note = thread.messages.at(-1)?.text ?? "";
+      expect(note).toContain("(automatic retry 1 of 2)");
+      expect(note).toContain("And the tests too");
+      expect(note).not.toContain("Build it");
+    });
+
     it("keeps the thread working, continues it by itself, and settles when the retry succeeds", async () => {
       const harness = await createHarness({ autoRetryDelayMs: 150 });
       failTurn(harness, "turn-1");
