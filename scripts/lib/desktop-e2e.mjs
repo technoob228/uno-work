@@ -7,7 +7,7 @@
  * `uno2-switch-electron-e2e.mjs` is older and keeps its own copy of these
  * helpers; new scripts import this file.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
@@ -16,6 +16,7 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 export const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 export const desktopMainEntry = join(repoRoot, "apps/desktop/dist-electron/main.cjs");
@@ -269,6 +270,20 @@ if (process.env.ELECTRON_RUN_AS_NODE === "1") {
   process.env.NODE_OPTIONS = "--require=" + __filename;
   const { app } = require("electron");
   app.once("ready", () => note("shell ready"));
+  // Playwright hands over the output only once the app has started: what was said before is here.
+  for (const level of ["info", "warn", "error"]) {
+    const say = console[level];
+    console[level] = (...words) => {
+      fs.appendFileSync(${JSON.stringify(join(workspace.root, "shell.log"))}, Date.now() + " " + require("node:util").format(...words) + "\\n");
+      say(...words);
+    };
+  }
+  // A page whose view nobody holds is collected some day. Here: at once.
+  if (process.env.UNO_E2E_COLLECT_GARBAGE === "1") {
+    require("node:v8").setFlagsFromString("--expose-gc");
+    const collect = require("node:vm").runInNewContext("gc");
+    app.on("web-contents-created", () => setTimeout(collect, 1));
+  }
   app.on("browser-window-created", () => note("window created"));
   // How a quit went, for the log of a run that did not end: which step was the last one.
   const { BrowserWindow } = require("electron");
@@ -304,6 +319,12 @@ export function launchSteps(workspace, startedAt) {
   return steps;
 }
 
+/** What the shell said in every launch, from its first moment. */
+export function shellLog(workspace) {
+  const file = join(workspace.root, "shell.log");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
+
 /** Every step of every quit, for a log. */
 export function quitTrail(workspace) {
   const file = join(workspace.root, "quit.log");
@@ -319,6 +340,15 @@ const openApps = new Set();
 process.on("exit", () => {
   for (const pid of openApps) killTree(pid, "SIGKILL");
 });
+
+/** The main thread of a process that should be gone by now (macOS only: `sample` is there). */
+async function whatItDoes(pid) {
+  if (process.platform !== "darwin") return "";
+  const { stdout } = await promisify(execFile)("sample", [String(pid), "1"]).catch((error) => ({
+    stdout: String(error),
+  }));
+  return stdout.split("\n").slice(0, 90).join("\n");
+}
 
 /**
  * `serverDelayMs` holds the server process before its first line runs: an
@@ -401,7 +431,15 @@ export async function launchApp(
       const quit =
         child.exitCode !== null ||
         child.signalCode !== null ||
-        (await Promise.race([gone, sleep(15_000).then(() => false)]));
+        (await Promise.race([gone, sleep(5_000).then(() => false)])) ||
+        (await Promise.race([
+          whatItDoes(pid).then((stack) => {
+            lines.push({ at: Date.now() - startedAt, line: `[e2e] still quitting:\n${stack}` });
+            return gone;
+          }),
+          gone,
+          sleep(10_000).then(() => false),
+        ]));
       lines.push({
         at: Date.now() - startedAt,
         line: `[e2e] ${quit ? "quit" : "KILLED: did not quit"} after ${Date.now() - askedAt} ms`,

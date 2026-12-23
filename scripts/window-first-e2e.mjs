@@ -29,6 +29,7 @@ import {
   serverPids,
   setServerDelay,
   setServerKind,
+  shellLog,
   sleep,
   startCloudStub,
   waitFor,
@@ -619,6 +620,7 @@ async function play(name, cloud) {
           port: port ?? (await pickFreePort()),
           cloudUrl: (own ?? cloud).url,
           serverDelayMs,
+          env: { UNO_E2E_COLLECT_GARBAGE: "1" },
         });
         runs.push(run);
         return run;
@@ -632,7 +634,10 @@ async function play(name, cloud) {
     }
     if (run && !run.exited()) await run.close();
     assert(!runs.some((each) => each.closed()?.forced), "the app did not quit");
-    return { name, ok: true, ms: Date.now() - startedAt, details };
+    const quits = runs.map((each) => each.closed()?.ms ?? null);
+    const slow = runs.map((each) => each.output().split("[e2e] still quitting:")[1]).find(Boolean);
+    if (slow) console.log(`${name}: quits slowly\n${slow}`);
+    return { name, ok: true, ms: Date.now() - startedAt, details, quits };
   } catch (error) {
     const boxes = errorBoxes(workspace);
     if (boxes.length > 0) error.message += `\n${boxes.join("\n")}`;
@@ -650,6 +655,7 @@ async function play(name, cloud) {
           error?.stack ?? error,
           ...runs.map((each, index) => `--- start ${index + 1}\n${each.output()}`),
           `--- quits\n${quitTrail(workspace)}`,
+          `--- what the shell said\n${shellLog(workspace)}`,
           workspace.log(),
         ].join("\n\n"),
       );
@@ -676,7 +682,9 @@ await Promise.all(
     for (let name = queue.shift(); name; name = queue.shift()) {
       const result = await play(name, cloud);
       results.push(result);
-      const details = result.details ? ` ${JSON.stringify(result.details)}` : "";
+      const details =
+        (result.details ? ` ${JSON.stringify(result.details)}` : "") +
+        (result.quits ? ` quits: ${result.quits.join(", ")} ms` : "");
       console.log(`${result.ok ? "ok  " : "FAIL"} ${name} (${result.ms} ms)${details}`);
       if (!result.ok) console.log(result.error);
     }
