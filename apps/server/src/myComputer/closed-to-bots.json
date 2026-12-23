@@ -195,13 +195,8 @@
     ".cursor/mcp.json",
     ".git"
   ],
-  "home": [
-    "Library"
-  ],
-  "homeOpen": [
-    "Library/Mobile Documents",
-    "Library/CloudStorage"
-  ],
+  "home": ["Library"],
+  "homeOpen": ["Library/Mobile Documents", "Library/CloudStorage"],
   "absolute": [
     "/etc/ssh",
     "/etc/shadow",
@@ -247,9 +242,7 @@
     "^(tokens?|api[ ._-]?keys?)\\.(json|ya?ml|toml|csv|txt|ini|md)$",
     "(^|[._-])key\\.json$"
   ],
-  "namesOpen": [
-    "^\\.env[._-](example|sample|template|dist|defaults)$"
-  ],
+  "namesOpen": ["^\\.env[._-](example|sample|template|dist|defaults)$"],
   "examples": {
     "closed": [
       "~/projects/a/.env",
