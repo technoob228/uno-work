@@ -1278,6 +1278,7 @@ export function makeOpenCodeAdapter(
     interface SharedOpenCodeServer {
       readonly url: string;
       readonly exitCode: Effect.Effect<number, never>;
+      readonly endedBecause?: Effect.Effect<string | null>;
       readonly events: SessionEventHub<OpenCodeSubscribedEvent>;
     }
     const serverPool =
@@ -1301,6 +1302,7 @@ export function makeOpenCodeAdapter(
         return {
           url: server.url,
           exitCode: server.exitCode,
+          ...(server.endedBecause ? { endedBecause: server.endedBecause } : {}),
           events,
         } satisfies SharedOpenCodeServer;
       });
@@ -1570,7 +1572,7 @@ export function makeOpenCodeAdapter(
 
     const emitUnexpectedExit = Effect.fn("emitUnexpectedExit")(function* (
       context: OpenCodeSessionContext,
-      message: string,
+      seenAs: string,
     ) {
       // Atomic one-shot: two fibers can race here (the event-pump on stream
       // failure and the server-exit watcher). `getAndSet` flips the flag in
@@ -1579,6 +1581,9 @@ export function makeOpenCodeAdapter(
       if (yield* Ref.getAndSet(context.stopped, true)) {
         return;
       }
+      // Stopped by us for its memory: say that, not "the stream closed".
+      const endedBecause = context.server.endedBecause ? yield* context.server.endedBecause : null;
+      const message = endedBecause ?? seenAs;
       yield* completePromptIdle(context);
       const turnId = context.activeTurnId;
       sessions.delete(context.session.threadId);
@@ -2427,7 +2432,12 @@ export function makeOpenCodeAdapter(
                   startSharedServer(binaryPath, serverEnvironment),
                 );
                 yield* Scope.addFinalizer(sessionScope, lease.release);
-                server = { url: lease.value.url, exitCode: lease.value.exitCode, external: false };
+                server = {
+                  url: lease.value.url,
+                  exitCode: lease.value.exitCode,
+                  ...(lease.value.endedBecause ? { endedBecause: lease.value.endedBecause } : {}),
+                  external: false,
+                };
                 events = lease.value.events;
                 // The chat's id travels with it: its shells see it and the
                 // plugin labels its Uno AI gateway calls (`X-Uno-Thread`).

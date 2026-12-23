@@ -426,3 +426,11 @@ What a person sends is answered, or the chat says why not; a chat that says "wor
 - **A deaf agent:** no turn open and a message not taken in 2 minutes: the agent is ended, the chat says so.
 - **Thousands of chats:** a stop writes only the chats that had an agent; a chat's row is decoded again only when it changed (`rememberedRows.ts`).
 - **Live check:** `node apps/server/scripts/chat-fault-stand.mjs` (scripted Claude, Codex and ACP agents, broken at every point of a turn), `node apps/server/scripts/big-db-stand.mjs` (2500 chats).
+
+## The `opencode serve` helper (23.12)
+
+Other harnesses talk over stdin and end with the daemon; `opencode serve` listens on a port in a process group of its own. It takes about 1 GB, and in about one start out of seven it goes on growing by up to 350 MB a second some ten seconds after it has answered (seen at 33 GB; the cause is inside OpenCode, 1.18.32).
+
+- **Not started without need.** The model list is kept in `caches/<instance>.known-models.json` (`provider/openCodeKnownModels.ts`). Starts of the daemon and the 30-minute timer use it while the program, its config, sign-ins, keys and our version are the same, for a day at most (`checkProviderUnasked` in `makeManagedServerProvider.ts`). Refresh, an install and a sign-in always ask.
+- **Always ends.** The list is waited for 30 s. `provider/helperGuard.ts` starts the helper through `sh`, which leaves a watcher on our stdin pipe: the daemon is gone, so is the helper's group.
+- **Limited.** One process of the group may take half of the computer's memory, 1.5–4 GB (a poll: 2 GB), checked every second; over it the group is killed and the chat says why. `UNO_WORK_HELPER_MEMORY_LIMIT_MB` changes it, `0` turns it off. `ulimit` does not fit: Bun reserves 128 GB of address space. Linux also gets `oom_score_adj` 500. Windows has none of this.
