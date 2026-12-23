@@ -123,9 +123,14 @@ export interface ProjectionSnapshotQueryShape {
 
   /**
    * Read a single active thread detail snapshot by id.
+   *
+   * `recentActivitiesOnly` is for showing the chat: the newest activities plus
+   * every rare one. Anything that counts or reports over the whole chat (the
+   * transcript, assistant reports) must read it without the option.
    */
   readonly getThreadDetailById: (
     threadId: ThreadId,
+    options?: { readonly recentActivitiesOnly?: boolean },
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
 }
 

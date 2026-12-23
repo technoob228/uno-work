@@ -15,7 +15,10 @@ import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import { RepositoryIdentityResolver } from "../../project/Services/RepositoryIdentityResolver.ts";
 import { RepositoryIdentityResolverLive } from "../../project/Layers/RepositoryIdentityResolver.ts";
 import { ORCHESTRATION_PROJECTOR_NAMES } from "./ProjectionPipeline.ts";
-import { OrchestrationProjectionSnapshotQueryLive } from "./ProjectionSnapshotQuery.ts";
+import {
+  OrchestrationProjectionSnapshotQueryLive,
+  RECENT_THREAD_ACTIVITIES,
+} from "./ProjectionSnapshotQuery.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 
 const asProjectId = (value: string): ProjectId => ProjectId.make(value);
@@ -1073,6 +1076,55 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
         assert.equal(threadDetail.value.latestTurn?.state, "running");
         assert.equal(threadDetail.value.latestTurn?.startedAt, "2026-04-02T00:00:30.000Z");
       }
+    }),
+  );
+
+  it.effect("gives a window the newest activities and every rare one, not the whole chat", () =>
+    Effect.gen(function* () {
+      const snapshotQuery = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread-long");
+      const total = RECENT_THREAD_ACTIVITIES + 50;
+
+      yield* sql`DELETE FROM projection_threads`;
+      yield* sql`DELETE FROM projection_thread_activities`;
+      yield* sql`
+        INSERT INTO projection_threads (
+          thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
+          pending_approval_count, pending_user_input_count, has_actionable_proposed_plan,
+          created_at, updated_at
+        )
+        VALUES (
+          ${threadId}, 'project-1', 'Long', '{"provider":"codex","model":"gpt-5-codex"}',
+          'full-access', 'default', 0, 0, 0,
+          '2026-04-02T00:00:00.000Z', '2026-04-02T00:00:00.000Z'
+        )
+      `;
+      // Row 1 is an old page, row 2 an old question: both older than the newest rows.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${total})
+        INSERT INTO projection_thread_activities (
+          activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
+        )
+        SELECT
+          'long-' || i, ${threadId}, NULL, 'info',
+          CASE i WHEN 1 THEN 'html.render' WHEN 2 THEN 'user-input.requested' ELSE 'tool.updated' END,
+          'row', '{}', i, '2026-04-02T00:00:01.000Z'
+        FROM n
+      `;
+
+      const whole = Option.getOrThrow(yield* snapshotQuery.getThreadDetailById(threadId));
+      assert.equal(whole.activities.length, total);
+
+      const shown = Option.getOrThrow(
+        yield* snapshotQuery.getThreadDetailById(threadId, { recentActivitiesOnly: true }),
+      );
+      assert.equal(shown.activities.length, RECENT_THREAD_ACTIVITIES + 2);
+      assert.deepEqual(
+        shown.activities.slice(0, 3).map((activity) => activity.sequence),
+        [1, 2, 51],
+      );
+      assert.equal(shown.activities.at(-1)?.sequence, total);
     }),
   );
 

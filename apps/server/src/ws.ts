@@ -1510,7 +1510,7 @@ const makeWsRpcLayer = (
                   }
 
                   const readThreadDetail = projectionSnapshotQuery
-                    .getThreadDetailById(input.threadId)
+                    .getThreadDetailById(input.threadId, { recentActivitiesOnly: true })
                     .pipe(
                       Effect.mapError(
                         (cause) =>

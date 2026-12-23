@@ -66,6 +66,9 @@ function pendingForYouOfRow(raw: string | null | undefined) {
   return state === null ? {} : { pendingForYou: pendingForYouView(state) };
 }
 
+/** How many of a chat's newest activities a window gets when it opens the chat. */
+export const RECENT_THREAD_ACTIVITIES = 2_000;
+
 const decodeReadModel = Schema.decodeUnknownEffect(OrchestrationReadModel);
 const decodeShellSnapshot = Schema.decodeUnknownEffect(OrchestrationShellSnapshot);
 const decodeThread = Schema.decodeUnknownEffect(OrchestrationThread);
@@ -653,6 +656,55 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           created_at AS "createdAt"
         FROM projection_thread_activities
         WHERE thread_id = ${threadId}
+        ORDER BY
+          sequence ASC,
+          created_at ASC,
+          activity_id ASC
+      `,
+  });
+
+  // What a window gets of a long chat: the newest rows plus every rare one (a
+  // page, a question, an approval, a goal), however old. Only the kinds an agent
+  // writes by the thousand are cut. One chat had 61 000 rows, 126 MB, and each
+  // opening sent them all; the window itself keeps 500 (23.12.2026).
+  const listRecentThreadActivityRowsByThread = SqlSchema.findAll({
+    Request: ThreadIdLookupInput,
+    Result: ProjectionThreadActivityDbRowSchema,
+    execute: ({ threadId }) =>
+      sql`
+        SELECT
+          activity_id AS "activityId",
+          thread_id AS "threadId",
+          turn_id AS "turnId",
+          tone,
+          kind,
+          summary,
+          payload_json AS "payload",
+          sequence,
+          created_at AS "createdAt"
+        FROM projection_thread_activities
+        WHERE thread_id = ${threadId}
+          AND (
+            kind NOT IN (
+              'tool.started',
+              'tool.updated',
+              'tool.completed',
+              'task.started',
+              'task.progress',
+              'task.completed',
+              'context-window.updated'
+            )
+            OR activity_id IN (
+              SELECT activity_id
+              FROM projection_thread_activities
+              WHERE thread_id = ${threadId}
+              ORDER BY
+                sequence DESC,
+                created_at DESC,
+                activity_id DESC
+              LIMIT ${RECENT_THREAD_ACTIVITIES}
+            )
+          )
         ORDER BY
           sequence ASC,
           created_at ASC,
@@ -1642,7 +1694,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       } satisfies OrchestrationThreadShell);
     });
 
-  const getThreadDetailById: ProjectionSnapshotQueryShape["getThreadDetailById"] = (threadId) =>
+  const getThreadDetailById: ProjectionSnapshotQueryShape["getThreadDetailById"] = (
+    threadId,
+    options,
+  ) =>
     Effect.gen(function* () {
       const [
         threadRow,
@@ -1677,7 +1732,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             ),
           ),
         ),
-        listThreadActivityRowsByThread({ threadId }).pipe(
+        (options?.recentActivitiesOnly === true
+          ? listRecentThreadActivityRowsByThread({ threadId })
+          : listThreadActivityRowsByThread({ threadId })
+        ).pipe(
           Effect.mapError(
             toPersistenceSqlOrDecodeError(
               "ProjectionSnapshotQuery.getThreadDetailById:listActivities:query",
