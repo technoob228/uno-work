@@ -216,6 +216,8 @@ function useNewThreadState() {
           ...(hasBranchOption ? { branch: options?.branch ?? null } : {}),
           ...(hasWorktreePathOption ? { worktreePath: options?.worktreePath ?? null } : {}),
           ...(hasEnvModeOption ? { envMode: options?.envMode } : {}),
+          // Here with a kept draft only when that one is taken.
+          keepPrevious: true,
         });
         useStore.getState().setActiveEnvironmentId(projectRef.environmentId);
         return Promise.resolve();

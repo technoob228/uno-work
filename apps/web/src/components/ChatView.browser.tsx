@@ -2130,6 +2130,28 @@ describe("ChatView timeline estimator parity (full app)", () => {
       }
     });
 
+    it("isn't lost when an older draft, emptied by hand, takes the next card", async () => {
+      const mounted = await mountDraft("first words");
+      try {
+        await mounted.router.navigate({ to: "/" });
+        await waitForLayout();
+        await vi.waitFor(() => expect(home.launchers).not.toBeNull(), { timeout: 8_000 });
+        await home.launchers!.askInFolder("second words", "/repo/project");
+        await mounted.router.navigate({ to: "/draft/$draftId", params: { draftId: DRAFT } });
+        await waitForLayout();
+        useComposerDraftStore.getState().setPrompt(DRAFT, "");
+        await waitForLayout();
+        await home.launchers!.askInFolder("third words", "/repo/project");
+        await waitForLayout();
+        const words = Object.values(useComposerDraftStore.getState().draftsByThreadKey).map(
+          (draft) => draft.prompt,
+        );
+        expect(words).toEqual(expect.arrayContaining(["second words", "third words"]));
+      } finally {
+        await mounted.cleanup();
+      }
+    });
+
     it("lets its file go when the person discards it", async () => {
       const mounted = await mountDraft("Fill in the visa form");
       try {
