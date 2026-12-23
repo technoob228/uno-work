@@ -71,7 +71,11 @@ import * as nodePath from "node:path";
 import type { InboxPost } from "../inbox/inboxModel.ts";
 import type { ManagerCaller } from "../manager/Services/ManagerToolService.ts";
 import { ASKED_FOR_NOTE, refusalMessage } from "../unoWork/policy.ts";
-import { lateApprovalNote, queuedApprovalMessage } from "../personApproval.ts";
+import {
+  lateApprovalNote,
+  queuedApprovalMessage,
+  type LateApprovalResult,
+} from "../personApproval.ts";
 import type { ApprovalPlace } from "../personAsks/askWords.ts";
 import { askCardQuestion, newAskCardRequestId } from "./askCards.ts";
 import { assistantOfTokenLabel } from "./assistantAccess.ts";
@@ -191,7 +195,7 @@ export interface AssistantTeamDeps {
     readonly detail: string;
     readonly threadId: ThreadId | null;
     /** The person answered after the call returned `queued`. */
-    readonly later?: (outcome: "approved" | "denied" | "timeout") => Effect.Effect<void>;
+    readonly later?: (outcome: LateApprovalResult) => Effect.Effect<void>;
     /** Called before `queued` returns: where the person can answer. */
     readonly onQueued?: (place: ApprovalPlace) => void;
   }) => Effect.Effect<"approved" | "denied" | "timeout" | "queued">;

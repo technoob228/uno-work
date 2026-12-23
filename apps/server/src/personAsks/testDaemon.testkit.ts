@@ -11,11 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { Effect, Exit, Layer, Option, PubSub, Scope, Stream } from "effect";
 
-import {
-  BrowserBridge,
-  makeBrowserBridge,
-  type LateToolApprovalOutcome,
-} from "../browserBridge.ts";
+import { BrowserBridge, makeBrowserBridge } from "../browserBridge.ts";
 import { ServerConfig, type ServerConfigShape } from "../config.ts";
 import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { InboxService, makeInboxService } from "../inbox/InboxService.ts";
@@ -26,7 +22,11 @@ import {
 } from "../manager/Services/ConnectorNotify.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
-import { askPersonApproval, type PersonApprovalInput } from "../personApproval.ts";
+import {
+  askPersonApproval,
+  type LateApprovalResult,
+  type PersonApprovalInput,
+} from "../personApproval.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import type { AskReplay } from "./askStore.ts";
 import type { ApprovalPlace } from "./askWords.ts";
@@ -52,6 +52,8 @@ export interface TestDaemonInput {
   /** The messenger of this computer: the person's own bot, Uno's shared bot, or none. */
   readonly messenger?: "own-bot" | "shared-bot" | "none";
   readonly uno?: Record<string, unknown>;
+  /** How long a window here has the request to itself (5 ms). */
+  readonly answerHereFirstMs?: number;
   readonly replay?: (replay: AskReplay) => ReplayResult;
 }
 
@@ -141,12 +143,17 @@ export async function startDaemon(input: TestDaemonInput) {
   const context = await Effect.runPromise(Layer.buildWithScope(layer, scope));
   const run = <A, E>(
     effect: Effect.Effect<A, E, BrowserBridge | InboxService | PersonAsks>,
-  ): Promise<A> => Effect.runPromise(effect.pipe(Effect.provideContext(context)));
+    signal?: AbortSignal,
+  ): Promise<A> =>
+    Effect.runPromise(
+      effect.pipe(Effect.provideContext(context)),
+      signal === undefined ? undefined : { signal },
+    );
 
   const bridge = await run(BrowserBridge.asEffect());
   const inbox = await run(InboxService.asEffect());
   const asks = await run(PersonAsks.asEffect());
-  const services = { inbox, notify, asks, answerHereFirstMs: 5 };
+  const services = { inbox, notify, asks, answerHereFirstMs: input.answerHereFirstMs ?? 5 };
   if (input.windowOpen === true) {
     Effect.runFork(Stream.runDrain(bridge.stream).pipe(Scope.provide(scope)));
   }
@@ -162,9 +169,9 @@ export async function startDaemon(input: TestDaemonInput) {
     told,
     commands,
     replayed,
-    /** A tool call that needs the person's Allow, the way http.ts asks. */
-    ask: async (over: AskOverrides = {}) => {
-      const late: LateToolApprovalOutcome[] = [];
+    /** A tool call that needs the person's Allow, the way http.ts asks; `signal` cuts it off. */
+    ask: async (over: AskOverrides = {}, signal?: AbortSignal) => {
+      const late: LateApprovalResult[] = [];
       let place: ApprovalPlace | null = null;
       const outcome = await run(
         askPersonApproval(
@@ -185,6 +192,7 @@ export async function startDaemon(input: TestDaemonInput) {
           } as PersonApprovalInput,
           services,
         ),
+        signal,
       );
       return { outcome, late, place: place as ApprovalPlace | null };
     },
@@ -213,6 +221,8 @@ export async function startDaemon(input: TestDaemonInput) {
     /** The person presses Allow on this computer. */
     allow: (requestId: string) =>
       Effect.runPromise(bridge.completeToolApprovalById({ requestId, approved: true })),
+    decline: (requestId: string) =>
+      Effect.runPromise(bridge.completeToolApprovalById({ requestId, approved: false })),
     openRequestId: () => asks.list()[0]?.key ?? "",
     unread: async () =>
       (await Effect.runPromise(inbox.snapshot)).items.filter((item) => item.readAt === null),

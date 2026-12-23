@@ -108,8 +108,12 @@ import { diskUsedPct, resourceWarnings } from "../computerResources/resourceWarn
 import { WORK_SITES_PATH, parseWorkSites } from "../sites/workSites.ts";
 import type { InboxPost } from "../inbox/inboxModel.ts";
 import type { HtmlRenderReference, HtmlRenderSource } from "@t3tools/shared/htmlRender";
-import type { LateToolApprovalOutcome, ToolApprovalOutcome } from "../browserBridge.ts";
-import { lateApprovalNote, queuedApprovalMessage } from "../personApproval.ts";
+import type { ToolApprovalOutcome } from "../browserBridge.ts";
+import {
+  lateApprovalNote,
+  queuedApprovalMessage,
+  type LateApprovalResult,
+} from "../personApproval.ts";
 import type { ApprovalPlace } from "../personAsks/askWords.ts";
 import { McpContent, type McpServerDefinition } from "../mcp/mcpJsonRpc.ts";
 import {
@@ -404,7 +408,7 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
      * The person answered after the call returned `queued`: run the call
      * then (and tell the chat). Absent: the call waits for the answer.
      */
-    readonly later?: (outcome: LateToolApprovalOutcome) => Effect.Effect<void>;
+    readonly later?: (outcome: LateApprovalResult) => Effect.Effect<void>;
     /** The call as it came: what a restarted daemon runs on a late Allow. */
     readonly args?: Record<string, unknown>;
     /** Called before `queued` returns: where the person can answer. */
@@ -5921,7 +5925,7 @@ function lateRun(
   deps: UnoWorkToolDeps,
   title: string,
   run: Effect.Effect<unknown, UnoWorkToolError>,
-): ((outcome: LateToolApprovalOutcome) => Effect.Effect<void>) | undefined {
+): ((outcome: LateApprovalResult) => Effect.Effect<void>) | undefined {
   const tell = deps.tellChat;
   if (tell === undefined) return undefined;
   return (outcome) =>
@@ -6050,7 +6054,7 @@ function askPerson(
     readonly detail: string | undefined;
     readonly args: Record<string, unknown>;
     readonly clientAction?: ToolApprovalClientAction;
-    readonly later?: ((outcome: LateToolApprovalOutcome) => Effect.Effect<void>) | undefined;
+    readonly later?: ((outcome: LateApprovalResult) => Effect.Effect<void>) | undefined;
   },
 ): Effect.Effect<"approved" | WaitingAnswer, UnoWorkToolError> {
   return Effect.gen(function* () {

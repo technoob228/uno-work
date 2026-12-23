@@ -20,8 +20,11 @@
  *   tells the chat;
  * - with "requests to the person" on for the account ({@link PersonAsks}) the
  *   request is also in the console, in Uno's Telegram and on the person's
- *   other devices. Answered in two places, the console's answer counts. A
- *   restart of the daemon keeps it (personAsks/restore.ts).
+ *   other devices. Answered in two places, the console's answer counts, and a
+ *   refusal always wins. A restart of the daemon keeps it
+ *   (personAsks/restore.ts);
+ * - a call that is cut off while it waits (the chat was stopped) takes its
+ *   request back everywhere.
  *
  * @module personApproval
  */
@@ -51,7 +54,6 @@ import { OrchestrationEngineService } from "./orchestration/Services/Orchestrati
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import type { AskReplay } from "./personAsks/askStore.ts";
 import { telegramHasIt, whereToAnswer, type ApprovalPlace } from "./personAsks/askWords.ts";
-import { PERSON_HOLD_MS } from "./personAsks/holdTime.ts";
 import { PersonAsks, type PersonAsksShape } from "./personAsks/PersonAsks.ts";
 
 /**
@@ -60,7 +62,7 @@ import { PersonAsks, type PersonAsksShape } from "./personAsks/PersonAsks.ts";
  */
 export const APPROVAL_SYNC_WAIT_MS = 120_000;
 /** How long an unanswered request stays open for the person. */
-export const APPROVAL_HOLD_MS = PERSON_HOLD_MS;
+export const APPROVAL_HOLD_MS = 24 * 60 * 60 * 1_000;
 /**
  * The same for a call that has to wait for the answer itself (no `onLate`):
  * within the 31 minutes a harness gives an MCP call.
@@ -73,6 +75,12 @@ export const APPROVAL_CALL_HOLD_MS = 30 * 60_000;
 export const ANSWER_HERE_FIRST_MS = 8_000;
 /** The agent's "it waits, answer there" needs the console's word; no longer than this. */
 const PLACE_WAIT_MS = 15_000;
+
+/**
+ * What came of a request. `not_saved`: allowed, but the run could not be
+ * written down (a full disk), and a restart might have run it once more.
+ */
+export type LateApprovalResult = LateToolApprovalOutcome | "not_saved";
 
 /** Inbox rows of open approvals → the request they answer (Allow / Decline on the row). */
 const requestByInboxItem = new Map<string, string>();
@@ -93,7 +101,7 @@ export interface PersonApprovalInput {
    * What happens when the person answers after the call returned `queued`.
    * Absent: the call waits up to {@link APPROVAL_CALL_HOLD_MS} itself.
    */
-  readonly onLate?: (outcome: LateToolApprovalOutcome) => Effect.Effect<void>;
+  readonly onLate?: (outcome: LateApprovalResult) => Effect.Effect<void>;
   /** How to run the call again after a daemon restart. Absent: it can't be. */
   readonly replay?: AskReplay | null;
   /** Called before `queued` returns: where the person can answer. */
@@ -138,7 +146,7 @@ export function queuedApprovalMessage(title: string, place?: ApprovalPlace | nul
 /** The note the chat gets when the person answered late (or never). */
 export function lateApprovalNote(
   title: string,
-  outcome: LateToolApprovalOutcome,
+  outcome: LateApprovalResult,
   result: string | null,
 ): string {
   switch (outcome) {
@@ -148,6 +156,8 @@ export function lateApprovalNote(
       return `${UNO_WORK_NOTE_PREFIX}The person declined "${title}". Don't retry or work around it; ask what they'd like instead, in one short line.`;
     case "timeout":
       return `${UNO_WORK_NOTE_PREFIX}Nobody allowed "${title}" within ${Math.round(APPROVAL_HOLD_MS / 3_600_000)} hours, so it was not done. Tell the person in one short line; ask again only if they want it.`;
+    case "not_saved":
+      return `${UNO_WORK_NOTE_PREFIX}The person allowed "${title}", but this computer could not write that down (is its disk full?), so it was not done. Tell them in one short line; ask again once there is free space.`;
   }
 }
 
@@ -293,6 +303,8 @@ export const askPersonApproval = (
     const remembered = yield* Deferred.make<void>();
     const told = yield* Deferred.make<void>();
     let over = false;
+    /** The call was cut off (the chat was stopped): nothing may come of it. */
+    let cut = false;
 
     /** The request goes out: through the console when the account has it there. */
     const tellThePerson = (requestId: string) =>
@@ -371,68 +383,112 @@ export const askPersonApproval = (
         Effect.catchCause(() => Effect.succeed(null)),
       );
 
-    /** Closes it everywhere; the console's answer counts when it was first. */
-    const settle = (outcome: LateToolApprovalOutcome, willRun: boolean) =>
+    /** Closes it everywhere; the console's answer counts when it was first, a refusal always. */
+    const settle = (outcome: LateToolApprovalOutcome) =>
       Effect.gen(function* () {
         over = true;
         yield* Effect.andThen(settleRow, retireButtons);
         if (asks === null || requestIdSeen === null) return outcome;
         yield* Deferred.await(remembered);
-        if (willRun && outcome === "approved") yield* asks.started(requestIdSeen);
-        const final = OUTCOME_OF[yield* asks.close(requestIdSeen, ASK_STATUS_OF[outcome])];
-        if (willRun && outcome === "approved" && final !== "approved") {
-          yield* asks.finished(requestIdSeen);
+        return OUTCOME_OF[yield* asks.close(requestIdSeen, ASK_STATUS_OF[outcome])];
+      });
+    /** The answer itself runs the call: written down before, so no restart runs it twice. */
+    const settleLate = (
+      outcome: LateToolApprovalOutcome,
+    ): Effect.Effect<LateApprovalResult, never, never> =>
+      Effect.gen(function* () {
+        if (asks === null || requestIdSeen === null || outcome === "denied") {
+          return yield* settle(outcome);
         }
-        return final;
+        yield* Deferred.await(remembered);
+        // The time being up here may still meet an Allow at the console.
+        const written = yield* asks.started(requestIdSeen);
+        if (!written && outcome === "approved") {
+          over = true;
+          yield* Effect.andThen(settleRow, retireButtons);
+          yield* asks.close(requestIdSeen, "withdrawn");
+          return "not_saved";
+        }
+        const final = yield* settle(outcome);
+        if (final !== "approved") yield* asks.finished(requestIdSeen);
+        return final === "approved" && !written ? "not_saved" : final;
       });
 
+    /** The chat was stopped, or its harness went away: the request goes with the call. */
+    const cutOff = Effect.suspend(() => {
+      const requestId = requestIdSeen;
+      if (requestId === null) return Effect.void;
+      cut = true;
+      over = true;
+      return bridge
+        .expireToolApproval({ requestId })
+        .pipe(
+          Effect.andThen(settleRow),
+          Effect.andThen(retireButtons),
+          Effect.andThen(
+            asks === null
+              ? Effect.void
+              : Deferred.await(remembered).pipe(
+                  Effect.andThen(asks.close(requestId, "withdrawn")),
+                  Effect.asVoid,
+                ),
+          ),
+          Effect.ignoreCause({ log: true }),
+        );
+    });
+
     const onLate = input.onLate;
-    const outcome = yield* bridge.requestToolApproval(
-      {
-        tool: input.tool,
-        title: input.title,
-        ...(input.detail ? { detail: input.detail } : {}),
-        sensitive: input.sensitive,
-        ...(input.clientAction ? { clientAction: input.clientAction } : {}),
-        ...(restored ? { requestId: restored.requestId } : {}),
-        onRequestId: (requestId) => {
-          if (item !== null) requestByInboxItem.set(item, requestId);
-          requestIdSeen = requestId;
-          runFork(tellThePerson(requestId));
+    const answeredLate = (late: LateToolApprovalOutcome) =>
+      settleLate(late).pipe(
+        Effect.flatMap((final) =>
+          (onLate?.(final) ?? Effect.void).pipe(
+            Effect.ensuring(
+              asks !== null && final === "approved" && requestIdSeen !== null
+                ? asks.finished(requestIdSeen)
+                : Effect.void,
+            ),
+          ),
+        ),
+      );
+    const answer = Effect.gen(function* () {
+      const outcome = yield* bridge.requestToolApproval(
+        {
+          tool: input.tool,
+          title: input.title,
+          ...(input.detail ? { detail: input.detail } : {}),
+          sensitive: input.sensitive,
+          ...(input.clientAction ? { clientAction: input.clientAction } : {}),
+          ...(restored ? { requestId: restored.requestId } : {}),
+          onRequestId: (requestId) => {
+            if (item !== null) requestByInboxItem.set(item, requestId);
+            requestIdSeen = requestId;
+            runFork(tellThePerson(requestId));
+          },
+          ...(onLate === undefined
+            ? { timeoutMs: holdMs }
+            : {
+                late: {
+                  syncWaitMs: restored ? 0 : APPROVAL_SYNC_WAIT_MS,
+                  holdMs,
+                  onLateOutcome: (late) =>
+                    Effect.suspend(() => (cut ? Effect.void : answeredLate(late))),
+                },
+              }),
         },
-        ...(onLate === undefined
-          ? { timeoutMs: holdMs }
-          : {
-              late: {
-                syncWaitMs: restored ? 0 : APPROVAL_SYNC_WAIT_MS,
-                holdMs,
-                onLateOutcome: (late) =>
-                  settle(late, true).pipe(
-                    Effect.flatMap((final) =>
-                      onLate(final).pipe(
-                        Effect.ensuring(
-                          asks !== null && final === "approved" && requestIdSeen !== null
-                            ? asks.finished(requestIdSeen)
-                            : Effect.void,
-                        ),
-                      ),
-                    ),
-                  ),
-              },
-            }),
-      },
-      input.context,
-    );
-    if (outcome !== "queued") return yield* settle(outcome, false);
-    if (asks !== null && requestIdSeen !== null) {
-      yield* Deferred.await(remembered);
-      yield* asks.updateCall(requestIdSeen, { queued: true });
-      if (input.onQueued !== undefined) {
-        const place = yield* placeNow(requestIdSeen);
-        if (place !== null) input.onQueued(place);
+        input.context,
+      );
+      if (outcome !== "queued") return yield* settle(outcome);
+      if (asks !== null && requestIdSeen !== null) {
+        yield* Deferred.await(remembered);
+        yield* asks.updateCall(requestIdSeen, { queued: true });
+        if (input.onQueued !== undefined) {
+          const place = yield* placeNow(requestIdSeen);
+          if (place !== null) input.onQueued(place);
+        }
       }
-    }
-    return outcome;
+      return outcome;
+    });
+    return yield* answer.pipe(Effect.onInterrupt(() => Effect.sync(() => void runFork(cutOff))));
   });
 
 /**

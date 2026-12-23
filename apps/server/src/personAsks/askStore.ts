@@ -37,13 +37,6 @@ export interface AskToolCall {
   readonly queued: boolean;
 }
 
-/** An allowed call that is running now: a restart must not run it a second time. */
-export interface RunningCall {
-  readonly key: string;
-  readonly threadId: string;
-  readonly title: string;
-}
-
 export interface AskRemote {
   readonly id: string;
   readonly consoleUrl: string | null;
@@ -82,10 +75,9 @@ export interface AskRecord {
 export interface AskStoreState {
   readonly rev: number;
   readonly asks: ReadonlyArray<AskRecord>;
-  readonly running: ReadonlyArray<RunningCall>;
 }
 
-const EMPTY: AskStoreState = { rev: 0, asks: [], running: [] };
+const EMPTY: AskStoreState = { rev: 0, asks: [] };
 
 /** A restart after a long pause still tells the chat; anything older is dropped silently. */
 const FORGET_AFTER_MS = 7 * 24 * 3_600_000;
@@ -105,19 +97,10 @@ const isRecord = (value: unknown): value is AskRecord => {
   );
 };
 
-const isRunning = (value: unknown): value is RunningCall => {
-  if (typeof value !== "object" || value === null) return false;
-  const raw = value as Partial<Record<keyof RunningCall, unknown>>;
-  return (
-    typeof raw.key === "string" && typeof raw.threadId === "string" && typeof raw.title === "string"
-  );
-};
-
 export function parseAskStore(raw: unknown, nowMs: number): AskStoreState {
   if (typeof raw !== "object" || raw === null) return EMPTY;
-  const { rev, asks, running } = raw as Partial<Record<keyof AskStoreState, unknown>>;
+  const { rev, asks } = raw as Partial<Record<keyof AskStoreState, unknown>>;
   return {
-    running: Array.isArray(running) ? running.filter(isRunning) : [],
     rev: typeof rev === "number" && Number.isFinite(rev) && rev >= 0 ? rev : 0,
     asks: Array.isArray(asks)
       ? asks.filter(isRecord).filter((ask) => nowMs - ask.expiresAtMs < FORGET_AFTER_MS)
@@ -148,8 +131,7 @@ export function makeFileAskStore(stateDir: string, now: () => number = Date.now)
     save: (state) => {
       tail = tail.then(async () => {
         // Nothing was ever asked here: no empty file for it.
-        const empty = state.asks.length === 0 && state.running.length === 0;
-        if (!hasFile && empty && state.rev === 0) return;
+        if (!hasFile && state.asks.length === 0 && state.rev === 0) return;
         const temp = `${file}.${randomUUID()}.tmp`;
         try {
           await fs.mkdir(stateDir, { recursive: true });

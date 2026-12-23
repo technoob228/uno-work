@@ -46,6 +46,8 @@ export type HarnessAskChange =
   | { readonly type: "close"; readonly requestId: string; readonly status: AskFinalStatus }
   /** The chat's turn is over (`cards` — question cards too): nothing of it waits any more. */
   | { readonly type: "close-thread"; readonly threadId: string; readonly cards: boolean }
+  /** Stop: a tool call that still holds the turn goes with it. */
+  | { readonly type: "stopped"; readonly threadId: string }
   | { readonly type: "thread-gone"; readonly threadId: string };
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -143,6 +145,9 @@ export function harnessAskChange(event: OrchestrationEvent): HarnessAskChange | 
         ? null
         : { type: "close-thread", threadId: event.payload.threadId, cards: false };
     }
+    case "thread.turn-interrupt-requested":
+    case "thread.session-stop-requested":
+      return { type: "stopped", threadId: event.payload.threadId };
     case "thread.archived":
       return { type: "close-thread", threadId: event.payload.threadId, cards: true };
     case "thread.deleted":
@@ -251,6 +256,26 @@ export const makeHarnessAsks = (options?: {
         { discard: true, concurrency: "unbounded" },
       );
 
+    /** `holding` — only calls the turn still waits in; a queued one stands on its own. */
+    const takeBackTools = (threadId: string, which: "holding" | "all") =>
+      Effect.forEach(
+        asks
+          .list()
+          .filter(
+            (ask) =>
+              ask.source === "tool" &&
+              ask.threadId === threadId &&
+              (which === "all" || ask.call?.queued !== true),
+          ),
+        // Withdrawn first: an Allow on its way must not run it any more.
+        (ask) =>
+          Effect.andThen(
+            asks.close(ask.key, "withdrawn"),
+            bridge.expireToolApproval({ requestId: ask.key }),
+          ),
+        { discard: true, concurrency: "unbounded" },
+      ).pipe(Effect.ignoreCause({ log: true }));
+
     const handle = (event: OrchestrationEvent) =>
       Effect.gen(function* () {
         const change = harnessAskChange(event);
@@ -267,14 +292,14 @@ export const makeHarnessAsks = (options?: {
           case "close-thread":
             yield* Effect.forkDetach(closeThread(change.threadId, change.cards));
             return;
+          case "stopped":
+            // Not every harness drops the call's connection on Stop.
+            yield* Effect.forkDetach(takeBackTools(change.threadId, "holding"));
+            return;
           case "thread-gone":
             yield* Effect.forkDetach(closeThread(change.threadId, true));
             // Its tools' requests too: nobody is left to run them for.
-            for (const ask of asks.list()) {
-              if (ask.source === "tool" && ask.threadId === change.threadId) {
-                yield* bridge.expireToolApproval({ requestId: ask.key });
-              }
-            }
+            yield* Effect.forkDetach(takeBackTools(change.threadId, "all"));
             return;
           default:
         }

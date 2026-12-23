@@ -24,6 +24,16 @@ export type AskKind = "approval" | "question";
  */
 export type AskTelegram = "sent" | "digest" | "own_bot" | "not_linked" | "failed";
 
+/**
+ * Who closed a request: the person (`console`, `telegram`), this computer
+ * itself, or the console on its own (`system`: the time was up). Null: the
+ * console doesn't say.
+ */
+export type AskDecider = "console" | "telegram" | "computer" | "system";
+
+/** Only the person's own word is a consent. */
+export const isPerson = (by: AskDecider | null): boolean => by === "console" || by === "telegram";
+
 /** Who this computer is for the console. */
 export interface AskCaller {
   readonly token: string;
@@ -52,6 +62,7 @@ export interface CreateAskBody {
 export interface FiledAsk {
   readonly id: string;
   readonly status: AskStatus;
+  readonly decidedBy: AskDecider | null;
   readonly telegram: AskTelegram;
   readonly consoleUrl: string | null;
 }
@@ -61,6 +72,7 @@ export interface AskDecision {
   readonly id: string;
   readonly requestId: string;
   readonly status: AskFinalStatus;
+  readonly decidedBy: AskDecider | null;
 }
 
 /** Why a call brought nothing. */
@@ -83,7 +95,11 @@ export type CreateAskResult =
 export type SettleAskResult =
   | { readonly kind: "ok" }
   /** The person (or the console) was first: this is what counts. */
-  | { readonly kind: "decided"; readonly status: AskFinalStatus }
+  | {
+      readonly kind: "decided";
+      readonly status: AskFinalStatus;
+      readonly decidedBy: AskDecider | null;
+    }
   | { readonly kind: "not_found" }
   | AskCallProblem;
 
@@ -128,6 +144,16 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
+const DECIDERS: ReadonlySet<unknown> = new Set(["console", "telegram", "computer", "system"]);
+
+/** Without the time of the decision the console's "who" isn't a whole answer. */
+function deciderOf(raw: Record<string, unknown>): AskDecider | null {
+  const at = raw["decided_at"];
+  return DECIDERS.has(raw["decided_by"]) && typeof at === "string" && !Number.isNaN(Date.parse(at))
+    ? (raw["decided_by"] as AskDecider)
+    : null;
+}
+
 const isFinal = (value: unknown): value is AskFinalStatus => FINAL.has(value);
 
 /** Only an https page is shown to the person as "answer here". */
@@ -150,6 +176,7 @@ export function parseFiledAsk(body: unknown): FiledAsk | null {
   return {
     id: String(id),
     status,
+    decidedBy: deciderOf(raw),
     telegram: TELEGRAM.has(raw["telegram"]) ? (raw["telegram"] as AskTelegram) : "failed",
     consoleUrl: httpsUrl(raw["console_url"]),
   };
@@ -168,7 +195,7 @@ export function parseDecisions(
         typeof requestId === "string" &&
         typeof rev === "number" &&
         isFinal(status)
-        ? [{ rev, id: String(id), requestId, status }]
+        ? [{ rev, id: String(id), requestId, status, decidedBy: deciderOf(one) }]
         : [];
     },
   );
@@ -260,8 +287,11 @@ export function makePersonAsksClient(options?: {
       if (answer === null) return { kind: "unreachable" };
       if (answer.status === 200) return { kind: "ok" };
       if (answer.status === 409) {
-        const decided = asRecord(answer.body)["status"];
-        return isFinal(decided) ? { kind: "decided", status: decided } : { kind: "not_found" };
+        const decided = asRecord(answer.body);
+        const final = decided["status"];
+        return isFinal(final)
+          ? { kind: "decided", status: final, decidedBy: deciderOf(decided) }
+          : { kind: "not_found" };
       }
       if (answer.status === 404 && asRecord(answer.body)["error"] === "ASK_NOT_FOUND") {
         return { kind: "not_found" };

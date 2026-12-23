@@ -16,10 +16,11 @@
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
 import { Effect } from "effect";
 
-import { BrowserBridge, type LateToolApprovalOutcome } from "../browserBridge.ts";
+import { BrowserBridge } from "../browserBridge.ts";
 import {
   askPersonApproval,
   lateApprovalNote,
+  type LateApprovalResult,
   type PersonApprovalServices,
 } from "../personApproval.ts";
 import type { UnoWorkToolDeps } from "../unoWork/tools.ts";
@@ -114,8 +115,10 @@ const restoreOne = (deps: RestoreDeps, ask: AskRecord): Effect.Effect<void, neve
       if (call.queued) yield* tell(threadId, takenBackNote(call.title));
       return;
     }
-    const onLate = (outcome: LateToolApprovalOutcome) =>
+    const onLate = (outcome: LateApprovalResult) =>
       Effect.gen(function* () {
+        // Allowed and started here once already: the state file is an old copy.
+        if (asks.alreadyRan(ask.key)) return yield* tell(threadId, interruptedNote(call.title));
         if (outcome !== "approved") {
           return yield* tell(threadId, lateApprovalNote(call.title, outcome, null));
         }

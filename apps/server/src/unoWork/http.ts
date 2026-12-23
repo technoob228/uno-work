@@ -45,7 +45,6 @@ import {
   BROWSER_BRIDGE_TOKEN_ENV,
   BrowserBridge,
   requireBridgeThread,
-  type LateToolApprovalOutcome,
 } from "../browserBridge.ts";
 import { ComputerResourcesService } from "../computerResources/ComputerResourcesService.ts";
 import { FilesService } from "../files/FilesService.ts";
@@ -140,7 +139,12 @@ import {
 import { ServerSecretStore } from "../auth/Services/ServerSecretStore.ts";
 import { UNO_WORK_MCP_SESSION_ARG } from "./constants.ts";
 import { currentWorkAddress } from "../workAddress.ts";
-import { answerApprovalFromInbox, askPersonApproval, tellChat } from "../personApproval.ts";
+import {
+  answerApprovalFromInbox,
+  askPersonApproval,
+  tellChat,
+  type LateApprovalResult,
+} from "../personApproval.ts";
 import { MAX_REPLAY_ARGS_CHARS, type AskReplay } from "../personAsks/askStore.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
 import { isAssistantConversationThread } from "../manager/assistantPush.ts";
@@ -770,7 +774,7 @@ export const makeUnoWorkToolDeps = (input: {
             replay: replayOf(approval.tool, args, context.cwd),
             ...(later
               ? {
-                  onLate: (outcome: LateToolApprovalOutcome) =>
+                  onLate: (outcome: LateApprovalResult) =>
                     later(outcome).pipe(Effect.provideContext(secretServices)),
                 }
               : {}),

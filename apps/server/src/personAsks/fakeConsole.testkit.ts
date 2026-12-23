@@ -14,7 +14,11 @@ export interface FakeAsk {
   status: AskStatus;
   telegram: AskTelegram;
   decidedRev: number | null;
+  /** "computer" — its own `settle`. */
+  decidedBy: AskDecider | null;
 }
+
+export type AskDecider = "console" | "telegram" | "computer" | "system";
 
 export interface FakeConsole {
   readonly fetch: FetchLike;
@@ -26,10 +30,12 @@ export interface FakeConsole {
   tooMany: boolean;
   /** Files the request but the answer never arrives. */
   loseAnswers: boolean;
+  /** Answers say who decided (an older console doesn't). */
+  saysWho: boolean;
   telegram: AskTelegram;
   readonly pending: () => ReadonlyArray<FakeAsk>;
   /** The person's Allow / Decline on another device (or the console's own expiry). */
-  readonly decide: (id: string, status: AskFinalStatus) => void;
+  readonly decide: (id: string, status: AskFinalStatus, by?: AskDecider) => void;
 }
 
 const json = (status: number, body: unknown): Response =>
@@ -54,13 +60,15 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
     online: true,
     tooMany: false,
     loseAnswers: false,
+    saysWho: true,
     telegram: "sent",
     pending: () => fake.asks.filter((ask) => ask.status === "pending"),
-    decide: (id, status) => {
+    decide: (id, status, by = "telegram") => {
       const ask = fake.asks.find((one) => one.id === id);
       if (ask === undefined || ask.status !== "pending") throw new Error(`not pending: ${id}`);
       rev += 1;
       ask.status = status;
+      ask.decidedBy = by;
       ask.decidedRev = rev;
       wake();
     },
@@ -84,7 +92,7 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
             known.body.detail === body.detail;
           if (!same) return json(409, { error: "REQUEST_ID_REUSED" });
           if (known.telegram === "failed") known.telegram = fake.telegram;
-          return json(200, view(known));
+          return json(200, { ...view(known), ...who(known) });
         }
         if (fake.tooMany) return json(429, { error: "TOO_MANY_OPEN_ASKS" });
         const ask: FakeAsk = {
@@ -94,10 +102,11 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
           status: "pending",
           telegram: body.sent_by_own_bot ? "own_bot" : fake.telegram,
           decidedRev: null,
+          decidedBy: null,
         };
         fake.asks.push(ask);
         if (fake.loseAnswers) throw new TypeError("socket closed");
-        return json(200, view(ask));
+        return json(200, { ...view(ask), ...who(ask) });
       }
 
       const settle = /^\/api\/v1\/work\/asks\/([^/]+)\/settle$/.exec(url.pathname);
@@ -106,9 +115,14 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
         if (ask === undefined) return json(404, { error: "ASK_NOT_FOUND" });
         const { status } = JSON.parse(String(init?.body)) as { readonly status: AskFinalStatus };
         if (ask.status !== "pending") {
-          return json(409, { error: "ASK_ALREADY_DECIDED", status: ask.status });
+          return json(409, {
+            error: "ASK_ALREADY_DECIDED",
+            status: ask.status,
+            ...who(ask),
+          });
         }
         ask.status = status;
+        ask.decidedBy = "computer";
         return json(200, { id: ask.id, status });
       }
 
@@ -132,6 +146,7 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
             id: ask.id,
             request_id: ask.body.request_id,
             status: ask.status,
+            ...who(ask),
           })),
           rev: Math.max(after, ...found.map((ask) => ask.decidedRev ?? 0)),
         });
@@ -143,6 +158,13 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
       return json(404, { error: "NOT_FOUND" });
     },
   };
+  const who = (ask: FakeAsk) =>
+    fake.saysWho
+      ? {
+          decided_by: ask.decidedBy,
+          decided_at: ask.decidedBy === null ? null : "2026-01-01T00:00:00Z",
+        }
+      : {};
   return fake;
 }
 

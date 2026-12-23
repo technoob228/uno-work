@@ -27,12 +27,8 @@ import {
 import { ServerSettingsService } from "../serverSettings.ts";
 import { UNO_GATEWAY_KEY_PREFIX } from "../unoGatewayKey.ts";
 import { makeAskCourier, type AskReach, type AsksAvailability } from "./askCourier.ts";
-import {
-  makeFileAskStore,
-  type AskRecord,
-  type AskToolCall,
-  type RunningCall,
-} from "./askStore.ts";
+import { makeFileAskRuns, type AskRun } from "./askRuns.ts";
+import { makeFileAskStore, type AskRecord, type AskToolCall } from "./askStore.ts";
 import {
   makePersonAsksClient,
   type AskCaller,
@@ -65,9 +61,12 @@ export interface PersonAsksShape {
   /** It is over here. Returns the answer that counts (the console's, if it was first). */
   readonly close: (key: string, status: AskFinalStatus) => Effect.Effect<AskFinalStatus>;
   readonly updateCall: (key: string, patch: Partial<AskToolCall>) => Effect.Effect<void>;
-  readonly started: (key: string) => Effect.Effect<void>;
+  /** An allowed call is about to run. False: that can't be written down, so it must not. */
+  readonly started: (key: string) => Effect.Effect<boolean>;
   readonly finished: (key: string) => Effect.Effect<void>;
-  readonly interrupted: Effect.Effect<ReadonlyArray<RunningCall>>;
+  readonly interrupted: Effect.Effect<ReadonlyArray<AskRun>>;
+  /** The console knows this Allow as already used by this computer. */
+  readonly alreadyRan: (key: string) => boolean;
   readonly get: (key: string) => AskRecord | null;
   readonly list: () => ReadonlyArray<AskRecord>;
   readonly leftovers: Effect.Effect<ReadonlyArray<AskRecord>>;
@@ -156,6 +155,7 @@ export const makePersonAsks = (options?: {
         ...(options?.baseUrl ? { baseUrl: options.baseUrl } : {}),
       }),
       store: makeFileAskStore(config.stateDir),
+      runs: makeFileAskRuns(config.stateDir),
       caller: () => run(caller),
       log: (message, fields) => {
         fork(Effect.logDebug(message).pipe(Effect.annotateLogs(fields)));
@@ -243,6 +243,7 @@ export const makePersonAsks = (options?: {
       started: (key) => Effect.promise(() => courier.started(key)),
       finished: (key) => Effect.promise(() => courier.finished(key)),
       interrupted: Effect.promise(() => courier.interrupted()),
+      alreadyRan: courier.alreadyRan,
       get: courier.get,
       list: courier.list,
       leftovers: Effect.promise(() => courier.leftovers()),

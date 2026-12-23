@@ -11,6 +11,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { APPROVAL_HOLD_MS, queuedApprovalMessage } from "../personApproval.ts";
+import { PERSON_ASK_RUNS_FILE } from "./askRuns.ts";
 import { makeFakeConsole, until, type FakeConsole } from "./fakeConsole.testkit.ts";
 import { startDaemon, type TestDaemonInput } from "./testDaemon.testkit.ts";
 
@@ -40,6 +41,7 @@ async function daemon(over: Partial<TestDaemonInput> = {}) {
 }
 
 const filed = () => fake.asks.length > 0;
+const asksFile = () => path.join(stateDir, "person-asks.json");
 const settles = () => fake.calls.filter((call) => call.endsWith("/settle"));
 
 describe("a request to the person, account-wide", () => {
@@ -89,6 +91,25 @@ describe("a request to the person, account-wide", () => {
     await work.allow(work.openRequestId());
     await until(() => late.length > 0);
     expect(late).toEqual(["denied"]);
+  });
+
+  it("allowed elsewhere, then declined here before that arrived: nothing runs", async () => {
+    const work = await daemon();
+    const { late } = await work.ask();
+    fake.asks[0]!.status = "allowed"; // the long-poll hasn't brought it yet
+    fake.asks[0]!.decidedBy = "console";
+    await work.decline(work.openRequestId());
+    await until(() => late.length > 0);
+    expect(late).toEqual(["denied"]);
+  });
+
+  it("the run can't be written down: not run, or a restart could run it twice", async () => {
+    const work = await daemon();
+    const { late } = await work.ask();
+    await fs.mkdir(path.join(stateDir, PERSON_ASK_RUNS_FILE));
+    fake.decide("ask-1", "allowed");
+    await until(() => late.length > 0);
+    expect(late).toEqual(["not_saved"]);
   });
 
   it("the person's own bot has it: Uno's bot is told to stay quiet", async () => {
@@ -145,6 +166,55 @@ describe("a request to the person, account-wide", () => {
     const work = await daemon();
     await work.ask({ clientAction: { kind: "site-unpublish", site: "landing" } as never });
     expect(fake.asks[0]!.body.kind).toBe("question");
+  });
+});
+
+describe("the chat is stopped while its call waits", () => {
+  it("before the request left: it never does, and the card is gone", async () => {
+    const work = await daemon({ windowOpen: true, answerHereFirstMs: 60 });
+    const stop = new AbortController();
+    const asking = work.ask({}, stop.signal).catch(() => "stopped");
+    await until(() => work.openRequestId() !== "");
+    const requestId = work.openRequestId();
+    stop.abort();
+    expect(await asking).toBe("stopped");
+    await until(() => work.openRequestId() === "");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(fake.asks).toEqual([]);
+    expect(await work.allow(requestId)).toBe(false);
+    expect(await work.unread()).toHaveLength(0);
+  });
+
+  it("after it left: withdrawn everywhere, and nobody wakes the stopped chat", async () => {
+    const work = await daemon({ windowOpen: true });
+    const stop = new AbortController();
+    const late: string[] = [];
+    const onLate = (outcome: string) => Effect.sync(() => void late.push(outcome));
+    const asking = work.ask({ onLate }, stop.signal).catch(() => "stopped");
+    await until(() => work.asks.list()[0]?.remote != null);
+    stop.abort();
+    expect(await asking).toBe("stopped");
+    await until(() => fake.asks[0]!.status === "withdrawn");
+    await until(() => work.openRequestId() === "");
+    expect(late).toEqual([]);
+  });
+
+  it("the harness keeps the call open after Stop: taken back all the same", async () => {
+    const work = await daemon({ windowOpen: true });
+    const asking = work.ask();
+    await until(() => work.asks.list()[0]?.remote != null);
+    await work.publish("thread.turn-interrupt-requested", { threadId: "thread-1" });
+    await until(() => fake.asks[0]!.status === "withdrawn");
+    expect((await asking).outcome).toBe("timeout");
+  });
+
+  it("a request whose turn is over stays: Stop is about the turn", async () => {
+    const work = await daemon();
+    const { outcome } = await work.ask();
+    expect(outcome).toBe("queued");
+    await work.publish("thread.turn-interrupt-requested", { threadId: "thread-1" });
+    expect(fake.asks[0]!.status).toBe("pending");
+    expect(work.openRequestId()).not.toBe("");
   });
 });
 
@@ -252,14 +322,90 @@ describe("the daemon restarts while a request waits", () => {
     expect(after.replayed).toEqual([]);
   });
 
-  it("works without the feature too: the card comes back, the local Allow runs it", async () => {
+  it("without the feature a call's arguments never touch the disk: the chat hears it is over", async () => {
     fake.enabled = false;
     const before = await daemon();
     await before.ask();
+    expect(await fs.readFile(asksFile(), "utf8")).not.toContain("/site");
     await before.stop();
     const after = await daemon();
     await after.restore();
-    await after.allow(after.openRequestId());
+    expect(after.openRequestId()).toBe("");
+    expect(after.told[0]!.text).toContain("taken back and nothing was done");
+    expect(after.replayed).toEqual([]);
+  });
+
+  it("the file went back to before the run: an Allow already used does not run it again", async () => {
+    const before = await daemon();
+    const { late } = await before.ask();
+    const old = await fs.readFile(asksFile(), "utf8");
+    fake.decide("ask-1", "allowed");
+    await until(() => late.length > 0);
+    await until(() => before.asks.list().length === 0);
+    await before.stop();
+    await fs.writeFile(asksFile(), old);
+
+    const after = await daemon();
+    await after.restore();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(after.replayed).toEqual([]);
+    expect(after.openRequestId()).toBe("");
+  });
+
+  it("this computer's own earlier Allow is no consent: not run, the chat is told to check", async () => {
+    const before = await daemon();
+    const { late } = await before.ask();
+    const old = await fs.readFile(asksFile(), "utf8");
+    await before.allow(before.openRequestId());
+    await until(() => late.length > 0);
+    await until(() => fake.asks[0]!.status === "allowed");
+    await before.stop();
+    // The whole folder went back: no trace of the run is left here.
+    await fs.rm(path.join(stateDir, PERSON_ASK_RUNS_FILE), { force: true });
+    await fs.writeFile(asksFile(), old);
+
+    const after = await daemon();
+    await after.restore();
+    await until(() => after.told.length > 0);
+    expect(after.replayed).toEqual([]);
+    expect(after.told[0]!.text).toContain("may be done or not");
+    expect(after.openRequestId()).toBe("");
+  });
+
+  it("the console doesn't say who allowed it: asked again under a new id", async () => {
+    fake.saysWho = false;
+    const before = await daemon();
+    await before.ask();
+    await before.stop();
+    fake.decide("ask-1", "allowed");
+    const after = await daemon();
+    await after.restore();
+    await until(() => fake.asks.length === 2);
+    expect(after.replayed).toEqual([]);
+    expect(fake.asks[1]!.body.title).toBe("Publish the site");
+    expect(fake.asks[1]!.body.request_id).not.toBe(fake.asks[0]!.body.request_id);
+    fake.saysWho = true;
+    await until(() => after.asks.list()[0]?.remote?.id === "ask-2");
+    fake.decide("ask-2", "allowed");
+    await until(() => after.told.length > 0);
+    expect(after.replayed).toHaveLength(1);
+  });
+
+  it("'allowed' in the file alone is no consent: the console has to say so", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    const before = await daemon();
+    await before.ask();
+    await before.stop();
+    const state = JSON.parse(await fs.readFile(asksFile(), "utf8"));
+    state.asks[0].decision = "allowed";
+    await fs.writeFile(asksFile(), JSON.stringify(state));
+
+    const after = await daemon();
+    await after.restore();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(after.replayed).toEqual([]);
+    expect(after.openRequestId()).not.toBe("");
+    fake.decide("ask-1", "allowed", "console");
     await until(() => after.told.length > 0);
     expect(after.replayed).toHaveLength(1);
   });
@@ -300,9 +446,7 @@ describe("the daemon restarts while a request waits", () => {
     await before.allow(before.openRequestId());
     await until(() => started);
     // Killed: the finalizers of the call never run.
-    const state = await fs.readFile(path.join(stateDir, "person-asks.json"), "utf8");
     await before.stop();
-    await fs.writeFile(path.join(stateDir, "person-asks.json"), state);
 
     const after = await daemon();
     await after.restore();

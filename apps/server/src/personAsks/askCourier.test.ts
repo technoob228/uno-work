@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { makeAskCourier, type AskCourier, type OpenAskInput } from "./askCourier.ts";
+import { makeFileAskRuns } from "./askRuns.ts";
 import { makeFileAskStore, PERSON_ASKS_FILE, type AskRecord } from "./askStore.ts";
 import { makePersonAsksClient, type AskCaller } from "./consoleClient.ts";
 import { makeFakeConsole, until, type FakeConsole } from "./fakeConsole.testkit.ts";
@@ -36,7 +37,10 @@ const quickSleep = (ms: number, signal: AbortSignal): Promise<void> =>
     });
   });
 
-function start(options?: { readonly sleep?: typeof quickSleep }) {
+function start(options?: {
+  readonly sleep?: typeof quickSleep;
+  readonly caller?: () => Promise<AskCaller | null>;
+}) {
   const decisions: Array<{ readonly key: string; readonly status: string }> = [];
   const log: string[] = [];
   const courier = makeAskCourier({
@@ -45,7 +49,8 @@ function start(options?: { readonly sleep?: typeof quickSleep }) {
       baseUrl: () => "https://console.example",
     }),
     store: makeFileAskStore(dir),
-    caller: async () => caller,
+    runs: makeFileAskRuns(dir),
+    caller: options?.caller ?? (async () => caller),
     sleep: options?.sleep ?? quickSleep,
     log: (message, fields) => log.push(`${message} ${JSON.stringify(fields)}`),
   });
@@ -118,6 +123,75 @@ describe("askCourier", () => {
     expect(await courier.close("bridge-1", "allowed")).toBe("allowed");
     expect(console_.asks[0]!.status).toBe("allowed");
     expect(courier.list()).toEqual([]);
+  });
+
+  it("declined here after an Allow elsewhere: the refusal wins", async () => {
+    const { courier } = start();
+    await open(courier, ask());
+    await courier.reach("bridge-1", 1_000);
+    const entry = console_.asks[0]!;
+    entry.status = "allowed"; // the long-poll hasn't said so yet
+    entry.decidedBy = "console";
+    expect(await courier.close("bridge-1", "declined")).toBe("declined");
+
+    await open(courier, ask({ key: "bridge-2", title: "Second" }));
+    await courier.reach("bridge-2", 1_000);
+    console_.decide("ask-2", "allowed");
+    await until(() => courier.get("bridge-2")?.decision === "allowed");
+    expect(await courier.close("bridge-2", "declined")).toBe("declined");
+  });
+
+  it("signed out while a request waits: no spinning, and it goes on after the sign-in", async () => {
+    let looks = 0;
+    const { courier, decisions } = start({
+      caller: async () => {
+        looks += 1;
+        // A spin on promises alone would hang the test (and the daemon) for good.
+        if (looks > 2_000) courier.stop();
+        return caller;
+      },
+    });
+    await open(courier, ask());
+    await courier.reach("bridge-1", 1_000);
+    caller = null;
+    looks = 0;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(looks).toBeLessThan(50);
+    caller = { token: "machine-token", computerId: 7 };
+    console_.decide("ask-1", "allowed");
+    await until(() => decisions.length === 1);
+  });
+
+  it("signed out over a restart: the request is looked up after the sign-in", async () => {
+    const before = start();
+    await open(before.courier, ask());
+    await before.courier.reach("bridge-1", 1_000);
+    before.courier.stop();
+    console_.decide("ask-1", "allowed", "console");
+    caller = null;
+    const after = start();
+    await after.courier.leftovers();
+    await after.courier.adopt("bridge-1");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(after.decisions).toEqual([]);
+    caller = { token: "machine-token", computerId: 7 };
+    await until(() => after.decisions.length === 1);
+    expect(after.decisions[0]!.status).toBe("allowed");
+  });
+
+  it("time is up and the console has an Allow by nobody known: it doesn't count", async () => {
+    const { courier } = start();
+    await open(courier, ask());
+    await courier.reach("bridge-1", 1_000);
+    console_.asks[0]!.status = "allowed";
+    console_.asks[0]!.decidedBy = "computer";
+    expect(await courier.close("bridge-1", "expired")).toBe("expired");
+
+    await open(courier, ask({ key: "bridge-2", title: "Second" }));
+    await courier.reach("bridge-2", 1_000);
+    console_.asks[1]!.status = "allowed";
+    console_.asks[1]!.decidedBy = "telegram";
+    expect(await courier.close("bridge-2", "expired")).toBe("allowed");
   });
 
   it("409 on closing: the console's answer counts", async () => {
@@ -279,7 +353,7 @@ describe("askCourier", () => {
 
     const after = start();
     expect(await after.courier.leftovers()).toEqual([]);
-    expect(await after.courier.interrupted()).toEqual([
+    expect(await after.courier.interrupted()).toMatchObject([
       { key: "bridge-1", threadId: "thread-1", title: "Publish the site" },
     ]);
     expect(await after.courier.interrupted()).toEqual([]);
@@ -305,6 +379,18 @@ describe("askCourier", () => {
     await until(() => courier.get("bridge-1")?.remote === null);
     expect(decisions).toEqual([]);
     expect(await courier.close("bridge-1", "allowed")).toBe("allowed");
+  });
+
+  it("a cut text says so: the person must not take the visible part for all of it", async () => {
+    const { courier } = start();
+    await open(courier, ask({ detail: `echo ${"y".repeat(3_000)} && rm -rf /` }));
+    await courier.reach("bridge-1", 1_000);
+    const { detail } = console_.asks[0]!.body;
+    expect(detail.length).toBeLessThanOrEqual(1_500);
+    expect(detail).toMatch(/…\n\[Cut: the full text is in the chat\.\]$/);
+    await open(courier, ask({ key: "bridge-2", title: `Run ${"x".repeat(400)}`, lang: "ru" }));
+    await courier.reach("bridge-2", 1_000);
+    expect(console_.asks[1]!.body.detail).toMatch(/^landing\.example\n\[Обрезано: /);
   });
 
   it("no secrets leave, long texts are cut, the file is the owner's only", async () => {
