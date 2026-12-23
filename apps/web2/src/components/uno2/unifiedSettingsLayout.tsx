@@ -25,7 +25,9 @@ export function UnifiedSettingsHeader(props: {
         <p className="text-sm text-muted-foreground">{props.description}</p>
       </div>
       {props.actions ? (
-        <div className="flex shrink-0 items-center gap-2">{props.actions}</div>
+        <div className="flex shrink-0 items-center gap-2 max-sm:shrink max-sm:flex-wrap">
+          {props.actions}
+        </div>
       ) : null}
     </div>
   );
@@ -49,7 +51,7 @@ export function SegmentedTabs<T extends string>(props: {
       role="tablist"
       aria-label={props.label}
       data-testid={props.testId}
-      className="inline-flex w-fit max-w-full items-center gap-1 self-start rounded-lg bg-muted/60 p-1"
+      className="inline-flex w-fit max-w-full items-center gap-1 self-start overflow-x-auto rounded-lg bg-muted/60 p-1 [scrollbar-width:none]"
     >
       {props.tabs.map((tab) => {
         const active = tab.id === props.value;
@@ -62,7 +64,7 @@ export function SegmentedTabs<T extends string>(props: {
             data-testid={props.testId ? `${props.testId}-${tab.id}` : undefined}
             onClick={() => props.onChange(tab.id)}
             className={cn(
-              "inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors",
+              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap max-sm:px-2 transition-colors",
               active
                 ? "bg-background text-foreground shadow-xs"
                 : "text-muted-foreground hover:text-foreground",
