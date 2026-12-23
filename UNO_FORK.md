@@ -414,3 +414,15 @@ A chat that started another one (`chat_create`, here or with `computerId`) ended
 - **Other computer:** `GET /api/manager/remote-chats/:id` also says `turnId`, `turnEndedAt`, `error`, `notStarted`, `stillWorking`, `byPerson` (an older Uno Work there: without them, at most one extra notice). New `POST /api/manager/remote-chats/:id/messages`: `chat_message` into a chat started from here, by the rules of a chat on this computer; an older Uno Work there answers "too old".
 - **Off:** `UNO_WORK_ASSISTANT_PUSH=0` (assistants' updates too); the tools then say to read the result.
 - **Live check:** `node apps/server/scripts/chat-result-live.mjs` (`APP=<folder>` for another copy of the server): two real daemons, a stand-in console, a scripted agent; ~6 minutes. `SLEEP_WATCH_S=3600` counts the reads of a sleeping computer for an hour; `PORT` for two runs at once.
+
+## Chats are not lost and don't hang (23.12)
+
+What a person sends is answered, or the chat says why not; a chat that says "working" has an agent behind it. The life of one chat as a state machine, with where each part lives: `apps/server/integration/chatLife/chatLife.ts`; its test walks every order of events within bounds (`CHAT_LIFE_WIDE=1`: wider).
+
+- **Taken messages** (`turn_start_inbox`, migration 065; `turnStartLedger.ts`, `undeliveredMessages.ts`): written in the transaction that accepts the message, gone when its turn is on record, the chat shows why there is none, or Stop called it off. What is left at the next start: after a restart that was asked for, handed over again; after a crash, "Uno Work restarted before the agent got your last message. Send it again." A message between chats (a started chat's result, a task for a new chat, a restart note) has nobody to send it again: handed over once more after a crash too.
+- **A queue per chat** (`chatLanes.ts`): an agent that hangs at its start holds its own chat only. One start per chat at a time, a few at once, 5 minutes at most (`sessionStarts.ts`).
+- **A turn that started ends, once** (`openTurns.ts`): an agent process that dies, or a session that closes, ends its turn with the reason.
+- **Stop** (`turnStops.ts`): an agent that goes on for 5 seconds after it is ended.
+- **A deaf agent:** no turn open and a message not taken in 2 minutes: the agent is ended, the chat says so.
+- **Thousands of chats:** a stop writes only the chats that had an agent; a chat's row is decoded again only when it changed (`rememberedRows.ts`).
+- **Live check:** `node apps/server/scripts/chat-fault-stand.mjs` (scripted Claude, Codex and ACP agents, broken at every point of a turn), `node apps/server/scripts/big-db-stand.mjs` (2500 chats).

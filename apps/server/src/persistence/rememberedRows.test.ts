@@ -20,7 +20,11 @@ it.effect("a row is decoded again only when it changed", () =>
     );
     let table: ReadonlyArray<{ id: string; title: string; at: number | null }> = [];
     const read = findAllRemembered({
-      Result: Schema.Struct({ id: Schema.String, title: Counted, at: Schema.NullOr(Schema.Number) }),
+      Result: Schema.Struct({
+        id: Schema.String,
+        title: Counted,
+        at: Schema.NullOr(Schema.Number),
+      }),
       key: "id",
       // As the database: new objects each time.
       execute: () => Effect.sync(() => table.map((row) => ({ ...row }))),

@@ -6,6 +6,7 @@
  *
  *   node apps/server/scripts/chat-fault-stand.mjs             # every scenario
  *   ONLY=crash,idle node apps/server/scripts/chat-fault-stand.mjs
+ *   ONLY=disk unshare -Urm node …                             # a small disk of its own, no root
  *   APP=<another copy of apps/server> PORT=14900 node …       # an older build
  *
  * What must hold for each message the person sent, whatever broke:
@@ -16,7 +17,7 @@
  * (turn_start_inbox is empty).
  * Exit 0: every scenario held.
  */
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -421,6 +422,11 @@ export class Computer {
     this.state = path.join(this.dir, "base/userdata");
     this.project = path.join(this.dir, "home/projects/shop");
     const bin = path.join(this.dir, "bin");
+    if (name === "disk") {
+      const base = path.join(this.dir, "base");
+      fs.mkdirSync(base, { recursive: true });
+      execFileSync("mount", ["-t", "tmpfs", "-o", "size=60m", "tmpfs", base]);
+    }
     for (const folder of [this.project, this.state, bin, path.join(this.dir, "harnesses")]) {
       fs.mkdirSync(folder, { recursive: true });
     }
@@ -689,6 +695,54 @@ const scenarios = {
           entry.answered && !entry.busy && entry.got === 1,
           show([entry]),
         );
+      }
+    }
+  },
+
+  /** The server's disk is full for a while: a turn ends, a message comes, an agent starts. */
+  async disk(c, check) {
+    const ballast = path.join(c.dir, "base/ballast");
+    const fill = () => {
+      const file = fs.openSync(ballast, "a");
+      for (const size of [1 << 20, 1 << 12, 1]) {
+        try {
+          for (;;) fs.writeSync(file, Buffer.alloc(size));
+        } catch {
+          // Full.
+        }
+      }
+      fs.closeSync(file);
+    };
+    for (const agent of NAMES) {
+      const chats = [];
+      for (const [name, order, answer] of [
+        ["its turn ended meanwhile", "work 2 DONE-1", "DONE-1"],
+        ["its turn goes on after", "work 9 DONE-2", "DONE-2"],
+      ]) {
+        const threadId = await c.create(agent, `disk ${agent} ${name}`);
+        chats.push({ name, threadId, id: await c.say(threadId, order), answer });
+      }
+      const idle = await c.create(agent, `disk ${agent} idle`);
+      await sleep(1200);
+      fill();
+      const sent = await c.say(idle, "say DONE-3").catch(() => null);
+      if (sent !== null) {
+        chats.push({ name: "sent meanwhile", threadId: idle, id: sent, answer: "DONE-3" });
+      }
+      await sleep(5000);
+      fs.rmSync(ballast);
+      for (const chat of chats) {
+        const [entry] = await settle(c, [chat], 30);
+        check(
+          `${agent}: the disk was full, ${chat.name}: told and not hanging`,
+          told(entry) && !entry.busy && entry.got <= 1,
+          show([entry]),
+        );
+      }
+      for (const threadId of [...chats.slice(0, 2).map((chat) => chat.threadId), idle]) {
+        const id = await c.say(threadId, "say AFTER");
+        const [entry] = await settle(c, [{ threadId, id, answer: "AFTER" }], 20);
+        check(`${agent}: …the next message is answered`, entry.answered, show([entry]));
       }
     }
   },
@@ -1028,7 +1082,8 @@ const scenarios = {
 async function main() {
   // Not os.tmpdir(): on a Uno Work computer TMPDIR is the live server's own folder.
   const root = fs.mkdtempSync(path.join(process.env.STAND_TMP ?? "/tmp", "chat-fault-"));
-  const names = process.env.ONLY?.split(",") ?? Object.keys(scenarios);
+  const names =
+    process.env.ONLY?.split(",") ?? Object.keys(scenarios).filter((name) => name !== "disk");
   const results = [];
   const computers = [];
   // A stand that is stopped takes its servers with it.

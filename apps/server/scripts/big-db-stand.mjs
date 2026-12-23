@@ -7,9 +7,12 @@
  *   CHATS=2500 TURNS=8 STEPS=12 LONG_TURNS=300 PORT=14700 node …
  *   DB=/tmp/big ONLY_MEASURE=1 APP=<another copy of apps/server> node …   # the same data
  *
- * ONLY_START=1: no further than the list (LISTS=30: that many times, to profile). Reported: start to the first answer, start to the chat list, the list and the
- * long chat (time and size), sending a message, stop; how long the server stood
- * still for everybody meanwhile; what it burns doing nothing.
+ * ONLY_START=1: no further than the list (LISTS=30: that many times, to profile).
+ * IDLE=0: without the half a minute of doing nothing.
+ *
+ * Reported: start to the first answer, start to the chat list, the list and the
+ * long chat (time, size, processor), sending a message, stop; how long the
+ * server stood still for everybody meanwhile; what it burns doing nothing.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -289,12 +292,14 @@ async function main() {
       for (let left = number("LISTS", 0); left > 0; left -= 1) await list();
       return;
     }
-    await sleep(15_000);
-    const before = cpuMs(pid);
-    await sleep(20_000);
-    console.log(
-      `doing nothing: ${((cpuMs(pid) - before) / 200).toFixed(1)} % of a core, ${memoryMb(pid)} MB`,
-    );
+    if (process.env.IDLE !== "0") {
+      await sleep(15_000);
+      const before = cpuMs(pid);
+      await sleep(20_000);
+      console.log(
+        `doing nothing: ${((cpuMs(pid) - before) / 200).toFixed(1)} % of a core, ${memoryMb(pid)} MB`,
+      );
+    }
     await several("the list", 9, () => besides(computer, list));
     await several("the long chat", 9, () =>
       besides(computer, () =>
