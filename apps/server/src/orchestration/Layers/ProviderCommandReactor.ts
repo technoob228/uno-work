@@ -84,7 +84,6 @@ import {
 } from "../handoff.ts";
 import { type ChatLaneContext, makeChatLanes } from "../chatLanes.ts";
 import { buildProviderContextMessages } from "../providerContextMessages.ts";
-import { makeSessionStartSlots } from "../sessionStartSlots.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { classifyOrchestrationErrorDetail as classifyProviderErrorDetail } from "../../provider/unoBilling.ts";
@@ -309,7 +308,6 @@ const make = Effect.gen(function* () {
    */
   const ledger = yield* makeTurnStartLedger;
   const reactorScope = yield* Effect.scope;
-  const withStartSlot = yield* makeSessionStartSlots();
   /**
    * Turn starts waiting for another chat to leave the project folder, per
    * thread, oldest first: one watcher per thread sends them on in order.
@@ -725,7 +723,6 @@ const make = Effect.gen(function* () {
           runtimeMode: desiredRuntimeMode,
         })
         .pipe(
-          (start) => withStartSlot(providerErrorLabel(preferredProvider), start),
           Effect.tap(() =>
             Effect.sync(() => sessionStartSelections.set(threadId, desiredModelSelection)),
           ),
@@ -832,7 +829,9 @@ const make = Effect.gen(function* () {
     }
 
     const startedSession = yield* startProviderSession(undefined);
-    yield* bindSessionToThread(startedSession);
+    // Running already: the message before this one opened it and is being
+    // worked on. The chat shows that turn; a fresh session would end it there.
+    if (startedSession.status !== "running") yield* bindSessionToThread(startedSession);
     return startedSession.threadId;
   });
 

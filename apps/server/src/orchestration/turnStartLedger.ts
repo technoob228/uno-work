@@ -16,6 +16,8 @@ export const makeTurnStartLedger = Effect.gen(function* () {
   const inbox = Option.getOrUndefined(yield* Effect.serviceOption(TurnStartInbox));
   /** Messages handed to an agent whose hand-over is not over yet, per chat, oldest first. */
   const sending = new Map<string, Array<{ readonly sequence: number; taken: boolean }>>();
+  /** Turns of the last hand-overs that were answered, per chat: their announcement may come after. */
+  const answered = new Map<string, ReadonlyArray<TurnId>>();
 
   const write = (threadId: string, effect: Effect.Effect<void, ProjectionRepositoryError>) =>
     effect.pipe(
@@ -42,10 +44,12 @@ export const makeTurnStartLedger = Effect.gen(function* () {
    * A turn is announced. Some agents (ACP) answer a hand-over only when the
    * whole turn is over, so this is the first word that the agent has it: it is
    * the oldest message on its way there. A turn nobody asked for (background
-   * work that wakes the agent) finds none.
+   * work that wakes the agent) finds none, and one whose message is known by
+   * now is not the next message's.
    */
   const turnStarted = (threadId: string, turnId: TurnId) =>
     Effect.suspend(() => {
+      if (answered.get(threadId)?.includes(turnId)) return Effect.void;
       const message = sending.get(threadId)?.find((entry) => !entry.taken);
       if (message === undefined) return Effect.void;
       message.taken = true;
@@ -69,7 +73,11 @@ export const makeTurnStartLedger = Effect.gen(function* () {
   return {
     settle,
     delivered: (event: TurnStart, turnId: TurnId) =>
-      delivered(event.payload.threadId, event.sequence, turnId),
+      Effect.suspend(() => {
+        const { threadId } = event.payload;
+        answered.set(threadId, [...(answered.get(threadId) ?? []).slice(-3), turnId]);
+        return delivered(threadId, event.sequence, turnId);
+      }),
     turnStarted,
     beginSending,
     /** A hand-over to this chat's agent is not over: it may be working on it. */

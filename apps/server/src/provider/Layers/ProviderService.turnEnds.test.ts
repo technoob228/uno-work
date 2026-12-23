@@ -13,7 +13,7 @@ import {
   type ProviderTurnStartResult,
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
-import { Effect, Layer, PubSub, Stream } from "effect";
+import { Duration, Effect, Layer, PubSub, Stream } from "effect";
 import { describe, expect } from "vitest";
 
 import { ProviderSessionRuntimeRepositoryLive } from "../../persistence/Layers/ProviderSessionRuntime.ts";
@@ -60,9 +60,14 @@ const makeAgent = () => {
       } as unknown as ProviderRuntimeEvent),
     );
   };
-  const script: { sends: Send[]; interrupt: Effect.Effect<void, ProviderAdapterError> } = {
+  const script: {
+    sends: Send[];
+    interrupt: Effect.Effect<void, ProviderAdapterError>;
+    startTakes: Duration.Input;
+  } = {
     sends: [],
     interrupt: Effect.void,
+    startTakes: 0,
   };
   const answer: Send = () =>
     Effect.sync(() => {
@@ -73,8 +78,9 @@ const makeAgent = () => {
     provider: CODEX,
     capabilities: { sessionModelSwitch: "in-session" },
     startSession: (input) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         calls.push("start");
+        yield* Effect.sleep(script.startTakes);
         const now = new Date().toISOString();
         const session: ProviderSession = {
           provider: CODEX,
@@ -121,6 +127,14 @@ const makeAgent = () => {
   return { adapter, emit, script, calls, lose };
 };
 
+const startInput = {
+  provider: CODEX,
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  threadId: chat,
+  cwd: "/tmp",
+  runtimeMode: "full-access",
+} as const;
+
 const withService = <A, E>(
   run: (input: {
     readonly provider: ProviderService["Service"];
@@ -136,7 +150,7 @@ const withService = <A, E>(
         ProviderSessionRuntimeRepositoryLive.pipe(Layer.provide(SqlitePersistenceMemory)),
       ),
     );
-    const layer = makeProviderServiceLive({ stopGraceMs: 500 }).pipe(
+    const layer = makeProviderServiceLive({ stopGraceMs: 500, takeLimitMs: 500 }).pipe(
       Layer.provide(
         Layer.succeed(ProviderAdapterRegistry, makeAdapterRegistryMock({ [CODEX]: agent.adapter })),
       ),
@@ -157,13 +171,7 @@ const withService = <A, E>(
           );
         }),
       ).pipe(Effect.forkScoped);
-      yield* provider.startSession(chat, {
-        provider: CODEX,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        threadId: chat,
-        cwd: "/tmp",
-        runtimeMode: "full-access",
-      });
+      yield* provider.startSession(chat, startInput);
       yield* Effect.sleep("20 millis");
       agent.calls.length = 0;
       return yield* run({ provider, agent, told });
@@ -319,6 +327,62 @@ describe("ProviderService: turns end, messages arrive, Stop stops", () => {
         const error = yield* provider.sendTurn(message).pipe(Effect.flip);
         expect(error).not.toBeInstanceOf(ProviderAdapterRequestError);
         expect(agent.calls).toEqual(["send", "stop"]);
+      }),
+    ),
+  );
+
+  it.live("one chat starts one agent, however many messages find it gone", () =>
+    withService(({ provider, agent }) =>
+      Effect.gen(function* () {
+        agent.lose();
+        agent.script.startTakes = "100 millis";
+        // The first message reopens the session while the chat's queue, already
+        // at the second one, sees no agent and starts it too.
+        const [, second] = yield* Effect.all(
+          [provider.sendTurn(message), provider.startSession(chat, startInput)],
+          { concurrency: "unbounded" },
+        );
+        expect(second.status).toBe("ready");
+        yield* provider.sendTurn(message);
+        expect(agent.calls).toEqual(["start", "send", "send"]);
+      }),
+    ),
+  );
+
+  it.live("a start that was asked for on purpose still replaces the agent", () =>
+    withService(({ provider, agent }) =>
+      Effect.gen(function* () {
+        yield* provider.startSession(chat, { ...startInput, runtimeMode: "approval-required" });
+        expect(agent.calls).toEqual(["start"]);
+      }),
+    ),
+  );
+
+  it.live("an agent that never takes the message is ended, and the chat hears why", () =>
+    withService(({ provider, agent }) =>
+      Effect.gen(function* () {
+        agent.script.sends.push(() => Effect.never);
+        const error = yield* provider
+          .sendTurn(message)
+          .pipe(Effect.timeout("3 seconds"), Effect.flip);
+        expect(error.message).toContain("didn't take your message");
+        expect(agent.calls).toEqual(["send", "stop"]);
+        // The next one gets a new agent.
+        yield* provider.sendTurn(message);
+        expect(agent.calls.slice(2)).toEqual(["start", "send"]);
+      }),
+    ),
+  );
+
+  it.live("a message that waits for the turn before it may take its time", () =>
+    withService(({ provider, agent }) =>
+      Effect.gen(function* () {
+        yield* provider.sendTurn(message);
+        agent.script.sends.push(() =>
+          Effect.sleep("900 millis").pipe(Effect.as({ threadId: chat, turnId })),
+        );
+        yield* provider.sendTurn(message);
+        expect(agent.calls).toEqual(["send", "send"]);
       }),
     ),
   );

@@ -63,3 +63,19 @@ it.effect("a turn nobody asked for is no message's turn", () =>
     }),
   ),
 );
+
+it.effect("a turn announced late is not the next message's", () =>
+  withLedger((ledger, noted) =>
+    Effect.gen(function* () {
+      // The agent's answer came first, the announcement of the same turn after it.
+      const first = ledger.beginSending(message(1));
+      yield* ledger.delivered(message(1), TurnId.make("a"));
+      first();
+      ledger.beginSending(message(2));
+      yield* ledger.turnStarted("chat", TurnId.make("a"));
+      assert.deepStrictEqual(noted, ["1 is a"]);
+      yield* ledger.turnStarted("chat", TurnId.make("b"));
+      assert.deepStrictEqual(noted, ["1 is a", "2 is b"]);
+    }),
+  ),
+);

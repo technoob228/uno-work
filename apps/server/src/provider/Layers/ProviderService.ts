@@ -92,6 +92,7 @@ import {
   recordRuntimeEvent,
 } from "../sessionActivity.ts";
 import { makeOpenTurns } from "../openTurns.ts";
+import { makeSessionStarts } from "../sessionStarts.ts";
 import { makeTurnStops } from "../turnStops.ts";
 
 /**
@@ -109,7 +110,16 @@ export interface ProviderServiceLiveOptions {
   readonly maxLiveProcesses?: number | null;
   /** Tests only: how long a stopped agent may take (`turnStops.ts`). */
   readonly stopGraceMs?: number;
+  /** Tests only: {@link TAKE_LIMIT_MS}. */
+  readonly takeLimitMs?: number;
 }
+
+/**
+ * An agent that has nothing to do and still doesn't take a message for this
+ * long is not going to. As long as `WAIT_STALE_INFLIGHT_MS` (threadWait.ts):
+ * the chat and whoever waits for it give up together.
+ */
+const TAKE_LIMIT_MS = 120_000;
 
 /** A restricted assistant's chat on a harness that can't run in the sandbox. */
 export function harnessNotSandboxableMessage(provider: string): string {
@@ -283,6 +293,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   const runtimeEventPubSub = yield* PubSub.unbounded<ProviderRuntimeEvent>();
   const serviceScope = yield* Scope.Scope;
   const openTurns = makeOpenTurns();
+  const starts = yield* makeSessionStarts();
   // Restricted assistants' chats run in the sandbox (or not at all); see
   // HarnessSandboxPolicy. Absent (tests): every chat runs as always.
   const sandboxPolicy = Option.getOrUndefined(yield* Effect.serviceOption(HarnessSandboxPolicy));
@@ -631,7 +642,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         instanceId: bindingInstanceId,
         adapter,
       });
-      const resumed = yield* adapter.startSession({
+      const resume = adapter.startSession({
         threadId: input.binding.threadId,
         provider: input.binding.provider,
         providerInstanceId: bindingInstanceId,
@@ -646,6 +657,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         ...computerStartFields(computer),
         ...guard,
       });
+      const resumed = yield* starts.bounded(adapter.provider, resume);
       sandboxSignatures.set(input.binding.threadId, harnessSandboxSignature(sandbox));
       computerSignatures.set(input.binding.threadId, computerWorkspaceSignature(computer));
       if (resumed.provider !== adapter.provider) {
@@ -666,6 +678,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       });
       return { adapter, session: resumed } as const;
     }).pipe(
+      (recovery) => starts.alone(input.binding.threadId, recovery),
       withMetrics({
         counter: providerSessionsTotal,
         attributes: providerMetricAttributes(input.binding.provider, {
@@ -851,6 +864,11 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         "provider.thread_id": threadId,
         "provider.runtime_mode": parsed.runtimeMode,
       });
+      const hadSession = yield* registry.getByInstance(resolvedInstanceId).pipe(
+        Effect.flatMap((adapter) => adapter.hasSession(threadId)),
+        // What is wrong with the instance is told below.
+        Effect.orElseSucceed(() => true),
+      );
       return yield* Effect.gen(function* () {
         const instanceInfo = yield* registry.getInstanceInfo(resolvedInstanceId);
         const resolvedProvider = instanceInfo.driverKind;
@@ -903,13 +921,28 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           "provider.cwd.effective": effectiveCwd ?? "",
         });
         const adapter = yield* registry.getByInstance(resolvedInstanceId);
+        const runtimeMode = yield* capRuntimeMode(threadId, input.runtimeMode);
+        if (!hadSession) {
+          // Asked for an agent where there was none; a message opened it again
+          // meanwhile. Another start would end it, with that message.
+          const opened = (yield* adapter.listSessions()).find(
+            (session) =>
+              session.threadId === threadId &&
+              session.runtimeMode === runtimeMode &&
+              (effectiveCwd === undefined || session.cwd === effectiveCwd),
+          );
+          if (opened !== undefined) {
+            const status = openTurns.of(threadId).length > 0 ? "running" : "ready";
+            return { ...opened, providerInstanceId: resolvedInstanceId, status } as const;
+          }
+        }
         const sandbox = yield* resolveHarnessSandbox({ threadId, cwd: effectiveCwd, adapter });
         const computer = yield* resolveComputerWorkspace({ threadId, adapter, sandbox });
         const guard = yield* resolveCommandGuard({ threadId, adapter });
         yield* enforceLiveProcessCap({ threadId, instanceId: resolvedInstanceId, adapter });
-        const session = yield* adapter.startSession({
+        const starting = adapter.startSession({
           ...input,
-          runtimeMode: yield* capRuntimeMode(threadId, input.runtimeMode),
+          runtimeMode,
           providerInstanceId: resolvedInstanceId,
           ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
           ...(effectiveResumeCursor !== undefined ? { resumeCursor: effectiveResumeCursor } : {}),
@@ -917,6 +950,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           ...computerStartFields(computer),
           ...guard,
         });
+        const session = yield* starts.bounded(adapter.provider, starting);
         sandboxSignatures.set(threadId, harnessSandboxSignature(sandbox));
         computerSignatures.set(threadId, computerWorkspaceSignature(computer));
 
@@ -950,6 +984,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
 
         return sessionWithInstance;
       }).pipe(
+        (start) => starts.alone(threadId, start),
         withMetrics({
           counter: providerSessionsTotal,
           attributes: () =>
@@ -1065,6 +1100,46 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       ),
   });
 
+  /** Resolves once the chat's agent had no turn open for {@link TAKE_LIMIT_MS}. */
+  const neverTaken = (threadId: ThreadId) => {
+    const limitMs = options?.takeLimitMs ?? TAKE_LIMIT_MS;
+    const pollMs = limitMs / 20;
+    return Effect.gen(function* () {
+      // Counted in looks, not by the clock: a computer that slept didn't wait.
+      for (let left = limitMs; left > 0; left -= pollMs) {
+        yield* Effect.sleep(pollMs);
+        if (openTurns.of(threadId).length > 0) left = limitMs;
+      }
+    });
+  };
+
+  /**
+   * The hand-over itself, with an end: an agent that lives but no longer
+   * listens never answers it, and the chat waited for ever. Such an agent is
+   * ended; its conversation is saved, and the next message starts it again.
+   */
+  const taken = <A, E>(threadId: ThreadId, provider: string, handOver: Effect.Effect<A, E>) =>
+    Effect.gen(function* () {
+      const sending = yield* handOver.pipe(Effect.forkChild);
+      const answer = yield* Fiber.await(sending).pipe(
+        Effect.raceFirst(Effect.as(neverTaken(threadId), null)),
+      );
+      if (answer !== null) return yield* answer;
+      yield* Effect.logWarning("the agent did not take a message; ending it").pipe(
+        Effect.annotateLogs({ threadId, provider }),
+      );
+      yield* Effect.suspend(() => stopSession({ threadId })).pipe(
+        Effect.timeoutOption("30 seconds"),
+        Effect.ignoreCause({ log: true }),
+      );
+      yield* Fiber.interrupt(sending).pipe(Effect.timeoutOption("5 seconds"));
+      return yield* new ProviderAdapterRequestError({
+        provider,
+        method: "sendTurn",
+        detail: "The agent stopped responding and didn't take your message. Send it again.",
+      });
+    });
+
   const sendTurn: ProviderServiceShape["sendTurn"] = Effect.fn("sendTurn")(function* (rawInput) {
     const parsed = yield* decodeInputOrValidationError({
       operation: "ProviderService.sendTurn",
@@ -1110,7 +1185,11 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
             detail: "Stopped before the agent got the message.",
           });
         }
-        const turn = yield* routed.adapter.sendTurn(input);
+        const turn = yield* taken(
+          input.threadId,
+          routed.adapter.provider,
+          routed.adapter.sendTurn(input),
+        );
         return { routed, turn, turnId: turn.turnId };
       });
     return yield* Effect.gen(function* () {
