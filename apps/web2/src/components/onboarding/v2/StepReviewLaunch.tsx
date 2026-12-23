@@ -557,8 +557,8 @@ export function StepReviewLaunch(props: {
         >
           <div className="flex flex-col gap-2.5 px-4 py-3.5">
             <p className="text-xs text-muted-foreground">
-              Checked projects sync automatically. <code>.env</code> files and keys stay local; bots
-              ask for them only when a task needs them.
+              Checked projects sync automatically. <code>.env</code> files are not copied; keys from
+              them go to your private Uno vault, and bots ask before they use one.
             </p>
             <div className="flex flex-col gap-2">
               {props.proposal.projects.map((project) => {
