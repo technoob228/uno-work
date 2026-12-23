@@ -152,7 +152,8 @@ export function useTaskPageActions(group: TaskAppGroup) {
       ),
     /**
      * Words for the task: an answer, a correction on the way, or another round.
-     * `question`: the one they answer; they never start a round, even if the task is over by now.
+     * `question`: the one they answer, NO_QUESTION when none was on screen. Words to a question
+     * never start a round, even if the task is over by now.
      */
     tell: async (text: string, question?: string): Promise<AnswerSent> => {
       let refused = false;
@@ -165,7 +166,7 @@ export function useTaskPageActions(group: TaskAppGroup) {
             active: false,
           });
         }
-        const input = { text, ...(question ? { question_id: question } : {}) };
+        const input = { text, ...(question === undefined ? {} : { question_id: question }) };
         return steerTask.mutateAsync({ ...target, input }).catch((error: unknown) => {
           refused = questionOver(error) !== null;
           throw error;

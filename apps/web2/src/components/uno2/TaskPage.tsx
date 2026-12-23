@@ -24,6 +24,7 @@ import { type ReactNode, useMemo, useState } from "react";
 
 import { saveBotArtifactFile, useBotArtifactImageSrc } from "../../uno2/botArtifactImage";
 import { formatRelativeTime } from "../../uno2/botSchedules.logic";
+import { NO_QUESTION } from "../../uno2/questionNumber";
 import {
   acceptLine,
   canAccept,
@@ -509,7 +510,7 @@ function TaskDecision(props: {
           placeholder={FEEDBACK_PLACEHOLDER[state]}
           busy={actions.busy}
           autoFocus={fixing}
-          question={task.question_id}
+          question={task.status === "waiting_user" ? task.question_id : NO_QUESTION}
           onTyping={setTyping}
           onSend={async (text, question) => {
             const sent = await actions.tell(text, question);

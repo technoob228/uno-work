@@ -245,21 +245,34 @@ export function streamRefetchMs(
   return live ? 5_000 : 30_000;
 }
 
+/** What the lists show of a task, its question too: a change here is worth asking for all of them again. */
+const taskStates = (tasks: readonly BotTask[] | undefined) =>
+  (tasks ?? [])
+    .map((task) =>
+      [task.id, task.status, task.closed_at, task.question_id ?? task.waiting_question].join(":"),
+    )
+    .join();
+
 export function useBotStream(botId: string | null, options?: { readonly fastPoll?: boolean }) {
   const fastPoll = options?.fastPoll === true;
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: uno2QueryKeys.botStream(botId ?? ""),
-    queryFn: () => getSharedFluidBotsClient().getStream(botId!, { limit: 50 }),
+    queryFn: async () => {
+      const before = queryClient.getQueryData<BotStreamResponse>(uno2QueryKeys.botStream(botId!));
+      const stream = await getSharedFluidBotsClient().getStream(botId!, { limit: 50 });
+      // The chat is asked more often: a task open beside it must not show the question before.
+      if (before && taskStates(before.active_tasks) !== taskStates(stream.active_tasks)) {
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId!) });
+      }
+      return stream;
+    },
     enabled: Boolean(botId),
     staleTime: fastPoll ? 0 : 3_000,
     retry: retryUnlessAuth,
     refetchInterval: (query) => streamRefetchMs(query.state.data, fastPoll),
   });
 }
-
-/** What the lists show of a task: a change here is worth asking for all of them again. */
-const taskStates = (tasks: readonly BotTask[] | undefined) =>
-  (tasks ?? []).map((task) => `${task.id}:${task.status}:${task.closed_at ?? ""}`).join();
 
 export function useBotTasks(botId: string | null) {
   const queryClient = useQueryClient();
@@ -527,7 +540,7 @@ export function useBotInboxMutations() {
     }) =>
       getSharedFluidBotsClient().steerTask(vars.botId, vars.taskId, {
         text: vars.text,
-        ...(vars.question ? { question_id: vars.question } : {}),
+        ...(vars.question === undefined ? {} : { question_id: vars.question }),
       }),
     onSuccess: (_task, vars) => refresh(vars.botId),
     onError: (error, vars) => {

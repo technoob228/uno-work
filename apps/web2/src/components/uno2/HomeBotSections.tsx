@@ -27,7 +27,7 @@ import {
   writeDraft,
 } from "../../uno2/answerDraft";
 import { botErrorText } from "../../uno2/botErrorText";
-import { questionOfInboxItem, questionOver } from "../../uno2/questionNumber";
+import { NO_QUESTION, questionOfInboxItem, questionOver } from "../../uno2/questionNumber";
 import type { BotInboxItem, BotInboxResponse, BotProfile, BotTask } from "../../uno2/types";
 import {
   handLabel,
@@ -104,9 +104,9 @@ function BotNeedsYouRow(props: {
   const draft = useReplyDrafts((state) => state.drafts[item.id]) ?? NO_DRAFT;
   const writeReply = useReplyDrafts((state) => state.write);
   const tasks = useAllBotTasksMap(useFluidBots().data ?? NO_BOTS).data?.[item.bot_id];
-  // The question on screen: what typed words are for. One that is over has none.
+  // The question on screen: what typed words are for. One that is over asks nothing.
   const question = item.closed
-    ? undefined
+    ? NO_QUESTION
     : questionOfInboxItem(
         item,
         tasks?.find((task) => task.id === item.task_id),
