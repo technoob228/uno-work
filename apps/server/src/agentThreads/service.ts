@@ -185,6 +185,12 @@ export interface AgentThreadsDeps {
    */
   readonly remote?: AgentThreadsRemoteDeps;
   /**
+   * Before a chat here gets another one's text: a caller that read someone's
+   * letter passes its mark on (`carryLetters`, `automations/outsideThreads.ts`).
+   * Absent: no such marks here.
+   */
+  readonly carryLetters?: (from: string, to: string) => Effect.Effect<void>;
+  /**
    * A folder of this computer that is no project yet, made one now (an
    * existing folder in the home folder, not hidden, not an assistant's) —
    * so a task for ~/projects/<x> starts even when the person never added
@@ -352,6 +358,22 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
   const pollIntervalMs = deps.pollIntervalMs ?? 1_000;
   const sleep = deps.sleep ?? ((ms: number) => Effect.sleep(ms));
   const nowMs = deps.nowMs ?? (() => Date.now());
+
+  /** The mark can't be saved: the text isn't handed over. */
+  const passLettersOn = (from: string, to: string) =>
+    (deps.carryLetters?.(from, to) ?? Effect.void).pipe(
+      Effect.catchDefect((defect) =>
+        Effect.logError("agent threads: the letters mark wasn't carried", { defect }).pipe(
+          Effect.andThen(
+            fail(
+              500,
+              "letters_mark_failed",
+              "Uno Work couldn't save that this chat read mail, so the text wasn't passed on. Try again.",
+            ),
+          ),
+        ),
+      ),
+    );
 
   const run = (
     context: string,
@@ -880,6 +902,7 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
           },
           caller.id,
         );
+        yield* passLettersOn(caller.id, threadId);
         yield* dispatch(
           {
             type: "thread.turn.start",
@@ -1345,6 +1368,7 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
           );
         }
 
+        yield* passLettersOn(caller.id, target.id);
         yield* dispatch(
           {
             type: "thread.turn.start",

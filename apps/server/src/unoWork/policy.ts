@@ -23,6 +23,8 @@
  * `safe`; links, an app on the internet, a database, a form's address, a
  * webhook, Telegram groups are a `change`. What else asks:
  * - a chat holding a stranger's text (`outsideTextAsks`), always;
+ * - a chat whose agent read someone's letter: what goes out of it
+ *   (`letterAsks`, Misha 23.12), nothing else;
  * - the kinds of calls the person switched on in Settings → AI → "Ask me
  *   first" (`askBefore`, none by default);
  * - a "Cautious" assistant.
@@ -48,6 +50,7 @@
  * OpenCode, Uno, Cursor, Hermes and any custom ACP harness behave the same.
  */
 import type { RuntimeMode } from "@t3tools/contracts";
+import { asksFirstCategory, type AsksFirstCategory } from "@t3tools/shared/assistantPreset";
 
 export type UnoWorkToolLevel = "safe" | "change" | "command" | "sensitive";
 
@@ -114,6 +117,83 @@ export function outsideTextAsks(
   }
   return !OUTSIDE_TEXT_FREE_TOOLS.has(tool);
 }
+
+/** Whether chat_create's / a computer tool's `computerId` means another computer. */
+export function namesAnotherComputer(raw: unknown): boolean {
+  if (raw === undefined || raw === null) return false;
+  if (typeof raw === "number") return true;
+  return (
+    typeof raw === "string" &&
+    !["", "this", "self", "local", "here"].includes(raw.trim().toLowerCase())
+  );
+}
+
+/** Of the kinds a "Cautious" assistant asks before, those that reach other people. */
+const LETTER_ASKS_CATEGORIES: ReadonlySet<AsksFirstCategory> = new Set([
+  "email",
+  "sites",
+  "internet",
+  "share",
+]);
+
+/**
+ * A chat whose agent read someone's letter (`OutsideThreads.hasLetters`): the
+ * calls that send, publish or share something with others, plus the ones that
+ * hand work to a chat this daemon can't mark (on another computer, or a new
+ * one per automation run). Everything else keeps to the chat's mode: a second
+ * question per step is what the person doesn't want (22.12).
+ *
+ * Not here on purpose: `messenger_send` and `notify` (they reach the person,
+ * not others), `browser_command` (a sign-up is a letter's code typed into a
+ * page), commands on the person's own computer (`myComputer/trust/` judges
+ * them), and chats started here, which take the mark along (`carryLetters`).
+ */
+export function letterAsks(tool: string, args: Readonly<Record<string, unknown>>): boolean {
+  switch (tool) {
+    // A password that goes on closes the page; only taking it off opens it.
+    case "site_set_password":
+      return args["remove"] === true;
+    // With only `slug` it shows who opens the page.
+    case "site_set_access":
+      return Object.keys(args).some((key) => key !== "slug");
+    // To a colleague; public or in a shared repository.
+    case "team_request":
+    case "github_pr_comment":
+      return true;
+    case "chat_create":
+      return namesAnotherComputer(args["computerId"]);
+    case "automation_create":
+      if (args["runIn"] === "new_chat") return true;
+      break;
+    case "automation_update":
+      if (args["instruction"] !== undefined) return true;
+      break;
+  }
+  const category = asksFirstCategory(tool, args);
+  return category !== null && LETTER_ASKS_CATEGORIES.has(category);
+}
+
+/** Connector writes that stay in the person's own account: a draft, a document, a page. */
+const OWN_ACCOUNT_WRITES: ReadonlySet<string> = new Set([
+  "gdrive_create",
+  "gdrive_append",
+  "gdrive_update",
+  "gmail_create_draft",
+  "notion_append",
+  "notion_create_page",
+]);
+
+/** {@link letterAsks} for a connected app: a write that isn't known to stay in asks. */
+export const letterAsksConnector = (tool: string, level: UnoWorkToolLevel): boolean =>
+  level !== "safe" && !OWN_ACCOUNT_WRITES.has(tool);
+
+/** A connected app's tool that returns letters (gmail_search, gmail_read, …). */
+export const readsLetters = (tool: string, level: UnoWorkToolLevel): boolean =>
+  level === "safe" && /(^|_)(gmail|mail|email|inbox)(_|$)/.test(tool);
+
+/** Said on the approval card when that is why it asks. */
+export const LETTER_NOTE =
+  "This chat read a letter someone sent, so it asks before anything goes out.";
 
 /** Said on the approval card when that is why it asks. */
 export const OUTSIDE_TEXT_NOTE = "Text from outside Uno is in this chat, so it asks first.";

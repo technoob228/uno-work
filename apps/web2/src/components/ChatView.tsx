@@ -5773,6 +5773,7 @@ export default function ChatView(props: ChatViewProps) {
                       threadId={activeThread.id}
                       source={outsideSource}
                       from={outsideFrom}
+                      letter={outsideMarked === "letter"}
                     />
                   ) : null}
                   <ComposerBannerStack

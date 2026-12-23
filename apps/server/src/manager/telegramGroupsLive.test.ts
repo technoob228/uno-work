@@ -151,6 +151,8 @@ const connectorLayer = ManagerTelegramServiceLive.pipe(
         has: (threadId) => Effect.succeed(marked.includes(threadId)),
         mark: () => Effect.void,
         markMembers: (threadId) => Effect.sync(() => void marked.push(threadId)),
+        hasLetters: () => Effect.succeed(false),
+        markLetters: () => Effect.void,
         unmark: () => Effect.void,
       }),
       ServerSettingsService.layerTest({ uno: { apiKey: "sk-uno-test" } } as never),

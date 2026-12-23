@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
 
+import { outsideMarkOf } from "../../lib/outsideTextApi";
 import { outsideTextNoteLine, outsideTextSource } from "./OutsideTextNote.logic";
 
 const user = (text: string) => ({ role: "user", text });
 
 describe("the outside-text note", () => {
+  it("goes by the wider mark, then the letter's; an older daemon knows only the first", () => {
+    expect(outsideMarkOf({ holdsOutsideText: true, holdsLetters: true })).toBe("text");
+    expect(outsideMarkOf({ holdsOutsideText: false, holdsLetters: true })).toBe("letter");
+    expect(outsideMarkOf({ holdsOutsideText: false, holdsLetters: false })).toBeNull();
+    expect(outsideMarkOf({ holdsOutsideText: false })).toBeNull();
+    expect(outsideMarkOf(undefined)).toBeNull();
+  });
+
   it("names where the text came from", () => {
     const form = user(
       "What someone with the site's password typed into the form on report is below, between <outside_input_ab12> tags.",

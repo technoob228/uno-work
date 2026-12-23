@@ -19,7 +19,11 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { outsideTextNoteLine, type OutsideTextSource } from "./OutsideTextNote.logic";
+import {
+  LETTER_NOTE_LINE,
+  outsideTextNoteLine,
+  type OutsideTextSource,
+} from "./OutsideTextNote.logic";
 
 export const OutsideTextNote = memo(function OutsideTextNote(props: {
   environmentId: EnvironmentId;
@@ -27,6 +31,8 @@ export const OutsideTextNote = memo(function OutsideTextNote(props: {
   source: OutsideTextSource;
   /** T51: "Andrei's agent" — whose text it is, when a colleague's. */
   from?: string | null;
+  /** Only a letter was read: what goes out asks, nothing else. */
+  letter?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -39,7 +45,10 @@ export const OutsideTextNote = memo(function OutsideTextNote(props: {
     try {
       await trustChatOutsideText({ environmentId: props.environmentId, threadId: props.threadId });
       const key = chatOutsideTextQueryKey(props.environmentId, props.threadId);
-      queryClient.setQueriesData({ queryKey: key }, { holdsOutsideText: false });
+      queryClient.setQueriesData(
+        { queryKey: key },
+        { holdsOutsideText: false, holdsLetters: false },
+      );
       await queryClient.invalidateQueries({ queryKey: key });
       setOpen(false);
     } catch (cause) {
@@ -59,9 +68,11 @@ export const OutsideTextNote = memo(function OutsideTextNote(props: {
         data-testid="outside-text-note"
       >
         <span>
-          {props.from
-            ? `This chat has text from ${props.from}. Uno Work tools ask you first.`
-            : outsideTextNoteLine(props.source)}
+          {props.letter
+            ? LETTER_NOTE_LINE
+            : props.from
+              ? `This chat has text from ${props.from}. Uno Work tools ask you first.`
+              : outsideTextNoteLine(props.source)}
         </span>
         <button
           type="button"
@@ -84,9 +95,9 @@ export const OutsideTextNote = memo(function OutsideTextNote(props: {
           <AlertDialogHeader>
             <AlertDialogTitle>Trust this chat?</AlertDialogTitle>
             <AlertDialogDescription>
-              Only do this if you know who sent that text. Uno Work tools in this chat will stop
-              asking you first and work as the chat's mode allows. If new text from outside comes
-              in, they ask again.
+              {props.letter
+                ? "Only do this if you know who sent that letter. Uno will stop asking before it sends, publishes or shares from this chat and will work as the chat's mode allows. When it reads another letter, it asks again."
+                : "Only do this if you know who sent that text. Uno Work tools in this chat will stop asking you first and work as the chat's mode allows. If new text from outside comes in, they ask again."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error ? (

@@ -1563,6 +1563,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       const file = `${dir}/automations-outside-threads.json`;
       const marks = yield* makeOutsideThreads(file);
       yield* marks.mark("thread-form");
+      yield* marks.markLetters("thread-form");
       yield* marks.mark("thread-other");
       yield* buildAppUnderTest({ layers: { outsideThreads: marks } });
       const trust = (headers: Record<string, string>) =>
@@ -1594,17 +1595,18 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       const before = yield* HttpClient.get("/api/manager/threads/thread-form/outside-text", {
         headers: { cookie },
       });
-      assert.deepEqual(yield* before.json, { holdsOutsideText: true });
+      assert.deepEqual(yield* before.json, { holdsOutsideText: true, holdsLetters: true });
 
       const trusted = yield* trust({ cookie });
       assert.equal(trusted.status, 200);
-      assert.deepEqual(yield* trusted.json, { holdsOutsideText: false });
+      assert.deepEqual(yield* trusted.json, { holdsOutsideText: false, holdsLetters: false });
       assert.isFalse(yield* marks.has("thread-form"));
+      assert.isFalse(yield* marks.hasLetters("thread-form"));
       assert.isTrue(yield* marks.has("thread-other"));
       const after = yield* HttpClient.get("/api/manager/threads/thread-form/outside-text", {
         headers: { cookie },
       });
-      assert.deepEqual(yield* after.json, { holdsOutsideText: false });
+      assert.deepEqual(yield* after.json, { holdsOutsideText: false, holdsLetters: false });
 
       // A restart reads the same: the chat stays trusted, the other stays marked.
       const reloaded = yield* makeOutsideThreads(file);

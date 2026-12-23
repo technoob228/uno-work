@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  carryLetters,
   makeOutsideThreads,
   OUTSIDE_THREADS_FILE,
   parseOutsideThreads,
@@ -59,6 +60,32 @@ describe("chats holding a stranger's text", () => {
       writeFileSync(at, broken);
       expect(await readOutsideMark(dir, "other"), broken).toBe("text");
     }
+  });
+
+  it("a letter's mark is its own: it doesn't close the chat, goes along, and Trust lifts it", async () => {
+    const dir = path.dirname(file());
+    const at = path.join(dir, OUTSIDE_THREADS_FILE);
+    const marks = await Effect.runPromise(makeOutsideThreads(at));
+    await Effect.runPromise(marks.markLetters("t1"));
+    expect(await Effect.runPromise(marks.hasLetters("t1"))).toBe(true);
+    expect(await Effect.runPromise(marks.has("t1"))).toBe(false);
+    expect(await readOutsideMark(dir, "t1")).toBe(null);
+    // Work handed on takes the mark; from a chat without one nothing goes.
+    await Effect.runPromise(carryLetters(marks, "t1", "t2"));
+    await Effect.runPromise(carryLetters(marks, "clean", "t3"));
+    const again = await Effect.runPromise(makeOutsideThreads(at));
+    expect(await Effect.runPromise(again.hasLetters("t2"))).toBe(true);
+    expect(await Effect.runPromise(again.hasLetters("t3"))).toBe(false);
+    // Trust lifts it alone or together with the wider mark.
+    await Effect.runPromise(again.unmark("t1"));
+    expect(await Effect.runPromise(again.hasLetters("t1"))).toBe(false);
+    await Effect.runPromise(again.mark("t2"));
+    await Effect.runPromise(again.unmark("t2"));
+    expect(await Effect.runPromise(again.hasLetters("t2"))).toBe(false);
+    expect(await Effect.runPromise(again.has("t2"))).toBe(false);
+    writeFileSync(at, "{ not json");
+    const broken = await Effect.runPromise(makeOutsideThreads(at));
+    expect(await Effect.runPromise(broken.hasLetters("any"))).toBe(true);
   });
 
   it("fails closed: a file it can't read gates every chat and stays for repair", async () => {

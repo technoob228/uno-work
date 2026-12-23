@@ -177,8 +177,13 @@ import { RECORDING_FRAMES, recordingFrames, recordingFramesSummary } from "./rec
 import {
   decideUnoWorkGate,
   ASKED_FOR_NOTE,
+  LETTER_NOTE,
+  letterAsks,
+  letterAsksConnector,
+  namesAnotherComputer,
   OUTSIDE_TEXT_NOTE,
   outsideTextAsks,
+  readsLetters,
   refusalMessage,
   type UnoWorkToolLevel,
 } from "./policy.ts";
@@ -361,6 +366,15 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
    * no such chats here.
    */
   readonly outsideText?: Effect.Effect<boolean>;
+  /**
+   * The calling chat's agent has read someone's letter (`held`): what goes out
+   * of it waits for the person's Allow (`letterAsks`). `mark` is called before
+   * a letter is handed to the agent. Absent: no such marks here.
+   */
+  readonly letters?: {
+    readonly held: Effect.Effect<boolean>;
+    readonly mark: Effect.Effect<void>;
+  };
   /**
    * The calling chat was started on this computer at a cloud chat's request
    * (chatRequests/): it keeps a few tools that only show things to the
@@ -1951,15 +1965,6 @@ const appIdArg = {
 };
 
 /** `computerId` names some computer other than this one (resolved by the bridge). */
-function namesAnotherComputer(raw: unknown): boolean {
-  if (raw === undefined || raw === null) return false;
-  if (typeof raw === "number") return true;
-  return (
-    typeof raw === "string" &&
-    !["", "this", "self", "local", "here"].includes(raw.trim().toLowerCase())
-  );
-}
-
 export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
   // This computer
   {
@@ -5429,6 +5434,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     resolvePath: (raw, deps) => resolveUserPath(raw, deps),
     displayPath: (absolute, home) => displayPath(absolute, home),
     fail: toolError,
+    noteLetterRead: (deps) => noteLetterRead(deps),
   }),
 
   // A comment on a GitHub pull request as the Uno GitHub app (Automations, 28.10)
@@ -5891,9 +5897,13 @@ export function runUnoWorkTool(
       }
       return yield* tool.run(judged, args);
     }
+    const letter = letterAsks(tool.name, args) && deps.letters ? yield* deps.letters.held : false;
     if (
-      decideUnoWorkGate(level, deps.caller.runtimeMode, asking !== null || askedFor || outside) ===
-      "ask"
+      decideUnoWorkGate(
+        level,
+        deps.caller.runtimeMode,
+        asking !== null || askedFor || outside || letter,
+      ) === "ask"
     ) {
       // The person reads the app's name, not its id ("Stop Notes", not
       // "Stop manifest:notes").
@@ -5916,6 +5926,7 @@ export function runUnoWorkTool(
           asking !== null ? `${asking.name} is Cautious, so it asks first.` : null,
           askedFor ? ASKED_FOR_NOTE : null,
           outside ? OUTSIDE_TEXT_NOTE : null,
+          letter ? LETTER_NOTE : null,
         ]
           .filter(Boolean)
           .join(" · ") || undefined;
@@ -6098,6 +6109,25 @@ function askPerson(
   });
 }
 
+/**
+ * Before a letter reaches the agent. The mark can't be written: the letter
+ * isn't shown, or its text would be in a chat nothing guards.
+ */
+const noteLetterRead = (deps: UnoWorkToolDeps): Effect.Effect<void, UnoWorkToolError> =>
+  (deps.letters?.mark ?? Effect.void).pipe(
+    Effect.catchDefect((defect) =>
+      Effect.logError("letters: marking the chat failed", { defect }).pipe(
+        Effect.andThen(
+          Effect.fail(
+            toolError(
+              "Uno Work couldn't save that this chat reads mail, so the letters aren't shown. Try again; if it repeats, tell the person (the disk may be full).",
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
 // ── Connected tools (Google Drive, Gmail & Calendar, Notion, GitHub) ────
 
 /** Connector tools that change something in the person's account. */
@@ -6246,6 +6276,8 @@ export function connectorMcpTool(
         const askedFor = level !== "safe" && (yield* wantsToBeAsked(deps, "connected-apps"));
         // A chat with a stranger's text: reading the person's apps asks too.
         const outside = deps.outsideText ? yield* deps.outsideText : false;
+        const letter =
+          letterAsksConnector(tool.name, level) && deps.letters ? yield* deps.letters.held : false;
         // A long document comes as a file on this computer (`content_file`).
         const { args, file } = takesContent(tool.inputSchema)
           ? yield* connectorArgsWithFile(deps, tool.inputSchema, given)
@@ -6258,13 +6290,14 @@ export function connectorMcpTool(
             arguments: args,
           });
           if (result.isError) return yield* toolError(connectorErrorText(result));
+          if (readsLetters(tool.name, level)) yield* noteLetterRead(deps);
           return new McpContent(result.content);
         });
         if (
           decideUnoWorkGate(
             level,
             deps.caller.runtimeMode,
-            asking !== null || askedFor || outside,
+            asking !== null || askedFor || outside || letter,
           ) === "ask"
         ) {
           const described = describeConnectorArgs(args, file ?? undefined);
@@ -6279,6 +6312,7 @@ export function connectorMcpTool(
                 asking !== null ? `${asking.name} is Cautious, so it asks first.` : null,
                 askedFor ? ASKED_FOR_NOTE : null,
                 outside ? OUTSIDE_TEXT_NOTE : null,
+                letter ? LETTER_NOTE : null,
               ]
                 .filter(Boolean)
                 .join(" · ") || undefined,

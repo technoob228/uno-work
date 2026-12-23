@@ -201,6 +201,13 @@ const threadIdParam = Effect.gen(function* () {
   return raw;
 });
 
+/** What the chat's marks are: the note above its composer goes by them. */
+const outsideState = (outside: OutsideThreadsShape, threadId: string) =>
+  Effect.all({
+    holdsOutsideText: outside.has(threadId),
+    holdsLetters: outside.hasLetters(threadId),
+  });
+
 const outsideRoute = (
   handler: (
     threadId: string,
@@ -214,7 +221,7 @@ const outsideRoute = (
     const threadId = yield* threadIdParam;
     const outside = yield* Effect.serviceOption(OutsideThreads);
     // Without the service nothing is marked, so nothing asks for this reason.
-    if (Option.isNone(outside)) return json({ holdsOutsideText: false });
+    if (Option.isNone(outside)) return json({ holdsOutsideText: false, holdsLetters: false });
     return yield* handler(threadId, outside.value);
   }).pipe(Effect.catchTag("AuthError", respondToAuthError));
 
@@ -222,7 +229,7 @@ export const threadOutsideTextRouteLayer = HttpRouter.add(
   "GET",
   "/api/manager/threads/:id/outside-text",
   outsideRoute((threadId, outside) =>
-    outside.has(threadId).pipe(Effect.map((holdsOutsideText) => json({ holdsOutsideText }))),
+    outsideState(outside, threadId).pipe(Effect.map((state) => json(state))),
   ),
 );
 
@@ -232,7 +239,8 @@ export const threadTrustOutsideRouteLayer = HttpRouter.add(
   outsideRoute((threadId, outside) =>
     Effect.gen(function* () {
       yield* outside.unmark(threadId);
-      if (yield* outside.has(threadId)) {
+      const left = yield* outsideState(outside, threadId);
+      if (left.holdsOutsideText || left.holdsLetters) {
         return json(
           {
             code: "OUTSIDE_MARKS_UNREADABLE",
@@ -245,7 +253,7 @@ export const threadTrustOutsideRouteLayer = HttpRouter.add(
       yield* Effect.logInfo("outside text: the person trusted a chat").pipe(
         Effect.annotateLogs({ threadId }),
       );
-      return json({ holdsOutsideText: false });
+      return json(left);
     }).pipe(
       // The write failed: the mark stays, and the person can try again.
       Effect.catchDefect((defect) =>

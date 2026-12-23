@@ -200,6 +200,8 @@ const makeLayer = (dbPath: string) => {
           has: (id) => Effect.sync(() => marked.includes(id)),
           mark: () => Effect.void,
           markMembers: (id) => Effect.sync(() => void marked.push(id)),
+          hasLetters: () => Effect.succeed(false),
+          markLetters: () => Effect.void,
           unmark: () => Effect.void,
         }),
         ServerConfig.layerTest(process.cwd(), { prefix: "uno-slack-members-test-" }),
