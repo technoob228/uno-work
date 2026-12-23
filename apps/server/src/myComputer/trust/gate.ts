@@ -123,7 +123,7 @@ export function computerTrustGate(
       const decision = decideTrust({
         tier: judged.tier,
         reason: judged.reason,
-        askable: judged.askable,
+        everyday: judged.everyday,
         kind: opKind(input.operation),
         runtimeMode: deps.caller.runtimeMode,
         cautious: input.context.cautious,
@@ -132,12 +132,15 @@ export function computerTrustGate(
         paused,
         grantHours: settings.grantHours,
       });
-      const trust = { tier: judged.tier, threadTitle };
+      // What ran without a question isn't written down as "Always asks".
+      const tier =
+        decision.verdict === "run" && judged.tier === "always" ? ("ask" as const) : judged.tier;
+      const trust = { tier, threadTitle };
       if (decision.verdict === "refuse") {
         return refuse(judged.tier, judged.reason, decision.message);
       }
       if (decision.verdict === "run") {
-        const logged = await logThere("ran", judged.tier).then(
+        const logged = await logThere("ran", tier).then(
           () => true,
           () => false,
         );
