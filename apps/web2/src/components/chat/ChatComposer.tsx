@@ -832,7 +832,7 @@ export const ChatComposer = memo(
     const composerImages = composerDraft.images;
     // Videos and non-image files: in memory only, by chat. A file is staged on
     // the chat's computer on send.
-    const boxChat = routeThreadRef.threadId;
+    const boxChat = routeThreadRef;
     const { videos: composerVideos, files: composerFiles, answer: keptAnswer } = useChatBox(boxChat);
     const goneFileNames = useGoneFileNames(boxChat);
     // Files for the agent's open question; the message draft stays as it is.

@@ -8,7 +8,7 @@
  * Used by New chat (sidebar, rail, ⇧⌘O), Home's composer, the Uno program,
  * Terminal, and the folder chip on a new chat that moves the draft.
  */
-import { scopeProjectRef } from "@t3tools/client-runtime";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
 import {
   DEFAULT_MODEL,
   ProviderInstanceId,
@@ -17,8 +17,8 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ScopedProjectRef,
+  type ScopedThreadRef,
   type ServerProvider,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { NO_PROJECT_TITLE, isNoProjectRoot } from "@t3tools/shared/noProject";
 import { useQuery } from "@tanstack/react-query";
@@ -148,18 +148,19 @@ export async function ensureFolderProjectOn(
 interface DraftCarry {
   readonly modelSelection: ModelSelection | undefined;
   readonly runtimeMode: RuntimeMode | null;
-  readonly threadId: ThreadId | null;
+  readonly chat: ScopedThreadRef | null;
 }
 
 function readDraftCarry(draftId: DraftId): DraftCarry {
   const store = useComposerDraftStore.getState();
   const before = store.getComposerDraft(draftId);
+  const session = store.getDraftSession(draftId);
   return {
     modelSelection: before?.activeProvider
       ? before.modelSelectionByProvider[before.activeProvider]
       : undefined,
     runtimeMode: before?.runtimeMode ?? null,
-    threadId: store.getDraftSession(draftId)?.threadId ?? null,
+    chat: session ? scopeThreadRef(session.environmentId, session.threadId) : null,
   };
 }
 
@@ -182,8 +183,10 @@ function applyDraftCarry(
   const moved = route.draftId;
   const next = useComposerDraftStore.getState();
   next.moveComposerContent(draftId, moved);
-  const movedThreadId = next.getDraftSession(moved)?.threadId;
-  if (carry.threadId && movedThreadId) moveChatBox(carry.threadId, movedThreadId);
+  const session = next.getDraftSession(moved);
+  if (carry.chat && session) {
+    moveChatBox(carry.chat, scopeThreadRef(session.environmentId, session.threadId));
+  }
   if (options.keepModel && carry.modelSelection) {
     next.setModelSelection(moved, carry.modelSelection);
   }
@@ -191,6 +194,13 @@ function applyDraftCarry(
     next.setRuntimeMode(moved, carry.runtimeMode);
     next.setDraftThreadContext(moved, { runtimeMode: carry.runtimeMode });
   }
+}
+
+interface NewChatOptions {
+  /** Back doesn't return here (a link's landing route). */
+  readonly replaceRoute?: boolean;
+  /** The caller puts its own words in the box (see `useNewThreadHandler`). */
+  readonly ownWords?: boolean;
 }
 
 export function useFolderChats(environmentId: EnvironmentId | null) {
@@ -216,12 +226,13 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
     async (
       folder: string,
       title?: string,
-      options?: { readonly createFolder?: boolean; readonly replaceRoute?: boolean },
+      options?: { readonly createFolder?: boolean } & NewChatOptions,
     ): Promise<ScopedProjectRef> => {
       const projectRef = await ensureFolderProject(folder, title, options);
       await handleNewThread(projectRef, {
         envMode: "local",
         ...(options?.replaceRoute ? { replaceRoute: true } : {}),
+        ...(options?.ownWords ? { ownWords: true } : {}),
       });
       return projectRef;
     },
@@ -233,7 +244,7 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
    * resolved (machine unreachable) — the caller falls back to its old path.
    */
   const chatInHomeFolder = useCallback(
-    async (options?: { readonly replaceRoute?: boolean }): Promise<ScopedProjectRef | null> => {
+    async (options?: NewChatOptions): Promise<ScopedProjectRef | null> => {
       if (environmentId === null) return null;
       const home = await resolveHomeFolder(environmentId);
       if (!home) return null;
@@ -280,7 +291,11 @@ export function useChatOnComputer() {
   const router = useRouter();
 
   const chatIn = useCallback(
-    async (environmentId: EnvironmentId, folder: string | null): Promise<ScopedProjectRef> => {
+    async (
+      environmentId: EnvironmentId,
+      folder: string | null,
+      options?: Pick<NewChatOptions, "ownWords">,
+    ): Promise<ScopedProjectRef> => {
       const target = folder ?? (await resolveHomeFolder(environmentId));
       if (!target) throw new Error("Couldn't reach that computer.");
       const projectRef = await ensureFolderProjectOn(
@@ -288,7 +303,10 @@ export function useChatOnComputer() {
         target,
         folder ? undefined : HOME_FOLDER_TITLE,
       );
-      await handleNewThread(projectRef, { envMode: "local" });
+      await handleNewThread(projectRef, {
+        envMode: "local",
+        ...(options?.ownWords ? { ownWords: true } : {}),
+      });
       return projectRef;
     },
     [handleNewThread],
@@ -335,7 +353,7 @@ export function useChatOnComputer() {
       environmentId: EnvironmentId,
       start: { readonly prompt: string; readonly modelSelection?: ModelSelection | null },
     ): Promise<void> => {
-      await chatIn(environmentId, null);
+      await chatIn(environmentId, null, { ownWords: true });
       const params = router.state.matches[router.state.matches.length - 1]?.params ?? {};
       const route = resolveThreadRouteTarget(params);
       if (route?.kind !== "draft") return;

@@ -864,7 +864,7 @@ export const ChatComposer = memo(
     const composerImages = composerDraft.images;
     // Videos and non-image files: in memory only, by chat. A file is staged on
     // the chat's computer on send.
-    const boxChat = routeThreadRef.threadId;
+    const boxChat = routeThreadRef;
     const {
       videos: composerVideos,
       files: composerFiles,

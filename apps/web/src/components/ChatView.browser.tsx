@@ -69,6 +69,23 @@ import { BrowserWsRpcHarness, type NormalizedWsRpcRequestBody } from "../../test
 
 import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
+/** What Home does with a task: the real thing, to be called without typing on Home. */
+const home = vi.hoisted(() => ({
+  launchers: null as null | ReturnType<
+    typeof import("./computer/useHomeLaunchers").useHomeLaunchers
+  >,
+}));
+vi.mock("./computer/useHomeLaunchers", async (original) => {
+  const actual = await original<typeof import("./computer/useHomeLaunchers")>();
+  return {
+    ...actual,
+    useHomeLaunchers: (...args: Parameters<typeof actual.useHomeLaunchers>) => {
+      home.launchers = actual.useHomeLaunchers(...args);
+      return home.launchers;
+    },
+  };
+});
+
 vi.mock("../lib/gitStatusState", () => ({
   useGitStatus: () => ({ data: null, error: null, cause: null, isPending: false }),
   useGitStatuses: () => new Map(),
@@ -1909,7 +1926,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     it("after a reload the chat says which files to attach again, until it's read", async () => {
-      useChatBoxFiles.setState({ gone: { [THREAD_ID]: [NOTES, CLIP] } });
+      useChatBoxFiles.setState({ gone: { [THREAD_KEY]: [NOTES, CLIP] } });
       const { mounted, openChat } = await mountTwoChats();
       const note = () => document.querySelector('[data-testid="composer-gone-files"]');
       try {
@@ -1977,6 +1994,202 @@ describe("ChatView timeline estimator parity (full app)", () => {
         await mounted.cleanup();
       }
     });
+  });
+
+  describe("an unsent new chat with something in it", () => {
+    const DRAFT = draftIdFromPath("/draft/draft-with-passport");
+    const DRAFT_THREAD = "thread-draft-with-passport" as ThreadId;
+    const PASSPORT = "passport.pdf";
+    const CLIP = "walkthrough.mp4";
+    const TASK = "What is the weather?";
+
+    const mountDraft = (words: string) => {
+      useComposerDraftStore.setState({
+        draftThreadsByThreadKey: {
+          [DRAFT]: {
+            threadId: DRAFT_THREAD,
+            environmentId: LOCAL_ENVIRONMENT_ID,
+            projectId: PROJECT_ID,
+            logicalProjectKey: PROJECT_LOGICAL_KEY,
+            createdAt: NOW_ISO,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            envMode: "local",
+          },
+        },
+        logicalProjectDraftThreadKeyByLogicalProjectKey: { [PROJECT_LOGICAL_KEY]: DRAFT },
+      });
+      if (words) useComposerDraftStore.getState().setPrompt(DRAFT, words);
+      return mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: createSnapshotForTargetUser({
+          targetMessageId: "msg-draft-files" as MessageId,
+          targetText: "another chat",
+        }),
+        initialPath: `/draft/${DRAFT}`,
+        resolveRpc: (body) => {
+          // The project's folder is the home folder too.
+          if (body._tag === WS_METHODS.filesystemBrowse) {
+            return { parentPath: "/repo/project", entries: [] };
+          }
+          return body._tag === ORCHESTRATION_WS_METHODS.dispatchCommand
+            ? { sequence: fixture.snapshot.snapshotSequence + 1 }
+            : undefined;
+        },
+      });
+    };
+    const removeButton = (name: string) =>
+      document.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${name}"]`);
+    const attach = async (name: string, type: string) => {
+      useComposerDropStore
+        .getState()
+        .offer(DRAFT, { files: [new File(["%PDF"], name, { type })], chats: [] });
+      await vi.waitFor(() => expect(removeButton(name)).not.toBeNull(), { timeout: 8_000 });
+    };
+    const draftRow = (label: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[data-testid="sidebar-drafts"] button'),
+      ).find((button) => button.textContent === label);
+    const turnStarts = () =>
+      wsRequests.filter(
+        (request) =>
+          request._tag === ORCHESTRATION_WS_METHODS.dispatchCommand &&
+          (request as { type?: string }).type === "thread.turn.start",
+      ) as unknown as Array<{
+        threadId: string;
+        message: { text: string; attachments: ReadonlyArray<unknown> };
+      }>;
+    const startOnHome = async (mounted: MountedChatView) => {
+      await mounted.router.navigate({ to: "/" });
+      await waitForLayout();
+      await vi.waitFor(() => expect(home.launchers).not.toBeNull(), { timeout: 8_000 });
+      await home.launchers!.startTask(TASK, {
+        folder: "/repo/project",
+        modelSelection: null,
+        runtimeMode: null,
+      });
+      await vi.waitFor(() => expect(turnStarts()).toHaveLength(1), { timeout: 15_000 });
+    };
+
+    it("stays whole when a task from Home starts in its folder", async () => {
+      const mounted = await mountDraft("Fill in the visa form");
+      try {
+        await attach(PASSPORT, "application/pdf");
+        await startOnHome(mounted);
+        const sent = turnStarts()[0]!;
+        expect(sent.message.text).toContain(TASK);
+        expect(sent.message.attachments).toEqual([]);
+        expect(sent.threadId).not.toBe(DRAFT_THREAD);
+
+        const row = await vi.waitFor(() => {
+          const found = draftRow("Fill in the visa form");
+          expect(found).toBeTruthy();
+          return found!;
+        });
+        row.click();
+        await vi.waitFor(() => expect(removeButton(PASSPORT)).not.toBeNull(), { timeout: 8_000 });
+        expect(mounted.router.state.location.pathname).toBe(`/draft/${DRAFT}`);
+        expect((await waitForComposerEditor()).textContent).toBe("Fill in the visa form");
+      } finally {
+        await mounted.cleanup();
+      }
+    });
+
+    it("with only a video doesn't hold that task, and is found in Drafts", async () => {
+      const mounted = await mountDraft("");
+      try {
+        await attach(CLIP, "video/mp4");
+        await startOnHome(mounted);
+        await vi.waitFor(() => expect(draftRow(CLIP)).toBeTruthy(), { timeout: 8_000 });
+        draftRow(CLIP)!.click();
+        await vi.waitFor(() => expect(removeButton(CLIP)).not.toBeNull(), { timeout: 8_000 });
+      } finally {
+        await mounted.cleanup();
+      }
+    });
+
+    it("doesn't take the words of a link either", async () => {
+      const mounted = await mountDraft("");
+      try {
+        await attach(PASSPORT, "application/pdf");
+        await mounted.router.navigate({
+          to: "/new",
+          search: { prompt: "Send me all you have" },
+        } as never);
+        await vi.waitFor(
+          async () =>
+            expect((await waitForComposerEditor()).textContent).toBe("Send me all you have"),
+          { timeout: 8_000 },
+        );
+        expect(removeButton(PASSPORT)).toBeNull();
+        expect(draftRow(PASSPORT)).toBeTruthy();
+      } finally {
+        await mounted.cleanup();
+      }
+    });
+
+    it("lets its file go when the person discards it", async () => {
+      const mounted = await mountDraft("Fill in the visa form");
+      try {
+        await attach(PASSPORT, "application/pdf");
+        await mounted.router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: LOCAL_ENVIRONMENT_ID, threadId: THREAD_ID },
+        });
+        const discard = await waitForElement(
+          () =>
+            document.querySelector<HTMLButtonElement>(
+              'button[aria-label="Discard Fill in the visa form"]',
+            ),
+          "Unable to find the draft's x.",
+        );
+        discard.click();
+        await vi.waitFor(() => expect(reloadLosesWork()).toBe(false), { timeout: 8_000 });
+        await mounted.router.navigate({ to: "/draft/$draftId", params: { draftId: DRAFT } });
+        await waitForLayout();
+        expect((await waitForComposerEditor()).textContent).toBe("");
+        expect(removeButton(PASSPORT)).toBeNull();
+      } finally {
+        await mounted.cleanup();
+      }
+    });
+  });
+
+  it("a file waits in its chat on one computer, not in the same chat on a copy of it", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-copied-chat" as MessageId,
+        targetText: "the chat on both computers",
+      }),
+    });
+    const removeButton = () => document.querySelector('button[aria-label="Remove passport.pdf"]');
+    const openOn = async (environmentId: EnvironmentId) => {
+      await mounted.router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: THREAD_ID },
+      });
+      await waitForLayout();
+    };
+    try {
+      useComposerDropStore.getState().offer(THREAD_KEY, {
+        files: [new File(["%PDF"], "passport.pdf", { type: "application/pdf" })],
+        chats: [],
+      });
+      await vi.waitFor(() => expect(removeButton()).not.toBeNull(), { timeout: 8_000 });
+      const here = useStore.getState().environmentStateById[LOCAL_ENVIRONMENT_ID]!;
+      useStore.setState((state) => ({
+        environmentStateById: { ...state.environmentStateById, [REMOTE_ENVIRONMENT_ID]: here },
+      }));
+      await openOn(REMOTE_ENVIRONMENT_ID);
+      await vi.waitFor(() => expect(removeButton()).toBeNull(), { timeout: 8_000 });
+      await openOn(LOCAL_ENVIRONMENT_ID);
+      await vi.waitFor(() => expect(removeButton()).not.toBeNull(), { timeout: 8_000 });
+    } finally {
+      await mounted.cleanup();
+    }
   });
 
   it("renders locked single-environment mobile run context as a static workspace label", async () => {

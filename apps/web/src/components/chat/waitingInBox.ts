@@ -1,0 +1,114 @@
+/**
+ * What waits in the box of an unsent chat: its words and pictures (the draft
+ * store), and what lies beside them in stores of their own (files, videos,
+ * recordings, quotes). The next message from the box takes all of it.
+ *
+ * @module components/chat/waitingInBox
+ */
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime";
+import type { ThreadId } from "@t3tools/contracts";
+import { useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
+
+import {
+  type ComposerThreadTarget,
+  type DraftId,
+  type DraftThreadState,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import { useComposerQuotesStore } from "../../composerQuotesStore";
+import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
+import { useComposerFileHandoffStore } from "../computer/composerFileHandoffStore";
+import { type ChatBox, chatBox, emptyChatBox, useChatBoxFiles } from "./chatBoxFiles";
+import { useComposerDropStore } from "./chatDrop";
+
+const chatOf = (draft: DraftThreadState) => scopeThreadRef(draft.environmentId, draft.threadId);
+
+function filesLabel(box: ChatBox): string | null {
+  const [first, ...others] = [...box.files, ...box.videos];
+  if (!first) return null;
+  return others.length > 0 ? `${first.name} and ${others.length} more` : first.name;
+}
+
+const quotesOf = (chat: ThreadId) => useComposerQuotesStore.getState().items[chat] ?? [];
+
+/** The box has something in it: another message must not go from there. */
+export function draftHolds(draftId: DraftId): boolean {
+  const store = useComposerDraftStore.getState();
+  const words = store.getComposerDraft(draftId);
+  if (
+    words &&
+    (words.prompt.trim() !== "" ||
+      words.images.length > 0 ||
+      words.persistedAttachments.length > 0 ||
+      words.terminalContexts.length > 0)
+  ) {
+    return true;
+  }
+  if (
+    useComposerFileHandoffStore.getState().pending[draftId] ||
+    useComposerDropStore.getState().pending[draftId]
+  ) {
+    return true;
+  }
+  const session = store.getDraftSession(draftId);
+  if (!session) return false;
+  const chat = session.threadId;
+  const { session: recording, items } = useScreenRecordingStore.getState();
+  return (
+    filesLabel(chatBox(chatOf(session))) !== null ||
+    items[chat] !== undefined ||
+    (recording.phase !== "idle" && recording.threadKey === chat) ||
+    quotesOf(chat).length > 0
+  );
+}
+
+/**
+ * What lies in the boxes beside words and pictures, by `scopedThreadKey`: files
+ * and videos of every chat, and recordings and quotes of the unsent ones.
+ */
+export function useWaitingBesideWords(): Readonly<Record<string, string>> {
+  const drafts = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  // A video reports its progress many times a second; the names stay the same.
+  const files = useChatBoxFiles(
+    useShallow(({ boxes }) =>
+      Object.fromEntries(
+        Object.entries(boxes).flatMap(([chat, box]) => {
+          const label = filesLabel(box);
+          return label === null ? [] : [[chat, label]];
+        }),
+      ),
+    ),
+  );
+  const recordings = useScreenRecordingStore((store) => store.items);
+  const quotes = useComposerQuotesStore((store) => store.items);
+  return useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const draft of Object.values(drafts)) {
+      const label = recordings[draft.threadId]
+        ? "Screen recording"
+        : quotes[draft.threadId]?.[0]?.text;
+      if (label) labels[scopedThreadKey(chatOf(draft))] = label;
+    }
+    return { ...labels, ...files };
+  }, [drafts, files, quotes, recordings]);
+}
+
+/** The person threw the draft away: all that waits in its box goes. */
+export function discardBox(target: ComposerThreadTarget): void {
+  const store = useComposerDraftStore.getState();
+  store.clearComposerContent(target);
+  const session = typeof target === "string" ? store.getDraftSession(target) : null;
+  const chat = typeof target === "string" ? session && chatOf(session) : target;
+  if (!chat) return;
+  emptyChatBox(chat);
+  useComposerQuotesStore.getState().take(chat.threadId);
+  useScreenRecordingStore.getState().remove(chat.threadId);
+  // The folder's new chat opens on another draft by now: nothing leads here.
+  if (
+    typeof target === "string" &&
+    !Object.values(store.logicalProjectDraftThreadKeyByLogicalProjectKey).includes(target)
+  ) {
+    store.clearDraftThread(target);
+  }
+}

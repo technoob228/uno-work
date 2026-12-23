@@ -1,9 +1,9 @@
 /**
- * Unsent work, above the chats: words left in another chat's box and messages
- * set aside with ⌘S (upstream `SidebarDraftBlock`). Nothing shows when there
+ * Unsent work, above the chats: words and files left in another chat's box and
+ * messages set aside with ⌘S (upstream `SidebarDraftBlock`). Nothing shows when there
  * is nothing unsent.
  */
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime";
+import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArchiveIcon, SquarePenIcon, XIcon } from "lucide-react";
@@ -21,6 +21,7 @@ import {
   useComposerStashStore,
 } from "../../composerStashStore";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../../threadRoutes";
+import { discardBox, useWaitingBesideWords } from "../chat/waitingInBox";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -35,18 +36,32 @@ export interface UnsentDraft {
     | { readonly kind: "chat"; readonly ref: ScopedThreadRef };
 }
 
-/** Boxes with something typed, except the one on screen and drafts already on their way. */
+/** Boxes with something in them, except the one on screen and drafts already on their way. */
 export function unsentDrafts(input: {
   readonly drafts: Readonly<Record<string, ComposerThreadDraftState>>;
   readonly sessions: Readonly<Record<string, DraftThreadState>>;
+  /** What lies there beside words and pictures, by chat (`useWaitingBesideWords`). */
+  readonly attached?: Readonly<Record<string, string>>;
   readonly onScreenKey: string | null;
 }): UnsentDraft[] {
-  return Object.entries(input.drafts).flatMap(([key, draft]): UnsentDraft[] => {
+  const attached = new Map(Object.entries(input.attached ?? {}));
+  for (const [key, session] of Object.entries(input.sessions)) {
+    const chat = scopedThreadKey(scopeThreadRef(session.environmentId, session.threadId));
+    const label = attached.get(chat);
+    if (label === undefined) continue;
+    attached.delete(chat);
+    attached.set(key, label);
+  }
+  const keys = new Set([...Object.keys(input.drafts), ...attached.keys()]);
+  return [...keys].flatMap((key): UnsentDraft[] => {
     if (key === input.onScreenKey) return [];
-    const line = draft.prompt.trim().split("\n", 1)[0] ?? "";
-    const pictures = Math.max(draft.images.length, draft.persistedAttachments.length);
-    if (line.length === 0 && pictures === 0) return [];
-    const preview = line || `${pictures} picture${pictures === 1 ? "" : "s"}`;
+    const draft = input.drafts[key];
+    const line = draft?.prompt.trim().split("\n", 1)[0] ?? "";
+    const pictures = draft ? Math.max(draft.images.length, draft.persistedAttachments.length) : 0;
+    const preview =
+      line ||
+      (pictures > 0 ? `${pictures} picture${pictures === 1 ? "" : "s"}` : attached.get(key));
+    if (!preview) return [];
     const session = input.sessions[key];
     if (session) {
       if (session.promotedTo) return [];
@@ -101,10 +116,11 @@ export function SidebarDraftsBlock() {
   const stashed = useComposerStashStore((store) => store.entries);
   const removeStashed = useComposerStashStore((store) => store.remove);
   const [showAll, setShowAll] = useState(false);
+  const attached = useWaitingBesideWords();
   // The box started last is first: it is the one just left.
   const unsent = useMemo(
-    () => unsentDrafts({ drafts, sessions, onScreenKey }).toReversed(),
-    [drafts, onScreenKey, sessions],
+    () => unsentDrafts({ drafts, sessions, attached, onScreenKey }).toReversed(),
+    [attached, drafts, onScreenKey, sessions],
   );
   if (unsent.length === 0 && stashed.length === 0) return null;
   const limit = showAll ? Number.POSITIVE_INFINITY : MAX_DRAFT_ROWS;
@@ -155,7 +171,7 @@ export function SidebarDraftsBlock() {
                 draft.open.kind === "draft"
                   ? DraftId.make(draft.open.draftId)
                   : parseScopedThreadKey(draft.key);
-              if (target) useComposerDraftStore.getState().clearComposerContent(target);
+              if (target) discardBox(target);
             }}
           />
         ))}

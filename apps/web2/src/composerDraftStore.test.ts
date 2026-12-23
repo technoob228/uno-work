@@ -863,6 +863,29 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(draftByKey(draftId)).toBeUndefined();
   });
 
+  it("keeps the project's draft until now when asked to", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setPrompt(draftId, "half a thought");
+
+    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      keepPrevious: true,
+    });
+
+    expect(draftByKey(draftId)?.prompt).toBe("half a thought");
+    expect(useComposerDraftStore.getState().getDraftThread(draftId)?.threadId).toBe(threadId);
+    // The project's own draft is the new one, though the old was there first.
+    expect(useComposerDraftStore.getState().getDraftThreadByProjectRef(projectRef)?.threadId).toBe(
+      otherThreadId,
+    );
+
+    // The project is deleted: none of its drafts is left.
+    store.clearProjectDraftThreadId(projectRef);
+    expect(useComposerDraftStore.getState().draftThreadsByThreadKey).toEqual({});
+    expect(draftByKey(draftId)).toBeUndefined();
+  });
+
   it("keeps composer drafts when the thread is still mapped by another project", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });

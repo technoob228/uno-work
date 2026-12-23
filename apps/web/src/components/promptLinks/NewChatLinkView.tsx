@@ -30,7 +30,7 @@ export function NewChatLinkView({ prompt }: { readonly prompt: LinkedPrompt }) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const startedAt = Date.now();
     const attempt = () => {
-      void chatInHomeFolder({ replaceRoute: true }).then((started) => {
+      void chatInHomeFolder({ replaceRoute: true, ownWords: true }).then((started) => {
         // Not `cancelled` yet: arriving at the chat is what unmounts this view.
         if (placed.current) return;
         const params = router.state.matches[router.state.matches.length - 1]?.params ?? {};

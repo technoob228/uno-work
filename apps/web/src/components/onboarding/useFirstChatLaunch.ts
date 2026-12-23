@@ -67,8 +67,9 @@ export function useFirstChatLaunch(options: {
         }
 
         onBeforeNavigate();
-        await handleNewThread(projectRef);
-        if (prompt !== null && prompt.trim().length > 0) {
+        const hasWords = prompt !== null && prompt.trim().length > 0;
+        await handleNewThread(projectRef, { ownWords: hasWords });
+        if (hasWords) {
           const draftStore = useComposerDraftStore.getState();
           const draft = draftStore.getDraftSessionByProjectRef(projectRef);
           if (draft) draftStore.setPrompt(draft.draftId, prompt);
