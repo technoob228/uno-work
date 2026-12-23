@@ -7,6 +7,8 @@
  *
  * @module uno2/outgoingBotMessage
  */
+import type { BotActivePanelContext } from "./types";
+
 export interface PendingBotMessage {
   /** What the person's line says until the files are saved. */
   readonly preview: string;
@@ -14,6 +16,8 @@ export interface PendingBotMessage {
   readonly typed?: string | undefined;
   /** The message as the bot gets it; null when nothing was left to send. */
   readonly text: Promise<string | null>;
+  /** What was on the person's screen and camera while they spoke. */
+  readonly seen?: Promise<BotActivePanelContext | undefined> | undefined;
 }
 
 export type OutgoingBotMessage = string | PendingBotMessage;

@@ -1051,7 +1051,15 @@ export type DesktopSummonEvent =
  * that is open now (or the last bot).
  */
 export interface DesktopWorkDictationCommand {
-  readonly action: "start" | "send" | "cancel" | "retarget" | "focus" | "hands-free";
+  readonly action:
+    | "start"
+    | "send"
+    | "cancel"
+    | "retarget"
+    | "focus"
+    | "hands-free"
+    /** The second key: the chat's take also sees the screen and the camera. */
+    | "add-screen";
   readonly botId: string | null;
   readonly ts: number;
 }

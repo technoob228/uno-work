@@ -24,6 +24,8 @@ export function useWorkHotkeyDictation(input: {
   readonly stopDictation: () => void;
   readonly cancelDictation: () => void;
   readonly focusComposer: () => void;
+  /** A hotkey take began, or the second key joined it: does it see the screen and the camera? */
+  readonly onEyes: (signal: "start" | "add-screen") => void;
 }): {
   /** True once per hotkey "send": the transcript that lands next should be sent. */
   readonly takeAutoSend: () => boolean;
@@ -52,8 +54,12 @@ export function useWorkHotkeyDictation(input: {
         autoSendRef.current = false;
         if (current.dictationState === "idle") {
           hotkeyTakeRef.current = true;
+          current.onEyes("start");
           void current.startDictation();
         }
+        return;
+      case "add-screen":
+        if (hotkeyTakeRef.current) current.onEyes("add-screen");
         return;
       case "focus":
         current.focusComposer();

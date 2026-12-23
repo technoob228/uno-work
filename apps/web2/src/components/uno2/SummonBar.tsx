@@ -117,10 +117,12 @@ import { TextAction } from "./uno2Layout";
 import { useReportSummonProjectRoot } from "./useReportSummonProjectRoot";
 import { takeOpensEyes, turnLooksAtScreen, useSummonEyes } from "./useSummonEyes";
 import type { ScreenPicture } from "./summonScreenSummary";
+import { dropQuickBarVoice, keepQuickBarVoice } from "./quickBarVoice";
 import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
 const QUICK_FALLBACK_MEMORY_KEY = "__quick__";
+const SCREEN_PERMISSION_OFF = "Screen Recording is off for Uno Work in System Settings";
 
 /** What the eyes saw in one take. */
 interface TakePictures {
@@ -507,21 +509,30 @@ export function SummonBar() {
   const screenRefused = isPermissionRefused(summonState?.permissions.screen);
   const eyesRef = useRef<ReturnType<typeof useSummonEyes> | null>(null);
   const grabScreenForTurn = useCallback(
-    async (text: string): Promise<ScreenCaptureSuccess | null> => {
-      if (capturedScreen) return capturedScreen;
-      if (screenRefused || !summonBridge) return null;
-      if (!turnLooksAtScreen({ eyesOpen: Boolean(eyesRef.current?.isOpen()), text })) return null;
-    try {
-      const result = await summonBridge.captureScreen("window");
-      if (result.ok) return result;
-      if (result.reason === "permission-denied") {
-        setPermissionBanner({ kind: "screen", message: result.message });
+    async (
+      text: string,
+    ): Promise<{ screen: ScreenCaptureSuccess | null; unseen: string | null }> => {
+      if (capturedScreen) return { screen: capturedScreen, unseen: null };
+      const looks = turnLooksAtScreen({ eyesOpen: Boolean(eyesRef.current?.isOpen()), text });
+      if (!looks || !summonBridge) return { screen: null, unseen: null };
+      // The bar shows what is missing with a button to that very setting; the bot says it too.
+      const refused = (message: string) => {
+        if (!permissionDeferred) setPermissionBanner({ kind: "screen", message });
+        return { screen: null, unseen: message || SCREEN_PERMISSION_OFF };
+      };
+      if (screenRefused) return refused("");
+      try {
+        const result = await summonBridge.captureScreen("window");
+        if (result.ok) return { screen: result, unseen: null };
+        if (result.reason === "permission-denied") return refused(result.message);
+        return { screen: null, unseen: result.message };
+      } catch (error) {
+        // A turn without the screen is better than no turn, as long as the bot knows it.
+        return { screen: null, unseen: error instanceof Error ? error.message : String(error) };
       }
-    } catch {
-      // A turn without the screen is better than no turn.
-    }
-    return null;
-  }, [capturedScreen, screenRefused, summonBridge]);
+    },
+    [capturedScreen, permissionDeferred, screenRefused, summonBridge],
+  );
 
   const sendToBot = useCallback(
     async (
@@ -579,11 +590,15 @@ export function SummonBar() {
       const kept = options?.pictures ?? null;
       const pointed = kept !== null || (looks && Boolean(eyes?.isOpen()));
       const camera = kept?.camera ?? (pointed ? (eyes?.cameraStill() ?? null) : null);
-      const screen = kept?.screen ?? (looks ? await grabScreenForTurn(rawText) : null);
+      const taken =
+        !kept?.screen && looks
+          ? await grabScreenForTurn(rawText)
+          : { screen: kept?.screen ?? null, unseen: null };
       eyes?.closeEyes();
       return await runJarvisTurn({
         text: rawText,
-        screen,
+        screen: taken.screen,
+        unseen: taken.unseen,
         camera,
         pointed,
         ...(options?.cardId ? { cardId: options.cardId } : {}),
@@ -607,7 +622,10 @@ export function SummonBar() {
   }, []);
   const dictation = useDictation({
     micPermissionStatus: summonState?.permissions.microphone,
+    onRecordedClip: (clip) =>
+      keepQuickBarVoice(clip, primaryEnvironmentId, activeBotProjectRoot),
     onLiveStart: () => {
+      dropQuickBarVoice();
       retryPicturesRef.current = null;
       setPartialTranscript("");
       setStatusError(null);

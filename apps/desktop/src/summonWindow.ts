@@ -23,6 +23,7 @@ import {
   shell,
   systemPreferences,
 } from "electron";
+import { looksLikeStaleScreenGrant } from "./screenGrant.ts";
 import type {
   DesktopAppCommandRequest,
   DesktopAppCommandResult,
@@ -414,7 +415,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (command.type === "schedule-reveal") return; // the driver owns the timer
     const trigger = hotkeyTrigger(context.targetKind);
     if (command.type === "add-screen") {
-      sendSummonEvent({ type: "add-screen" });
+      if (command.destination === "work") sendWorkDictation("add-screen", context.botId);
+      else sendSummonEvent({ type: "add-screen" });
       return;
     }
     if (command.destination === "work") {
@@ -1131,7 +1133,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         return {
           ok: false,
           reason: "permission-denied",
-          message: `Чтобы видеть экран, включи запись экрана для ${permApp} в настройках macOS.`,
+          message: `Screen Recording is off for ${permApp} in System Settings.`,
         };
       }
     }
@@ -1161,6 +1163,17 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       const preferredScreen =
         screenSources.find((source) => source.display_id === String(cursorDisplay.id)) ??
         screenSources[0];
+
+      // The switch is on, but macOS doesn't honour it (an old grant after an update): the picture
+      // would be bare wallpaper, and the bot would describe that.
+      if (process.platform === "darwin" && looksLikeStaleScreenGrant(sources, appTitlePrefix)) {
+        const permApp = resolveMacPermissionAppName();
+        return {
+          ok: false,
+          reason: "permission-denied",
+          message: `macOS hides other windows from ${permApp}. Turn its Screen Recording off and on in System Settings, then restart it.`,
+        };
+      }
 
       let chosen = preferredScreen;
       let resolvedMode: DesktopSummonCaptureMode = "screen";
@@ -1196,7 +1209,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         return {
           ok: false,
           reason: "permission-denied",
-          message: `macOS закрыла снимок экрана. Включи запись экрана для ${permApp} в настройках macOS и попробуй снова.`,
+          message: `macOS blocked the picture. Turn Screen Recording on for ${permApp} in System Settings, then restart it.`,
         };
       }
 

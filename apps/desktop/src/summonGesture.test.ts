@@ -213,7 +213,7 @@ describe("summon gesture", () => {
       expect(commands[0]).not.toHaveProperty("withScreen");
     });
 
-    it("opens over Uno Work too, but leaves a take in its chat alone", () => {
+    it("opens over Uno Work too, and joins a take that goes on in its chat", () => {
       expect(runSummonGesture([eyes(0, { destination: "work" })]).commands[0]).toMatchObject({
         type: "start",
         destination: "pill",
@@ -223,7 +223,7 @@ describe("summon gesture", () => {
         down("meta+/", 0, { destination: "work" }),
         eyes(1_000, { destination: "work" }),
       ]);
-      expect(types(commands)).toEqual(["start"]);
+      expect(commands.at(-1)).toEqual({ type: "add-screen", destination: "work" });
       expect(state.phase).toBe("listening");
     });
 

@@ -88,6 +88,7 @@ import {
 } from "../chat/chatDrop";
 import { DictationRetryChip, showDictationError } from "../chat/DictationRetry";
 import { toastManager } from "../ui/toast";
+import { useComposerEyes } from "./useComposerEyes";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 import {
   appendImagesToMessage,
@@ -396,6 +397,7 @@ export function BotComposer(props: {
   const onVoiceStopRef = useRef(props.onVoiceStop);
   onVoiceStopRef.current = props.onVoiceStop;
   const hotkeyAutoSendAtRef = useRef<number | null>(null);
+  const dropEyesRef = useRef<() => void>(() => undefined);
 
   const dictation = useDictation({
     captureDraft: captureDictationDraft,
@@ -440,8 +442,13 @@ export function BotComposer(props: {
         textareaRef.current?.setSelectionRange(caret, caret);
       });
     },
-    onError: showDictationError,
+    onError: (message, retry) => {
+      dropEyesRef.current();
+      showDictationError(message, retry);
+    },
   });
+  const eyes = useComposerEyes({ listening: dictation.state === "recording" });
+  dropEyesRef.current = eyes.drop;
 
   const cancelDictationRef = useRef(dictation.cancel);
   cancelDictationRef.current = dictation.cancel;
@@ -452,8 +459,12 @@ export function BotComposer(props: {
     dictationState: dictation.state,
     startDictation: dictation.start,
     stopDictation: dictation.stop,
-    cancelDictation: dictation.cancel,
+    cancelDictation: () => {
+      eyes.drop();
+      dictation.cancel();
+    },
     focusComposer: () => textareaRef.current?.focus(),
+    onEyes: eyes.onSignal,
   });
   takeHotkeyAutoSendRef.current = hotkeyDictation.takeAutoSend;
 
@@ -543,8 +554,9 @@ export function BotComposer(props: {
       return ready;
     };
     const queue = sendQueueRef.current;
+    const seen = eyes.take(words);
     const message: OutgoingBotMessage =
-      voiceKey || sentImages.length > 0 || queue.waiting
+      voiceKey || seen || sentImages.length > 0 || queue.waiting
         ? {
             preview: previewWithFiles(compose([], []), {
               saving: sentImages,
@@ -552,6 +564,7 @@ export function BotComposer(props: {
             }),
             typed: words,
             text: queue.add(prepare),
+            ...(seen ? { seen } : {}),
           }
         : compose([], []);
     boxTakenRef.current = true;
@@ -849,6 +862,7 @@ export function BotComposer(props: {
       data-testid="bot-composer"
     >
       {props.activePanel ? <ActivePanelStrip panel={props.activePanel} /> : null}
+      {eyes.strip}
       {recording ? (
         <div className="px-3 pt-3">
           <RecordingComposerCard item={recording} />

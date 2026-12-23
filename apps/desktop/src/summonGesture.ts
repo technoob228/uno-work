@@ -100,7 +100,7 @@ export type SummonGestureCommand =
       readonly botId: string | null;
     }
   /** Screen and camera join a take that is already going. */
-  | { readonly type: "add-screen" };
+  | { readonly type: "add-screen"; readonly destination: SummonGestureDestination };
 
 export type SummonGestureState =
   | {
@@ -233,16 +233,13 @@ export function reduceSummonGesture(
             ...(state.withScreen ? { withScreen: true as const } : {}),
           },
         ];
-  /** The second key joins a take: only the Quick Bar can look, a chat's take goes on as it is. */
+  /** The second key joins a take, in the Quick Bar and in a chat alike. */
   const addsScreen = (target: SummonGestureTarget): boolean =>
-    target.kind === "screen" && !(state.withScreen && state.destination === "pill");
-  const addScreen = (next: SummonGestureState & { phase: "listening" }): SummonGestureStep =>
-    state.destination === "work"
-      ? none(next)
-      : {
-          state: { ...next, withScreen: true, revealed: true },
-          commands: [...revealFirst(), { type: "add-screen" }],
-        };
+    target.kind === "screen" && !state.withScreen;
+  const addScreen = (next: SummonGestureState & { phase: "listening" }): SummonGestureStep => ({
+    state: { ...next, withScreen: true, revealed: true },
+    commands: [...revealFirst(), { type: "add-screen", destination: state.destination }],
+  });
 
   switch (event.type) {
     case "down": {
