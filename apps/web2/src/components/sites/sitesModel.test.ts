@@ -9,6 +9,7 @@ import {
   siteStatus,
   siteStatusTitle,
   siteSubline,
+  siteWhoCanOpen,
   tabsShowingSite,
   updatedAgo,
 } from "./sitesModel";
@@ -30,6 +31,30 @@ describe("sites screen model", () => {
   it("the status pill says who can open the site, not the same word on every row", () => {
     expect(siteStatus({ hasPassword: false })).toEqual({ label: "Live", locked: false });
     expect(siteStatus({ hasPassword: true })).toEqual({ label: "Password", locked: true });
+    // Only the listed people (18.12): the console's access wins over hasPassword.
+    const people = {
+      hasPassword: false,
+      access: { mode: "people" as const, emailsCount: 3, domains: ["acme.com"] },
+    };
+    expect(siteStatus(people)).toEqual({ label: "People", locked: true });
+    expect(siteStatusTitle(people)).toBe("Only 3 people · acme.com");
+  });
+
+  it("a site's details say who can open it, a people site never as anyone", () => {
+    expect(siteWhoCanOpen({ hasPassword: false })).toBe("Anyone with the link");
+    expect(siteWhoCanOpen({ hasPassword: true })).toBe("People with the password");
+    expect(
+      siteWhoCanOpen({
+        hasPassword: false,
+        access: { mode: "people", emailsCount: 3, domains: ["acme.com"] },
+      }),
+    ).toBe("Only listed people: 3 people · acme.com");
+    expect(
+      siteWhoCanOpen({
+        hasPassword: false,
+        access: { mode: "people", emailsCount: 0, domains: [] },
+      }),
+    ).toBe("Only listed people");
   });
 
   it("lists newest first with a readable address", () => {

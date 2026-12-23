@@ -10,8 +10,13 @@
  *   leaves it until the person presses "Upload copy & create link": a copy
  *   goes to Cloud storage → Shared/, and the link is to that copy. "Update
  *   copy" uploads it again under the same name — the link stays the same.
+ *
+ * "Only specific people" (18.12) always goes the cloud-copy way: Uno Drive
+ * checks who signs in (their email, no Uno account or payment needed); the
+ * computer's own link can't.
  */
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { SharePeople } from "@t3tools/shared/sharePeople";
 import { useMutation } from "@tanstack/react-query";
 import {
   CheckIcon,
@@ -21,7 +26,7 @@ import {
   Loader2Icon,
   RefreshCwIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { filesApi } from "../files/filesApi";
@@ -34,6 +39,14 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Popover, PopoverPopup } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import {
+  SharePeopleField,
+  ShareAudienceToggle,
+  sharePeopleSummary,
+  type ShareAudience,
+  useSharePeople,
+} from "../share/SharePeopleField";
+import { checkPeopleShare, confirmPeopleShare } from "../share/peopleShareCheck";
 import { desktopShareLocalFile } from "./desktopFileShare";
 import { type FileShareRoute, SHARED_COPIES_PREFIX, sharedCopyKeyForPath } from "./fileShare.logic";
 
@@ -73,33 +86,65 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong. Try again.";
 }
 
+interface FileShareTarget {
+  readonly environmentId: EnvironmentId | null;
+  readonly path: string;
+  readonly name: string;
+  readonly route: FileShareRoute;
+  /** "uno-product", "this Mac"… — said in the explanation. */
+  readonly computerName: string;
+}
+
 export function FileSharePopover({
   open,
   onOpenChange,
   anchor,
+  ...target
+}: FileShareTarget & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The ↗ button the popover hangs from. */
+  anchor: Element | null;
+}) {
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverPopup
+        anchor={anchor}
+        side="bottom"
+        align="end"
+        className="w-80"
+        data-testid="file-share-popover"
+      >
+        <FileShareForm key={target.path} {...target} />
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+/**
+ * Who, for how long, and the link. Mounted anew each time it is opened.
+ * `peopleOnly`: inside Files' Share window, which has its own title and has
+ * already asked who it is for.
+ */
+export function FileShareForm({
   environmentId,
   path,
   name,
   route: preferredRoute,
   computerName,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** The ↗ button the popover hangs from. */
-  anchor: Element | null;
-  environmentId: EnvironmentId | null;
-  path: string;
-  name: string;
-  route: FileShareRoute;
-  /** "uno-product", "this Mac"… — said in the explanation. */
-  computerName: string;
-}) {
+  peopleOnly = false,
+}: FileShareTarget & { readonly peopleOnly?: boolean }) {
   const base = useShareBaseUrl(preferredRoute === "computer-link" ? environmentId : null);
   // A computer whose links can't open from the internet shares a copy instead.
   const [routeOverride, setRouteOverride] = useState<FileShareRoute | null>(null);
+  const [audience, setAudience] = useState<ShareAudience>(peopleOnly ? "people" : "link");
+  const people = useSharePeople();
+  // Listed people sign in through Uno Drive: a copy goes there.
   const route: FileShareRoute =
-    routeOverride ??
-    (preferredRoute === "computer-link" && !base.isPublic ? "cloud-copy" : preferredRoute);
+    audience === "people"
+      ? "cloud-copy"
+      : (routeOverride ??
+        (preferredRoute === "computer-link" && !base.isPublic ? "cloud-copy" : preferredRoute));
   const [duration, setDuration] = useState<DurationId>("7d");
   const [withPassword, setWithPassword] = useState(false);
   const [password, setPassword] = useState("");
@@ -109,21 +154,17 @@ export function FileSharePopover({
   const editable = route === "computer-link" && canShareForEditing(name);
   const hours = DURATIONS.find((option) => option.id === duration)!.hours;
 
-  useEffect(() => {
-    if (!open) return;
-    setRouteOverride(null);
-    setDuration("7d");
-    setWithPassword(false);
-    setPassword("");
-    setCanEdit(false);
-    setCopied(false);
-    create.reset();
-    update.reset();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh popover each time it opens
-  }, [open, path]);
-
   const create = useMutation({
-    mutationFn: async (linkPassword: string | null): Promise<string> => {
+    mutationFn: async ({
+      password: linkPassword,
+      people: linkPeople,
+    }: {
+      password: string | null;
+      people: { emails: ReadonlyArray<string>; domains: ReadonlyArray<string> } | null;
+    }): Promise<{ url: string; people: SharePeople | null }> => {
+      const listed = linkPeople
+        ? { emails: [...linkPeople.emails], domains: [...linkPeople.domains] }
+        : {};
       if (!environmentId) throw new Error("The computer isn't connected.");
       const api = filesApi(environmentId);
       if (route === "cloud-copy") {
@@ -135,9 +176,15 @@ export function FileSharePopover({
             path,
             expiresInHours: hours,
             ...(linkPassword ? { password: linkPassword } : {}),
+            ...listed,
           });
           if (!result.ok) throw new Error(result.error);
-          return result.url;
+          // An app that doesn't answer `access` can't prove the list was kept.
+          const people = await confirmPeopleShare(
+            checkPeopleShare({ asked: linkPeople, share: result }),
+            (id) => api.driveShareRevoke({ id }),
+          );
+          return { url: result.url, people };
         }
         const key = await uploadSharedCopy(environmentId, path);
         setPhase("linking");
@@ -145,9 +192,14 @@ export function FileSharePopover({
           key,
           expiresInHours: hours,
           ...(linkPassword ? { password: linkPassword } : {}),
+          ...listed,
         });
+        const people = await confirmPeopleShare(
+          checkPeopleShare({ asked: linkPeople, share }),
+          (id) => api.driveShareRevoke({ id }),
+        );
         if (!share.url) throw new Error("Couldn't make a link.");
-        return share.url;
+        return { url: share.url, people };
       }
       setPhase("linking");
       const share = await api.createShare({
@@ -158,7 +210,7 @@ export function FileSharePopover({
       });
       const url = shareUrl(base, share.urlPath);
       if (!url) throw new Error("The computer's public address isn't known yet.");
-      return url;
+      return { url, people: null };
     },
     onSettled: () => setPhase("idle"),
   });
@@ -170,9 +222,11 @@ export function FileSharePopover({
     },
   });
 
-  const url = create.data ?? null;
+  const url = create.data?.url ?? null;
   // The password the link was made with (what create.mutate was given).
-  const linkPassword = create.variables ?? null;
+  const linkPassword = create.variables?.password ?? null;
+  // The people the console confirmed, not what was sent.
+  const linkPeople = create.data?.people ?? null;
   const copy = async () => {
     if (!url) return;
     await navigator.clipboard.writeText(url).catch(() => undefined);
@@ -188,183 +242,190 @@ export function FileSharePopover({
       (route === "cloud-copy" && new TextEncoder().encode(password).length > 72));
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverPopup
-        anchor={anchor}
-        side="bottom"
-        align="end"
-        className="w-80"
-        data-testid="file-share-popover"
-      >
-        <div className="flex flex-col gap-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <LinkIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-medium">Share “{name}”</span>
-          </div>
-          <p className={cn("text-xs leading-snug text-muted-foreground", url && "hidden")}>
-            {route === "cloud-copy"
-              ? `${computerName} can't be reached from the internet, so Uno puts a copy in Cloud storage → ${SHARED_COPIES_PREFIX} and links to it. Nothing is uploaded until you press the button.`
-              : `The link opens this file on ${computerName}. If it's asleep, it wakes up for the visitor — the first open takes a few seconds.`}
-          </p>
+    <div className="flex flex-col gap-3">
+      {peopleOnly ? null : (
+        <div className="flex min-w-0 items-center gap-2">
+          <LinkIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate text-sm font-medium">Share “{name}”</span>
+        </div>
+      )}
+      {url || peopleOnly ? null : (
+        <ShareAudienceToggle value={audience} onChange={setAudience} compact />
+      )}
+      <p className={cn("text-xs leading-snug text-muted-foreground", url && "hidden")}>
+        {audience === "people"
+          ? `Uno puts a copy in Cloud storage → ${SHARED_COPIES_PREFIX}; only the people you list can open it. Nothing is uploaded until you press the button.`
+          : route === "cloud-copy"
+            ? `${computerName} can't be reached from the internet, so Uno puts a copy in Cloud storage → ${SHARED_COPIES_PREFIX} and links to it. Nothing is uploaded until you press the button.`
+            : `The link opens this file on ${computerName}. If it's asleep, it wakes up for the visitor — the first open takes a few seconds.`}
+      </p>
 
-          {url ? (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-1.5">
-                <Input
-                  readOnly
-                  value={url}
-                  aria-label="Link"
-                  size="sm"
-                  onFocus={(event) => event.currentTarget.select()}
-                />
-                <Button size="sm" onClick={() => void copy()}>
-                  {copied ? <CheckIcon /> : <CopyIcon />}
-                  {copied ? "Copied" : "Copy"}
-                </Button>
-              </div>
-              {linkPassword ? (
-                <PasswordGenerateControls password={linkPassword} link={url} size="sm" />
-              ) : null}
-              {route === "cloud-copy" ? (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span className="min-w-0 flex-1">
-                    {copyMadeByDesktop
-                      ? "A copy as of now. Changed the file? Share it again — you get a new link."
-                      : "A copy as of now. Changed the file? Update the copy — the link stays the same."}
-                  </span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={update.isPending}
-                    onClick={() =>
-                      copyMadeByDesktop ? create.mutate(linkPassword) : update.mutate()
-                    }
-                  >
-                    {update.isPending ? (
-                      <Loader2Icon className="animate-spin" />
-                    ) : update.isSuccess ? (
-                      <CheckIcon />
-                    ) : (
-                      <RefreshCwIcon />
-                    )}
-                    {copyMadeByDesktop
-                      ? "Share again"
-                      : update.isSuccess
-                        ? "Updated"
-                        : "Update copy"}
-                  </Button>
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Turn it off any time in Files → Shared links.
-                </p>
-              )}
+      {url ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-1.5">
+            <Input
+              readOnly
+              value={url}
+              aria-label="Link"
+              size="sm"
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <Button size="sm" onClick={() => void copy()}>
+              {copied ? <CheckIcon /> : <CopyIcon />}
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          </div>
+          {linkPassword ? (
+            <PasswordGenerateControls password={linkPassword} link={url} size="sm" />
+          ) : null}
+          {linkPeople ? (
+            <p className="text-xs text-muted-foreground" data-testid="share-people-done">
+              Only {sharePeopleSummary(linkPeople)} can open it. Send them the link yourself.
+            </p>
+          ) : null}
+          {route === "cloud-copy" ? (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="min-w-0 flex-1">
+                {copyMadeByDesktop
+                  ? "A copy as of now. Changed the file? Share it again — you get a new link."
+                  : "A copy as of now. Changed the file? Update the copy — the link stays the same."}
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={update.isPending}
+                onClick={() =>
+                  copyMadeByDesktop && create.variables
+                    ? create.mutate(create.variables)
+                    : update.mutate()
+                }
+              >
+                {update.isPending ? (
+                  <Loader2Icon className="animate-spin" />
+                ) : update.isSuccess ? (
+                  <CheckIcon />
+                ) : (
+                  <RefreshCwIcon />
+                )}
+                {copyMadeByDesktop ? "Share again" : update.isSuccess ? "Updated" : "Update copy"}
+              </Button>
             </div>
           ) : (
-            <>
-              {editable ? (
-                <Field label="People with the link">
-                  <ToggleGroup
-                    variant="outline"
-                    size="xs"
-                    value={[canEdit ? "edit" : "view"]}
-                    onValueChange={(value) => setCanEdit(value[0] === "edit")}
-                  >
-                    <Toggle value="view" className="px-2.5">
-                      Can view
-                    </Toggle>
-                    <Toggle value="edit" className="px-2.5">
-                      Can edit
-                    </Toggle>
-                  </ToggleGroup>
-                </Field>
-              ) : null}
-              <Field label="Link works for">
-                <ToggleGroup
-                  variant="outline"
-                  size="xs"
-                  value={[duration]}
-                  onValueChange={(value) => {
-                    const next = DURATIONS.find((option) => option.id === value[0]);
-                    if (next) setDuration(next.id);
-                  }}
-                >
-                  {DURATIONS.map((option) => (
-                    <Toggle key={option.id} value={option.id} className="px-2.5">
-                      {option.label}
-                    </Toggle>
-                  ))}
-                </ToggleGroup>
-              </Field>
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="file-share-password"
-                    checked={withPassword}
-                    onCheckedChange={(checked) => setWithPassword(checked === true)}
-                  />
-                  <Label htmlFor="file-share-password" className="text-xs">
-                    Require a password
-                  </Label>
-                </div>
-                {withPassword ? (
-                  <PasswordGenerateControls
-                    password={password}
-                    onPasswordChange={setPassword}
-                    link={null}
-                    size="sm"
-                  />
-                ) : null}
-              </div>
-              {phase === "uploading" ? (
-                <div
-                  role="status"
-                  data-testid="file-share-uploading"
-                  className="flex items-center gap-2 text-xs text-muted-foreground"
-                >
-                  <CloudUploadIcon className="size-3.5 shrink-0 text-sky-500" />
-                  <span className="min-w-0 flex-1 truncate">
-                    Uploading to Cloud storage → {SHARED_COPIES_PREFIX}
-                  </span>
-                  <span className="relative h-1 w-14 shrink-0 overflow-hidden rounded-full bg-muted">
-                    <span className="absolute inset-y-0 left-0 w-1/2 animate-pulse rounded-full bg-sky-500" />
-                  </span>
-                </div>
-              ) : null}
-              {create.error ? (
-                <p className="text-xs text-destructive">{errorText(create.error)}</p>
-              ) : null}
-              <Button
-                size="sm"
-                disabled={create.isPending || passwordInvalid}
-                onClick={() => create.mutate(withPassword ? password : null)}
-                data-testid="file-share-create"
-              >
-                {create.isPending ? (
-                  <Loader2Icon className="animate-spin" />
-                ) : route === "cloud-copy" ? (
-                  <CloudUploadIcon />
-                ) : (
-                  <LinkIcon />
-                )}
-                {route === "cloud-copy" ? "Upload copy & create link" : "Create link"}
-              </Button>
-              {preferredRoute === "computer-link" && base.isPublic ? (
-                <button
-                  type="button"
-                  onClick={() => setRouteOverride(route === "cloud-copy" ? null : "cloud-copy")}
-                  className="self-start text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                >
-                  {route === "cloud-copy"
-                    ? "Link to the file on the computer instead"
-                    : "Turning the computer off? Share a Cloud storage copy"}
-                </button>
-              ) : null}
-            </>
+            <p className="text-xs text-muted-foreground">
+              Turn it off any time in Files → Shared links.
+            </p>
           )}
         </div>
-      </PopoverPopup>
-    </Popover>
+      ) : (
+        <>
+          {audience === "people" ? <SharePeopleField {...people.field} autoFocus /> : null}
+          {editable ? (
+            <Field label="People with the link">
+              <ToggleGroup
+                variant="outline"
+                size="xs"
+                value={[canEdit ? "edit" : "view"]}
+                onValueChange={(value) => setCanEdit(value[0] === "edit")}
+              >
+                <Toggle value="view" className="px-2.5">
+                  Can view
+                </Toggle>
+                <Toggle value="edit" className="px-2.5">
+                  Can edit
+                </Toggle>
+              </ToggleGroup>
+            </Field>
+          ) : null}
+          <Field label="Link works for">
+            <ToggleGroup
+              variant="outline"
+              size="xs"
+              value={[duration]}
+              onValueChange={(value) => {
+                const next = DURATIONS.find((option) => option.id === value[0]);
+                if (next) setDuration(next.id);
+              }}
+            >
+              {DURATIONS.map((option) => (
+                <Toggle key={option.id} value={option.id} className="px-2.5">
+                  {option.label}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          </Field>
+          <div className={cn("flex flex-col gap-1.5", audience === "people" && "hidden")}>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="file-share-password"
+                checked={withPassword}
+                onCheckedChange={(checked) => setWithPassword(checked === true)}
+              />
+              <Label htmlFor="file-share-password" className="text-xs">
+                Require a password
+              </Label>
+            </div>
+            {withPassword ? (
+              <PasswordGenerateControls
+                password={password}
+                onPasswordChange={setPassword}
+                link={null}
+                size="sm"
+              />
+            ) : null}
+          </div>
+          {phase === "uploading" ? (
+            <div
+              role="status"
+              data-testid="file-share-uploading"
+              className="flex items-center gap-2 text-xs text-muted-foreground"
+            >
+              <CloudUploadIcon className="size-3.5 shrink-0 text-sky-500" />
+              <span className="min-w-0 flex-1 truncate">
+                Uploading to Cloud storage → {SHARED_COPIES_PREFIX}
+              </span>
+              <span className="relative h-1 w-14 shrink-0 overflow-hidden rounded-full bg-muted">
+                <span className="absolute inset-y-0 left-0 w-1/2 animate-pulse rounded-full bg-sky-500" />
+              </span>
+            </div>
+          ) : null}
+          {create.error ? (
+            <p className="text-xs text-destructive">{errorText(create.error)}</p>
+          ) : null}
+          <Button
+            size="sm"
+            disabled={create.isPending || (audience === "people" ? !people.ready : passwordInvalid)}
+            onClick={() =>
+              create.mutate(
+                audience === "people"
+                  ? { password: null, people: people.final }
+                  : { password: withPassword ? password : null, people: null },
+              )
+            }
+            data-testid="file-share-create"
+          >
+            {create.isPending ? (
+              <Loader2Icon className="animate-spin" />
+            ) : route === "cloud-copy" ? (
+              <CloudUploadIcon />
+            ) : (
+              <LinkIcon />
+            )}
+            {route === "cloud-copy" ? "Upload copy & create link" : "Create link"}
+          </Button>
+          {preferredRoute === "computer-link" && base.isPublic && audience === "link" ? (
+            <button
+              type="button"
+              onClick={() => setRouteOverride(route === "cloud-copy" ? null : "cloud-copy")}
+              className="self-start text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            >
+              {route === "cloud-copy"
+                ? "Link to the file on the computer instead"
+                : "Turning the computer off? Share a Cloud storage copy"}
+            </button>
+          ) : null}
+        </>
+      )}
+    </div>
   );
 }
 

@@ -29,6 +29,7 @@ import {
   MonitorPlayIcon,
   PuzzleIcon,
   SparklesIcon,
+  UsersIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
@@ -47,7 +48,7 @@ import { cn } from "../../lib/utils";
 import { ChatAutomationsInPanel, useChatAutomations } from "../automations/ChatAutomations";
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFilesInPanel } from "../files/filesPanelTab";
-import { siteRows } from "../sites/sitesModel";
+import { siteAccessMode, siteRows, siteStatus, siteStatusTitle } from "../sites/sitesModel";
 import { useWorkSites } from "../sites/useWorkSites";
 import { Skeleton } from "../ui/skeleton";
 import { BotPanelDocsSection } from "../uno2/BotDocsMenu";
@@ -432,10 +433,17 @@ function PanelLauncherV2({
                     title={site.host}
                     subtitle={site.madeIn ? `Made in “${site.madeIn.title}”` : "On Uno Hosting"}
                     afterTitle={
-                      site.hasPassword ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                          <LockIcon className="size-3" />
-                          Password
+                      siteStatus(site).locked ? (
+                        <span
+                          className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
+                          title={siteStatusTitle(site)}
+                        >
+                          {siteAccessMode(site) === "people" ? (
+                            <UsersIcon className="size-3" />
+                          ) : (
+                            <LockIcon className="size-3" />
+                          )}
+                          {siteStatus(site).label}
                         </span>
                       ) : (
                         <span className="text-[11px] text-muted-foreground">Live</span>
