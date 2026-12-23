@@ -14,7 +14,7 @@ const makeTurnStartInbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   const insertRow = SqlSchema.void({
-    Request: AcceptedTurnStart.mapFields(Struct.omit(["turnId"])),
+    Request: AcceptedTurnStart.mapFields(Struct.omit(["turnId", "again"])),
     execute: (row) => sql`
       INSERT INTO turn_start_inbox (sequence, thread_id, message_id, accepted_at)
       VALUES (${row.sequence}, ${row.threadId}, ${row.messageId}, ${row.acceptedAt})
@@ -50,6 +50,13 @@ const makeTurnStartInbox = Effect.gen(function* () {
     `,
   });
 
+  const countAgain = SqlSchema.void({
+    Request: Schema.Struct({ sequence: NonNegativeInt }),
+    execute: ({ sequence }) => sql`
+      UPDATE turn_start_inbox SET again = again + 1 WHERE sequence = ${sequence}
+    `,
+  });
+
   const deleteRow = SqlSchema.void({
     Request: Schema.Struct({ sequence: NonNegativeInt }),
     execute: ({ sequence }) => sql`DELETE FROM turn_start_inbox WHERE sequence = ${sequence}`,
@@ -69,7 +76,8 @@ const makeTurnStartInbox = Effect.gen(function* () {
         thread_id AS "threadId",
         message_id AS "messageId",
         accepted_at AS "acceptedAt",
-        turn_id AS "turnId"
+        turn_id AS "turnId",
+        again
       FROM turn_start_inbox
       ORDER BY sequence ASC
     `,
@@ -86,6 +94,10 @@ const makeTurnStartInbox = Effect.gen(function* () {
     recorded: (input) =>
       deleteTurnRows(input).pipe(
         Effect.mapError(toPersistenceSqlError("TurnStartInbox.recorded:query")),
+      ),
+    handedAgain: (input) =>
+      countAgain(input).pipe(
+        Effect.mapError(toPersistenceSqlError("TurnStartInbox.handedAgain:query")),
       ),
     settle: (input) =>
       deleteRow(input).pipe(Effect.mapError(toPersistenceSqlError("TurnStartInbox.settle:query"))),

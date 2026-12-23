@@ -14,7 +14,8 @@ export default Effect.gen(function* () {
       thread_id TEXT NOT NULL,
       message_id TEXT NOT NULL,
       accepted_at TEXT NOT NULL,
-      turn_id TEXT
+      turn_id TEXT,
+      again INTEGER NOT NULL DEFAULT 0
     )
   `;
 });

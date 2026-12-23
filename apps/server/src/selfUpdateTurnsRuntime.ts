@@ -20,7 +20,10 @@ import { Cause, Duration, Effect, Option } from "effect";
 import * as crypto from "node:crypto";
 
 import { ServerConfig } from "./config.ts";
-import { systemCommandOrigin } from "./orchestration/commandOrigin.ts";
+import {
+  SELF_UPDATE_CONTINUE_ORIGIN_COMPONENT,
+  systemCommandOrigin,
+} from "./orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ManagerConnectorPendingReplyRepository } from "./persistence/Services/ManagerConnectorPendingReplies.ts";
@@ -67,7 +70,6 @@ export const PROCESS_STARTED_AT = Date.now() - process.uptime() * 1_000;
 
 /** Command ids of the continuations sent after an update restart. */
 export const SELF_UPDATE_CONTINUE_COMMAND_PREFIX = "self-update-continue:";
-export const SELF_UPDATE_CONTINUE_ORIGIN_COMPONENT = "self-update-continue";
 
 const WATCH_TICK = Duration.seconds(5);
 /** The updater checks the new daemon for a few seconds before it calls the run done. */

@@ -65,6 +65,24 @@ export const systemCommandOrigin = (
 /** The daemon stops a turn that hangs, by itself (`ProviderSessionReaper`): nobody's Stop. */
 export const SESSION_REAPER_ORIGIN_COMPONENT = "session-reaper";
 
+/** A background job's news, a chat handed over: Uno writes to an agent (AssistantPush). */
+export const SYSTEM_TURN_ORIGIN_COMPONENT = "assistant-push";
+
+/** The note that asks a chat cut off by an update or a restart to go on. */
+export const SELF_UPDATE_CONTINUE_ORIGIN_COMPONENT = "self-update-continue";
+
+/**
+ * A message one chat's work sent to another, or Uno's note about it: a finished
+ * chat's result, a task for a new chat. No person has it to send again, and its
+ * sender takes it for delivered.
+ */
+export const isBetweenChats = (origin: OrchestrationCommandOrigin | undefined): boolean =>
+  origin?.kind === "agent" ||
+  origin?.kind === "manager" ||
+  (origin?.kind === "system" &&
+    (origin.component === SYSTEM_TURN_ORIGIN_COMPONENT ||
+      origin.component === SELF_UPDATE_CONTINUE_ORIGIN_COMPONENT));
+
 /** The person did it: here (no origin) or through Telegram / Slack. */
 export const isPersonOrigin = (origin: OrchestrationCommandOrigin | undefined): boolean =>
   origin === undefined || origin.kind === "connector";

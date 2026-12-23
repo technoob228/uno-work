@@ -48,7 +48,10 @@ import { readReports, reportOfThread } from "../../sites/reports.ts";
 
 import { ServerConfig } from "../../config.ts";
 import { ServerEnvironment } from "../../environment/Services/ServerEnvironment.ts";
-import { systemCommandOrigin } from "../../orchestration/commandOrigin.ts";
+import {
+  systemCommandOrigin,
+  SYSTEM_TURN_ORIGIN_COMPONENT,
+} from "../../orchestration/commandOrigin.ts";
 import {
   HANDED_READY_UNCLAIMED_MS,
   handedReadyUnclaimedReason,
@@ -126,7 +129,7 @@ import { makeChatReads } from "../chatReads.ts";
 import { makeIsStarter } from "../chatStarter.ts";
 import { pushStateFile, readPushState, writePushState } from "../pushStateFile.ts";
 import { makeRemoteWatches, makeTroubleHold } from "../remoteWatches.ts";
-import { isThreadBusyForNewTurn, SYSTEM_TURN_ORIGIN_COMPONENT } from "../connectorReplies.ts";
+import { isThreadBusyForNewTurn } from "../connectorReplies.ts";
 import { detectReplyLanguage } from "../connectorReplyText.ts";
 import {
   decideLaunchTruth,

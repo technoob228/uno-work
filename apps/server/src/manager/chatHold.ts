@@ -38,13 +38,13 @@ import {
   isPersonOrigin,
   SESSION_REAPER_ORIGIN_COMPONENT,
   systemCommandOrigin,
+  SYSTEM_TURN_ORIGIN_COMPONENT,
 } from "../orchestration/commandOrigin.ts";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionTurn } from "../persistence/Services/ProjectionTurns.ts";
 import type { PlanResumeRepository } from "../planResume/planResumeRepository.ts";
 import { FRESH_STOP_MS, stopLineOf } from "../planResume/planResumeRules.ts";
 import type { ChatHoldState, PushBatch, PushState } from "./assistantPush.ts";
-import { SYSTEM_TURN_ORIGIN_COMPONENT } from "./connectorReplies.ts";
 
 /** Turns a chat takes on others' outcomes by itself between two messages of the person. */
 export const CHAT_SELF_TURNS_MAX = 30;

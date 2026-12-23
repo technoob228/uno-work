@@ -25,6 +25,7 @@ const withLedger = <A>(
       accept: () => Effect.void,
       delivered: ({ sequence, turnId }) => note(`${sequence} is ${turnId}`),
       recorded: () => Effect.void,
+      handedAgain: () => Effect.void,
       settle: ({ sequence }) => note(`${sequence} settled`),
       settleThread: () => Effect.void,
       list: () => Effect.succeed([]),

@@ -12,6 +12,7 @@ import {
   ThreadId,
   TurnId,
   type OrchestrationCommand,
+  type OrchestrationCommandOrigin,
 } from "@t3tools/contracts";
 import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry";
 import { Effect, Layer, Option, Stream } from "effect";
@@ -20,6 +21,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ServerConfig } from "./config.ts";
+import {
+  systemCommandOrigin,
+  SYSTEM_TURN_ORIGIN_COMPONENT,
+} from "./orchestration/commandOrigin.ts";
 import { OrchestrationEngineLive } from "./orchestration/Layers/OrchestrationEngine.ts";
 import { OrchestrationProjectionPipelineLive } from "./orchestration/Layers/ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive } from "./orchestration/Layers/ProjectionSnapshotQuery.ts";
@@ -46,7 +51,11 @@ import {
   workingTurnsNow,
 } from "./selfUpdateTurnsRuntime.ts";
 import { reconcileProviderSessions } from "./serverRuntimeStartup.ts";
-import { UNDELIVERED_MESSAGE_SUMMARY, readUndeliveredMessages } from "./undeliveredMessages.ts";
+import {
+  UNDELIVERED_MESSAGE_SUMMARY,
+  UNDELIVERED_NEWS_SUMMARY,
+  readUndeliveredMessages,
+} from "./undeliveredMessages.ts";
 
 const layer = OrchestrationEngineLive.pipe(
   Layer.provideMerge(OrchestrationProjectionSnapshotQueryLive),
@@ -71,12 +80,15 @@ const makeChat = Effect.gen(function* () {
   const threadId = ThreadId.make(name);
   const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
   let steps = 0;
-  const send = (command: Record<string, unknown>) =>
-    engine.dispatch({
-      commandId: CommandId.make(`${name}-${(steps += 1)}`),
-      createdAt: new Date().toISOString(),
-      ...command,
-    } as unknown as OrchestrationCommand);
+  const send = (command: Record<string, unknown>, origin?: OrchestrationCommandOrigin) =>
+    engine.dispatch(
+      {
+        commandId: CommandId.make(`${name}-${(steps += 1)}`),
+        createdAt: new Date().toISOString(),
+        ...command,
+      } as unknown as OrchestrationCommand,
+      origin === undefined ? undefined : { origin },
+    );
   const projectId = ProjectId.make(`project-${name}`);
   yield* send({
     type: "project.create",
@@ -102,19 +114,22 @@ const makeChat = Effect.gen(function* () {
   return {
     threadId,
     detail,
-    say: (text: string) =>
-      send({
-        type: "thread.turn.start",
-        threadId,
-        message: {
-          messageId: MessageId.make(`${name}:${text}`),
-          role: "user",
-          text,
-          attachments: [],
+    say: (text: string, origin?: OrchestrationCommandOrigin) =>
+      send(
+        {
+          type: "thread.turn.start",
+          threadId,
+          message: {
+            messageId: MessageId.make(`${name}:${text}`),
+            role: "user",
+            text,
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
         },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      }),
+        origin,
+      ),
     session: (status: "ready" | "running" | "starting", activeTurnId: string | null = null) =>
       send({
         type: "thread.session.set",
@@ -314,6 +329,39 @@ it.layer(layer)("undelivered messages", (it) => {
       yield* late.session("running", "turn-d");
       assert.deepStrictEqual([yield* early.owed, yield* late.owed], [[], []]);
     }),
+  );
+
+  it.effect(
+    "nobody can send another chat's news again: after a crash the agent still gets it",
+    () =>
+      Effect.gen(function* () {
+        const news = systemCommandOrigin(SYSTEM_TURN_ORIGIN_COMPONENT, "work update");
+        const parent = yield* makeChat;
+        const other = yield* makeChat;
+        const scheduled = yield* makeChat;
+        yield* parent.say("the chat you started has finished", news);
+        yield* parent.say("and what about me");
+        yield* other.say("a question", { kind: "agent", threadId: parent.threadId });
+        yield* scheduled.say("the daily plan", systemCommandOrigin("automations", "schedule"));
+
+        assert.sameMembers(yield* nextServer(), [
+          "the chat you started has finished",
+          "a question",
+        ]);
+        // The person's own message is theirs to repeat, an automation's too.
+        assert.deepStrictEqual(yield* parent.told, [
+          [UNDELIVERED_MESSAGE_SUMMARY, "and what about me"],
+        ]);
+        assert.deepStrictEqual(yield* other.told, []);
+        assert.strictEqual((yield* scheduled.told).length, 1);
+        // Owed until the agent has it.
+        assert.deepStrictEqual(yield* parent.owed, ["the chat you started has finished"]);
+
+        // Once: a message that takes the server down with it must not do so for ever.
+        assert.deepStrictEqual(yield* nextServer(), []);
+        assert.deepStrictEqual(yield* other.told, [[UNDELIVERED_NEWS_SUMMARY, "a question"]]);
+        assert.deepStrictEqual([yield* parent.owed, yield* other.owed], [[], []]);
+      }),
   );
 
   it.effect("Telegram asks again by itself: the chat says nothing", () =>

@@ -51,7 +51,11 @@ import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as nodePath from "node:path";
 
-import { connectorCommandOrigin, systemCommandOrigin } from "../orchestration/commandOrigin.ts";
+import {
+  connectorCommandOrigin,
+  systemCommandOrigin,
+  SYSTEM_TURN_ORIGIN_COMPONENT,
+} from "../orchestration/commandOrigin.ts";
 import { ORPHANED_PROVIDER_SESSION_ERROR } from "../orchestration/orphanedSession.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -554,9 +558,6 @@ export interface NewPendingReply {
 }
 
 export type EnqueueOutcome = "dispatched" | "queued" | "duplicate";
-
-/** Origin component of a system turn's dispatch (`systemCommandOrigin`). */
-export const SYSTEM_TURN_ORIGIN_COMPONENT = "assistant-push";
 
 export interface SystemTurnInput {
   /** A row of the chat the turn answers to (its newest). */

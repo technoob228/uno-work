@@ -30,12 +30,14 @@ export const AcceptedTurnStart = Schema.Struct({
   acceptedAt: IsoDateTime,
   /** The agent has it, as this turn; null: not yet. */
   turnId: Schema.NullOr(TurnId),
+  /** Times a server that found it after a crash handed it over again. */
+  again: NonNegativeInt,
 });
 export type AcceptedTurnStart = typeof AcceptedTurnStart.Type;
 
 export interface TurnStartInboxShape {
   readonly accept: (
-    row: Omit<AcceptedTurnStart, "turnId">,
+    row: Omit<AcceptedTurnStart, "turnId" | "again">,
   ) => Effect.Effect<void, ProjectionRepositoryError>;
 
   /** The agent took it as this turn (a running one, when it joined that). */
@@ -48,6 +50,11 @@ export interface TurnStartInboxShape {
   readonly recorded: (input: {
     readonly threadId: ThreadId;
     readonly turnId: TurnId;
+  }) => Effect.Effect<void, ProjectionRepositoryError>;
+
+  /** After a crash it is handed over once more. */
+  readonly handedAgain: (input: {
+    readonly sequence: number;
   }) => Effect.Effect<void, ProjectionRepositoryError>;
 
   /** The outcome of this message is known. */
