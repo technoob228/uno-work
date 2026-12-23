@@ -3063,6 +3063,120 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.providerInstanceId).toBe(ProviderInstanceId.make("codex_work"));
     expect(thread?.session?.activeTurnId).toBeNull();
   });
+
+  describe("chats don't wait for each other", () => {
+    type Harness = Awaited<ReturnType<typeof createHarness>>;
+
+    const addChat = (harness: Harness, id: string) =>
+      Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`cmd-create-${id}`),
+          threadId: ThreadId.make(id),
+          projectId: asProjectId("project-1"),
+          title: "Thread",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          branch: null,
+          worktreePath: null,
+          createdAt: new Date().toISOString(),
+        }),
+      );
+    const say = (harness: Harness, id: string, text: string) =>
+      Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.make(`cmd-say-${id}-${text}`),
+          threadId: ThreadId.make(id),
+          message: {
+            messageId: asMessageId(`message-${id}-${text}`),
+            role: "user",
+            text,
+            attachments: [],
+          },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          createdAt: new Date().toISOString(),
+        }),
+      );
+    const stop = (harness: Harness, id: string) =>
+      Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.turn.interrupt",
+          commandId: CommandId.make(`cmd-stop-${id}`),
+          threadId: ThreadId.make(id),
+          createdAt: new Date().toISOString(),
+        }),
+      );
+    const chat = async (harness: Harness, id: string) =>
+      (await harness.readModel()).threads.find((entry) => entry.id === ThreadId.make(id));
+    const sentTo = (harness: Harness) =>
+      harness.sendTurn.mock.calls.map(
+        ([input]) => (input as { readonly threadId: string; readonly input: string }).input,
+      );
+    /** The next start of an agent goes this way instead. */
+    const nextStart = (harness: Harness, start: Effect.Effect<never>) =>
+      harness.startSession.mockImplementationOnce(() => start as never);
+
+    it("an agent that hangs at its start holds neither the others nor its own Stop", async () => {
+      const harness = await createHarness();
+      await addChat(harness, "thread-2");
+      let calledOff = false;
+      nextStart(
+        harness,
+        Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (calledOff = true)))),
+      );
+      await say(harness, "thread-1", "first");
+      await waitFor(() => harness.startSession.mock.calls.length === 1);
+
+      await say(harness, "thread-2", "other");
+      await waitFor(() => sentTo(harness).includes("other"));
+
+      await stop(harness, "thread-1");
+      await waitFor(() => calledOff);
+      await waitFor(async () => (await chat(harness, "thread-1"))?.session?.status === "stopped");
+      const stopped = await chat(harness, "thread-1");
+      expect(stopped?.session).toMatchObject({ activeTurnId: null, lastError: null });
+      expect(stopped?.activities.filter((activity) => activity.tone === "error")).toEqual([]);
+
+      await say(harness, "thread-1", "second");
+      await waitFor(() => sentTo(harness).includes("second"));
+      expect(sentTo(harness)).toEqual(["other", "second"]);
+    });
+
+    it("messages that wait behind a hung start are called off with it", async () => {
+      const harness = await createHarness();
+      nextStart(harness, Effect.never);
+      await say(harness, "thread-1", "first");
+      await waitFor(() => harness.startSession.mock.calls.length === 1);
+      await say(harness, "thread-1", "while-it-hangs");
+      await stop(harness, "thread-1");
+      await say(harness, "thread-1", "after-stop");
+      await waitFor(() => sentTo(harness).includes("after-stop"));
+      await harness.drain();
+      expect(sentTo(harness)).toEqual(["after-stop"]);
+    });
+
+    it.each(["start", "send"] as const)(
+      "an agent that goes away under its %s is an error in the chat, and the rest go on",
+      async (stage) => {
+        const harness = await createHarness();
+        await addChat(harness, "thread-2");
+        if (stage === "start") nextStart(harness, Effect.interrupt);
+        else harness.sendTurn.mockImplementationOnce(() => Effect.interrupt as never);
+
+        await say(harness, "thread-1", "lost");
+        await waitFor(async () => (await chat(harness, "thread-1"))?.session?.status === "error");
+        expect((await chat(harness, "thread-1"))?.session?.lastError).toBeTruthy();
+
+        await say(harness, "thread-2", "other");
+        await waitFor(() => sentTo(harness).includes("other"));
+        await say(harness, "thread-1", "again");
+        await waitFor(() => sentTo(harness).includes("again"));
+      },
+    );
+  });
 });
 
 describe("messageIsItsOwnTitle (P12, 28.10)", () => {
