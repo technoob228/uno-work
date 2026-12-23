@@ -81,6 +81,14 @@ export interface ProjectionThreadMessageRepositoryShape {
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadMessage>, ProjectionRepositoryError>;
 
   /**
+   * Read the latest `created_at` among user-role messages of a thread, or null
+   * when none exist.
+   */
+  readonly getLatestUserMessageAtByThreadId: (
+    input: ListProjectionThreadMessagesInput,
+  ) => Effect.Effect<IsoDateTime | null, ProjectionRepositoryError>;
+
+  /**
    * Delete projected thread messages by thread.
    */
   readonly deleteByThreadId: (
