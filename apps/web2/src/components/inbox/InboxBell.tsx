@@ -1,57 +1,62 @@
 /**
- * The Inbox as a bell next to the logo (0.0.83): a counter (amber when
- * something waits for you) and a popover over whatever is on screen — the
- * sidebar and the page stay where they were. Each item answers in place, by
- * why it is there (`InboxItemActions.tsx`): Allow / Decline / View for an
- * approval, Open chat / Skip for now for a question, Open / Done / Snooze for
- * the rest. "Done" is the same Done as on Home's Continue cards
- * (`inboxDone.ts`), so both agree.
+ * The Inbox as a bell on top of the sidebar (Work 2.0: beside Search; on the
+ * collapsed rail under it). The number is everything that waits for
+ * you — the same list as Home's and the sidebar's Needs you — and a quiet dot
+ * says there is news since you last looked. The list opens over whatever is on
+ * screen; each item answers in place, by why it is there
+ * (`InboxItemActions.tsx`): Allow / Decline / View for an approval, Open chat /
+ * Skip for now for a question, Open / Done / Snooze for the rest.
  */
 import { BellIcon, BellOffIcon, CheckCheckIcon, InboxIcon } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 
-import {
-  type InboxEntry,
-  isSnoozed,
-  updateInboxEverywhere,
-  useInboxEntries,
-  useInboxNeedsYouCount,
-  useInboxUnreadCount,
-} from "../../inbox/inboxStore";
+import { useInboxBellStore } from "../../inbox/inboxBellStore";
+import { hasNewsSince, threadsBesideItems } from "../../inbox/inboxNeedsYou.logic";
+import { isSnoozed, updateInboxEverywhere, useInboxEntries } from "../../inbox/inboxStore";
 import {
   setSystemNotifications,
   useSystemNotificationsState,
 } from "../../inbox/systemNotifications";
-import { assistantPageOfUrl, useOpenInboxItem } from "../../inbox/useOpenInboxItem";
-import { AssistantNoticeActions } from "../assistants/AssistantNoticeActions";
-import { useInboxWho } from "../assistants/PersonaMode";
 import { cn } from "../../lib/utils";
-import { formatRelativeTime } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { InboxActionButtons, WithInboxItemActions } from "./InboxItemActions";
-import { ItemIcon, filterInbox } from "./InboxPanel";
-import { InboxCountBadge } from "../sidebar/SidebarInboxRow";
 import { DeployApprovalCards } from "./DeployApprovalCards";
 import { useChatRequestsWaitingCount } from "../../chatRequests/chatRequestsStore";
-import { useDeployWaitingCount } from "../../deployApprovals/deployApprovalsStore";
+import { useUnifiedNeedsYou } from "../../uno2/useUnifiedNeedsYou";
+import { useOpenThread, WaitingThreadRows } from "../computer/home/HomeThreads";
+import { BotNeedsYouRows } from "../uno2/HomeBotSections";
 import { ChatRequestCards } from "./ChatRequestCards";
+import { InboxItemRow } from "./InboxItemRow";
 import { TeamRequestCards } from "../team/TeamRequestCards";
 import { type BellFilter, BELL_FILTERS, bellSections } from "./inboxBell.logic";
 import { useAssistantChat } from "../../assistant/useAssistantChat";
 import { ASSISTANT_CHAT_NAME } from "../../assistant/assistantChat.logic";
 
-export const InboxBell = memo(function InboxBell() {
-  const [open, setOpen] = useState(false);
-  // Deploy-window requests and chat requests from the cloud that wait count as needing the person.
-  const deployWaiting = useDeployWaitingCount() + useChatRequestsWaitingCount();
-  const unread = useInboxUnreadCount() + deployWaiting;
-  const needsYou = useInboxNeedsYouCount() + deployWaiting;
-  const label =
-    unread > 0
-      ? `Notifications: ${unread} unread${needsYou > 0 ? `, ${needsYou} need you` : ""}`
-      : "Notifications";
+export function inboxBellLabel(needsYou: number, news: boolean): string {
+  if (needsYou > 0) return `Inbox · ${needsYou} waiting for you`;
+  return news ? "Inbox · new" : "Inbox";
+}
+
+export const InboxBell = memo(function InboxBell(props: {
+  /** `header` — an icon beside Search; `rail` — a button of the collapsed sidebar. */
+  variant: "header" | "rail";
+}) {
+  const open = useInboxBellStore((state) => state.open);
+  const setOpen = useInboxBellStore((state) => state.setOpen);
+  const seenAtMs = useInboxBellStore((state) => state.seenAtMs);
+  const entries = useInboxEntries();
+  const { summary, now } = useUnifiedNeedsYou();
+  const needsYou = summary.total;
+  const news = useMemo(() => hasNewsSince(entries, seenAtMs, now), [entries, now, seenAtMs]);
+  const label = inboxBellLabel(needsYou, news);
+  const rail = props.variant === "rail";
+  // A folded sidebar stays mounted out of sight beside the rail. Two bells with
+  // one open list shut it at once: a press on one is "outside" for the other.
+  const sidebar = useSidebar();
+  const headerShown = sidebar.isMobile ? sidebar.openMobile : sidebar.open;
+  if (!rail && !headerShown) return null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
@@ -60,21 +65,43 @@ export const InboxBell = memo(function InboxBell() {
             <PopoverTrigger
               aria-label={label}
               data-testid="inbox-bell"
-              className="relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground"
+              className={cn(
+                "no-drag relative shrink-0 cursor-pointer text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground",
+                rail
+                  ? "grid size-9 place-items-center rounded-lg"
+                  : "inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1.5",
+                needsYou > 0 && "text-foreground",
+              )}
             />
           }
         >
-          <BellIcon className="size-4" />
-          <InboxCountBadge
-            unread={unread}
-            needsYou={needsYou}
-            className="absolute -top-1 -right-1 min-w-4 px-0.5 text-[9px] leading-4"
-          />
+          <span className="relative inline-flex">
+            <BellIcon className={rail ? "size-[18px]" : "size-4"} />
+            {news && needsYou === 0 ? (
+              <span
+                aria-hidden
+                data-testid="inbox-bell-news"
+                className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-foreground"
+              />
+            ) : null}
+          </span>
+          {needsYou > 0 ? (
+            <span
+              aria-hidden
+              data-testid="inbox-bell-count"
+              className={cn(
+                "font-medium tabular-nums",
+                rail ? "absolute top-0.5 right-1 text-[10px] leading-3" : "text-xs",
+              )}
+            >
+              {needsYou > 99 ? "99+" : needsYou}
+            </span>
+          ) : null}
         </TooltipTrigger>
-        <TooltipPopup side="bottom">{label}</TooltipPopup>
+        <TooltipPopup side={rail ? "right" : "bottom"}>{label}</TooltipPopup>
       </Tooltip>
       <PopoverPopup
-        side="bottom"
+        side={rail ? "right" : "bottom"}
         align="start"
         className="w-[min(26rem,calc(100vw-1.5rem))] [--viewport-inline-padding:0px]"
         data-testid="inbox-popover"
@@ -88,22 +115,34 @@ export const InboxBell = memo(function InboxBell() {
 export function BellPanel({ onClose }: { onClose: () => void }) {
   const entries = useInboxEntries();
   const [filter, setFilter] = useState<BellFilter>("all");
-  const now = Date.now();
-  const sections = useMemo(() => bellSections(entries, filter, now), [entries, filter, now]);
+  const { summary, bots, threads, waitingItems, now } = useUnifiedNeedsYou();
+  const sections = useMemo(
+    () => bellSections(entries, filter, now, waitingItems),
+    [entries, filter, now, waitingItems],
+  );
+  // A waiting chat whose Inbox item was read: listed here, or the number lies.
+  const bareThreads = useMemo(
+    () => threadsBesideItems(threads, waitingItems),
+    [threads, waitingItems],
+  );
   const chatRequestsWaiting = useChatRequestsWaitingCount();
-  const needsYouCount =
-    useMemo(() => filterInbox(entries, "needs-you").length, [entries]) + chatRequestsWaiting;
+  const needsYouCount = summary.total;
+  const openThread = useOpenThread();
+  const { isMobile, setOpenMobile } = useSidebar();
   const anyUnread = entries.some((item) => item.readAt === null && !isSnoozed(item));
   const system = useSystemNotificationsState();
   const empty =
     sections.every((section) => section.items.length === 0) &&
-    !((filter === "all" || filter === "needs-you") && chatRequestsWaiting > 0);
+    !(
+      (filter === "all" || filter === "needs-you") &&
+      (chatRequestsWaiting > 0 || bots.length > 0 || bareThreads.length > 0)
+    );
   const assistantChatId = useAssistantChat().chat?.id ?? null;
 
   return (
-    <section aria-label="Notifications" className="-my-4 flex max-h-[min(34rem,75vh)] flex-col">
+    <section aria-label="Inbox" className="-my-4 flex max-h-[min(34rem,75vh)] flex-col">
       <header className="flex items-center gap-1 border-b border-border/60 px-3 py-2.5">
-        <span className="flex-1 text-sm font-semibold">Notifications</span>
+        <span className="flex-1 text-sm font-semibold">Inbox</span>
         <Button
           size="xs"
           variant="ghost"
@@ -173,6 +212,27 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
             <TeamRequestCards className="px-0 pt-2" onOpened={onClose} />
             <ChatRequestCards className="px-0 pt-2" onOpened={onClose} />
             <DeployApprovalCards liveOnly={filter === "needs-you"} className="px-0 pt-2" />
+            {bots.length > 0 || bareThreads.length > 0 ? (
+              <div className="px-3 pt-2">
+                <BotNeedsYouRows
+                  items={bots}
+                  now={now}
+                  onOpened={() => {
+                    onClose();
+                    if (isMobile) setOpenMobile(false);
+                  }}
+                />
+                <WaitingThreadRows
+                  threads={bareThreads}
+                  now={now}
+                  onOpen={(thread) => {
+                    onClose();
+                    if (isMobile) setOpenMobile(false);
+                    openThread(thread);
+                  }}
+                />
+              </div>
+            ) : null}
           </>
         ) : null}
         {empty ? (
@@ -191,7 +251,7 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
                 </p>
                 <ul className="flex flex-col gap-px">
                   {section.items.map((item) => (
-                    <BellItem
+                    <InboxItemRow
                       key={`${item.environmentId}:${item.id}`}
                       item={item}
                       title={
@@ -213,98 +273,3 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
     </section>
   );
 }
-
-const BellItem = memo(function BellItem({
-  item,
-  title,
-  onNavigate,
-}: {
-  item: InboxEntry;
-  /** The chat's name as the sidebar shows it ("Uno" for the assistant chat). */
-  title: string;
-  onNavigate: () => void;
-}) {
-  const openItem = useOpenInboxItem();
-  const unread = item.readAt === null;
-  // Variant D: which computer and which persona it is from (audit 27.10 #9).
-  const who = useInboxWho(
-    item.environmentId,
-    item.open?.kind === "thread" ? item.open.threadId : null,
-  );
-  // "Uno set up assistant Scout": revoke right here (w0138 p7).
-  const assistantNotice =
-    item.open?.kind === "url" ? assistantPageOfUrl(item.open.url, item.environmentId) : null;
-  const open = () => {
-    onNavigate();
-    void openItem(item);
-  };
-
-  return (
-    <li className="group/bell relative list-none" data-testid="inbox-item">
-      <div
-        className={cn(
-          "flex w-full items-start gap-2.5 rounded-lg py-2 pr-2 pl-3 transition-colors hover:bg-accent/50",
-          !unread && "opacity-75",
-        )}
-      >
-        {unread ? (
-          <span
-            aria-label="Unread"
-            className="absolute top-3.5 left-1 size-1.5 rounded-full bg-primary"
-          />
-        ) : null}
-        <ItemIcon item={item} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <button type="button" onClick={open} className="min-w-0 cursor-pointer text-left">
-            <span className="flex items-baseline gap-2">
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate text-[13px]",
-                  unread ? "font-semibold text-foreground" : "font-medium",
-                )}
-              >
-                {title}
-              </span>
-              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                {formatRelativeTime(item.updatedAt).value}
-              </span>
-            </span>
-            {item.body ? (
-              <span className="line-clamp-2 text-xs leading-snug text-muted-foreground">
-                {item.body}
-              </span>
-            ) : null}
-            {item.source.kind === "app" || item.count > 1 || who ? (
-              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground/70">
-                {item.source.kind === "app" ? <span>{item.source.name}</span> : null}
-                {who ? <span data-testid="inbox-item-who">{who}</span> : null}
-                {item.count > 1 ? <span className="tabular-nums">×{item.count}</span> : null}
-              </span>
-            ) : null}
-          </button>
-          <div className="flex flex-wrap items-center gap-1">
-            <WithInboxItemActions item={item}>
-              {(resolved) => (
-                <InboxActionButtons
-                  item={item}
-                  resolved={resolved}
-                  onOpen={open}
-                  withDone
-                  withSnooze
-                />
-              )}
-            </WithInboxItemActions>
-            {assistantNotice ? (
-              <AssistantNoticeActions
-                environmentId={assistantNotice.environmentId}
-                projectId={assistantNotice.projectId}
-                onOpen={open}
-                revokeOnly
-              />
-            ) : null}
-          </div>
-        </div>
-      </div>
-    </li>
-  );
-});

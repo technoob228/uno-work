@@ -8,6 +8,14 @@
 
 ---
 
+## v0.0.224 — 2026-12-23
+
+- **Agents work without a question at every step.** What you asked for in the chat is the answer: sharing an app or a site, a link, a database, a Telegram group no longer wait for Allow. Only deleting for good still asks, and so does a chat that holds a stranger's text. On your own computer a chat with full access pushes to git and installs packages by name at once; sudo, keys, changes outside the allowed folders and a push that deletes or overwrites still ask. Want to confirm something yourself, such as email or anything that goes on the internet? Turn it on in Settings → AI → Ask me first.
+- **Share an app with a whole company.** Say "open it for everyone at acme.com": anyone who signs in with an email there gets in, without a plan or a payment.
+- **Uno Work 2.0 early access: the Inbox is back.** The bell beside Search opens a list of what waits for you and what is new, and you answer right there. It replaces the counter with a dot that did nothing when you clicked it. Old requests nobody can answer any more are not counted.
+- **Uno Work 2.0 early access: a page opens as a page.** An HTML page, an SVG or a diagram opens alone in the panel; its code comes by the button above it, and your edits stay.
+- **Uno Work 2.0 early access: bots.** The setup strip goes away once you start talking to a bot, and a question you answered no longer lands in Later.
+
 ## v0.0.223 — 2026-12-22
 
 - **Agents create computers without asking.** Permanent ones too, not only temporary. Your plan is the limit, and every new computer leaves a line in Inbox. If you turned on paid hours beyond the plan, the line says when a computer uses them.

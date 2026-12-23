@@ -392,7 +392,7 @@ export function myComputerTools(kit: MyComputerToolKit): ReadonlyArray<UnoWorkTo
     {
       name: "my_computer_run",
       group: "my-computer",
-      description: `Run a shell command on the person's own computer (their laptop or desktop, not this cloud computer), in its login shell. It touches their real files and accounts, and every command shows in a journal they can read. What runs without asking is decided by code: reading and checks in their allowed folders run; writes, git without push and their allowed commands run once this chat has their Allow; sudo, installs, git push, deploys and anything outside the folders ask each time. Docker / VMs and full test runs are refused there: run one package or one file, or run it on this cloud computer. The answer has the exit code and up to ${OUTPUT_LIMIT_BYTES / 1024} KiB of output (start and end). timeoutSeconds: 120 by default, 1800 at most.`,
+      description: `Run a shell command on the person's own computer (their laptop or desktop, not this cloud computer), in its login shell. It touches their real files and accounts, and every command shows in a journal they can read. What runs without asking is decided by code: reading and checks in their allowed folders run; writes, git without push and their allowed commands run once this chat has their Allow (in full access at once, git push and installs too); sudo, keys, deploys and anything outside the folders ask each time. Docker / VMs and full test runs are refused there: run one package or one file, or run it on this cloud computer. The answer has the exit code and up to ${OUTPUT_LIMIT_BYTES / 1024} KiB of output (start and end). timeoutSeconds: 120 by default, 1800 at most.`,
       inputSchema: {
         type: "object",
         properties: {

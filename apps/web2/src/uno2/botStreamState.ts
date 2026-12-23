@@ -129,13 +129,18 @@ export function mergeStreamWithOptimistic(
 /**
  * Did a message whose request failed reach the bot after all? The answer can be
  * lost (a dropped connection, a gateway timeout) with the message delivered:
- * calling it "not sent" makes the person send it twice.
+ * calling it "not sent" makes the person send it twice. `shown`: the label of a
+ * pressed button, which the bot may keep instead of the value that was sent.
  */
 export function messageLanded(
   messages: readonly Pick<BotMessage, "seq" | "sender" | "text" | "created_at">[],
   sent: Pick<OptimisticUserMessage, "text" | "created_at" | "baselineMaxSeq">,
+  shown?: string,
 ): boolean {
-  return messages.some((msg) => isSentMessage(msg, sent));
+  return messages.some(
+    (msg) =>
+      isSentMessage(msg, sent) || (!!shown?.trim() && isSentMessage(msg, { ...sent, text: shown })),
+  );
 }
 
 /**

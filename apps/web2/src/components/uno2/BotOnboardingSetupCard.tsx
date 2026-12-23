@@ -7,7 +7,7 @@
  * @module components/uno2/BotOnboardingSetupCard
  */
 import { SlidersHorizontalIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { useSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -82,12 +82,12 @@ export function BotOnboardingSetupCard(props: {
     void save({ connectors: next });
   };
 
-  // Once the person talks to the bot the card folds to one line: it sits under
-  // the newest message, and at full size it pushed the conversation off the
-  // screen (night QA 18.12). The same stream query as the chat — no new fetch.
+  // Once the person talks to the bot the card is gone: every choice in it was
+  // saved as it was made and lives in the bot's settings, and a bot asks no
+  // setup questions, so there is nothing left to skip. The same stream query as
+  // the chat — no new fetch.
   const stream = useBotStream(bot.id);
   const personTalked = (stream.data?.messages ?? []).some((message) => message.sender === "user");
-  const [expanded, setExpanded] = useState(false);
   // "Skip setup" lives here only: the card is in the chat in every layout (the
   // copy by the message box was gone with the panel in focus — review 18.12).
   const skipAction = (
@@ -100,29 +100,7 @@ export function BotOnboardingSetupCard(props: {
       {props.skipping ? "Skipping…" : "Skip setup"}
     </TextAction>
   );
-  if (personTalked && !expanded) {
-    return (
-      <section
-        className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5"
-        data-testid="bot-onboarding-setup-card-folded"
-        aria-label={`Quick setup for ${bot.name}`}
-      >
-        <span className="min-w-0 truncate text-xs text-muted-foreground">
-          {bot.name}'s setup is saved. Change it any time.
-        </span>
-        <span className="flex shrink-0 items-center gap-3">
-          <TextAction
-            onClick={() => setExpanded(true)}
-            data-testid="bot-onboarding-setup-card-expand"
-            className="text-xs"
-          >
-            Edit
-          </TextAction>
-          {skipAction}
-        </span>
-      </section>
-    );
-  }
+  if (personTalked) return null;
 
   return (
     <section

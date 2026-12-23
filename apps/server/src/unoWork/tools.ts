@@ -159,7 +159,6 @@ import {
   PEOPLE_ARG_SCHEMA,
   PEOPLE_NO_LINK_MESSAGE,
   PEOPLE_RULE,
-  peopleLevel,
   peopleOfArgs,
   peopleResult,
   PEOPLE_NO_PASSWORD_NOTE,
@@ -168,7 +167,6 @@ import {
   probeSiteAccess,
   requirePeopleMode,
   sharePeopleTools,
-  wideningLevel,
 } from "./sharePeopleTools.ts";
 import { personCardTools } from "./cardTool.ts";
 import type { PersonCard } from "@t3tools/shared/personCard";
@@ -176,12 +174,17 @@ import { supportDraftTool } from "./supportDraftTool.ts";
 import { RECORDING_FRAMES, recordingFrames, recordingFramesSummary } from "./recordingFrames.ts";
 import {
   decideUnoWorkGate,
+  ASKED_FOR_NOTE,
   OUTSIDE_TEXT_NOTE,
   outsideTextAsks,
   refusalMessage,
   type UnoWorkToolLevel,
 } from "./policy.ts";
-import { ASKS_FIRST_CATEGORY_LABEL, asksFirstCategory } from "@t3tools/shared/assistantPreset";
+import {
+  ASKS_FIRST_CATEGORY_LABEL,
+  asksFirstCategory,
+  type AsksFirstCategory,
+} from "@t3tools/shared/assistantPreset";
 
 import { UNO_WORK_MCP_SERVER_NAME } from "./constants.ts";
 import { normalizeButtonRows, type ButtonSpec } from "../manager/connectorButtons.ts";
@@ -345,6 +348,11 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
    * for the person's Allow (`asksFirstCategory`). Absent: no assistant rules.
    */
   readonly asksFirst?: Effect.Effect<{ readonly name: string } | null>;
+  /**
+   * What the person switched on in Settings → AI → "Ask me first": these kinds
+   * of calls wait for their Allow in every chat here. Absent: none.
+   */
+  readonly askBefore?: Effect.Effect<ReadonlyArray<AsksFirstCategory>>;
   /**
    * The calling chat holds a stranger's text (a site form, a webhook, in Ask
    * mode): every tool but a few reads waits for the person's Allow. Absent:
@@ -901,24 +909,6 @@ export interface UnoWorkTool {
   readonly inputSchema: ObjectSchema;
   /** Fixed level, or one that depends on the arguments (browser commands). */
   readonly level: UnoWorkToolLevel | ((args: Record<string, unknown>) => UnoWorkToolLevel);
-  /**
-   * The level MCP clients are told (`readOnlyHint` / `destructiveHint`) when
-   * `level` depends on the arguments: the usual call's. Without it such a
-   * tool is announced as neither, and Codex / Claude may ask for every call.
-   */
-  readonly hintLevel?: UnoWorkToolLevel;
-  /**
-   * After `prepare`, before the person is asked: the level as things are now
-   * (who can open a site, read from hosting). It only raises `level`, with a
-   * line for the card on why; null keeps it.
-   */
-  readonly levelNow?: (
-    deps: UnoWorkToolDeps,
-    args: Record<string, unknown>,
-  ) => Effect.Effect<
-    { readonly level: UnoWorkToolLevel; readonly detail?: string } | null,
-    UnoWorkToolError
-  >;
   /** The approval card's line, e.g. `Show “Notes” on the internet`. */
   readonly approvalTitle?: (args: Record<string, unknown>) => string;
   readonly approvalDetail?: (args: Record<string, unknown>) => string | undefined;
@@ -968,15 +958,12 @@ export interface ComputerTrustGate {
   readonly trust: CallTrust;
 }
 
-const LEVEL_RANK: Readonly<Record<UnoWorkToolLevel, number>> = {
-  safe: 0,
-  change: 1,
-  command: 2,
-  sensitive: 3,
-};
+const wantsToBeAsked = (deps: UnoWorkToolDeps, category: AsksFirstCategory) =>
+  (deps.askBefore ?? Effect.succeed([])).pipe(Effect.map((list) => list.includes(category)));
 
 export function toolLevel(tool: UnoWorkTool, args: Record<string, unknown>): UnoWorkToolLevel {
-  return typeof tool.level === "function" ? tool.level(args) : tool.level;
+  const level = typeof tool.level === "function" ? tool.level(args) : tool.level;
+  return level === "safe" && changesWhoOpens(tool.name, args) ? "change" : level;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -1205,6 +1192,48 @@ const shareView = (a: MachineAppAccess) => ({
 export const reportedAppId = (id: string): string =>
   (id.startsWith("manifest:") ? id.slice("manifest:".length) : id).slice(0, REPORT_APP_ID_MAX);
 
+/**
+ * Calls of otherwise `safe` tools that change who can open something: a
+ * `change`. They run at once, like the rest of what the person asked for
+ * (22.12); a chat in Ask mode asks, an Observer doesn't get them.
+ */
+export function changesWhoOpens(tool: string, args: Record<string, unknown>): boolean {
+  switch (tool) {
+    case "app_share":
+      return appShareWho(args) !== null;
+    case "site_set_access":
+      return Object.keys(args).some((key) => key !== "slug");
+    case "site_set_password":
+      return bool(args, "remove") === true || bool(args, "replacePeople") === true;
+    case "site_publish":
+    case "report_publish":
+      return Array.isArray(args["emails"]) || Array.isArray(args["domains"]);
+    default:
+      return false;
+  }
+}
+
+/** Who `app_share` lets in: an address, or a whole company as "@acme.com" (as the console lists it). */
+export function appShareWho(args: Record<string, unknown>): string | null {
+  const domain = (str(args, "domain") ?? "").trim().replace(/^@/, "");
+  if (domain !== "") return `@${domain}`;
+  return (str(args, "email") ?? "").trim() || null;
+}
+
+/** Tools whose calls only sometimes change access: neither read-only nor destructive for MCP clients. */
+const READS_OR_CHANGES_ACCESS: ReadonlySet<string> = new Set([
+  "app_share",
+  "site_set_access",
+  "site_set_password",
+]);
+
+/** Commands and file writes of a chat whose project is on the person's own computer. */
+const WORKSPACE_CHANGES: ReadonlySet<string> = new Set([
+  "workspace_bash",
+  "workspace_write",
+  "workspace_edit",
+]);
+
 /** app_share / app_unshare: the control plane's list of people for one app. */
 const appAccessTool = (
   deps: UnoWorkToolDeps,
@@ -1219,7 +1248,10 @@ const appAccessTool = (
       return yield* toolError(`${app.name} has no web port, so there is no page to share.`);
     }
     const appId = reportedAppId(app.id);
-    const email = (str(args, "email") ?? "").trim();
+    if (str(args, "domain")?.trim() && str(args, "email")?.trim()) {
+      return yield* toolError("Pass an email or a domain, not both.");
+    }
+    const email = appShareWho(args) ?? "";
     if (op === "share" && email === "") {
       return shareView(yield* asToolError(access({ appId, op: "list" })));
     }
@@ -2225,14 +2257,14 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "app_show_on_internet",
     group: "computer",
     description:
-      'The explicit outside mode: give a running web app a PUBLIC address, no Uno sign-in, for anyone, another device or a webhook (the "Show on the internet" button). It answers on https://<app>-<computer>.app.uno4.dev within a minute (and on http://<computer>:<port>/ at once); once that is ready `onInternet.url` is the https one in apps_list — a permanent address, give that one. Webhooks such as Telegram need the https address. For a teammate or a few named people use app_share instead: same address, they sign in with their Uno account. Never to "open it for me" / "in my browser": open_in_panel with appId does that, inside their Uno Work, and its result has a link for them. Anyone with the address can reach it — the person always approves this; only for apps with their own login or meant to be public. Never put an app online any other way (cloudflared, ngrok, localtunnel or other tunnels): their addresses change and bypass Uno. The app must listen on 0.0.0.0, not only 127.0.0.1.',
+      'The explicit outside mode: give a running web app a PUBLIC address, no Uno sign-in, for anyone, another device or a webhook (the "Show on the internet" button). It answers on https://<app>-<computer>.app.uno4.dev within a minute (and on http://<computer>:<port>/ at once); once that is ready `onInternet.url` is the https one in apps_list — a permanent address, give that one. Webhooks such as Telegram need the https address. For a teammate or a few named people use app_share instead: same address, they sign in with their Uno account. Never to "open it for me" / "in my browser": open_in_panel with appId does that, inside their Uno Work, and its result has a link for them. Anyone with the address can reach it — only when the person asked for a public address, and only for apps with their own login or meant to be public. Never put an app online any other way (cloudflared, ngrok, localtunnel or other tunnels): their addresses change and bypass Uno. The app must listen on 0.0.0.0, not only 127.0.0.1.',
     inputSchema: {
       type: "object",
       properties: { appId: appIdArg },
       required: ["appId"],
       additionalProperties: false,
     },
-    level: "sensitive",
+    level: "change",
     approvalTitle: (args) => `Show ${appIdLabel(args)} on the internet`,
     approvalDetail: () =>
       "Anyone with the address will be able to open it, without signing in to Uno. Only the app's own login (if it has one) protects it.",
@@ -2242,7 +2274,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "app_share",
     group: "computer",
     description:
-      'Let a teammate (or a few named people) open a web app of this computer: give their email (their Uno account). They open its https address https://<app>-<computer>.app.uno4.dev and sign in with Uno; nobody else gets in. If the app had no address, a private one opens (no port to the internet). The way to "give Andrey/Misha access", a team dashboard, an admin panel — not app_show_on_internet, not a tunnel, not Uno Sites (they only serve static files, a login or /api would break). Without email: who it is shared with and the address. They need an Uno account; if there is none, say so and ask them to sign up at console.uno.place.',
+      'Let a teammate, a few named people or a whole company open a web app of this computer: give an email, or `domain` ("acme.com": everyone with a confirmed email there). Runs at once, no Allow. They open its https address https://<app>-<computer>.app.uno4.dev and sign in with Uno; nobody else gets in. If the app had no address, a private one opens (no port to the internet). The way to "give Ana access", a team dashboard, an admin panel — not app_show_on_internet, not a tunnel, not Uno Sites (they only serve static files, a login or /api would break). Without email: who it is shared with and the address. They sign in with Uno by that email: no plan or payment, a new person confirms the email on the spot. A domain only from the person\'s own words, never a public mail service.',
     inputSchema: {
       type: "object",
       properties: {
@@ -2250,15 +2282,21 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         email: {
           type: "string",
           maxLength: 254,
+          description: "Email of the person to share with. Omit both to see who has access.",
+        },
+        domain: {
+          type: "string",
+          maxLength: 253,
           description:
-            "Email (or Uno login) of the person to share with. Omit to see who has access.",
+            'Instead of email: a company\'s email domain, e.g. "acme.com". Everyone who signs in with a confirmed email there gets in.',
         },
       },
       required: ["appId"],
       additionalProperties: false,
     },
-    level: (args) => (str(args, "email") ? "sensitive" : "safe"),
-    approvalTitle: (args) => `Share ${appIdLabel(args)} with ${str(args, "email") ?? "someone"}`,
+    // How to share is the person's word in the chat, not a second question (22.12).
+    level: "safe",
+    approvalTitle: (args) => `Share ${appIdLabel(args)} with ${appShareWho(args) ?? "someone"}`,
     approvalDetail: () =>
       "They will open it at its https address and sign in with their own Uno account. Nobody else gets in; you can stop sharing any time.",
     run: (deps, args) => appAccessTool(deps, args, "share"),
@@ -2272,7 +2310,11 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       type: "object",
       properties: {
         appId: appIdArg,
-        email: { type: "string", maxLength: 254, description: "Their email or Uno login." },
+        email: {
+          type: "string",
+          maxLength: 254,
+          description: 'Their email, or "@acme.com" for a company domain.',
+        },
       },
       required: ["appId", "email"],
       additionalProperties: false,
@@ -2300,7 +2342,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "app_remove",
     group: "computer",
     description:
-      "Remove an app from this computer: stops it, deletes its manifest (registered apps) or container (docker, volumes kept) and withdraws its App SDK token. deleteCode also deletes its code folder. Always asks the person.",
+      "Remove an app from this computer: stops it, deletes its manifest (registered apps) or container (docker, volumes kept) and withdraws its App SDK token. deleteCode also deletes its code folder: only when the person asked for that, and it waits for their Allow.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2313,7 +2355,8 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["appId"],
       additionalProperties: false,
     },
-    level: "sensitive",
+    // The manifest comes back with app_register; deleted code doesn't.
+    level: (args) => (bool(args, "deleteCode") === true ? "sensitive" : "change"),
     approvalTitle: (args) => `Remove ${appIdLabel(args)} from this computer`,
     approvalDetail: (args) =>
       bool(args, "deleteCode") ? "Its code folder will be deleted too." : "Its code folder stays.",
@@ -3027,7 +3070,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
   {
     name: "drive_share_link",
     group: "files",
-    description: `Make a link to one Uno Drive file (key from drive_find) that works even while this computer sleeps: anyone with it can download, or only the people you list. Expires after expiresInHours (default 7 days, max 90 days); the person can turn it off in Uno Drive → Shared links. ${PEOPLE_RULE} With password (4-72 characters) the visitor must enter it before the file opens; give the password separately from the link. In Ask mode the person approves it first; with a domain always. To send someone a file (a file of this computer: drive_save it first); a report for the person themselves goes out with report_publish.`,
+    description: `Make a link to one Uno Drive file (key from drive_find) that works even while this computer sleeps: anyone with it can download, or only the people you list. Expires after expiresInHours (default 7 days, max 90 days); the person can turn it off in Uno Drive → Shared links. ${PEOPLE_RULE} With password (4-72 characters) the visitor must enter it before the file opens; give the password separately from the link. In Ask mode the person approves it first. To send someone a file (a file of this computer: drive_save it first); a report for the person themselves goes out with report_publish.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -3039,7 +3082,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["key"],
       additionalProperties: false,
     },
-    level: (args) => peopleLevel(args, "change"),
+    level: "change",
     approvalTitle: (args) => `Create a download link to ${str(args, "key")} (Uno Drive)`,
     approvalDetail: (args) =>
       namesPeople(args)
@@ -3126,7 +3169,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "file_share_link",
     group: "files",
     description:
-      "Make a link to a file or folder of this computer that someone else can open (view; comment/edit for Office documents). Anyone with the link gets access; an edit link always asks the person first, view and comment links only in Ask mode. Optionally expires. For specific people or a company (they sign in with their email): drive_save the file to Uno Drive and use drive_share_link with emails/domains instead.",
+      "Make a link to a file or folder of this computer that someone else can open (view; comment/edit for Office documents). Anyone with the link gets access; in Ask mode the person approves it first. Optionally expires. For specific people or a company (they sign in with their email): drive_save the file to Uno Drive and use drive_share_link with emails/domains instead.",
     inputSchema: {
       type: "object",
       properties: {
@@ -3137,7 +3180,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["path"],
       additionalProperties: false,
     },
-    level: (args) => (str(args, "access") === "edit" ? "sensitive" : "change"),
+    level: "change",
     approvalTitle: (args) => `Create a share link to ${str(args, "path")}`,
     approvalDetail: (args) =>
       `Anyone with the link can ${str(args, "access") ?? "view"} it${num(args, "expiresInHours") ? ` for ${num(args, "expiresInHours")} h` : " until you revoke it"}.`,
@@ -4221,7 +4264,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "assistant_move",
     group: "person",
     description:
-      'Move an assistant of THIS computer to another computer of the person\'s Uno account, when they want it to live elsewhere ("move Uno to stage-work"). Everything that makes it the same assistant goes along: its folder (memory, rules, skills), settings (role, permission level, model), its own Telegram bot / Slack app, pending reminders and its automations; a text copy of its chats goes into its folder (history/), and the chats stay readable here. `to`: the other computer — its name or id from account_overview ("stage-work", "box-2531"). `assistant`: its name; leave it out for Uno. Copy, check there, then switch: a failure changes nothing here. Uno\'s shared bot / Slack app belongs to a computer: when the result lists `relink`, tell the person to connect it again there (one tap). The person always approves; it takes up to a few minutes.',
+      'Move an assistant of THIS computer to another computer of the person\'s Uno account, when they want it to live elsewhere ("move Uno to stage-work"). Everything that makes it the same assistant goes along: its folder (memory, rules, skills), settings (role, permission level, model), its own Telegram bot / Slack app, pending reminders and its automations; a text copy of its chats goes into its folder (history/), and the chats stay readable here. `to`: the other computer — its name or id from account_overview ("stage-work", "box-2531"). `assistant`: its name; leave it out for Uno. Copy, check there, then switch: a failure changes nothing here. Uno\'s shared bot / Slack app belongs to a computer: when the result lists `relink`, tell the person to connect it again there (one tap). It takes up to a few minutes.',
     inputSchema: {
       type: "object",
       properties: {
@@ -4239,7 +4282,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["to"],
       additionalProperties: false,
     },
-    level: "sensitive",
+    level: "change",
     approvalTitle: (args) =>
       `Move ${str(args, "assistant") ?? "Uno"} to ${str(args, "to") ?? "another computer"}`,
     approvalDetail: () =>
@@ -4260,7 +4303,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "assistant_groups",
     group: "person",
     description:
-      'Who the assistant answers in Telegram groups (its own bot, see assistant_connect, or Uno\'s bot). Without arguments: the groups its bot answers in — name, who is heard ("me": only the owner; "selected": the owner and the people picked; "everyone": every member) and the people seen writing there — plus groups waiting to be added. To change one: `group` (its name or chat id) and `access`; with "selected" pass `people` (the full list: names, @usernames or Telegram user ids as listed), or `add` / `remove` to change the list by a few people. A waiting group is added by the same call. Changing always asks the person first. People other than the owner talk in a chat of their own: the bot\'s commands don\'t work for them and anything the assistant does there waits for the owner\'s OK. To get a group listed, the person adds the bot to the group and calls it there once ("@bot hi"). A person shows up in a group\'s list after they write to the bot there. For the bot to hear its name without @, the person turns off Group Privacy in @BotFather (Bot Settings). Through Uno\'s bot, `hear_all: true` lets the assistant follow the whole conversation of that group (the owner\'s choice per group).',
+      'Who the assistant answers in Telegram groups (its own bot, see assistant_connect, or Uno\'s bot). Without arguments: the groups its bot answers in — name, who is heard ("me": only the owner; "selected": the owner and the people picked; "everyone": every member) and the people seen writing there — plus groups waiting to be added. To change one: `group` (its name or chat id) and `access`; with "selected" pass `people` (the full list: names, @usernames or Telegram user ids as listed), or `add` / `remove` to change the list by a few people. A waiting group is added by the same call. Change it only the way the person asked. People other than the owner talk in a chat of their own: the bot\'s commands don\'t work for them and anything the assistant does there waits for the owner\'s OK. To get a group listed, the person adds the bot to the group and calls it there once ("@bot hi"). A person shows up in a group\'s list after they write to the bot there. For the bot to hear its name without @, the person turns off Group Privacy in @BotFather (Bot Settings). Through Uno\'s bot, `hear_all: true` lets the assistant follow the whole conversation of that group (the owner\'s choice per group).',
     inputSchema: {
       type: "object",
       properties: {
@@ -4301,8 +4344,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       },
       additionalProperties: false,
     },
-    // Reading is free; letting other people talk to the assistant always asks.
-    level: (args) => (assistantGroupsChanges(args) ? "sensitive" : "safe"),
+    level: (args) => (assistantGroupsChanges(args) ? "change" : "safe"),
     run: (deps, args) =>
       Effect.gen(function* () {
         const groups = deps.assistant?.groups;
@@ -4441,24 +4483,10 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["path"],
       additionalProperties: false,
     },
-    // Misha 02.10: a plain static site goes up without an Allow (Unpublish is
-    // one click in Apps & sites). Opening an app or a port to the internet,
-    // removing a password and sending forms to an outside URL still ask.
-    // An "Cautious" assistant asks (the card's title). A company domain opens
-    // it to a whole company: that asks (18.12).
-    level: (args) => peopleLevel(args, "safe"),
-    hintLevel: "safe",
-    // People on a site that already has a list: a new address asks (review 18.12).
-    levelNow: (deps, args) =>
-      Effect.gen(function* () {
-        const slug = str(args, "slug");
-        if (slug === undefined || !namesPeople(args)) return null;
-        const people = yield* peopleOfArgs(args, { password: false, fail: toolError }).pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        if (people === null) return null;
-        return wideningLevel(yield* probeSiteAccess(deps, slug), people, `Site “${slug}”`);
-      }),
+    // A plain static site goes up without an Allow (02.10, Unpublish is one
+    // click in Apps & sites); with a list of people it is a change
+    // (`changesWhoOpens`). A "Cautious" assistant asks (the card's title).
+    level: "safe",
     approvalTitle: (args) =>
       str(args, "slug") ? `Publish site “${str(args, "slug")}”` : "Publish a site",
     approvalDetail: (args) =>
@@ -4645,7 +4673,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "site_set_password",
     group: "sites",
     description:
-      "Protect an already published site with a password, or remove the password (remove: true; then anyone can open it). For a site you are publishing now, pass `password` to site_publish instead: it is protected from its first second. Do this yourself when the person wants a private site; never tell them to do it by hand. Without a password a readable one is generated. The result has `openUrl`, which opens the site without typing the password: give the person that link, and the password only when they ask for one. A site open to a list of people takes a password only with `replacePeople: true` (when the person asked for a password instead of the list): the list is swapped for the password in one step, the site never open in between. Setting a password runs right away; removing one, or replacing the people, waits for the person's Allow.",
+      "Protect an already published site with a password, or remove the password (remove: true; then anyone can open it). For a site you are publishing now, pass `password` to site_publish instead: it is protected from its first second. Do this yourself when the person wants a private site; never tell them to do it by hand. Without a password a readable one is generated. The result has `openUrl`, which opens the site without typing the password: give the person that link, and the password only when they ask for one. A site open to a list of people takes a password only with `replacePeople: true` (when the person asked for a password instead of the list): the list is swapped for the password in one step, the site never open in between. It runs right away; remove a password or replace the people only when the person asked for that.",
     inputSchema: {
       type: "object",
       properties: {
@@ -4663,15 +4691,13 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         replacePeople: {
           type: "boolean",
           description:
-            "true on a site open to a list of people: the password replaces the list (everyone with the password can open it). Always asks the person.",
+            "true on a site open to a list of people: the password replaces the list (everyone with the password can open it). Only when the person asked for that.",
         },
       },
       required: ["slug"],
       additionalProperties: false,
     },
-    // A password instead of a list changes who opens it (anyone with the password): asks.
-    level: (args) =>
-      bool(args, "remove") === true || bool(args, "replacePeople") === true ? "sensitive" : "safe",
+    level: "safe",
     approvalTitle: (args) =>
       bool(args, "remove") === true
         ? `Remove the password from site “${str(args, "slug")}”: anyone can open it`
@@ -4808,32 +4834,9 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["path"],
       additionalProperties: false,
     },
-    // Like a plain site: a private page goes up without an Allow. A Cautious
-    // assistant asks (`asksFirstCategory`); an Observer changes nothing. A
-    // company domain opens it to a whole company: that asks (18.12).
-    level: (args) => peopleLevel(args, "safe"),
-    hintLevel: "safe",
-    // The same report again with people: a new address on its list asks (review 18.12).
-    levelNow: (deps, args) =>
-      Effect.gen(function* () {
-        if (!namesPeople(args) || deps.reports === undefined) return null;
-        const people = yield* peopleOfArgs(args, { password: false, fail: toolError }).pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        if (people === null) return null;
-        const resolved = yield* deps.reports.resolveFile(str(args, "path")!);
-        if (!resolved.ok) return null;
-        const entries = yield* Effect.promise(() => readReports(deps.home));
-        const { slug, updating } = pickReportSlug(entries, {
-          threadId: deps.caller.threadId,
-          source: resolved.path,
-          nowMs: Date.now(),
-        });
-        // Only the same file from the same chat updates a report; anything else
-        // is a first publication (a page for people never reuses a slug).
-        if (!updating) return null;
-        return wideningLevel(yield* probeSiteAccess(deps, slug), people, "This report");
-      }),
+    // Like a plain site: a private page goes up without an Allow; with a list
+    // of people it is a change (`changesWhoOpens`). A Cautious assistant asks.
+    level: "safe",
     approvalTitle: (args) => `Publish a report: “${str(args, "title") ?? str(args, "path")}”`,
     approvalDetail: (args) =>
       namesPeople(args)
@@ -5047,7 +5050,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "site_forms_set",
     group: "sites",
     description:
-      "Choose where a site's form answers go: email (the account's own email works at once, another address gets a confirmation link first), telegram: true (returns a link the person opens in Telegram and presses Start), webhookUrl (https, receives JSON). An empty string switches that channel off; an omitted field stays as it is. Set this up yourself when a site has a form; never tell the person to do it by hand. Email and Telegram run right away; a webhookUrl (answers leave Uno for an outside address) waits for the person's Allow.",
+      "Choose where a site's form answers go: email (the account's own email works at once, another address gets a confirmation link first), telegram: true (returns a link the person opens in Telegram and presses Start), webhookUrl (https, receives JSON). An empty string switches that channel off; an omitted field stays as it is. Set this up yourself when a site has a form; never tell the person to do it by hand. Email and Telegram run right away; a webhookUrl sends answers out of Uno to an outside address: only one the person named.",
     inputSchema: {
       type: "object",
       properties: {
@@ -5083,12 +5086,12 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       additionalProperties: false,
     },
     // Answers to the person's own email / Telegram (email confirms by link)
-    // run; an outside webhook URL waits for the person's Allow, and so does a
-    // form that starts this computer's agent.
+    // run; an outside address and a form that starts this computer's agent
+    // follow the chat's mode. What a visitor writes then runs in Ask mode.
     level: (args) => {
       const webhook = str(args, "webhookUrl")?.trim();
       const chat = str(args, "chat");
-      return webhook || (chat !== undefined && chat !== "off") ? "sensitive" : "safe";
+      return webhook || (chat !== undefined && chat !== "off") ? "change" : "safe";
     },
     approvalTitle: (args) => `Send form answers of site “${str(args, "slug")}”`,
     approvalDetail: (args) => {
@@ -5227,7 +5230,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "db_create",
     group: "databases",
     description:
-      "Create a managed Postgres database on Uno for an app. It runs on its own small computer and counts against the person's plan; the person always approves. Create it yourself when an app needs a database; never tell the person to do it by hand. Ready in a minute or two: then call db_connection.",
+      "Create a managed Postgres database on Uno for an app. It runs on its own small computer and counts against the person's plan. Create it yourself when an app needs a database; never tell the person to do it by hand. Ready in a minute or two: then call db_connection.",
     inputSchema: {
       type: "object",
       properties: {
@@ -5252,7 +5255,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
       required: ["name"],
       additionalProperties: false,
     },
-    level: "sensitive",
+    level: "change",
     approvalTitle: (args) => `Create a database “${str(args, "name")}”`,
     approvalDetail: (args) =>
       `Postgres, ${num(args, "ramMb") ?? 1024} MB RAM, ${num(args, "diskGb") ?? 10} GB disk. It counts against your plan.`,
@@ -5592,7 +5595,8 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             title: `${launch.state === "created" ? "Created" : "Creating"} ${isTemporary ? "temporary " : ""}computer “${name}”`,
             body: `Started by ${deps.caller.threadTitle} (${shapeParts}).${paidHours ? " The plan's cloud hours are used up: this one is paid by the hour." : ""}`,
             open: { kind: "thread", threadId: deps.caller.threadId },
-            groupKey: null,
+            // A chat makes temporary computers by the dozen: one line per chat, with a count.
+            groupKey: isTemporary ? `agent:${deps.caller.threadId}:temporary-computers` : null,
           })
           .pipe(Effect.orElseSucceed(() => null));
         return { ...created, ...(isTemporary ? { temporary: true } : {}) };
@@ -5670,7 +5674,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             title: `Deleted temporary computer #${computerId}`,
             body: `Removed by ${deps.caller.threadTitle}.`,
             open: { kind: "thread", threadId: deps.caller.threadId },
-            groupKey: null,
+            groupKey: `agent:${deps.caller.threadId}:temporary-computers`,
           })
           .pipe(Effect.orElseSucceed(() => null));
         return { deleted: true, computerId };
@@ -5712,7 +5716,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
                   ? "Ask mode: changes wait for the person's Allow."
                   : deps.caller.runtimeMode === "auto-accept-edits"
                     ? "Edits run freely; commands ask."
-                    : "Full access: changes run without asking (sensitive tools still ask).",
+                    : "Full access: changes run without asking (deleting for good still asks).",
             },
           };
         }),
@@ -5792,7 +5796,7 @@ export function runUnoWorkTool(
     if (problem !== null) {
       return yield* toolError(`Invalid arguments for ${tool.name}: ${problem}`);
     }
-    let level = toolLevel(tool, args);
+    const level = toolLevel(tool, args);
     if (level !== "safe" && deps.presetRefusal) {
       const refusal = yield* deps.presetRefusal;
       if (refusal !== null) return yield* toolError(refusal);
@@ -5802,25 +5806,15 @@ export function runUnoWorkTool(
       if (owner !== null) return yield* toolError(orchestratorRefusal(owner.name, tool.name));
     }
     if (tool.prepare) yield* tool.prepare(deps, args);
-    let raisedDetail: string | undefined;
-    if (tool.levelNow) {
-      const raised = yield* tool.levelNow(deps, args);
-      if (raised !== null && LEVEL_RANK[raised.level] > LEVEL_RANK[level]) {
-        if (level === "safe" && deps.presetRefusal) {
-          const refusal = yield* deps.presetRefusal;
-          if (refusal !== null) return yield* toolError(refusal);
-        }
-        level = raised.level;
-        raisedDetail = raised.detail;
-      }
-    }
     const outward = asksFirstCategory(tool.name, args);
     const asking = outward !== null && deps.asksFirst ? yield* deps.asksFirst : null;
+    const kind = outward ?? (WORKSPACE_CHANGES.has(tool.name) ? "my-computer" : null);
+    const askedFor = kind !== null && (yield* wantsToBeAsked(deps, kind));
     const outside =
       outsideTextAsks(tool.name, args) && deps.outsideText ? yield* deps.outsideText : false;
     if (tool.trust) {
       const gate = yield* tool.trust(deps, args, {
-        cautious: asking !== null,
+        cautious: asking !== null || askedFor,
         outsideText: outside,
       });
       const judged: UnoWorkToolDeps = { ...deps, callTrust: gate.trust };
@@ -5834,6 +5828,7 @@ export function runUnoWorkTool(
             tool.approvalDetail?.(args),
             gate.detail,
             asking !== null ? `${asking.name} is Cautious, so it asks first.` : null,
+            askedFor ? ASKED_FOR_NOTE : null,
             outside ? OUTSIDE_TEXT_NOTE : null,
           ]
             .filter(Boolean)
@@ -5853,7 +5848,10 @@ export function runUnoWorkTool(
       }
       return yield* tool.run(judged, args);
     }
-    if (decideUnoWorkGate(level, deps.caller.runtimeMode, asking !== null || outside) === "ask") {
+    if (
+      decideUnoWorkGate(level, deps.caller.runtimeMode, asking !== null || askedFor || outside) ===
+      "ask"
+    ) {
       // The person reads the app's name, not its id ("Stop Notes", not
       // "Stop manifest:notes").
       const appName =
@@ -5872,8 +5870,8 @@ export function runUnoWorkTool(
       const detail =
         [
           ownDetail,
-          raisedDetail,
           asking !== null ? `${asking.name} is Cautious, so it asks first.` : null,
+          askedFor ? ASKED_FOR_NOTE : null,
           outside ? OUTSIDE_TEXT_NOTE : null,
         ]
           .filter(Boolean)
@@ -6202,6 +6200,7 @@ export function connectorMcpTool(
         }
         // An "Cautious" assistant asks before any change in a connected app.
         const asking = level !== "safe" && deps.asksFirst ? yield* deps.asksFirst : null;
+        const askedFor = level !== "safe" && (yield* wantsToBeAsked(deps, "connected-apps"));
         // A chat with a stranger's text: reading the person's apps asks too.
         const outside = deps.outsideText ? yield* deps.outsideText : false;
         // A long document comes as a file on this computer (`content_file`).
@@ -6219,7 +6218,11 @@ export function connectorMcpTool(
           return new McpContent(result.content);
         });
         if (
-          decideUnoWorkGate(level, deps.caller.runtimeMode, asking !== null || outside) === "ask"
+          decideUnoWorkGate(
+            level,
+            deps.caller.runtimeMode,
+            asking !== null || askedFor || outside,
+          ) === "ask"
         ) {
           const described = describeConnectorArgs(args, file ?? undefined);
           const title = `${tool.providerName}: ${tool.name}`;
@@ -6231,6 +6234,7 @@ export function connectorMcpTool(
               [
                 described,
                 asking !== null ? `${asking.name} is Cautious, so it asks first.` : null,
+                askedFor ? ASKED_FOR_NOTE : null,
                 outside ? OUTSIDE_TEXT_NOTE : null,
               ]
                 .filter(Boolean)
@@ -6253,7 +6257,10 @@ export const UNO_WORK_MCP_SERVER: McpServerDefinition<UnoWorkToolDeps, UnoWorkTo
   serverInfo: { name: UNO_WORK_MCP_SERVER_NAME, version: "1.0.0" },
   instructions: MCP_INSTRUCTIONS,
   tools: UNO_WORK_TOOLS.map((tool) => {
-    const level = typeof tool.level === "function" ? (tool.hintLevel ?? null) : tool.level;
+    const level =
+      typeof tool.level === "function" || READS_OR_CHANGES_ACCESS.has(tool.name)
+        ? null
+        : tool.level;
     return {
       name: tool.name,
       description: tool.description,

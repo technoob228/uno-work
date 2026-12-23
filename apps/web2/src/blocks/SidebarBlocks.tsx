@@ -56,7 +56,6 @@ import { createPortal } from "react-dom";
 import { cn, isMacPlatform } from "../lib/utils";
 import { isElectron } from "../env";
 import { useOpenApp } from "../navigation/useOpenApp";
-import { useSpaceScope } from "../spaces";
 import { useWorkspacePins } from "./useWorkspacePins";
 import { HomeAppWidget } from "../components/computer/home/HomeAppWidget";
 import { ProgramIcon } from "../components/computer/ComputerPrograms";
@@ -69,17 +68,15 @@ import {
   type AppMenuActions,
 } from "../components/uno2/AppActions";
 import {
-  useHomeThreads,
   useOpenThread,
-  useSkippedQuestionThreads,
 } from "../components/computer/home/HomeThreads";
-import { attentionThreads } from "../components/computer/home/homeModel";
 import { BotDocKindIcon } from "../components/uno2/BotDynamicBlocks";
-import { useBotNeedsYouItems } from "../components/uno2/HomeBotSections";
 import { BotMonogram, PrimaryButton } from "../components/uno2/uno2Layout";
 import { resolveDefaultBotId } from "../uno2/sidebar2.logic";
 import type { WorkspaceBlock, WorkspaceBlockSize, WorkspacePinItemOp } from "../uno2/types";
-import { useUnifiedNeedsYouSummary } from "../uno2/useUnifiedNeedsYou";
+import { useInboxBellStore } from "../inbox/inboxBellStore";
+import { useOpenInboxItem } from "../inbox/useOpenInboxItem";
+import { useUnifiedNeedsYou } from "../uno2/useUnifiedNeedsYou";
 import { DEFAULT_BOT_ID, readLastBotId, useFluidBots } from "../uno2/useUno2Data";
 import {
   isPinnedWorkspaceBlock,
@@ -166,21 +163,10 @@ export function SidebarLayoutUndoNote() {
 
 export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
   const navigate = useNavigate();
-  const botItems = useBotNeedsYouItems(true);
-  const { threads: allThreads, now } = useHomeThreads();
-  const space = useSpaceScope();
-  const skipped = useSkippedQuestionThreads(now);
+  const { bots: botItems, threads, inbox, summary } = useUnifiedNeedsYou();
   const openThread = useOpenThread();
-  const summary = useUnifiedNeedsYouSummary();
-  const threads = useMemo(
-    () =>
-      attentionThreads(
-        space ? allThreads.filter((thread) => thread.environmentId === space) : allThreads,
-        now,
-        skipped,
-      ),
-    [allThreads, now, skipped, space],
-  );
+  const openInboxItem = useOpenInboxItem();
+  const openList = useInboxBellStore((state) => state.setOpen);
 
   const rows: ReactNode[] = [
     ...botItems.map((item) => (
@@ -212,6 +198,21 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
         </button>
       </li>
     )),
+    ...inbox.map((item) => (
+      <li key={`inbox:${item.environmentId}:${item.id}`} className="list-none">
+        <button
+          type="button"
+          // Nowhere to go (a request without a chat): the list, where it is answered.
+          onClick={() => (item.open === null ? openList(true) : void openInboxItem(item))}
+          title={item.body ?? item.title}
+          data-testid={`sidebar-needs-you-inbox-${item.id}`}
+          className={cn(SIDEBAR_ROW_CLASS, sidebarRowStateClass(false))}
+        >
+          <MessageCircleQuestionIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{item.title}</span>
+        </button>
+      </li>
+    )),
   ];
   const shown = rows.slice(0, NEEDS_YOU_SIDEBAR_ROWS);
   const more = rows.length - shown.length + summary.deploys + summary.chatRequests + summary.team;
@@ -232,7 +233,7 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
             <li className="list-none">
               <button
                 type="button"
-                onClick={() => void navigate({ to: "/" })}
+                onClick={() => openList(true)}
                 data-testid="sidebar-needs-you-more"
                 className={cn(
                   SIDEBAR_ROW_CLASS,
@@ -241,7 +242,7 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
               >
                 <span className="size-4 shrink-0" aria-hidden />
                 <span className="min-w-0 flex-1 truncate">
-                  {shown.length > 0 ? `${more} more on Home` : `${more} waiting on Home`}
+                  {shown.length > 0 ? `${more} more` : `${more} waiting`}
                 </span>
               </button>
             </li>

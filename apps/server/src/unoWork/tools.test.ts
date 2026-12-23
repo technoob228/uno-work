@@ -471,22 +471,31 @@ describe("uno-work tool catalogue", () => {
     }
   });
 
-  it("marks exposing, deleting and billable tools sensitive, reads safe", () => {
-    for (const name of ["app_show_on_internet", "app_remove", "db_create"]) {
-      expect(toolLevel(tool(name), {}), name).toBe("sensitive");
-    }
+  it("only deleting for good always asks; reads and sharing are safe (22.12)", () => {
+    const sensitive = UNO_WORK_TOOLS.filter((entry) => toolLevel(entry, {}) === "sensitive");
+    expect(sensitive.map((entry) => entry.name).toSorted()).toEqual([
+      "site_unpublish",
+      "spark_delete",
+    ]);
+    // An app comes back with app_register; its deleted code doesn't.
+    expect(toolLevel(tool("app_remove"), { appId: "notes" })).toBe("change");
+    expect(toolLevel(tool("app_remove"), { appId: "notes", deleteCode: true })).toBe("sensitive");
+    expect(toolLevel(tool("db_create"), { name: "shop" })).toBe("change");
     // computer_create never asks: the plan is the limit (Misha 19.12 and 22.12).
     expect(toolLevel(tool("computer_create"), {})).toBe("safe");
     expect(toolLevel(tool("computer_delete"), {})).toBe("safe");
-    // Share links ask in Ask mode only (02.11); an edit link always asks.
+    // How to share is never a second question (22.12): links and an app on the
+    // internet follow the chat's mode, a teammate or a company just gets in.
+    expect(toolLevel(tool("app_show_on_internet"), { appId: "notes" })).toBe("change");
+    expect(toolLevel(tool("app_share"), { appId: "notes" })).toBe("safe");
+    expect(toolLevel(tool("app_share"), { appId: "notes", email: "a@b.io" })).toBe("change");
+    expect(toolLevel(tool("app_share"), { appId: "notes", domain: "acme.com" })).toBe("change");
     expect(toolLevel(tool("drive_share_link"), { key: "Reports/a.md" })).toBe("change");
     expect(toolLevel(tool("file_share_link"), { path: "~/a.md" })).toBe("change");
     expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "comment" })).toBe(
       "change",
     );
-    expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "edit" })).toBe(
-      "sensitive",
-    );
+    expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "edit" })).toBe("change");
     for (const name of [
       "computer_status",
       "apps_list",
@@ -524,22 +533,18 @@ describe("uno-work tool catalogue", () => {
     ]) {
       expect(toolLevel(tool(name), {}), name).toBe("change");
     }
-    // Misha 02.10: a plain site goes up without an Allow; the risky site
-    // changes still ask.
     expect(toolLevel(tool("site_set_password"), { slug: "a" })).toBe("safe");
-    expect(toolLevel(tool("site_set_password"), { slug: "a", remove: true })).toBe("sensitive");
+    expect(toolLevel(tool("site_set_password"), { slug: "a", remove: true })).toBe("change");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", email: "me@x.io" })).toBe("safe");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", webhookUrl: "https://x.io/h" })).toBe(
-      "sensitive",
+      "change",
     );
     expect(toolLevel(tool("site_forms_set"), { slug: "a", webhookUrl: "" })).toBe("safe");
-    // A form that starts this computer's agent always waits for the person.
-    expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "this_chat" })).toBe("sensitive");
-    expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "new_chat" })).toBe("sensitive");
+    // What a visitor writes there runs in Ask mode (`outsideTextAsks`).
+    expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "this_chat" })).toBe("change");
+    expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "new_chat" })).toBe("change");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "off" })).toBe("safe");
-    expect(toolLevel(tool("automation_create"), { trigger: { kind: "webhook" } })).toBe(
-      "sensitive",
-    );
+    expect(toolLevel(tool("automation_create"), { trigger: { kind: "webhook" } })).toBe("change");
     expect(
       toolLevel(tool("automation_create"), { trigger: { kind: "schedule", cron: "0 9 * * *" } }),
     ).toBe("change");
@@ -557,9 +562,9 @@ describe("uno-work tool catalogue", () => {
         body: { result: { tools: Array<{ name: string; annotations: Record<string, boolean> }> } };
       }
     ).body.result.tools;
-    expect(tools.find((entry) => entry.name === "app_remove")?.annotations.destructiveHint).toBe(
-      true,
-    );
+    expect(
+      tools.find((entry) => entry.name === "site_unpublish")?.annotations.destructiveHint,
+    ).toBe(true);
     expect(tools.find((entry) => entry.name === "apps_list")?.annotations.readOnlyHint).toBe(true);
     const init = await Effect.runPromise(
       handleMcpMessage(UNO_WORK_MCP_SERVER, deps, {
@@ -652,6 +657,44 @@ describe("approval gate", () => {
     // …but for an "Cautious" assistant even a "safe" outward call asks.
     expect(decideUnoWorkGate("safe", "full-access", true)).toBe("ask");
     expect(decideUnoWorkGate("change", "auto-accept-edits", true)).toBe("ask");
+  });
+
+  it("Ask me first: only the kinds the person switched on ask, in full access too (22.12)", async () => {
+    const plain = makeDeps({ runtimeMode: "full-access", approval: "denied" });
+    const none = { ...plain.deps, askBefore: Effect.succeed([]) };
+    expect((await run("app_show_on_internet", none, { appId: "notes" }))._tag).toBe("Success");
+    expect((await run("app_remove", none, { appId: "notes" }))._tag).toBe("Success");
+    expect(plain.recorded.approvals).toEqual([]);
+
+    const { deps, recorded } = makeDeps({ runtimeMode: "full-access", approval: "denied" });
+    const picky = { ...deps, askBefore: Effect.succeed(["internet", "sites"] as const) };
+    const refused = await run("app_show_on_internet", picky, { appId: "notes" });
+    expect(refused._tag).toBe("Failure");
+    expect(recorded.approvals).toHaveLength(1);
+    expect(recorded.approvals[0]!.detail).toContain("You asked to be asked first");
+    // A "safe" call of a switched-on kind asks too; other kinds still run.
+    expect((await run("site_publish", picky, { path: "~/site" }))._tag).toBe("Failure");
+    expect(recorded.approvals).toHaveLength(2);
+    expect((await run("app_stop", picky, { appId: "notes" }))._tag).toBe("Success");
+    expect(recorded.approvals).toHaveLength(2);
+  });
+
+  it("Ask me first: commands of a chat whose project is on the laptop count as that computer's", async () => {
+    const seen: boolean[] = [];
+    const bash: UnoWorkTool = {
+      ...tool("workspace_bash"),
+      trust: (_deps, _args, context) =>
+        Effect.sync(() => {
+          seen.push(context.cautious);
+          return { verdict: "refuse", message: "stop here", trust: {} as never } as const;
+        }),
+    };
+    const { deps } = makeDeps({ runtimeMode: "full-access" });
+    const command = { command: "ls" };
+    await Effect.runPromise(Effect.result(runUnoWorkTool(bash, deps, command)));
+    const picky = { ...deps, askBefore: Effect.succeed(["my-computer"] as const) };
+    await Effect.runPromise(Effect.result(runUnoWorkTool(bash, picky, command)));
+    expect(seen).toEqual([false, true]);
   });
 
   it("a chat with a stranger's text: every tool but a few reads asks, whatever the mode", async () => {
@@ -760,9 +803,30 @@ describe("approval gate", () => {
     ]);
   });
 
-  it("always asks before showing an app on the internet, and does nothing when declined", async () => {
+  it("shows an app on the internet without a question; in Ask mode a decline stops it", async () => {
+    const free = makeDeps({ runtimeMode: "full-access", approval: "denied" });
+    expect((await run("app_show_on_internet", free.deps, { appId: "notes" }))._tag).toBe("Success");
+    expect(free.recorded.approvals).toEqual([]);
+    const asked = makeDeps({ runtimeMode: "approval-required", approval: "denied" });
+    const result = await run("app_show_on_internet", asked.deps, { appId: "notes" });
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") expect(result.failure.message).toContain("declined");
+    expect(asked.recorded.actions).toEqual([]);
+  });
+
+  it("sharing an app with a company asks in Ask mode only; who has it now is a free read", async () => {
+    const { deps, recorded } = makeDeps({ runtimeMode: "approval-required", approval: "denied" });
+    const shared = await run("app_share", deps, { appId: "notes", domain: "acme.com" });
+    expect(shared._tag).toBe("Failure");
+    expect(recorded.approvals).toHaveLength(1);
+    expect(recorded.approvals[0]!.title).toContain("@acme.com");
+    await run("app_share", deps, { appId: "notes" });
+    expect(recorded.approvals).toHaveLength(1);
+  });
+
+  it("deleting an app's code always asks, and does nothing when declined", async () => {
     const { deps, recorded } = makeDeps({ runtimeMode: "full-access", approval: "denied" });
-    const result = await run("app_show_on_internet", deps, { appId: "notes" });
+    const result = await run("app_remove", deps, { appId: "notes", deleteCode: true });
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") expect(result.failure.message).toContain("declined");
     expect(recorded.approvals[0]?.sensitive).toBe(true);
@@ -989,7 +1053,7 @@ describe("approval gate", () => {
   });
 
   it("doesn't hold the turn when nobody answers yet: a late Allow runs it and tells the chat", async () => {
-    const { deps, recorded } = makeDeps({ approval: "queued" });
+    const { deps, recorded } = makeDeps({ runtimeMode: "approval-required", approval: "queued" });
     const result = await run("app_show_on_internet", deps, { appId: "notes" });
     expect(result._tag).toBe("Success");
     if (result._tag === "Success") {
@@ -1005,7 +1069,7 @@ describe("approval gate", () => {
   });
 
   it("a late Decline tells the chat and runs nothing", async () => {
-    const { deps, recorded } = makeDeps({ approval: "queued" });
+    const { deps, recorded } = makeDeps({ runtimeMode: "approval-required", approval: "queued" });
     await run("app_show_on_internet", deps, { appId: "notes" });
     await Effect.runPromise(recorded.later[0]!("denied"));
     expect(recorded.actions).toEqual([]);
@@ -1860,6 +1924,12 @@ describe("account safety", () => {
       expiresInS: 3600,
     });
     expect(inPool.recorded.inbox.some((i) => i.title.includes("hand-1"))).toBe(true);
+    // Made by the dozen: they fold into one line per chat.
+    const madeKey = inPool.recorded.inbox.at(-1)?.groupKey;
+    expect(madeKey).toMatch(/:temporary-computers$/);
+    const kept = makeDeps({ agentAccess: "read" });
+    await run("computer_create", kept.deps, { name: "keeper" });
+    expect(kept.recorded.inbox.at(-1)?.groupKey).toBeNull();
 
     // Explicitly turning Agent access off still blocks creation without prompting.
     const turnedOff = makeDeps({ agentAccess: "off" });
@@ -1961,6 +2031,7 @@ describe("account safety", () => {
     expect(env.recorded.deletedBoxIds).toEqual([701]);
     expect(env.recorded.deletedBoxInputs).toEqual([{ boxId: 701, agentTempOnly: true }]);
     expect(env.recorded.inbox.some((i) => i.title.includes("701"))).toBe(true);
+    expect(env.recorded.inbox.at(-1)?.groupKey).toMatch(/:temporary-computers$/);
 
     // Human-created or persistent machine -> refused without calling deleteBox.
     const refusedForeign = await run("computer_delete", env.deps, { computerId: 702 });
@@ -2308,14 +2379,7 @@ describe("sites: password and forms", () => {
     const removed = makeDeps();
     await run("site_set_password", removed.deps, { slug: "team-site", remove: true });
     expect(removed.recorded.console[0]?.body).toEqual({ password: "" });
-    expect(removed.recorded.approvals[0]?.title).toContain("anyone can open it");
-  });
-
-  it("does nothing when the person declines removing a password", async () => {
-    const { deps, recorded } = makeDeps({ approval: "denied" });
-    const result = await run("site_set_password", deps, { slug: "team-site", remove: true });
-    expect(result._tag).toBe("Failure");
-    expect(recorded.console).toEqual([]);
+    expect(removed.recorded.approvals).toEqual([]);
   });
 
   it("explains a missing right instead of sending the person to do it by hand", async () => {
@@ -2520,23 +2584,27 @@ describe("databases", () => {
     };
   };
 
-  it("creates a database only after the person allows it", async () => {
+  it("creates a database without a question; in Ask mode a decline stops it", async () => {
     const { deps, recorded } = makeDeps({ console: dbConsole });
     const result = await run("db_create", deps, { name: "shop" });
     expect(result._tag).toBe("Success");
-    expect(recorded.approvals[0]).toMatchObject({
-      tool: "db_create",
-      sensitive: true,
-      title: "Create a database “shop”",
-    });
+    expect(recorded.approvals).toEqual([]);
     expect(recorded.console[0]).toEqual({
       method: "POST",
       path: "/api/v1/databases",
       body: { name: "shop", ram_mb: 1024, disk_gb: 10 },
     });
 
-    const declined = makeDeps({ console: dbConsole, approval: "denied" });
+    const declined = makeDeps({
+      console: dbConsole,
+      runtimeMode: "approval-required",
+      approval: "denied",
+    });
     await run("db_create", declined.deps, { name: "shop" });
+    expect(declined.recorded.approvals[0]).toMatchObject({
+      tool: "db_create",
+      title: "Create a database “shop”",
+    });
     expect(declined.recorded.console).toEqual([]);
   });
 
@@ -3009,7 +3077,7 @@ describe("assistant_groups: who the assistant answers in Telegram groups", () =>
   };
   const valueOf = (result: unknown) => (result as { success: Record<string, unknown> }).success;
 
-  it("reading runs freely; any change always asks the person", () => {
+  it("reading runs freely; a change follows the chat's mode", () => {
     expect(toolLevel(tool("assistant_groups"), {})).toBe("safe");
     expect(toolLevel(tool("assistant_groups"), { group: "Family" })).toBe("safe");
     for (const args of [
@@ -3018,7 +3086,7 @@ describe("assistant_groups: who the assistant answers in Telegram groups", () =>
       { group: "Family", add: ["Dima"] },
       { group: "Family", remove: ["Anna"] },
     ]) {
-      expect(toolLevel(tool("assistant_groups"), args)).toBe("sensitive");
+      expect(toolLevel(tool("assistant_groups"), args)).toBe("change");
     }
   });
 
@@ -3108,10 +3176,8 @@ describe("assistant_groups: who the assistant answers in Telegram groups", () =>
     expect(calls).toEqual([]);
   });
 
-  it("hear_all (Uno's bot, 23.11): keeps who is heard, asks first, own bot refused", async () => {
-    expect(toolLevel(tool("assistant_groups"), { group: "Family", hear_all: true })).toBe(
-      "sensitive",
-    );
+  it("hear_all (Uno's bot, 23.11): keeps who is heard, own bot refused", async () => {
+    expect(toolLevel(tool("assistant_groups"), { group: "Family", hear_all: true })).toBe("change");
     const base = makeDeps().deps;
     const calls: Array<Record<string, unknown>> = [];
     const shared = { ...view(), bot: "shared" as const, readsAll: false };

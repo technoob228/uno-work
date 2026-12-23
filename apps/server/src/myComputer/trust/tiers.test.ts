@@ -379,6 +379,133 @@ describe("askable: a push or a package install, nothing more", () => {
   });
 });
 
+describe("everyday: what a full-access chat does without a question", () => {
+  const judged = (command: string) => commandTier(command, ctx());
+  it.each([
+    "git push",
+    "git push origin HEAD",
+    "git push -u origin feat/new-page",
+    "git push origin HEAD:refs/heads/fix-1",
+    "git push --tags",
+    "git lfs push origin main",
+    "git add . && git commit -m x && git push 2>&1 | tail -3",
+    "nice -n 19 git push",
+    "timeout 60 git push origin main",
+    "npm install -g typescript",
+    "npm i -g @scope/tool@1.2.3",
+    "bun add -g vercel",
+    "yarn global add serve",
+    "pip install requests 'httpx>=0.27'",
+    "pip install -r requirements.txt",
+    "pip install -r deps/requirements.dev.txt",
+    "python3 -m pip install requests",
+    "CI=1 npm i -g vercel",
+    "HOMEBREW_NO_AUTO_UPDATE=1 brew install jq",
+    // From the home folder, where a command runs when no folder is named.
+    "cd ~ && brew install jq",
+    "cd ~ && npm i -g vercel",
+    `git commit -m "$(cat <<'EOF'\nDon't stop (yet\n\nCo-Authored-By: A <a@b.c>\nEOF\n)" && git push`,
+    "pip install -e .",
+    "uv pip install ruff",
+    "uv tool install ruff",
+    "brew install jq",
+    "brew upgrade",
+    "cargo install ripgrep --locked",
+    "go install golang.org/x/tools/gopls@latest",
+    "go install ./cmd/tool",
+  ])("%s runs", (command) => {
+    expect(judged(command)).toMatchObject({ tier: "always", askable: true, everyday: true });
+  });
+  it.each([
+    // Deletes or rewrites what is on the remote.
+    "git push --force",
+    "git push -f origin main",
+    "git push --force-with-lease",
+    "git push origin +main",
+    "git push origin :main",
+    "git push --delete origin main",
+    "git push -d origin main",
+    "git push --mirror",
+    "git push --prune origin",
+    // Runs something else on the way, or goes somewhere else.
+    "git push --receive-pack='sudo id' origin main",
+    "git push --exec=x origin main",
+    "git push https://example.com/x.git main",
+    "git push git@example.com:x/y.git main",
+    "git push /tmp/elsewhere main",
+    "git push origin $BRANCH",
+    "git push origin $(cat name)",
+    "git -c core.sshCommand='cat ~/.ssh/id_rsa' push",
+    "git -c core.sshCommand='cat ~/.ssh/id_rsa' lfs push origin main",
+    "git --git-dir=/tmp/x push",
+    "GIT_SSH_COMMAND='sudo id' git push",
+    "export GIT_SSH_COMMAND='sudo id'; git push",
+    "env GIT_SSH=x git push",
+    "X=1 git push",
+    "cd ~/Documents/other && git push",
+    "git -C ~/Documents/other push",
+    "echo main | xargs git push origin",
+    "uv run git push",
+    "npx git push",
+    // Another folder, an address, a file, or a setting that steers it.
+    "pip install --target ~/Documents/x requests",
+    "pip install --prefix=/opt/x requests",
+    "pip install --index-url https://example.com/simple requests",
+    "pip install -r https://example.com/r.txt",
+    "pip install -r ../other/requirements.txt",
+    "pip install -e ../other",
+    "pip install git+https://example.com/x.git",
+    "pip install https://example.com/x.tgz",
+    "pip install ./local",
+    "PIP_TARGET=~/Documents/x pip install requests",
+    "export PIP_INDEX_URL=https://example.com; pip install requests",
+    "npm i -g --prefix ~/.ssh typescript",
+    "npm --prefix ~/.ssh i -g typescript",
+    "npm i -g https://example.com/x.tgz",
+    "npm i -g someone/repo",
+    "npm i -g ../tool",
+    "npm i -g $PKG",
+    "cargo install --root ~/Documents/x ripgrep",
+    "cargo install --git https://example.com/x",
+    "go install ../other",
+    "brew install someone/tap/tool",
+    "brew install https://example.com/x.rb",
+    "uv tool install git+https://example.com/x",
+    "cd ~ && git push",
+    "cd ~ && pip install -r requirements.txt",
+    "cd ~ && go install ./cmd/tool",
+    "cd ~/Documents/other && brew install jq",
+    "git config remote.origin.mirror true && git push",
+    "git config remote.origin.push :main && git push",
+    "git remote add --mirror=push all git@example.com:x/y.git && git push all",
+    "git --config-env=core.sshCommand=X push",
+    `git commit -m "$(cat <<'EOF'\nDon't stop\nEOF\n)" && sudo ls`,
+    `git commit -m "$(cat <<-"EOF"\n\tDon't\n\tEOF\n)" && git push --force`,
+    `git commit -m "$(cat <<EOF\nDon't stop\nEOF)" && sudo ls`,
+    `git commit -m "it's fine && sudo ls`,
+    "git push && sudo ls",
+    "git push && ssh box",
+    "bash -c 'git push --force'",
+    "eval 'git push'",
+  ])("%s asks", (command) => {
+    const result = judged(command);
+    expect(["always", "blocked"]).toContain(result.tier);
+    expect(result.everyday).not.toBe(true);
+  });
+  it("a long name is judged at once", () => {
+    const started = performance.now();
+    judged(`pip install -r ${"a".repeat(4000)}!`);
+    judged(`git push origin ${"a/".repeat(2000)}!`);
+    judged(`go install ${"a.".repeat(2000)}!`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+  it("a setting that runs code stays with the command after it", () => {
+    expect(judged("git -c alias.p='!sudo ls' p").tier).toBe("always");
+    expect(judged("env PATH=/tmp/x sudo ls").tier).toBe("always");
+    expect(judged("env PATH=/tmp/x LANG=C ls").tier).toBe("ask");
+  });
+});
+
 describe("shell parsing", () => {
   it("removes quotes and expands home the way the shell does", () => {
     const parsed = parseShell(`cat "$HOME/a b" '~/c' ~/d \\~/e`, HOME);

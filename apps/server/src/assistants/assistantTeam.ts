@@ -70,7 +70,7 @@ import * as nodePath from "node:path";
 
 import type { InboxPost } from "../inbox/inboxModel.ts";
 import type { ManagerCaller } from "../manager/Services/ManagerToolService.ts";
-import { refusalMessage } from "../unoWork/policy.ts";
+import { ASKED_FOR_NOTE, refusalMessage } from "../unoWork/policy.ts";
 import { lateApprovalNote, queuedApprovalMessage } from "../personApproval.ts";
 import { askCardQuestion, newAskCardRequestId } from "./askCards.ts";
 import { assistantOfTokenLabel } from "./assistantAccess.ts";
@@ -192,6 +192,11 @@ export interface AssistantTeamDeps {
     /** The person answered after the call returned `queued`. */
     readonly later?: (outcome: "approved" | "denied" | "timeout") => Effect.Effect<void>;
   }) => Effect.Effect<"approved" | "denied" | "timeout" | "queued">;
+  /**
+   * The person switched on "Ask me first" for creating things (`askBefore`):
+   * every assistant asks then, not only a "Cautious" one. Absent: no.
+   */
+  readonly askBeforeCreate?: Effect.Effect<boolean>;
   /**
    * Draw a new assistant's face with Uno AI and save it as its picture; runs
    * in the background (never fails the setup). Absent: no pictures here.
@@ -903,7 +908,8 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
       // "Cautious" (Misha 23.10): a new assistant waits for the person's
       // Allow. Nobody answering at once doesn't hold this turn: the request
       // stays open, and a late Allow sets it up and tells the conversation.
-      if (presetAsksFirst(parent.grant.preset)) {
+      const cautious = presetAsksFirst(parent.grant.preset);
+      if (cautious || (deps.askBeforeCreate ? yield* deps.askBeforeCreate : false)) {
         const title = `Set up assistant ${input.name}`;
         const conversation = caller.callerThreadId ?? null;
         const tell = (text: string) =>
@@ -913,7 +919,7 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
         const outcome = deps.askPerson
           ? yield* deps.askPerson({
               title,
-              detail: `${memberName(parent)} is Cautious, so it asks first. Projects: ${projectsLine(child.projects, known)} · ${ASSISTANT_PRESET_COPY[child.preset].name}.`,
+              detail: `${cautious ? `${memberName(parent)} is Cautious, so it asks first.` : ASKED_FOR_NOTE} Projects: ${projectsLine(child.projects, known)} · ${ASSISTANT_PRESET_COPY[child.preset].name}.`,
               threadId: conversation,
               later: (late) =>
                 late !== "approved"

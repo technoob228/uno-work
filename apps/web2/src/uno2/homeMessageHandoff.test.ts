@@ -33,6 +33,14 @@ describe("messageLanded", () => {
     expect(messageLanded([user(4, "old"), user(5, "ship it ")], sent("ship it", 4))).toBe(true);
   });
 
+  it("finds a pressed button by its label, too", () => {
+    const pressed = sent("approve_update", 4);
+    expect(messageLanded([user(5, "Обновить")], pressed, "Обновить")).toBe(true);
+    expect(messageLanded([user(5, "approve_update")], pressed, "Обновить")).toBe(true);
+    expect(messageLanded([user(3, "Обновить")], pressed, "Обновить")).toBe(false);
+    expect(messageLanded([user(5, "Обновить")], pressed)).toBe(false);
+  });
+
   it("never takes an older message with the same words, or the bot's, for it", () => {
     expect(messageLanded([user(3, "ok")], sent("ok", 4))).toBe(false);
     expect(messageLanded([{ ...user(5, "ok"), sender: "bot" }], sent("ok", 4))).toBe(false);

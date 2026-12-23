@@ -59,20 +59,26 @@ function timeOf(iso: string): number {
 export function BotNeedsYouRows(props: {
   readonly items: readonly BotInboxItem[];
   readonly now: number;
+  /** The bot's page was opened from here: the list over it closes. */
+  readonly onOpened?: () => void;
 }) {
   if (props.items.length === 0) return null;
   return (
     <ul className="-mx-2 flex flex-col" data-testid="home-bot-needs-you">
       {props.items.map((item) => (
         <li key={item.id}>
-          <BotNeedsYouRow item={item} now={props.now} />
+          <BotNeedsYouRow item={item} now={props.now} onOpened={props.onOpened} />
         </li>
       ))}
     </ul>
   );
 }
 
-function BotNeedsYouRow(props: { readonly item: BotInboxItem; readonly now: number }) {
+function BotNeedsYouRow(props: {
+  readonly item: BotInboxItem;
+  readonly now: number;
+  readonly onOpened?: (() => void) | undefined;
+}) {
   const { item } = props;
   const navigate = useNavigate();
   const { answer } = useBotInboxMutations();
@@ -102,12 +108,14 @@ function BotNeedsYouRow(props: { readonly item: BotInboxItem; readonly now: numb
     if (await send(reply)) setReply("");
   };
 
-  const open = () =>
+  const open = () => {
+    props.onOpened?.();
     void navigate({
       to: "/bots/$botId",
       params: { botId: item.bot_id },
       search: { task: item.task_id },
     });
+  };
 
   return (
     <div

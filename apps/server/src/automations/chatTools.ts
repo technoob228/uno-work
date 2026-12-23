@@ -80,16 +80,6 @@ function triggerWords(args: Record<string, unknown>): string {
   return "";
 }
 
-/** A public URL that starts work here: the person allows it, whatever the mode. */
-const triggerLevel = (args: Record<string, unknown>) => {
-  const trigger = args["trigger"];
-  return typeof trigger === "object" &&
-    trigger !== null &&
-    (trigger as Record<string, unknown>)["kind"] === "webhook"
-    ? ("sensitive" as const)
-    : ("change" as const);
-};
-
 /** The tool definitions; `kit.fail` makes `uno-work`'s own tool error. */
 export function automationChatTools<E>(kit: AutomationChatToolKit<E>) {
   const withTools = <A>(
@@ -134,7 +124,7 @@ export function automationChatTools<E>(kit: AutomationChatToolKit<E>) {
         required: ["instruction", "trigger"],
         additionalProperties: false,
       } satisfies ObjectSchema,
-      level: triggerLevel,
+      level: "change" as const,
       approvalTitle: (args: Record<string, unknown>) => {
         const when = triggerWords(args);
         return `Set up an automation${when ? ` — ${when}` : ""}: “${(str(args, "name") || str(args, "instruction")).slice(0, 80)}”`;
@@ -173,7 +163,7 @@ export function automationChatTools<E>(kit: AutomationChatToolKit<E>) {
         required: ["id"],
         additionalProperties: false,
       } satisfies ObjectSchema,
-      level: triggerLevel,
+      level: "change" as const,
       approvalTitle: (args: Record<string, unknown>) =>
         args["enabled"] === false
           ? `Pause automation ${String(args["id"])}`

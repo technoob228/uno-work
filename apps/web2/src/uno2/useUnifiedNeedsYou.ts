@@ -9,6 +9,8 @@
  * - threads — coding threads waiting for an approval or an answer (the same
  *   rule as Home: questions skipped for now stay out, a space shows only its
  *   computer's threads);
+ * - inbox — the Inbox's requests with no waiting chat of their own above
+ *   (a computer over the plan's size, a call from an agent, a key it asked for);
  * - deploys — deploy-window requests and open windows;
  * - chatRequests — chats from the cloud waiting for Start / Decline;
  * - team — what colleagues sent (From your team).
@@ -18,28 +20,45 @@
 import { useMemo } from "react";
 
 import { useChatRequestsWaitingCount } from "../chatRequests/chatRequestsStore";
-import { useHomeThreads, useSkippedQuestionThreads } from "../components/computer/home/HomeThreads";
-import { attentionThreads } from "../components/computer/home/homeModel";
+import {
+  useHomeThreads,
+  useSkippedQuestionThreads,
+  useWaitingInboxItems,
+} from "../components/computer/home/HomeThreads";
+import { attentionThreads, type HomeThread } from "../components/computer/home/homeModel";
 import { useDeployLiveCount } from "../deployApprovals/deployApprovalsStore";
+import { itemsBesideThreads } from "../inbox/inboxNeedsYou.logic";
+import type { InboxEntry } from "../inbox/inboxStore";
 import { useSpaceScope } from "../spaces";
 import { useTeamInboxWaitingCount } from "../team/teamStore";
 import { useBotNeedsYouItems } from "../components/uno2/HomeBotSections";
+import type { BotInboxItem } from "./types";
 
 export interface UnifiedNeedsYouSummary {
   readonly bots: number;
   readonly threads: number;
+  readonly inbox: number;
   readonly deploys: number;
   readonly chatRequests: number;
   readonly team: number;
   readonly total: number;
 }
 
+export interface UnifiedNeedsYou {
+  readonly summary: UnifiedNeedsYouSummary;
+  readonly bots: ReadonlyArray<BotInboxItem>;
+  readonly threads: ReadonlyArray<HomeThread>;
+  /** Inbox requests besides those chats: together with `threads`, nothing twice. */
+  readonly inbox: ReadonlyArray<InboxEntry>;
+  /** Every Inbox request that waits, a waiting chat's too (the bell's own list). */
+  readonly waitingItems: ReadonlyArray<InboxEntry>;
+  readonly now: number;
+}
+
 /** `bots: false` — leave the bot service out (Home with Work 2.0 off). */
-export function useUnifiedNeedsYouSummary(
-  options: { readonly bots?: boolean } = {},
-): UnifiedNeedsYouSummary {
+export function useUnifiedNeedsYou(options: { readonly bots?: boolean } = {}): UnifiedNeedsYou {
   // The very rows Home lists: waiting questions (`needs_input`), nothing else.
-  const bots = useBotNeedsYouItems(options.bots ?? true).length;
+  const bots = useBotNeedsYouItems(options.bots ?? true);
 
   const { threads: allThreads, now } = useHomeThreads();
   const space = useSpaceScope();
@@ -48,8 +67,10 @@ export function useUnifiedNeedsYouSummary(
     const scoped = space
       ? allThreads.filter((thread) => thread.environmentId === space)
       : allThreads;
-    return attentionThreads(scoped, now, skippedQuestions).length;
+    return attentionThreads(scoped, now, skippedQuestions);
   }, [allThreads, now, skippedQuestions, space]);
+  const waitingItems = useWaitingInboxItems(allThreads, now);
+  const inbox = useMemo(() => itemsBesideThreads(waitingItems, threads), [threads, waitingItems]);
 
   const deploys = useDeployLiveCount();
   // The cloud's waiting count already includes the team inbox: split it out.
@@ -58,15 +79,29 @@ export function useUnifiedNeedsYouSummary(
 
   return useMemo(
     () => ({
+      summary: {
+        bots: bots.length,
+        threads: threads.length,
+        inbox: inbox.length,
+        deploys,
+        chatRequests,
+        team,
+        total: bots.length + threads.length + inbox.length + deploys + chatRequests + team,
+      },
       bots,
       threads,
-      deploys,
-      chatRequests,
-      team,
-      total: bots + threads + deploys + chatRequests + team,
+      inbox,
+      waitingItems,
+      now,
     }),
-    [bots, threads, deploys, chatRequests, team],
+    [bots, threads, inbox, waitingItems, deploys, chatRequests, team, now],
   );
+}
+
+export function useUnifiedNeedsYouSummary(
+  options: { readonly bots?: boolean } = {},
+): UnifiedNeedsYouSummary {
+  return useUnifiedNeedsYou(options).summary;
 }
 
 export function useUnifiedNeedsYouCount(): number {

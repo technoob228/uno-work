@@ -151,6 +151,37 @@ export function isWish(text: string): boolean {
   return !/\?[\s)"»]*$/.test(clean) || clean.length > 400;
 }
 
+const FILLER = "(?:(?:а|и|ну|так|слушай|пожалуйста|and|so|please)[\\s,]+)*";
+/** Asks for words, not for work: "расскажи…", "tell me…", "посмотри … и скажи…". */
+const TELL_RE = new RegExp(
+  `^${FILLER}(?:(?:расскажи|скажи|подскажи|объясни|назови|перечисли|ответь|tell|explain|answer)(?=[\\s,:]|$)|(?:посмотри|глянь|look|check)(?=\\s).*\\s(?:скажи|расскажи|ответь|tell|say)(?=[\\s,:]|$))`,
+  "i",
+);
+/** A question typed or dictated without its question mark. */
+const ASKS_RE = new RegExp(
+  `^${FILLER}(?:что|кто|где|почему|зачем|сколько|как(?:ой|ая|ое|ие)|what|who|where|why|which)\\s[^,]*$`,
+  "i",
+);
+
+/** How to answer, not what to do: "ничего не меняй", "коротко", "just the answer". */
+const LIMIT_RE =
+  /^(?:пока\s|только\s|please\s|just\s)*(?:(?:ничего|код|файлы)\s+не\s+(?:меняй|трогай|правь|делай)|не\s+(?:меняй|трогай)\s+ничего|(?:do not|don't)\s+(?:change|touch|edit)\s+anything|коротко|кратко|одной фразой|in one (?:line|sentence)|the answer)[\s.!…]*$/i;
+
+/** It asks and nothing in it is work; one sentence with work makes it a wish. */
+export function isAsk(text: string): boolean {
+  const sentences = (text.replace(/\s+/g, " ").match(/[^.!?…]+[.!?…]*/g) ?? [])
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => /[\p{L}\p{N}]/u.test(sentence));
+  const asks = (sentence: string) =>
+    sentence.endsWith("?") ||
+    TELL_RE.test(sentence) ||
+    ASKS_RE.test(sentence.replace(/[.!…]+$/, ""));
+  return (
+    sentences.some(asks) &&
+    sentences.every((sentence) => asks(sentence) || LIMIT_RE.test(sentence))
+  );
+}
+
 /**
  * Messages of the person that no task picked up: neither the message nor the
  * replies to it carry a task, and the bot has answered (or never did). Words
@@ -182,6 +213,8 @@ export function wishesWithoutTask(
       if (!next.interim) answered = true;
     }
     if (handled || (!answered && options.now - at < NO_REPLY_MS)) continue;
+    // A question the bot has answered is over, wherever its question mark stands.
+    if (answered && isAsk(message.text)) continue;
     found.push({
       id: `m${message.seq}`,
       text: oneLine(message.text),

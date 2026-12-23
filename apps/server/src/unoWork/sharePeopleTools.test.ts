@@ -140,50 +140,106 @@ const run = (name: string, deps: UnoWorkToolDeps, args: Record<string, unknown>)
 
 const failureText = (result: { _tag: string }) => JSON.stringify(result);
 
-describe("levels before reading the site (base)", () => {
-  it("site_set_access: reading and removing are free; a domain or everyone always asks", () => {
+describe("how to share is never a second question (22.12)", () => {
+  it("site_set_access: reading is safe, a list, a domain and everyone are a change", () => {
     const access = tool("site_set_access");
     expect(toolLevel(access, { slug: "a" })).toBe("safe");
-    expect(toolLevel(access, { slug: "a", emails: ["ana@acme.com"] })).toBe("safe");
-    expect(toolLevel(access, { slug: "a", remove: ["ana@acme.com", "acme.com"] })).toBe("safe");
-    expect(toolLevel(access, { slug: "a", domains: ["acme.com"] })).toBe("sensitive");
-    expect(toolLevel(access, { slug: "a", add: ["acme.com"] })).toBe("sensitive");
-    expect(toolLevel(access, { slug: "a", everyone: true })).toBe("sensitive");
+    for (const args of [
+      { slug: "a", emails: ["ana@acme.com"] },
+      { slug: "a", remove: ["ana@acme.com", "acme.com"] },
+      { slug: "a", domains: ["acme.com"] },
+      { slug: "a", add: ["acme.com"] },
+      { slug: "a", everyone: true },
+    ]) {
+      expect(toolLevel(access, args), JSON.stringify(args)).toBe("change");
+    }
+  });
+
+  it("a chat in Ask mode still asks who may open it, as it asks for any change", async () => {
+    for (const [name, args] of [
+      ["site_set_access", { slug: "deck", everyone: true }],
+      ["site_set_password", { slug: "deck", remove: true }],
+      ["site_publish", { path: "~/deck", domains: ["acme.com"] }],
+    ] as const) {
+      const { deps, seen } = makeDeps({ console: () => view("people", ["ana@acme.com"]) });
+      await run(
+        name,
+        { ...deps, caller: { ...deps.caller, runtimeMode: "approval-required" } },
+        args,
+      );
+      expect(
+        seen.approvals.map((approval) => approval.tool),
+        name,
+      ).toEqual([name]);
+      expect(seen.approvals[0]!.sensitive).toBe(false);
+    }
+  });
+
+  it("an Observer changes nothing: it reads who opens a site and can't change it", async () => {
+    const { deps, seen } = makeDeps({ console: () => view("people", ["ana@acme.com"]) });
+    const observed = { ...deps, presetRefusal: Effect.succeed("only reads") };
+    expect((await run("site_set_access", observed, { slug: "deck" }))._tag).toBe("Success");
+    for (const [name, args] of [
+      ["site_set_access", { slug: "deck", add: ["bob@acme.com"] }],
+      ["site_set_access", { slug: "deck", everyone: true }],
+      ["site_publish", { path: "~/deck", domains: ["acme.com"] }],
+      ["report_publish", { path: "report.md", emails: ["bob@acme.com"] }],
+      ["site_set_password", { slug: "deck", remove: true }],
+      ["app_share", { appId: "notes", email: "bob@acme.com" }],
+      ["app_share", { appId: "notes", domain: "acme.com" }],
+    ] as const) {
+      const refused = await run(name, observed, args);
+      expect(refused._tag, name).toBe("Failure");
+      expect(failureText(refused), name).toContain("only reads");
+    }
+    expect(seen.console.every((request) => request.method === "GET")).toBe(true);
+    expect(seen.published).toEqual([]);
   });
 
   it("site_publish, report_publish, drive_share_link, site_set_password", () => {
-    expect(toolLevel(tool("site_publish"), { path: "~/s", emails: ["a@b.io"] })).toBe("safe");
-    expect(toolLevel(tool("site_publish"), { path: "~/s", domains: ["acme.com"] })).toBe(
-      "sensitive",
-    );
+    expect(toolLevel(tool("site_publish"), { path: "~/s" })).toBe("safe");
+    expect(toolLevel(tool("report_publish"), { path: "r.md" })).toBe("safe");
+    expect(toolLevel(tool("site_publish"), { path: "~/s", emails: ["a@b.io"] })).toBe("change");
     expect(toolLevel(tool("report_publish"), { path: "r.md", domains: ["acme.com"] })).toBe(
-      "sensitive",
+      "change",
     );
     expect(toolLevel(tool("drive_share_link"), { key: "a.pdf", emails: ["a@b.io"] })).toBe(
       "change",
     );
     expect(toolLevel(tool("drive_share_link"), { key: "a.pdf", domains: ["acme.com"] })).toBe(
-      "sensitive",
+      "change",
     );
     const password = tool("site_set_password");
     expect(toolLevel(password, { slug: "a" })).toBe("safe");
-    expect(toolLevel(password, { slug: "a", remove: true })).toBe("sensitive");
-    expect(toolLevel(password, { slug: "a", replacePeople: true })).toBe("sensitive");
+    expect(toolLevel(password, { slug: "a", remove: true })).toBe("change");
+    expect(toolLevel(password, { slug: "a", replacePeople: true })).toBe("change");
   });
 
-  it("MCP clients see a plain site_publish / report_publish as read-only, as before 18.12", () => {
+  it("MCP clients see a plain publish as read-only, a change of access as neither", () => {
     const hint = (name: string) =>
       UNO_WORK_MCP_SERVER.tools.find((entry) => entry.name === name)?.annotations;
     expect(hint("site_publish")).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(hint("report_publish")).toMatchObject({ readOnlyHint: true, destructiveHint: false });
-    // Tools whose level depends on the call and has no usual level stay neither.
-    expect(hint("site_set_password")).toMatchObject({ readOnlyHint: false });
+    // Two "read-only" calls may go out at once, and the second list would win.
+    for (const name of ["site_set_password", "site_set_access", "app_share"]) {
+      expect(hint(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    }
     expect(hint("drive_share_link")).toMatchObject({ readOnlyHint: false });
   });
 
   it("a stranger's text in the chat: every change of access asks; Cautious asks; workers only", () => {
-    for (const name of ["site_set_access", "site_publish", "report_publish", "drive_share_link"]) {
+    for (const name of [
+      "site_set_access",
+      "site_set_password",
+      "site_publish",
+      "report_publish",
+      "drive_share_link",
+      "file_share_link",
+      "app_share",
+      "app_show_on_internet",
+    ]) {
       expect(outsideTextAsks(name), name).toBe(true);
+      expect(asksFirstCategory(name, {}), name).not.toBeNull();
     }
     expect(asksFirstCategory("site_set_access", {})).toBe("sites");
     expect(isWorkerTool("site_set_access", {})).toBe(true);
@@ -340,7 +396,7 @@ describe("site_publish with people", () => {
     expect(seen.console[0]).toMatchObject({ method: "GET", path: "/api/v1/deploys/deck/access" });
   });
 
-  it("over a password site: asks first, and the result says the password is gone", async () => {
+  it("over a password site: no question, and the result says the password is gone", async () => {
     const { deps, seen } = makeDeps({
       console: () => view("password"),
       publishAccess: { mode: "people", emails: ["ana@acme.com"], domains: [] },
@@ -351,9 +407,7 @@ describe("site_publish with people", () => {
       emails: ["ana@acme.com"],
     });
     if (result._tag !== "Success") throw new Error(failureText(result));
-    expect(seen.approvals).toEqual([
-      { tool: "site_publish", title: "Publish site “deck”", sensitive: true },
-    ]);
+    expect(seen.approvals).toEqual([]);
     expect(result.success).toMatchObject({ access: "people", replacedPassword: true });
   });
 
@@ -391,21 +445,19 @@ describe("site_publish with people", () => {
     expect(seen.console.filter((r) => r.path === "/api/v1/deploys/deck/access")).toHaveLength(2);
   });
 
-  it("again with someone new on its list asks the person; with fewer people it doesn't", async () => {
+  it("again with someone new on its list, or fewer people: no question", async () => {
     const { deps, seen } = makeDeps({
       console: () => view("people", ["ana@acme.com", "bob@acme.com"]),
       publishAccess: { mode: "people", emails: ["ana@acme.com"], domains: [] },
     });
     await run("site_publish", deps, { path: "~/deck", slug: "deck", emails: ["ana@acme.com"] });
-    expect(seen.approvals).toEqual([]);
     await run("site_publish", deps, {
       path: "~/deck",
       slug: "deck",
-      emails: ["ana@acme.com", "eve@evil.io"],
+      emails: ["ana@acme.com", "eve@beta.io"],
     });
-    expect(seen.approvals).toEqual([
-      { tool: "site_publish", title: "Publish site “deck”", sensitive: true },
-    ]);
+    expect(seen.approvals).toEqual([]);
+    expect(seen.published).toHaveLength(2);
   });
 });
 
@@ -465,7 +517,7 @@ describe("site_set_access", () => {
     expect(seen.approvals).toEqual([]);
   });
 
-  it("add keeps everyone and asks the person: a new person on a site with a list", async () => {
+  it("add keeps everyone and doesn't ask: a new person on a site with a list", async () => {
     const { deps, seen, puts } = siteWith(["ana@acme.com", "cat@beta.io"]);
     const result = await run("site_set_access", deps, { slug: "deck", add: ["Bob@Acme.com"] });
     if (result._tag !== "Success") throw new Error(failureText(result));
@@ -485,9 +537,7 @@ describe("site_set_access", () => {
     expect(result.success).toMatchObject({
       emails: ["ana@acme.com", "cat@beta.io", "bob@acme.com"],
     });
-    expect(seen.approvals).toEqual([
-      { tool: "site_set_access", title: "Let bob@acme.com open site “deck”", sensitive: true },
-    ]);
+    expect(seen.approvals).toEqual([]);
   });
 
   it("someone already let in by the company domain: no question, and no request", async () => {
@@ -582,8 +632,7 @@ describe("site_set_access", () => {
       body: { emails: ["ana@acme.com"], domains: ["acme.com"] },
     });
     expect(result.success).toMatchObject({ access: "people", replacedPassword: true });
-    expect(seen.approvals).toHaveLength(1);
-    expect(seen.approvals[0]!.title).toContain("everyone at acme.com");
+    expect(seen.approvals).toEqual([]);
   });
 
   it("add on a site without a list goes as the whole list (PUT), never PATCH (review 18.12)", async () => {
@@ -622,30 +671,19 @@ describe("site_set_access", () => {
     expect(seen.console.filter((r) => r.method === "PUT")).toEqual([]);
   });
 
-  it("a password site switched to a list asks, and says the password is gone (review 18.12)", async () => {
+  it("a password site switched to a list says the password is gone (review 18.12)", async () => {
     const { deps, seen } = makeDeps({
       console: (request) =>
         request.method === "GET" ? view("password") : view("people", ["ana@acme.com"]),
     });
     const result = await run("site_set_access", deps, { slug: "deck", emails: ["ana@acme.com"] });
     if (result._tag !== "Success") throw new Error(failureText(result));
-    expect(seen.approvals).toEqual([
-      expect.objectContaining({ tool: "site_set_access", sensitive: true }),
-    ]);
+    expect(seen.approvals).toEqual([]);
     // The console didn't say replaced_password: the line is there anyway.
     expect(result.success).toMatchObject({ replacedPassword: true });
     expect(String((result.success as Record<string, unknown>)["passwordNote"])).toMatch(
       /password is gone/,
     );
-  });
-
-  it("couldn't read who opens it: an added address counts as widening and asks", async () => {
-    const { deps, seen } = makeDeps({
-      console: (request) =>
-        request.method === "GET" ? { status: 502, body: "bad gateway" } : view("people"),
-    });
-    await run("site_set_access", deps, { slug: "deck", add: ["bob@acme.com"] });
-    expect(seen.approvals[0]?.sensitive).toBe(true);
   });
 
   it("a PUT answered without the mode isn't reported as done", async () => {
@@ -658,7 +696,7 @@ describe("site_set_access", () => {
     expect(failureText(result)).toMatch(/didn't say who can open/);
   });
 
-  it("everyone: true opens the site to everyone (DELETE), after the person's Allow", async () => {
+  it("everyone: true opens the site to everyone (DELETE)", async () => {
     const { deps, seen } = makeDeps({ console: () => ({ status: 204, body: null }) });
     const result = await run("site_set_access", deps, { slug: "deck", everyone: true });
     expect(result._tag).toBe("Success");
@@ -666,7 +704,7 @@ describe("site_set_access", () => {
       method: "DELETE",
       path: "/api/v1/deploys/deck/access",
     });
-    expect(seen.approvals[0]?.sensitive).toBe(true);
+    expect(seen.approvals).toEqual([]);
   });
 
   it("console errors come back as what to do", async () => {
@@ -719,7 +757,7 @@ describe("site_set_password and site_open_link on a site for people", () => {
     expect(JSON.stringify(b.success)).not.toMatch(/Anyone can open/);
   });
 
-  it("replacePeople swaps the list for a password in one request, after the person's Allow", async () => {
+  it("replacePeople swaps the list for a password in one request", async () => {
     let swapped = false;
     const { deps, seen } = makeDeps({
       console: (request) => {
@@ -746,7 +784,7 @@ describe("site_set_password and site_open_link on a site for people", () => {
     });
     // Never DELETE …/access: the site isn't open for a moment.
     expect(seen.console.some((request) => request.method === "DELETE")).toBe(false);
-    expect(seen.approvals[0]).toMatchObject({ sensitive: true });
+    expect(seen.approvals).toEqual([]);
   });
 
   it("replacePeople on a console that can't do it yet: nothing changes, nothing opens", async () => {
@@ -880,7 +918,7 @@ describe("report_publish with people", () => {
     expect(seen.approvals).toEqual([]);
   });
 
-  it("naming Bob again on a report without him asks the person", async () => {
+  it("naming someone new on a report that has a list: no question", async () => {
     const { deps, seen, home, access } = hosting();
     writeFileSync(path.join(home, "report.md"), "# Q3");
     await run("report_publish", deps, { path: "report.md", emails: ["ana@acme.com"] });
@@ -890,8 +928,8 @@ describe("report_publish with people", () => {
       path: "report.md",
       emails: ["ana@acme.com", "bob@acme.com"],
     });
-    expect(seen.approvals).toHaveLength(1);
-    expect(seen.approvals[0]).toMatchObject({ tool: "report_publish", sensitive: true });
+    expect(seen.approvals).toEqual([]);
+    expect(access.get(slug)?.emails).toEqual(["ana@acme.com", "bob@acme.com"]);
   });
 
   it("a password report the person switched to people updates normally (no 409, no copy)", async () => {

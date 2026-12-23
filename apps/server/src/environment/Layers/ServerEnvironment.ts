@@ -134,6 +134,7 @@ export const makeServerEnvironment = Effect.fn("makeServerEnvironment")(function
       planLimits: true,
       planResume: true,
       providerAccounts: true,
+      askBefore: true,
       worktreeCleanup: true,
     },
   } satisfies Omit<

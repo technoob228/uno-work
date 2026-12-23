@@ -59,6 +59,7 @@ import { toastManager } from "../ui/toast";
 import { AccountSettings } from "./AccountSettings";
 import { AiSubNav, type AiSettingsTab } from "./AiSubNav";
 import { AiProviderKeysSection } from "./AiProviderKeysSection";
+import { AskBeforeRow } from "./AskBeforeRow";
 import { AiPlansSection } from "./AiPlansSection";
 import { ComputersSubNav } from "./ComputersSubNav";
 import { HarnessesSettingsPanel } from "./HarnessesSettingsPanel";
@@ -296,6 +297,7 @@ export function AiSettings() {
           {/* New-chat defaults: access mode & Suggest next prompt. */}
           <SettingsSection title="New chats">
             <NewChatAccessRow />
+            <AskBeforeRow />
             <PromptSuggestionsRow />
           </SettingsSection>
 

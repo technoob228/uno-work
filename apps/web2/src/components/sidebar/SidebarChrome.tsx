@@ -16,17 +16,13 @@ import { sidebarToggleLabel } from "./sidebarShortcut";
 import { cn } from "../../lib/utils";
 import { SidebarHeader, SidebarTrigger, useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { InboxBell } from "../inbox/InboxBell";
 import { useNavStore } from "../../navigation/navStore";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
-  showBell = false,
   showNewChat = false,
 }: {
   isElectron: boolean;
-  /** The Inbox bell next to the logo (the chat-list sidebar; not settings). */
-  showBell?: boolean;
   /** "New chat" next to the logo: the start screen, where the composer is. */
   showNewChat?: boolean;
 }) {
@@ -69,7 +65,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     <SidebarHeader className="drag-region h-[52px] flex-row items-center gap-2 overflow-hidden px-4 py-0 pl-[88px] fullscreen:pl-4 wco:h-[env(titlebar-area-height)] wco:pl-[calc(env(titlebar-area-x)+1em)]">
       {wordmark}
       {showNewChat ? <SidebarNewChatButton iconOnly /> : null}
-      {showBell ? <InboxBell /> : null}
     </SidebarHeader>
   ) : (
     <SidebarHeader
@@ -80,7 +75,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     >
       {wordmark}
       {showNewChat ? <SidebarNewChatButton /> : null}
-      {showBell ? <InboxBell /> : null}
     </SidebarHeader>
   );
 });

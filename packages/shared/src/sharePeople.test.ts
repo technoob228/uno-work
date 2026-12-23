@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  addedSharePeople,
   addShareEntries,
   describeSharePeople,
   isPublicEmailDomain,
@@ -138,18 +137,8 @@ describe("the same rules as the console (shareaccess.Normalize)", () => {
   });
 });
 
-describe("who a new list lets in", () => {
+describe("the same people", () => {
   const current = { emails: ["ana@acme.com", "bob@beta.io"], domains: ["acme.com"] };
-  it("an address at a listed domain or already listed adds nobody", () => {
-    expect(
-      addedSharePeople(current, { emails: ["cat@acme.com", "bob@beta.io"], domains: [] }),
-    ).toEqual({ emails: [], domains: [] });
-  });
-  it("new addresses and domains are what it adds", () => {
-    expect(
-      addedSharePeople(current, { emails: ["dan@gamma.io"], domains: ["acme.com", "beta.io"] }),
-    ).toEqual({ emails: ["dan@gamma.io"], domains: ["beta.io"] });
-  });
   it("the same list in another order is the same", () => {
     expect(
       sameSharePeople(current, { emails: ["bob@beta.io", "ana@acme.com"], domains: ["acme.com"] }),

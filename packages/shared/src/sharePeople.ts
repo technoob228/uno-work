@@ -204,23 +204,6 @@ export function normalizeSharePeople(input: {
   return problem === null ? { ok: true, people: { emails, domains } } : { ok: false, problem };
 }
 
-/**
- * Who `next` lets in that `current` didn't: addresses neither listed nor at
- * a listed domain, and new domains. Empty lists = it doesn't widen (the same
- * people or fewer). Both lists normalized. A wider circle on a resource that
- * is already limited to people always asks the person.
- */
-export function addedSharePeople(current: SharePeople, next: SharePeople): SharePeople {
-  const emails = new Set(current.emails);
-  const domains = new Set(current.domains);
-  return {
-    emails: next.emails.filter(
-      (email) => !emails.has(email) && !domains.has(email.slice(email.lastIndexOf("@") + 1)),
-    ),
-    domains: next.domains.filter((domain) => !domains.has(domain)),
-  };
-}
-
 /** The same people in both lists, whatever the order (both normalized). */
 export function sameSharePeople(a: SharePeople, b: SharePeople): boolean {
   const same = (x: ReadonlyArray<string>, y: ReadonlyArray<string>) =>

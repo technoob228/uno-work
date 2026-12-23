@@ -149,7 +149,7 @@
     "components/helper/TelegramPage.tsx": 2,
     "components/inbox/ChatRequestCards.tsx": 3,
     "components/inbox/DeployApprovalCards.tsx": 5,
-    "components/inbox/InboxBell.tsx": 6,
+    "components/inbox/InboxBell.tsx": 3,
     "components/inbox/InboxItemActions.tsx": 3,
     "components/inbox/InboxPanel.tsx": 10,
     "components/LegacySidebar.tsx": 15,
