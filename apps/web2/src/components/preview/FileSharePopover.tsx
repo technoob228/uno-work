@@ -8,15 +8,16 @@
  *   computer has a public address; asleep, it wakes up for the visitor).
  * - "cloud-copy": the laptop isn't reachable from the internet, so nothing
  *   leaves it until the person presses "Upload copy & create link": a copy
- *   goes to Cloud storage → Shared/, and the link is to that copy. "Update
- *   copy" uploads it again under the same name — the link stays the same.
+ *   goes to Cloud storage → Shared/, into a folder of its own for each link,
+ *   and the link is to that copy. "Update copy" uploads it again to the place
+ *   of this very link — the link stays the same.
  *
  * "Only specific people" (18.12) always goes the cloud-copy way: Uno Drive
  * checks who signs in (their email, no Uno account or payment needed); the
  * computer's own link can't.
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { SharePeople } from "@t3tools/shared/sharePeople";
+import { fileNameOf, SHARED_COPIES_FOLDER, uploadSharedCopy } from "@t3tools/shared/sharedCopy";
 import { useMutation } from "@tanstack/react-query";
 import {
   CheckIcon,
@@ -46,9 +47,10 @@ import {
   type ShareAudience,
   useSharePeople,
 } from "../share/SharePeopleField";
+import { type NewLink, OlderLinks } from "../share/OlderLinks";
 import { checkPeopleShare, confirmPeopleShare } from "../share/peopleShareCheck";
 import { desktopShareLocalFile } from "./desktopFileShare";
-import { type FileShareRoute, SHARED_COPIES_PREFIX, sharedCopyKeyForPath } from "./fileShare.logic";
+import { type FileShareRoute } from "./fileShare.logic";
 
 const DURATIONS = [
   { id: "1d", label: "1 day", hours: 24 },
@@ -57,29 +59,9 @@ const DURATIONS = [
 ] as const;
 type DurationId = (typeof DURATIONS)[number]["id"];
 
-/**
- * Upload a copy of the file into Cloud storage → Shared/ (the person's Uno
- * Drive bucket, the same `cloudCopyToCloud` the Files page and the agent's
- * drive_save use); the key of the copy. The daemon names it after the file
- * on disk, so the key comes from the path, not from the tab's title.
- */
-async function uploadSharedCopy(environmentId: EnvironmentId, path: string) {
-  const api = filesApi(environmentId);
-  const drive = await api.driveState();
-  if (!drive.available || drive.bucketId === null) {
-    throw new Error(drive.message ?? "Cloud storage isn't available on the computer.");
-  }
-  const result = await api.cloudCopyToCloud({
-    paths: [path],
-    bucketId: drive.bucketId,
-    prefix: SHARED_COPIES_PREFIX,
-  });
-  if (result.files === 0) {
-    // Too big, hidden, unreadable… — no copy, so no link to it.
-    const reason = result.skipped[0]?.reason;
-    throw new Error(reason ? `Couldn't upload the copy: ${reason}.` : "Couldn't upload the copy.");
-  }
-  return sharedCopyKeyForPath(path);
+/** The link just made, and what "Update copy" and the older links need to know of it. */
+interface MadeLink extends Omit<NewLink, "name"> {
+  readonly url: string;
 }
 
 function errorText(error: unknown): string {
@@ -161,7 +143,7 @@ export function FileShareForm({
     }: {
       password: string | null;
       people: { emails: ReadonlyArray<string>; domains: ReadonlyArray<string> } | null;
-    }): Promise<{ url: string; people: SharePeople | null }> => {
+    }): Promise<MadeLink> => {
       const listed = linkPeople
         ? { emails: [...linkPeople.emails], domains: [...linkPeople.domains] }
         : {};
@@ -184,9 +166,15 @@ export function FileShareForm({
             checkPeopleShare({ asked: linkPeople, share: result }),
             (id) => api.driveShareRevoke({ id }),
           );
-          return { url: result.url, people };
+          return {
+            url: result.url,
+            people,
+            id: result.id ?? null,
+            key: result.key,
+            computerShareId: null,
+          };
         }
-        const key = await uploadSharedCopy(environmentId, path);
+        const key = await uploadSharedCopy(api, path);
         setPhase("linking");
         const share = await api.driveShareCreate({
           key,
@@ -199,7 +187,7 @@ export function FileShareForm({
           (id) => api.driveShareRevoke({ id }),
         );
         if (!share.url) throw new Error("Couldn't make a link.");
-        return { url: share.url, people };
+        return { url: share.url, people, id: share.id, key, computerShareId: null };
       }
       setPhase("linking");
       const share = await api.createShare({
@@ -210,7 +198,7 @@ export function FileShareForm({
       });
       const url = shareUrl(base, share.urlPath);
       if (!url) throw new Error("The computer's public address isn't known yet.");
-      return { url, people: null };
+      return { url, people: null, id: null, key: null, computerShareId: share.id };
     },
     onSettled: () => setPhase("idle"),
   });
@@ -218,7 +206,9 @@ export function FileShareForm({
   const update = useMutation({
     mutationFn: async () => {
       if (!environmentId) throw new Error("The computer isn't connected.");
-      await uploadSharedCopy(environmentId, path);
+      const key = create.data?.key;
+      if (!key) throw new Error("Make a link first.");
+      await uploadSharedCopy(filesApi(environmentId), path, key);
     },
   });
 
@@ -254,9 +244,9 @@ export function FileShareForm({
       )}
       <p className={cn("text-xs leading-snug text-muted-foreground", url && "hidden")}>
         {audience === "people"
-          ? `Uno puts a copy in Cloud storage → ${SHARED_COPIES_PREFIX}; only the people you list can open it. Nothing is uploaded until you press the button.`
+          ? `Uno puts a copy in Cloud storage → ${SHARED_COPIES_FOLDER}/; only the people you list can open that copy. Nothing is uploaded until you press the button.`
           : route === "cloud-copy"
-            ? `${computerName} can't be reached from the internet, so Uno puts a copy in Cloud storage → ${SHARED_COPIES_PREFIX} and links to it. Nothing is uploaded until you press the button.`
+            ? `${computerName} can't be reached from the internet, so Uno puts a copy in Cloud storage → ${SHARED_COPIES_FOLDER}/ and links to it. Nothing is uploaded until you press the button.`
             : `The link opens this file on ${computerName}. If it's asleep, it wakes up for the visitor — the first open takes a few seconds.`}
       </p>
 
@@ -280,13 +270,20 @@ export function FileShareForm({
           ) : null}
           {linkPeople ? (
             <p className="text-xs text-muted-foreground" data-testid="share-people-done">
-              Only {sharePeopleSummary(linkPeople)} can open it. Send them the link yourself.
+              Only {sharePeopleSummary(linkPeople)} can open this link. Send it to them yourself.
             </p>
+          ) : null}
+          {create.data && (linkPeople || linkPassword) ? (
+            <OlderLinks
+              environmentId={environmentId}
+              made={{ ...create.data, name: fileNameOf(path) }}
+              path={peopleOnly ? null : path}
+            />
           ) : null}
           {route === "cloud-copy" ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="min-w-0 flex-1">
-                {copyMadeByDesktop
+              <span className={cn("min-w-0 flex-1", update.error && "text-destructive")}>
+                {update.error ? errorText(update.error) : copyMadeByDesktop
                   ? "A copy as of now. Changed the file? Share it again — you get a new link."
                   : "A copy as of now. Changed the file? Update the copy — the link stays the same."}
               </span>
@@ -381,7 +378,7 @@ export function FileShareForm({
             >
               <CloudUploadIcon className="size-3.5 shrink-0 text-sky-500" />
               <span className="min-w-0 flex-1 truncate">
-                Uploading to Cloud storage → {SHARED_COPIES_PREFIX}
+                Uploading to Cloud storage → {SHARED_COPIES_FOLDER}/
               </span>
               <span className="relative h-1 w-14 shrink-0 overflow-hidden rounded-full bg-muted">
                 <span className="absolute inset-y-0 left-0 w-1/2 animate-pulse rounded-full bg-sky-500" />

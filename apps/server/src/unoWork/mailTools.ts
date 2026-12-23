@@ -473,7 +473,7 @@ export function mailTools(kit: MailToolKit): ReadonlyArray<UnoWorkTool> {
         }
         if (total > MAIL_ATTACHMENTS_MAX_BYTES) {
           throw new Error(
-            `The attachments are ${(total / 1024 / 1024).toFixed(1)} MB together; a letter may carry up to 10 MB. Put big files in Uno Drive (drive_save, drive_share_link) and send the link instead.`,
+            `The attachments are ${(total / 1024 / 1024).toFixed(1)} MB together; a letter may carry up to 10 MB. Send big files by a link instead (drive_share_link with path).`,
           );
         }
         return files;

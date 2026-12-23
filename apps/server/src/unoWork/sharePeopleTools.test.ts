@@ -3,7 +3,7 @@
  * `site_set_access`, and what the agent reads. The console is a fake: the
  * contract is fishcode `feat/share-people-1218`.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -815,6 +815,111 @@ describe("drive_share_link with people", () => {
     if (result._tag !== "Success") throw new Error(failureText(result));
     expect(seen.driveShares[0]).toMatchObject({ emails: [], domains: ["acme.com"] });
     expect(result.success).toMatchObject({ access: "people", domains: ["acme.com"] });
+  });
+
+  /** The Drive as the tool sees it: what was copied where, and the links that work now. */
+  function withDrive(shares: ReadonlyArray<Record<string, unknown>> | null = []) {
+    const made = makeDeps({ driveAccess: "people" });
+    const copies: Array<{ paths: ReadonlyArray<string>; prefix?: string }> = [];
+    Object.assign(made.deps.files, {
+      stat: ({ path: file }: { path: string }) =>
+        Effect.succeed({ kind: file.endsWith("folder") ? "directory" : "file" }),
+      driveState: Effect.succeed({ available: true, bucketId: 7, message: null }),
+      cloudCopyToCloud: (input: { paths: ReadonlyArray<string>; prefix?: string }) =>
+        Effect.sync(() => {
+          copies.push(input);
+          return {
+            files: 1,
+            bytes: 1,
+            skipped: [],
+            overwritten: [{ key: "Reports/plan.pdf", versionKept: true }],
+          };
+        }),
+      driveShareList:
+        shares === null ? Effect.fail({ message: "down" }) : Effect.succeed({ shares }),
+    });
+    return { ...made, copies };
+  }
+  const older = (over: Record<string, unknown>) => ({
+    id: 3,
+    key: "Shared/plan.pdf",
+    url: null,
+    expiresAt: null,
+    downloads: 0,
+    createdVia: "app",
+    createdAt: "2026-12-01T10:00:00Z",
+    hasPassword: false,
+    access: "link",
+    ...over,
+  });
+
+  it("a file of this computer: a copy of its own for every link", async () => {
+    const { deps, seen, home, copies } = withDrive();
+    writeFileSync(path.join(home, "plan.pdf"), "plan");
+    for (const emails of [["ana@acme.com"], ["bob@acme.com"]]) {
+      const result = await run("drive_share_link", deps, { path: "~/plan.pdf", emails });
+      expect(result._tag).toBe("Success");
+    }
+    const keys = seen.driveShares.map((share) => String(share["key"]));
+    expect(new Set(keys).size).toBe(2);
+    for (const [index, key] of keys.entries()) {
+      expect(key).toMatch(/^Shared\/[0-9a-f]{32}\/plan\.pdf$/);
+      expect(key).toBe(`${copies[index]!.prefix}plan.pdf`);
+    }
+  });
+
+  it("copies nothing that Files wouldn't share, and wants exactly one file", async () => {
+    const { deps, seen, home, copies } = withDrive();
+    mkdirSync(path.join(home, "folder"));
+    mkdirSync(path.join(home, ".ssh"));
+    writeFileSync(path.join(home, ".ssh", "id"), "secret");
+    symlinkSync(path.join(home, ".ssh", "id"), path.join(home, "notes.txt"));
+    for (const [args, says] of [
+      [{ path: "~/.ssh/id" }, /Hidden files/],
+      [{ path: "~/notes.txt" }, /Hidden files/],
+      [{ path: "~/folder" }, /Only a file/],
+      [{ path: "/etc/hosts" }, /home folder/],
+      [{ path: "~/plan.pdf", key: "plan.pdf" }, /Name one file/],
+      [{}, /Name one file/],
+    ] as const) {
+      const result = await run("drive_share_link", deps, { ...args, emails: ["ana@acme.com"] });
+      expect(result._tag, JSON.stringify(args)).toBe("Failure");
+      expect(failureText(result)).toMatch(says);
+    }
+    expect(copies).toEqual([]);
+    expect(seen.driveShares).toEqual([]);
+  });
+
+  it("says which older links still open the file for others", async () => {
+    const { deps } = withDrive([
+      older({}),
+      older({ id: 4, key: "Shared/other.pdf" }),
+      older({ id: 5, access: "people", emails: ["ana@acme.com"], domains: [] }),
+    ]);
+    const result = await run("drive_share_link", deps, {
+      key: "Shared/plan.pdf",
+      emails: ["ana@acme.com"],
+    });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(result.success).toMatchObject({
+      olderLinks: [{ key: "Shared/plan.pdf", opensFor: "Anyone with the link" }],
+      olderLinksNote: expect.stringMatching(/still work/),
+    });
+    const blind = await run("drive_share_link", withDrive(null).deps, {
+      key: "Shared/plan.pdf",
+      emails: ["ana@acme.com"],
+    });
+    expect(failureText(blind)).toMatch(/Couldn't check for older links/);
+  });
+
+  it("drive_save over a file people open by a link says so", async () => {
+    const { deps, home } = withDrive([older({ key: "Reports/plan.pdf" })]);
+    writeFileSync(path.join(home, "plan.pdf"), "plan");
+    const result = await run("drive_save", deps, { paths: ["~/plan.pdf"], folder: "Reports" });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(result.success).toMatchObject({
+      linksToReplaced: [{ key: "Reports/plan.pdf", opensFor: "Anyone with the link" }],
+    });
   });
 
   it("refuses a password with people before any request", async () => {

@@ -101,7 +101,11 @@ describe("shareLocalFileViaDrive", () => {
       id: 7,
     });
     expect(calls).toEqual([
-      { method: "POST", path: "/api/v1/drive/upload-link", body: { folder: "Shared" } },
+      {
+        method: "POST",
+        path: "/api/v1/drive/upload-link",
+        body: { folder: expect.stringMatching(/^Shared\/[0-9a-f]{32}$/) },
+      },
       {
         method: "POST",
         path: "/api/v1/drive/shares",
@@ -115,6 +119,18 @@ describe("shareLocalFileViaDrive", () => {
         contentType: "application/pdf",
       }),
     ]);
+  });
+
+  it("puts every copy into a folder of its own, the same file again too", async () => {
+    const { value, calls } = deps();
+    const path = Path.join(HOME, "Documents", "report.pdf");
+    await shareLocalFileViaDrive(value, { path });
+    await shareLocalFileViaDrive(value, { path });
+    const folders = calls
+      .filter((call) => call.path === "/api/v1/drive/upload-link")
+      .map((call) => (call.body as { folder: string }).folder);
+    expect(folders).toHaveLength(2);
+    expect(new Set(folders).size).toBe(2);
   });
 
   it("passes a password on and refuses a link the console didn't protect", async () => {

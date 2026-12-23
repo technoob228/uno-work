@@ -33,6 +33,7 @@ import {
   type ShareAudience,
   useSharePeople,
 } from "../share/SharePeopleField";
+import { OlderLinks } from "../share/OlderLinks";
 import { checkPeopleShare, confirmPeopleShare } from "../share/peopleShareCheck";
 import { DRIVE_SHARE_DURATIONS, driveQueryKeys } from "./driveApi";
 
@@ -117,7 +118,7 @@ export function DriveShareDialog({
           </DialogTitle>
           <DialogDescription>
             {audience === "people"
-              ? "Only the people you list can download it, even while your computer is asleep."
+              ? "Only the people you list can download it by the new link, even while your computer is asleep."
               : "Anyone with the link can download this file, even while your computer is asleep."}{" "}
             Turn the link off any time in Uno Drive → Shared links.
           </DialogDescription>
@@ -144,9 +145,22 @@ export function DriveShareDialog({
               ) : null}
               {linkPeople ? (
                 <p className="w-full text-xs text-muted-foreground" data-testid="share-people-done">
-                  Only {sharePeopleSummary(linkPeople)} can open it. Send them the link yourself —
-                  Uno doesn't email anyone.
+                  Only {sharePeopleSummary(linkPeople)} can open this link. Send it to them yourself
+                  — Uno doesn't email anyone.
                 </p>
+              ) : null}
+              {target && create.data && (linkPeople || linkPassword) ? (
+                <OlderLinks
+                  environmentId={environmentId}
+                  made={{
+                    id: create.data.share.id,
+                    key: target.key,
+                    computerShareId: null,
+                    name: target.name,
+                    people: linkPeople,
+                  }}
+                  path={null}
+                />
               ) : null}
               <QRCodeSvg value={url} size={132} className="rounded-lg bg-white p-2" />
               <p className="text-center text-xs text-muted-foreground">

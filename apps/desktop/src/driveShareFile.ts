@@ -23,12 +23,12 @@
  */
 import * as Path from "node:path";
 
+import { newCopyFolder } from "@t3tools/shared/sharedCopy";
 import { normalizeSharePeople, sharePeopleErrorMessage } from "@t3tools/shared/sharePeople";
 import { parseDriveShare } from "@t3tools/shared/unoDrive";
 
 /** The console's cap for one upload through the upload address. */
 export const MAX_SHARE_UPLOAD_BYTES = 2 * 1024 ** 3;
-export const SHARED_COPIES_FOLDER = "Shared";
 const DEFAULT_EXPIRES_IN_HOURS = 24 * 7;
 const MAX_EXPIRES_IN_HOURS = 24 * 365;
 
@@ -221,7 +221,9 @@ export async function shareLocalFileViaDrive(
   const link = await deps.accountRequest({
     method: "POST",
     path: "/api/v1/drive/upload-link",
-    body: { folder: SHARED_COPIES_FOLDER },
+    // A folder of its own for each link: the console tells files apart by name only
+    // while the older copy is still there.
+    body: { folder: newCopyFolder() },
   });
   if (link.status !== 200) {
     return {

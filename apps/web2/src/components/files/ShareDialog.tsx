@@ -404,7 +404,7 @@ export function ShareDialog({
           </DialogTitle>
           <DialogDescription>
             {forPeople
-              ? "Only the people you list can open this file."
+              ? "Only the people you list can open the new link. Links that already work stay as they are."
               : isFolder
                 ? "Anyone with the link can browse and download what's in this folder — nothing else on your computer. If the folder has an index.html, the link opens it as a website."
                 : editable
