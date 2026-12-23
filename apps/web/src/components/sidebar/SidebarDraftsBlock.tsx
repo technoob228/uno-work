@@ -21,6 +21,8 @@ import {
   useComposerStashStore,
 } from "../../composerStashStore";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../../threadRoutes";
+import { useChatBoxFiles } from "../chat/chatBoxFiles";
+import { goneFilesText } from "../chat/GoneFilesNote";
 import { discardBox, useWaitingBesideWords } from "../chat/waitingInBox";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -31,9 +33,18 @@ const MAX_DRAFT_ROWS = 5;
 export interface UnsentDraft {
   readonly key: string;
   readonly preview: string;
+  /** Names of files that were here and have to be attached again. */
+  readonly gone?: ReadonlyArray<string>;
   readonly open:
     | { readonly kind: "draft"; readonly draftId: string }
     | { readonly kind: "chat"; readonly ref: ScopedThreadRef };
+}
+
+function moveKey<T>(map: Map<string, T>, from: string, to: string): void {
+  const value = map.get(from);
+  if (value === undefined) return;
+  map.delete(from);
+  map.set(to, value);
 }
 
 /** Boxes with something in them, except the one on screen and drafts already on their way. */
@@ -42,15 +53,16 @@ export function unsentDrafts(input: {
   readonly sessions: Readonly<Record<string, DraftThreadState>>;
   /** What lies there beside words and pictures, by chat (`useWaitingBesideWords`). */
   readonly attached?: Readonly<Record<string, string>>;
+  /** Names of what was attached and didn't stay, by chat (`chatBoxFiles`). */
+  readonly gone?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly onScreenKey: string | null;
 }): UnsentDraft[] {
   const attached = new Map(Object.entries(input.attached ?? {}));
+  const gone = new Map(Object.entries(input.gone ?? {}));
   for (const [key, session] of Object.entries(input.sessions)) {
     const chat = scopedThreadKey(scopeThreadRef(session.environmentId, session.threadId));
-    const label = attached.get(chat);
-    if (label === undefined) continue;
-    attached.delete(chat);
-    attached.set(key, label);
+    moveKey(attached, chat, key);
+    moveKey(gone, chat, key);
   }
   const keys = new Set([...Object.keys(input.drafts), ...attached.keys()]);
   return [...keys].flatMap((key): UnsentDraft[] => {
@@ -62,19 +74,22 @@ export function unsentDrafts(input: {
       line ||
       (pictures > 0 ? `${pictures} picture${pictures === 1 ? "" : "s"}` : attached.get(key));
     if (!preview) return [];
+    const names = gone.get(key);
+    const row = { key, preview, ...(names ? { gone: names } : {}) };
     const session = input.sessions[key];
     if (session) {
       if (session.promotedTo) return [];
-      return [{ key, preview, open: { kind: "draft", draftId: key } }];
+      return [{ ...row, open: { kind: "draft", draftId: key } }];
     }
     const ref = parseScopedThreadKey(key);
-    return ref ? [{ key, preview, open: { kind: "chat", ref } }] : [];
+    return ref ? [{ ...row, open: { kind: "chat", ref } }] : [];
   });
 }
 
 function DraftRow(props: {
   readonly icon: ReactNode;
   readonly label: string;
+  readonly mark?: string | undefined;
   readonly title: string;
   readonly onOpen: () => void;
   readonly onDiscard: () => void;
@@ -89,6 +104,7 @@ function DraftRow(props: {
       >
         {props.icon}
         <span className="min-w-0 truncate">{props.label}</span>
+        {props.mark ? <span className="ml-auto shrink-0 text-xs">{props.mark}</span> : null}
       </button>
       <Button
         variant="ghost"
@@ -117,10 +133,11 @@ export function SidebarDraftsBlock() {
   const removeStashed = useComposerStashStore((store) => store.remove);
   const [showAll, setShowAll] = useState(false);
   const attached = useWaitingBesideWords();
+  const gone = useChatBoxFiles((store) => store.gone);
   // The box started last is first: it is the one just left.
   const unsent = useMemo(
-    () => unsentDrafts({ drafts, sessions, attached, onScreenKey }).toReversed(),
-    [attached, drafts, onScreenKey, sessions],
+    () => unsentDrafts({ drafts, sessions, attached, gone, onScreenKey }).toReversed(),
+    [attached, drafts, gone, onScreenKey, sessions],
   );
   if (unsent.length === 0 && stashed.length === 0) return null;
   const limit = showAll ? Number.POSITIVE_INFINITY : MAX_DRAFT_ROWS;
@@ -164,7 +181,8 @@ export function SidebarDraftsBlock() {
             key={draft.key}
             icon={<SquarePenIcon className="size-3.5 shrink-0" aria-hidden />}
             label={draft.preview}
-            title="Not sent yet. Click to open"
+            mark={draft.gone ? "Attach again" : undefined}
+            title={draft.gone ? goneFilesText(draft.gone) : "Not sent yet. Click to open"}
             onOpen={() => openDraft(draft)}
             onDiscard={() => {
               const target =

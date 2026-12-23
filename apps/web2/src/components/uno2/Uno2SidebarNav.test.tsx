@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { useChatBoxFiles } from "../chat/chatBoxFiles";
 import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { workspacePresetTemplate } from "../../uno2/workspaceUiModel";
@@ -232,6 +233,9 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     devModeState.enabled = true;
     const initial = useComposerDraftStore.getInitialState();
     const before = initial.draftsByThreadKey;
+    const files = useChatBoxFiles.getInitialState() as {
+      gone: Record<string, ReadonlyArray<string>>;
+    };
     const count = (html: string) => html.match(/uno2-threads-drafts">([^<]*)</)?.[1] ?? null;
     const leave = (...chats: string[]) => {
       const { setPrompt } = useComposerDraftStore.getState();
@@ -247,6 +251,9 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
       expect(count(renderSidebar(await seededClient()))).toBe("1 draft");
       leave("two");
       expect(count(renderSidebar(await seededClient()))).toBe("2 drafts");
+      // Only a file, which has to be attached again after a reload.
+      files.gone = { "env:three": ["passport.pdf"] };
+      expect(count(renderSidebar(await seededClient()))).toBe("3 drafts");
 
       // With no bots the section is open: the drafts are in sight, no number.
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -254,6 +261,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
       expect(count(renderSidebar(queryClient))).toBeNull();
     } finally {
       initial.draftsByThreadKey = before;
+      files.gone = {};
       useComposerDraftStore.setState({ draftsByThreadKey: before });
     }
   });

@@ -1,4 +1,4 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -20,6 +20,16 @@ const fill = () => {
     items: { [CHAT.threadId]: [{ id: "q", text: "a line", comment: "", page: null }] },
   });
 };
+/** The folder's new chat, not sent. */
+const startDraft = () =>
+  useComposerDraftStore
+    .getState()
+    .setLogicalProjectDraftThreadId(
+      "folder",
+      scopeProjectRef(COMPUTER, ProjectId.make("project")),
+      DRAFT,
+      { threadId: CHAT.threadId },
+    );
 const quotes = () => useComposerQuotesStore.getState().items[CHAT.threadId] ?? [];
 
 describe("discardBox", () => {
@@ -34,19 +44,22 @@ describe("discardBox", () => {
   });
 
   it("an unsent draft lets go of all it holds", () => {
-    useComposerDraftStore
-      .getState()
-      .setLogicalProjectDraftThreadId(
-        "folder",
-        scopeProjectRef(COMPUTER, ProjectId.make("project")),
-        DRAFT,
-        { threadId: CHAT.threadId },
-      );
+    startDraft();
     fill();
     expect(draftHolds(DRAFT)).toBe(true);
     discardBox(DRAFT);
     expect(draftHolds(DRAFT)).toBe(false);
     expect(quotes()).toEqual([]);
+  });
+
+  it("a draft that only says what to attach again is taken until it is discarded", () => {
+    startDraft();
+    expect(draftHolds(DRAFT)).toBe(false);
+    useChatBoxFiles.setState({ gone: { [scopedThreadKey(CHAT)]: ["passport.pdf"] } });
+    expect(draftHolds(DRAFT)).toBe(true);
+    discardBox(DRAFT);
+    expect(draftHolds(DRAFT)).toBe(false);
+    expect(useChatBoxFiles.getState().gone).toEqual({});
   });
 
   it("a started chat keeps its quotes: the list of drafts didn't name them", () => {

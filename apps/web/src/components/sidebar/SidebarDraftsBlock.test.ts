@@ -53,6 +53,21 @@ describe("unsentDrafts", () => {
     ]);
   });
 
+  it("marks a box whose file has to be attached again, in a draft and in a chat", () => {
+    const rows = unsentDrafts({
+      drafts: { d1: draft("") },
+      sessions: { d1: { environmentId: "env", threadId: "t1" } as never },
+      attached: { "env:t1": "passport.pdf", "env:t2": "notes.pdf", "env:t3": "clip.mp4" },
+      gone: { "env:t1": ["passport.pdf"], "env:t2": ["notes.pdf"] },
+      onScreenKey: null,
+    });
+    expect(rows.map((row) => [row.key, row.preview, row.gone])).toEqual([
+      ["d1", "passport.pdf", ["passport.pdf"]],
+      ["env:t2", "notes.pdf", ["notes.pdf"]],
+      ["env:t3", "clip.mp4", undefined],
+    ]);
+  });
+
   it("skips the box on screen and a draft on its way", () => {
     expect(
       unsentDrafts({
