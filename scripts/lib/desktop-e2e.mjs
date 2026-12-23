@@ -339,7 +339,9 @@ export async function launchApp(
     /**
      * Quits like a person does; `forced` when it had to be killed after all.
      * From a timer of the app's own: Playwright's `close()` runs `app.quit()` in
-     * the middle of whatever the app is doing, which no person can.
+     * the middle of whatever the app is doing. Right after a start the process
+     * then outlived its own `quit` event (17 of 18 on Linux, with and without
+     * "window first"; from a timer 0 of 18).
      */
     async close() {
       const askedAt = Date.now();
