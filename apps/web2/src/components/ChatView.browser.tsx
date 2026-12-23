@@ -1591,22 +1591,6 @@ async function triggerChatNewShortcutUntilPath(
   throw new Error(`${errorMessage} Last path: ${pathname}`);
 }
 
-/**
- * New chat opens the picker of computer and folder (T53): pick `projectId`'s
- * folder, as the old New chat landed in the open chat's project here (the
- * test computer has no home folder to offer).
- */
-async function pickInNewChatPicker(projectId: string): Promise<void> {
-  const row = await waitForElement(
-    () =>
-      document.querySelector<HTMLElement>(
-        `[data-testid="new-chat-picker-folder-project-${projectId}"]`,
-      ),
-    "The New chat picker should list the project.",
-  );
-  row.click();
-}
-
 /** These tests' window is under 1000 px, where the sidebar stays a rail until opened by hand. */
 function showFullSidebar(): void {
   useSidebarDStore.setState({ openedWhileNarrow: true });
@@ -1623,13 +1607,15 @@ async function openCommandPaletteFromTrigger(): Promise<void> {
   );
 }
 
-async function waitForNewThreadShortcutLabel(): Promise<void> {
+/**
+ * 2.0's New thread: the + on the Threads header. It starts the chat at once, in
+ * the home folder; the test computer has none to offer, so in the open chat's project.
+ */
+async function findNewThreadButton() {
   showFullSidebar();
-  const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-  await expect.element(newThreadButton).toBeInTheDocument();
-  // T65: the button names the shortcut itself ("New chat ⇧⌘O").
-  const shortcutLabel = isMacPlatform(navigator.platform) ? "⇧⌘O" : "Ctrl+Shift+O";
-  await expect.element(newThreadButton).toHaveTextContent(shortcutLabel);
+  const button = page.getByTestId("uno2-sidebar-new-thread");
+  await expect.element(button).toBeInTheDocument();
+  return button;
 }
 
 async function waitForCommandPaletteTrigger(): Promise<void> {
@@ -4600,12 +4586,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
 
     try {
       // Wait for the sidebar to render with the project.
-      showFullSidebar();
-      const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-      await expect.element(newThreadButton).toBeInTheDocument();
-
+      const newThreadButton = await findNewThreadButton();
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       // The route should change to a new draft thread ID.
       const newThreadPath = await waitForURL(
@@ -4662,12 +4644,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      showFullSidebar();
-      const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-      await expect.element(newThreadButton).toBeInTheDocument();
-
+      const newThreadButton = await findNewThreadButton();
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       const newThreadPath = await waitForURL(
         mounted.router,
@@ -4728,12 +4706,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      showFullSidebar();
-      const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-      await expect.element(newThreadButton).toBeInTheDocument();
-
+      const newThreadButton = await findNewThreadButton();
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       const newThreadPath = await waitForURL(
         mounted.router,
@@ -4761,12 +4735,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      showFullSidebar();
-      const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-      await expect.element(newThreadButton).toBeInTheDocument();
-
+      const newThreadButton = await findNewThreadButton();
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       const firstDraftPath = await waitForURL(
         mounted.router,
@@ -4780,7 +4750,6 @@ describe("ChatView timeline estimator parity (full app)", () => {
       expect(mounted.router.state.location.pathname).toBe(firstDraftPath);
 
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       const secondDraftPath = await waitForURL(
         mounted.router,
@@ -4817,12 +4786,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      showFullSidebar();
-      const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-      await expect.element(newThreadButton).toBeInTheDocument();
-
+      const newThreadButton = await findNewThreadButton();
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       const newThreadPath = await waitForURL(
         mounted.router,
@@ -4874,12 +4839,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      showFullSidebar();
-      const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-      await expect.element(newThreadButton).toBeInTheDocument();
-
+      const newThreadButton = await findNewThreadButton();
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       const newThreadPath = await waitForURL(
         mounted.router,
@@ -4916,12 +4877,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      showFullSidebar();
-      const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-      await expect.element(newThreadButton).toBeInTheDocument();
-
+      const newThreadButton = await findNewThreadButton();
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       const newThreadPath = await waitForURL(
         mounted.router,
@@ -4960,12 +4917,8 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      showFullSidebar();
-      const newThreadButton = page.getByTestId("sidebar-d-new-chat");
-      await expect.element(newThreadButton).toBeInTheDocument();
-
+      const newThreadButton = await findNewThreadButton();
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       const threadPath = await waitForURL(
         mounted.router,
@@ -4997,7 +4950,6 @@ describe("ChatView timeline estimator parity (full app)", () => {
       );
 
       await newThreadButton.click();
-      await pickInNewChatPicker(PROJECT_ID);
 
       await waitForURL(
         mounted.router,
@@ -5073,7 +5025,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      await waitForNewThreadShortcutLabel();
+      await findNewThreadButton();
       await waitForServerConfigToApply();
       const composerEditor = await waitForComposerEditor();
       composerEditor.focus();
@@ -6392,7 +6344,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
     });
 
     try {
-      await waitForNewThreadShortcutLabel();
+      await findNewThreadButton();
       await waitForServerConfigToApply();
       const composerBeforeDraft = await waitForComposerEditor();
       composerBeforeDraft.focus();
