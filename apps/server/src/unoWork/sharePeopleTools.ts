@@ -15,11 +15,9 @@
  * - "Only these people" is said only on the console's answer, never on what
  *   was sent. A console that doesn't know the mode is found out before
  *   anything is uploaded; a new site it didn't confirm is closed at once.
- * - The agent never widens who can open an already limited site without the
- *   person: a new address or domain on a site that has a list asks
- *   (`sensitive`), as `app_share` with an email does. Narrowing and reading
- *   don't ask. A company **domain** and opening a site to everyone always ask.
- *   When the current list can't be read, a change counts as widening.
+ * - Who may open it is what the person said in the chat: no second question
+ *   (22.12). The tool's words keep the agent to that; a chat holding a
+ *   stranger's text still asks (`outsideTextAsks`).
  *
  * The local reports registry (`~/.uno/reports.json`) is not a source of truth
  * about access: hosting is.

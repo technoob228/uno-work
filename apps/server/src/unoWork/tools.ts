@@ -5838,11 +5838,8 @@ export function runUnoWorkTool(
       return yield* tool.run(judged, args);
     }
     if (
-      decideUnoWorkGate(
-        level,
-        deps.caller.runtimeMode,
-        asking !== null || askedFor || outside,
-      ) === "ask"
+      decideUnoWorkGate(level, deps.caller.runtimeMode, asking !== null || askedFor || outside) ===
+      "ask"
     ) {
       // The person reads the app's name, not its id ("Stop Notes", not
       // "Stop manifest:notes").

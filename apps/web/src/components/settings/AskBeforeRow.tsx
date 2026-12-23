@@ -71,7 +71,7 @@ export function AskBeforeRow() {
         <ul className="pb-3">
           {ASK_BEFORE_CHOICES.map((category) => (
             <li key={category}>
-              <label className="flex cursor-pointer items-center justify-between gap-4 py-2 text-[13px]">
+              <label className="flex cursor-pointer items-center justify-between gap-4 py-2 text-sm">
                 <span>{ASKS_FIRST_CATEGORY_LABEL[category]}</span>
                 <Switch
                   checked={askBefore.includes(category)}

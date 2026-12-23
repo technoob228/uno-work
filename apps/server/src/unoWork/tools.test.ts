@@ -471,10 +471,16 @@ describe("uno-work tool catalogue", () => {
     }
   });
 
-  it("marks deleting and billable tools sensitive, reads and sharing safe", () => {
-    for (const name of ["app_remove", "db_create", "site_unpublish"]) {
-      expect(toolLevel(tool(name), {}), name).toBe("sensitive");
-    }
+  it("only deleting for good always asks; reads and sharing are safe (22.12)", () => {
+    const sensitive = UNO_WORK_TOOLS.filter((entry) => toolLevel(entry, {}) === "sensitive");
+    expect(sensitive.map((entry) => entry.name).toSorted()).toEqual([
+      "site_unpublish",
+      "spark_delete",
+    ]);
+    // An app comes back with app_register; its deleted code doesn't.
+    expect(toolLevel(tool("app_remove"), { appId: "notes" })).toBe("change");
+    expect(toolLevel(tool("app_remove"), { appId: "notes", deleteCode: true })).toBe("sensitive");
+    expect(toolLevel(tool("db_create"), { name: "shop" })).toBe("change");
     // computer_create never asks: the plan is the limit (Misha 19.12 and 22.12).
     expect(toolLevel(tool("computer_create"), {})).toBe("safe");
     expect(toolLevel(tool("computer_delete"), {})).toBe("safe");
@@ -488,9 +494,7 @@ describe("uno-work tool catalogue", () => {
     expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "comment" })).toBe(
       "change",
     );
-    expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "edit" })).toBe(
-      "change",
-    );
+    expect(toolLevel(tool("file_share_link"), { path: "~/a.docx", access: "edit" })).toBe("change");
     for (const name of [
       "computer_status",
       "apps_list",
@@ -532,16 +536,14 @@ describe("uno-work tool catalogue", () => {
     expect(toolLevel(tool("site_set_password"), { slug: "a", remove: true })).toBe("safe");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", email: "me@x.io" })).toBe("safe");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", webhookUrl: "https://x.io/h" })).toBe(
-      "sensitive",
+      "change",
     );
     expect(toolLevel(tool("site_forms_set"), { slug: "a", webhookUrl: "" })).toBe("safe");
-    // A form that starts this computer's agent always waits for the person.
-    expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "this_chat" })).toBe("sensitive");
-    expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "new_chat" })).toBe("sensitive");
+    // What a visitor writes there runs in Ask mode (`outsideTextAsks`).
+    expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "this_chat" })).toBe("change");
+    expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "new_chat" })).toBe("change");
     expect(toolLevel(tool("site_forms_set"), { slug: "a", chat: "off" })).toBe("safe");
-    expect(toolLevel(tool("automation_create"), { trigger: { kind: "webhook" } })).toBe(
-      "sensitive",
-    );
+    expect(toolLevel(tool("automation_create"), { trigger: { kind: "webhook" } })).toBe("change");
     expect(
       toolLevel(tool("automation_create"), { trigger: { kind: "schedule", cron: "0 9 * * *" } }),
     ).toBe("change");
@@ -559,9 +561,9 @@ describe("uno-work tool catalogue", () => {
         body: { result: { tools: Array<{ name: string; annotations: Record<string, boolean> }> } };
       }
     ).body.result.tools;
-    expect(tools.find((entry) => entry.name === "app_remove")?.annotations.destructiveHint).toBe(
-      true,
-    );
+    expect(
+      tools.find((entry) => entry.name === "site_unpublish")?.annotations.destructiveHint,
+    ).toBe(true);
     expect(tools.find((entry) => entry.name === "apps_list")?.annotations.readOnlyHint).toBe(true);
     const init = await Effect.runPromise(
       handleMcpMessage(UNO_WORK_MCP_SERVER, deps, {
@@ -654,6 +656,26 @@ describe("approval gate", () => {
     // …but for an "Cautious" assistant even a "safe" outward call asks.
     expect(decideUnoWorkGate("safe", "full-access", true)).toBe("ask");
     expect(decideUnoWorkGate("change", "auto-accept-edits", true)).toBe("ask");
+  });
+
+  it("Ask me first: only the kinds the person switched on ask, in full access too (22.12)", async () => {
+    const plain = makeDeps({ runtimeMode: "full-access", approval: "denied" });
+    const none = { ...plain.deps, askBefore: Effect.succeed([]) };
+    expect((await run("app_show_on_internet", none, { appId: "notes" }))._tag).toBe("Success");
+    expect((await run("app_remove", none, { appId: "notes" }))._tag).toBe("Success");
+    expect(plain.recorded.approvals).toEqual([]);
+
+    const { deps, recorded } = makeDeps({ runtimeMode: "full-access", approval: "denied" });
+    const picky = { ...deps, askBefore: Effect.succeed(["internet", "sites"] as const) };
+    const refused = await run("app_show_on_internet", picky, { appId: "notes" });
+    expect(refused._tag).toBe("Failure");
+    expect(recorded.approvals).toHaveLength(1);
+    expect(recorded.approvals[0]!.detail).toContain("You asked to be asked first");
+    // A "safe" call of a switched-on kind asks too; other kinds still run.
+    expect((await run("site_publish", picky, { path: "~/site" }))._tag).toBe("Failure");
+    expect(recorded.approvals).toHaveLength(2);
+    expect((await run("app_stop", picky, { appId: "notes" }))._tag).toBe("Success");
+    expect(recorded.approvals).toHaveLength(2);
   });
 
   it("a chat with a stranger's text: every tool but a few reads asks, whatever the mode", async () => {
@@ -773,9 +795,9 @@ describe("approval gate", () => {
     expect(asked.recorded.actions).toEqual([]);
   });
 
-  it("removing an app always asks, and does nothing when declined", async () => {
+  it("deleting an app's code always asks, and does nothing when declined", async () => {
     const { deps, recorded } = makeDeps({ runtimeMode: "full-access", approval: "denied" });
-    const result = await run("app_remove", deps, { appId: "notes" });
+    const result = await run("app_remove", deps, { appId: "notes", deleteCode: true });
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") expect(result.failure.message).toContain("declined");
     expect(recorded.approvals[0]?.sensitive).toBe(true);
@@ -2533,23 +2555,27 @@ describe("databases", () => {
     };
   };
 
-  it("creates a database only after the person allows it", async () => {
+  it("creates a database without a question; in Ask mode a decline stops it", async () => {
     const { deps, recorded } = makeDeps({ console: dbConsole });
     const result = await run("db_create", deps, { name: "shop" });
     expect(result._tag).toBe("Success");
-    expect(recorded.approvals[0]).toMatchObject({
-      tool: "db_create",
-      sensitive: true,
-      title: "Create a database “shop”",
-    });
+    expect(recorded.approvals).toEqual([]);
     expect(recorded.console[0]).toEqual({
       method: "POST",
       path: "/api/v1/databases",
       body: { name: "shop", ram_mb: 1024, disk_gb: 10 },
     });
 
-    const declined = makeDeps({ console: dbConsole, approval: "denied" });
+    const declined = makeDeps({
+      console: dbConsole,
+      runtimeMode: "approval-required",
+      approval: "denied",
+    });
     await run("db_create", declined.deps, { name: "shop" });
+    expect(declined.recorded.approvals[0]).toMatchObject({
+      tool: "db_create",
+      title: "Create a database “shop”",
+    });
     expect(declined.recorded.console).toEqual([]);
   });
 
@@ -3022,7 +3048,7 @@ describe("assistant_groups: who the assistant answers in Telegram groups", () =>
   };
   const valueOf = (result: unknown) => (result as { success: Record<string, unknown> }).success;
 
-  it("reading runs freely; any change always asks the person", () => {
+  it("reading runs freely; a change follows the chat's mode", () => {
     expect(toolLevel(tool("assistant_groups"), {})).toBe("safe");
     expect(toolLevel(tool("assistant_groups"), { group: "Family" })).toBe("safe");
     for (const args of [
@@ -3031,7 +3057,7 @@ describe("assistant_groups: who the assistant answers in Telegram groups", () =>
       { group: "Family", add: ["Dima"] },
       { group: "Family", remove: ["Anna"] },
     ]) {
-      expect(toolLevel(tool("assistant_groups"), args)).toBe("sensitive");
+      expect(toolLevel(tool("assistant_groups"), args)).toBe("change");
     }
   });
 
@@ -3121,10 +3147,8 @@ describe("assistant_groups: who the assistant answers in Telegram groups", () =>
     expect(calls).toEqual([]);
   });
 
-  it("hear_all (Uno's bot, 23.11): keeps who is heard, asks first, own bot refused", async () => {
-    expect(toolLevel(tool("assistant_groups"), { group: "Family", hear_all: true })).toBe(
-      "sensitive",
-    );
+  it("hear_all (Uno's bot, 23.11): keeps who is heard, own bot refused", async () => {
+    expect(toolLevel(tool("assistant_groups"), { group: "Family", hear_all: true })).toBe("change");
     const base = makeDeps().deps;
     const calls: Array<Record<string, unknown>> = [];
     const shared = { ...view(), bot: "shared" as const, readsAll: false };
