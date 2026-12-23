@@ -620,6 +620,7 @@ export function FluidBotView(props: {
   const streamInnerRef = useRef<HTMLDivElement | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const lastScrollTopRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
   const [liveReply, setLiveReply] = useState<LiveReply | null>(null);
   const liveTokenRef = useRef(0);
   const pendingDeltasRef = useRef<{ step: number; delta: string }[]>([]);
@@ -731,13 +732,17 @@ export function FluidBotView(props: {
 
   // Instant, never smooth: a smooth scroll passes "far from the end" on its
   // way down, which reads as the person scrolling away.
-  const scrollToEnd = useCallback(() => {
-    timelineFollow.followEnd();
-    setShowScrollToBottom(false);
+  const pinToEnd = useCallback(() => {
     if (!scrollEl) return;
     scrollEl.scrollTop = scrollEl.scrollHeight;
     lastScrollTopRef.current = scrollEl.scrollTop;
-  }, [scrollEl, timelineFollow]);
+    lastScrollHeightRef.current = scrollEl.scrollHeight;
+  }, [scrollEl]);
+  const scrollToEnd = useCallback(() => {
+    timelineFollow.followEnd();
+    setShowScrollToBottom(false);
+    pinToEnd();
+  }, [pinToEnd, timelineFollow]);
 
   // Reader navigation (wheel, touch, scrollbar, keyboard) lets go of follow.
   useEffect(() => {
@@ -754,11 +759,18 @@ export function FluidBotView(props: {
 
   // Any way the person moves away (wheel, scrollbar, selecting text, keys)
   // lets go once they are more than BOT_STICK_TO_END_PX from the end; only
-  // moving back down near it takes follow back. While following, the view is
-  // pinned in the same frame the content grows, so it never reads as "away".
+  // moving back down near it takes follow back. The talk growing under the view
+  // (a finished task's card in place of its link) is not the person moving: the
+  // browser may report that scroll before the view is pinned again.
   const handleStreamScroll = useCallback(() => {
     if (!scrollEl) return;
     const distance = distanceFromEnd(scrollEl);
+    const resized = scrollEl.scrollHeight !== lastScrollHeightRef.current;
+    lastScrollHeightRef.current = scrollEl.scrollHeight;
+    if (resized && distance > 1 && timelineFollow.get().mode === "following") {
+      pinToEnd();
+      return;
+    }
     const movedDown = scrollEl.scrollTop > lastScrollTopRef.current + 0.5;
     lastScrollTopRef.current = scrollEl.scrollTop;
     if (distance > BOT_STICK_TO_END_PX) {
@@ -769,18 +781,15 @@ export function FluidBotView(props: {
     setShowScrollToBottom(
       distance > BOT_STICK_TO_END_PX && scrollEl.scrollHeight - scrollEl.clientHeight > 80,
     );
-  }, [scrollEl, timelineFollow]);
+  }, [pinToEnd, scrollEl, timelineFollow]);
 
   const polledInterim = streamQuery.data?.live_interim ?? null;
   const lastMessage = displayMessages.at(-1);
   const tailKey = `${botId ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.seq ?? 0}:${unresolvedOptimistic.length}`;
 
   useEffect(() => {
-    if (!scrollEl) return;
-    if (timelineFollow.get().mode !== "following") return;
-    scrollEl.scrollTop = scrollEl.scrollHeight;
-    lastScrollTopRef.current = scrollEl.scrollTop;
-  }, [scrollEl, tailKey, timelineFollow]);
+    if (timelineFollow.get().mode === "following") pinToEnd();
+  }, [pinToEnd, tailKey, timelineFollow]);
 
   // Keep bottom pinned as Shiki, Mermaid, images or HtmlRenderDocument resize while following.
   useEffect(() => {
@@ -788,15 +797,14 @@ export function FluidBotView(props: {
     if (!scrollEl || !inner || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (timelineFollow.get().mode === "following") {
-        scrollEl.scrollTop = scrollEl.scrollHeight;
-        lastScrollTopRef.current = scrollEl.scrollTop;
+        pinToEnd();
       } else {
         setShowScrollToBottom(distanceFromEnd(scrollEl) > BOT_STICK_TO_END_PX);
       }
     });
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [scrollEl, timelineFollow]);
+  }, [pinToEnd, scrollEl, timelineFollow]);
 
   // ── Pagination: load earlier messages preserving scroll position ───────────
 

@@ -68,7 +68,8 @@ it("long titles stay inside a narrow panel, one line each", async () => {
   } as never);
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <div data-testid="panel" className="overflow-y-auto" style={{ width: 340, height: 500 }}>
+      {/* The padding is the panel's and Home's own: a row's highlight reaches into it. */}
+      <div data-testid="panel" className="overflow-y-auto px-2" style={{ width: 340, height: 500 }}>
         <HumanTasksList />
       </div>
     </QueryClientProvider>,
@@ -79,6 +80,8 @@ it("long titles stay inside a narrow panel, one line each", async () => {
   const box = panel.element() as HTMLElement;
   expect(box.scrollWidth).toBe(box.clientWidth);
   for (const row of box.querySelectorAll("li")) {
-    expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(box.getBoundingClientRect().right);
+    expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(
+      box.getBoundingClientRect().right,
+    );
   }
 });
