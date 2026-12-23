@@ -265,8 +265,10 @@ function SimpleModelMenuContent(props: {
             <MenuGroupLabel className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
               <AiSourceGlyph family={family} className="size-3" />
               <span className="truncate">{cleanPlanText(group.label)}</span>
-              {group.unavailable ? (
-                <span className="font-normal text-muted-foreground/80">· {group.unavailable}</span>
+              {(group.unavailable ?? group.note) ? (
+                <span className="font-normal text-muted-foreground/80">
+                  · {group.unavailable ?? group.note}
+                </span>
               ) : null}
             </MenuGroupLabel>
             {entries.map((entry) => {
@@ -465,8 +467,11 @@ export function ModelGroupItems(props: {
               <MenuGroupLabel className="flex items-center gap-1.5">
                 <AiSourceGlyph family={family} className="size-3" />
                 <span>{cleanPlanText(group.label)}</span>
-                {group.unavailable ? (
-                  <span className="font-normal text-muted-foreground"> · {group.unavailable}</span>
+                {(group.unavailable ?? group.note) ? (
+                  <span className="font-normal text-muted-foreground">
+                    {" "}
+                    · {group.unavailable ?? group.note}
+                  </span>
                 ) : null}
               </MenuGroupLabel>
               {group.models.map((model) => (

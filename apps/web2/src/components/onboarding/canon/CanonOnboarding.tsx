@@ -116,6 +116,7 @@ import { withOwnComputerSpecs } from "../../localComputer/addComputer.logic";
 import { toastManager } from "../../ui/toast";
 import { AddAISourceDialog, type ConnectChoice } from "../../uno2/AddAISourceDialog";
 import { planStateLine, useNowTick } from "../../uno2/AISourcesView";
+import { buildBotConnectorChoices, connectorGrantsByAccount } from "../../uno2/BotSettingsChoices";
 import { botShortcutLabel } from "../../uno2/BotShortcutHint";
 import { formatUnoAiStatusLine } from "../v2/StepConnectAi";
 import { AdvancedSshServers } from "../v2/StepEnvironments";
@@ -160,8 +161,10 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const aiAccount = useAccountAiSetup({ nowMs });
   const yourAi = aiAccount.yourAi;
   const reachable = accountReachable();
-  const subscription = useQuery({ ...subscriptionQuery(), enabled: reachable }).data ?? null;
-  const balance = useQuery({ ...balanceQuery(), enabled: reachable }).data ?? null;
+  const subscriptionRead = useQuery({ ...subscriptionQuery(), enabled: reachable });
+  const balanceRead = useQuery({ ...balanceQuery(), enabled: reachable });
+  const subscription = subscriptionRead.data ?? null;
+  const balance = balanceRead.data ?? null;
   const hours = aiHoursSummary({ subscription, balance });
   // Not reachable (a local build without an account): never lock the person out.
   const unoAiReady = Boolean(
@@ -495,6 +498,13 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     }
     return labels;
   }, [computers]);
+  const connectorAccounts = useMemo(() => {
+    const accounts: Record<string, string[]> = {};
+    for (const one of connectors) {
+      if (one.connected) (accounts[one.provider] ??= []).push(one.account ?? "");
+    }
+    return accounts;
+  }, [connectors]);
   // Theirs are hard to keep in mind: shown next to the bot, in the desktop app only.
   const existingShortcuts = useMemo(
     () =>
@@ -586,6 +596,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           applyDeps: {
             accountAiSetup: aiAccount.setup,
             aiPlans: aiAccount.plans,
+            connectorGrants: (ids) =>
+              connectorGrantsByAccount(ids, buildBotConnectorChoices(connectors)),
             ...createOnboardingProjectSyncDeps({
               storeProjects,
               computers,
@@ -794,8 +806,10 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
           unoAi: {
             ready: unoAiReady,
             line: formatUnoAiStatusLine({ hours, balance, subscription }),
+            loading: subscriptionRead.isLoading || balanceRead.isLoading,
           },
           sources: aiSources,
+          loading: yourAi.isLoading,
           onConnect: setAiDialog,
         }}
         computers={{
@@ -843,6 +857,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
                 selections: setup.selections,
                 manifests: snap.manifests,
                 computerLabels,
+                connectorAccounts,
                 existingBots: botsBefore,
                 existingShortcuts,
                 accountSetup: aiAccount.setup,

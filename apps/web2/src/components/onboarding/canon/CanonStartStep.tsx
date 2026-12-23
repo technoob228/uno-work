@@ -118,13 +118,14 @@ export function CanonStartStep(props: CanonStartStepProps) {
 
   return (
     <div className="flex flex-col gap-6" data-testid="canon-step-start">
-      <CanonStepTitle title="What happens now" 
+      <CanonStepTitle
+        title="What happens now"
         lead={
           props.launching
             ? "Starting. This takes a few seconds."
             : "Nothing has changed yet. Look once, then start."
         }
- />
+      />
 
       <Uno2Section label="After you press Start" testId="start-facts">
         {cloud.length > 0 ? (

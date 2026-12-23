@@ -468,6 +468,7 @@ export function canonFixture(
             selections,
             manifests: full,
             computerLabels: COMPUTER_LABELS,
+            connectorAccounts: { gmail: ["alex@acme.com", "alex.home@example.com"] },
             existingBots: rerun ? EXISTING_BOTS : [],
             existingShortcuts: options.desktop ? { "bot-growth": "⌘⇧G" } : {},
             accountSetup: autoSetup([CLAUDE_PLAN], DEFAULT_ACCOUNT_AI_PREFS),

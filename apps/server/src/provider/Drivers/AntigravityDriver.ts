@@ -43,6 +43,7 @@ import {
   ANTIGRAVITY_DRIVER_KIND,
   isAntigravityAgentPlatformConfigured,
   prepareAntigravityLaunch,
+  probeAntigravityAuth,
 } from "../acp/AntigravityAcpSupport.ts";
 import { resolveAntigravityExecutable } from "../AntigravityInstallation.ts";
 import { harnessPath } from "../acp/CustomAcpSupport.ts";
@@ -209,6 +210,17 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         initialSnapshot: (settings) => stampIdentity(buildInitialAntigravitySnapshot(settings)),
         checkProvider,
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
+        // Installed and signed in elsewhere (its app, a terminal `agy`): seen in seconds.
+        signInWatch: {
+          trace: Effect.promise(async () => {
+            const executable = await resolveAntigravityExecutable({
+              binaryPath: effectiveConfig.binaryPath,
+              env: processEnv,
+            });
+            const auth = await probeAntigravityAuth(processEnv);
+            return `${executable.ok ? executable.path : "-"}|${auth.status}`;
+          }),
+        },
       }).pipe(
         Effect.mapError(
           (cause) =>

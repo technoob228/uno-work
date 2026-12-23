@@ -141,7 +141,8 @@ export function ProjectSyncWelcome(props: {
           <DialogTitle>Keep your projects on all your computers?</DialogTitle>
           <DialogDescription>
             Uno can save versions of {nameList([...new Set(names)])} as you work, and keep them the
-            same on every computer of yours. Keys stay out of them.
+            same on every computer of yours. Keys from .env files go to your private Uno vault, not
+            into those versions.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

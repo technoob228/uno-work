@@ -79,7 +79,10 @@ export function useNowTick(): number {
   return nowMs;
 }
 
-/** `Ready · In your cloud session`, `Sign in needed`, `Resting until 9:40 PM`. */
+/**
+ * `Ready · In your cloud session`, `Sign in needed`, `Resting until 9:40 PM`,
+ * `On MacBook Air · bots can use it only through that computer`.
+ */
 export function planStateLine(plan: YourAiPlan, nowMs: number): string {
   const where =
     plan.place.kind === "cloud" ? "In your cloud session" : `Signed in on ${plan.place.name}`;
@@ -87,7 +90,7 @@ export function planStateLine(plan: YourAiPlan, nowMs: number): string {
     case "ready":
       return `Ready · ${where}`;
     case "local":
-      return `Only on ${plan.place.kind === "computer" ? plan.place.name : "your computer"} · not added for bots`;
+      return `On ${plan.place.kind === "computer" ? ownComputerName(plan.place.name) : "your computer"} · bots can use it only through that computer`;
     case "signin":
       return "Sign in needed";
     case "starting":
@@ -100,6 +103,9 @@ export function planStateLine(plan: YourAiPlan, nowMs: number): string {
     }
   }
 }
+
+/** Plans saved before 0.0.225 call every Mac "Mac": say whose. */
+const ownComputerName = (name: string) => (name === "Mac" ? "your Mac" : name);
 
 /** The plan "Add AI plan" opens on for a family; Grok has none yet. */
 const CONNECT_CHOICE: Readonly<Partial<Record<AiFamily, ConnectChoice>>> = {

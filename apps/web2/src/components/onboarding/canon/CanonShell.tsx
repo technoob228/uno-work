@@ -1,8 +1,8 @@
 /**
  * Frame of the canonical first-run setup: the Uno mark and the
- * stepper in a title bar that keeps clear of the macOS window buttons
- * (same safe area as the sidebar), the step in the middle, Back / Continue
- * at the bottom.
+ * stepper in a title bar that keeps clear of the window buttons (macOS on the
+ * left, Windows and Linux on the right, next to Close), the step in the
+ * middle, Back / Continue at the bottom.
  *
  * @module components/onboarding/canon/CanonShell
  */
@@ -112,7 +112,7 @@ export function CanonShell(props: {
         className={cn(
           "grid h-[52px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-border/60 pr-4 max-md:gap-2",
           props.desktop
-            ? "drag-region pl-[88px] fullscreen:pl-5 wco:h-[env(titlebar-area-height)] wco:pl-[calc(env(titlebar-area-x)+1em)]"
+            ? "drag-region pl-[88px] fullscreen:pl-5 wco:h-[env(titlebar-area-height)] wco:pr-[calc(100vw-env(titlebar-area-width)-env(titlebar-area-x)+1em)] wco:pl-[calc(env(titlebar-area-x)+1em)]"
             : "pl-5 max-md:pl-4",
         )}
         data-testid="canon-header"

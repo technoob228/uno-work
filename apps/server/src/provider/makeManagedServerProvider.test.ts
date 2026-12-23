@@ -7,6 +7,7 @@ import { TestClock } from "effect/testing";
 import {
   CREATION_PROBE_REUSE_WINDOW,
   makeManagedServerProvider,
+  SIGN_IN_WATCH_INTERVAL,
 } from "./makeManagedServerProvider.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
@@ -342,6 +343,55 @@ describe("makeManagedServerProvider", () => {
         // Manual refresh is never gated by the backoff.
         yield* provider.refresh;
         assert.strictEqual(yield* Ref.get(checkCalls), 3);
+      }),
+    ),
+  );
+
+  it.effect("sees a sign-in made outside Work in seconds, then stops looking", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const checkCalls = yield* Ref.make(0);
+        const looks = yield* Ref.make(0);
+        const trace = yield* Ref.make("-");
+        const signedOut: ServerProvider = {
+          ...refreshedSnapshot,
+          status: "error",
+          auth: { status: "unauthenticated" },
+        };
+        const signedIn: ServerProvider = {
+          ...refreshedSnapshot,
+          auth: { status: "authenticated", type: "antigravity", label: "Antigravity" },
+        };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => initialSnapshot,
+          checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(trace)),
+            Effect.map((now) => (now === "-" ? signedOut : signedIn)),
+          ),
+          refreshInterval: "5 minutes",
+          signInWatch: {
+            trace: Ref.update(looks, (count) => count + 1).pipe(Effect.andThen(Ref.get(trace))),
+          },
+        });
+        yield* TestClock.adjust(Duration.millis(1));
+
+        // Nothing changed on the disk: a look costs no full check.
+        for (let tick = 0; tick < 3; tick++) yield* TestClock.adjust(SIGN_IN_WATCH_INTERVAL);
+        assert.strictEqual(yield* Ref.get(checkCalls), 1);
+        assert.strictEqual(yield* Ref.get(looks), 3);
+
+        yield* Ref.set(trace, "written");
+        yield* TestClock.adjust(SIGN_IN_WATCH_INTERVAL);
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        assert.strictEqual((yield* provider.getSnapshot).auth.status, "authenticated");
+
+        // Signed in: no more looks.
+        const looked = yield* Ref.get(looks);
+        for (let tick = 0; tick < 3; tick++) yield* TestClock.adjust(SIGN_IN_WATCH_INTERVAL);
+        assert.strictEqual(yield* Ref.get(looks), looked);
       }),
     ),
   );

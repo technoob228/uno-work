@@ -258,7 +258,7 @@ describe("Settings → AI: one screen, four parts", () => {
     // Answered: a plan that is only on the Mac says so and offers to add it.
     const html = render(<UnifiedAiSettings />);
     expect(html).not.toContain('data-testid="your-ai-loading"');
-    expect(html).toContain("Only on MacBook · not added for bots");
+    expect(html).toContain("On MacBook · bots can use it only through that computer");
     expect(html).toContain("Add for bots");
     expect(html).not.toContain("Ready · Signed in on MacBook");
   });

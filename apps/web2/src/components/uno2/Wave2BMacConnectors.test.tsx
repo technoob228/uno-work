@@ -61,6 +61,7 @@ const {
   BotComputersSection,
   BotConnectorsSection,
   buildBotConnectorChoices,
+  connectorGrantsByAccount,
   isBotConnectorChoiceEnabled,
   toggleBotConnectorChoice,
 } = await import("./BotSettingsChoices");
@@ -205,6 +206,13 @@ describe("Wave 2B: Multi-account connectors logic & backwards-compatibility", ()
     expect(work.multiAccount).toBe(true);
     expect(work.isDefault).toBe(true);
     expect(personal.isDefault).toBe(false);
+
+    // Setup writes both accounts out, so the ticks and the bot agree.
+    expect(connectorGrantsByAccount(["gmail", "github"], choices)).toEqual([
+      "gmail:work@uno.place",
+      "gmail:personal@gmail.com",
+      "github",
+    ]);
 
     // Legacy bare "gmail" only inherits on default account, NEVER auto-enables newly added personal Gmail!
     const legacySet = new Set(["gmail"]);

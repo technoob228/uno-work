@@ -13,6 +13,7 @@ import {
   type CanonAiFamily,
   type CanonAiSourceRow,
 } from "../../../uno2/onboarding/canon/canonFlow";
+import { Skeleton } from "../../ui/skeleton";
 import { ProviderLogo } from "../../uno2/AISourcesView";
 import { QuietButton, StatusDot, TextAction, Uno2Row, Uno2Section } from "../../uno2/uno2Layout";
 import { CanonStepTitle } from "./CanonShell";
@@ -29,8 +30,10 @@ export function ReadyMark(props: { readonly label?: string }) {
 }
 
 export function CanonAiStep(props: {
-  readonly unoAi: { readonly ready: boolean; readonly line: string };
+  readonly unoAi: { readonly ready: boolean; readonly line: string; readonly loading?: boolean };
   readonly sources: readonly CanonAiSourceRow[];
+  /** The account hasn't answered yet: neither "Connect" nor "Ready" is known. */
+  readonly loading?: boolean;
   readonly onConnect: (choice: CanonConnectChoice) => void;
 }) {
   const keys = props.sources.filter((s) => s.family === "key");
@@ -49,6 +52,8 @@ export function CanonAiStep(props: {
           trailing={
             props.unoAi.ready ? (
               <ReadyMark />
+            ) : props.unoAi.loading ? (
+              <Skeleton className="h-4 w-16 rounded" />
             ) : (
               <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                 <StatusDot tone="off" />
@@ -66,6 +71,18 @@ export function CanonAiStep(props: {
       >
         {CANON_AI_FAMILIES.flatMap((spec) => {
           const mine = props.sources.filter((s) => s.family === spec.family);
+          if (props.loading && mine.length === 0) {
+            return [
+              <Uno2Row
+                key={spec.family}
+                testId={`canon-ai-loading-${spec.family}`}
+                leading={<ProviderLogo family={spec.family} />}
+                title={spec.title}
+                description={spec.pitch}
+                trailing={<Skeleton className="h-8 w-24 rounded-lg" />}
+              />,
+            ];
+          }
           if (mine.length === 0) {
             return [
               <Uno2Row

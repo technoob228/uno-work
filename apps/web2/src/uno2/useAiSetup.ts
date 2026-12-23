@@ -13,7 +13,7 @@
  */
 import type { ServerProvider } from "@t3tools/contracts";
 import { useQueries } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
 
 import { usePrimaryEnvironmentId } from "../environments/primary";
@@ -70,6 +70,7 @@ function signInsFrom(
           provider.enabled && provider.installed && provider.auth.status === "authenticated",
         email: provider.auth.email ?? null,
         accountLabel: provider.auth.label ?? null,
+        updatingForModel: provider.updatingForModel ?? null,
         models: provider.models.map((model) => ({
           slug: model.slug,
           name: model.name,
@@ -144,6 +145,36 @@ export function usePlanNumbers(nowMs: number): readonly PlanNumbers[] {
 
 const NOTHING_YET: YourAi = { plans: [], keys: [] };
 
+/** How long a list waits for the computers that are still connecting at start. */
+const COMPUTERS_SETTLE_MS = 6_000;
+
+/**
+ * True in the first seconds of the app while a computer of the person is still
+ * connecting: its sign-ins aren't known yet, and a list made without them
+ * would show the laptop's plans first and then turn into another one.
+ */
+function useComputersSettling(): boolean {
+  const connecting = useSavedEnvironmentRuntimeStore((state) =>
+    Object.values(state.byId).some(
+      (runtime) => runtime.connectionState === "connecting" && runtime.serverConfig === null,
+    ),
+  );
+  const [early, setEarly] = useState(() => performance.now() < COMPUTERS_SETTLE_MS);
+  useEffect(() => {
+    if (!early) return;
+    const timer = window.setTimeout(
+      () => setEarly(false),
+      Math.max(0, COMPUTERS_SETTLE_MS - performance.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [early]);
+  return early && connecting;
+}
+
+/** A plan's own model list: asked again soon while empty, else now and then for new models. */
+const MODELS_EMPTY_REFETCH_MS = 20_000;
+const MODELS_REFETCH_MS = 5 * 60_000;
+
 /** "Your AI": saved plans, plans found on computers, API keys. Empty while `isLoading`. */
 export function useYourAi(nowMs: number = Date.now()): YourAi & {
   readonly isLoading: boolean;
@@ -155,8 +186,10 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
   const { sources, isError, refetch, isRefetching } = account;
   // Only the first answer is waited for: offline or refused, the list on the
   // computers is what there is.
-  const waiting =
+  const accountWaiting =
     account.isPending && account.fetchStatus !== "paused" && account.errorUpdateCount === 0;
+  const computersSettling = useComputersSettling();
+  const waiting = accountWaiting || computersSettling;
   const computers = useConnectedComputers();
   const signIns = useComputerSignIns();
   const numbers = usePlanNumbers(nowMs);
@@ -168,7 +201,11 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
     queries: modelSourceIds.map((sourceId) => ({
       queryKey: ["uno2", "ai-source-models", sourceId] as const,
       queryFn: () => getSharedAISourcesClient().getSourceModels(sourceId),
-      staleTime: 5 * 60_000,
+      staleTime: MODELS_REFETCH_MS,
+      refetchInterval: (query: {
+        readonly state: { readonly data?: { readonly models: readonly unknown[] } | undefined };
+      }) =>
+        (query.state.data?.models.length ?? 0) > 0 ? MODELS_REFETCH_MS : MODELS_EMPTY_REFETCH_MS,
       retry: false,
     })),
   });

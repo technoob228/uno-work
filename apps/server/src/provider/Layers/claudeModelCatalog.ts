@@ -595,6 +595,8 @@ export interface ClaudeModelList {
    * too old for and doesn't list; undefined when it runs them all.
    */
   readonly upgradeMessage: string | undefined;
+  /** That model's name; undefined together with `upgradeMessage`. */
+  readonly missingModel: string | undefined;
 }
 
 /**
@@ -636,6 +638,7 @@ export function buildClaudeModelList(input: {
   const versionLabel = input.version ? `v${input.version}` : "the installed version";
   return {
     models,
+    missingModel: missing?.name,
     upgradeMessage: missing
       ? `Claude Code ${versionLabel} is too old for ${missing.name}. Upgrade to v${missing.version} or newer to access it.`
       : undefined,

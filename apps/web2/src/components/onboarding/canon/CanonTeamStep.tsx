@@ -68,6 +68,7 @@ function BotCard(props: {
   readonly reason: string | null;
   readonly projectName: (slug: string) => string;
   readonly computerName: (hand: string) => string;
+  readonly connectorAccounts: Readonly<Record<string, readonly string[]>>;
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
   readonly modelsLoading: boolean;
@@ -143,23 +144,32 @@ function BotCard(props: {
           ) : null}
           {connectors.length + ownComputers.length > 0 ? (
             <CardRow label="Can use">
-              {connectors.map((connector) => (
-                <AccessChip
-                  key={connector}
-                  label={connectorTitle(connector)}
-                  on={override.connectors.includes(connector)}
-                  testId={`team-app-${id}-${connector}`}
-                  onToggle={(on) =>
-                    props.onUpdate({
-                      connectors: on
-                        ? connectors.filter(
-                            (c) => c === connector || override.connectors.includes(c),
-                          )
-                        : without(override.connectors, connector),
-                    })
-                  }
-                />
-              ))}
+              {connectors.map((connector) => {
+                const accounts = props.connectorAccounts[connector] ?? [];
+                return (
+                  <AccessChip
+                    key={connector}
+                    // Two Google accounts: the bot gets both, so the chip says so.
+                    label={
+                      accounts.length > 1
+                        ? `${connectorTitle(connector)} · ${accounts.length} accounts`
+                        : connectorTitle(connector)
+                    }
+                    title={accounts.length > 1 ? accounts.join(", ") : undefined}
+                    on={override.connectors.includes(connector)}
+                    testId={`team-app-${id}-${connector}`}
+                    onToggle={(on) =>
+                      props.onUpdate({
+                        connectors: on
+                          ? connectors.filter(
+                              (c) => c === connector || override.connectors.includes(c),
+                            )
+                          : without(override.connectors, connector),
+                      })
+                    }
+                  />
+                );
+              })}
               {ownComputers.map((hand) => (
                 <AccessChip
                   key={hand}
@@ -288,6 +298,8 @@ export interface CanonTeamStepProps {
   /** Their shortcuts in the desktop app, shown quietly so they are easy to remember. */
   readonly existingShortcuts: Readonly<Record<string, string>>;
   readonly computerLabels: Readonly<Record<string, string>>;
+  /** App → its accounts: with more than one, a bot gets them all. */
+  readonly connectorAccounts: Readonly<Record<string, readonly string[]>>;
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
   readonly modelsLoading?: boolean | undefined;
@@ -348,6 +360,7 @@ export function CanonTeamStep(props: CanonTeamStepProps) {
                 )}
                 projectName={projectName}
                 computerName={(hand) => props.computerLabels[hand] ?? "Your computer"}
+                connectorAccounts={props.connectorAccounts}
                 accountSetup={props.accountSetup}
                 aiPlans={props.aiPlans}
                 modelsLoading={props.modelsLoading === true}

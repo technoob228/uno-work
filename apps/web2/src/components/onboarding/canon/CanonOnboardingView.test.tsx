@@ -31,6 +31,8 @@ describe("canonical setup screens", () => {
   it("clears the traffic lights in the desktop app only", () => {
     expect(screen("ai", true)).toContain("pl-[88px]");
     expect(screen("ai", false)).not.toContain("pl-[88px]");
+    // Windows and Linux draw theirs on the right, over Close.
+    expect(screen("ai", true)).toContain("wco:pr-[calc(100vw-env(titlebar-area-width)");
   });
 
   it("step 1 offers each subscription with sign-in, and Uno AI from the plan", () => {
@@ -117,6 +119,10 @@ describe("canonical setup screens", () => {
     expect(html).toContain("You connected Gmail &amp; Calendar, and no bot reads it yet.");
     expect(html).toContain('data-testid="team-project-bot-storefront-storefront"');
     expect(html).toContain('data-testid="team-app-bot-storefront-github"');
+    // Two accounts of one app: the bot gets both, and the chip says so.
+    expect(html).toContain("Gmail &amp; Calendar · 2 accounts");
+    expect(html).toContain('title="alex@acme.com, alex.home@example.com"');
+    expect(html).not.toMatch(/GitHub · /);
     // Its own computer by name; the temporary ones are never listed.
     expect(html).toContain('data-testid="team-computer-bot-storefront-computer:mac"');
     expect(html).toContain("MacBook Pro");

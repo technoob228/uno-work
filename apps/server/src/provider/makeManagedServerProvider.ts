@@ -39,6 +39,22 @@ const NOT_INSTALLED_REFRESH_BACKOFF_TICKS = 10;
  */
 export const CREATION_PROBE_REUSE_WINDOW = Duration.seconds(2);
 
+/** How often {@link SignInWatch} looks while nobody is signed in. */
+export const SIGN_IN_WATCH_INTERVAL = Duration.seconds(5);
+
+/**
+ * A sign-in made outside Uno Work (the CLI's own `login`, the Antigravity app)
+ * shows within seconds instead of at the next full check, 5 minutes later
+ * (Misha 22.12: "signed in on my computer, Uno Work didn't pick it up").
+ *
+ * `trace` is a cheap look at what the sign-in leaves behind; a different value
+ * than last time runs the full check. It is asked only while the snapshot
+ * isn't signed in, so a signed-in computer pays nothing.
+ */
+export interface SignInWatch {
+  readonly trace: Effect.Effect<string>;
+}
+
 export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(function* <
   Settings,
 >(input: {
@@ -54,6 +70,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     readonly publishSnapshot: (snapshot: ServerProvider) => Effect.Effect<void>;
   }) => Effect.Effect<void>;
   readonly refreshInterval?: Duration.Input;
+  readonly signInWatch?: SignInWatch;
 }): Effect.fn.Return<ServerProviderShape, ServerSettingsError, Scope.Scope> {
   const refreshSemaphore = yield* Semaphore.make(1);
   const changesPubSub = yield* Effect.acquireRelease(
@@ -185,6 +202,33 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Effect.ignoreCause({ log: true }),
     ),
   ).pipe(Effect.forkScoped);
+
+  const { signInWatch } = input;
+  if (signInWatch) {
+    const seenRef = yield* Ref.make<string | null>(null);
+    yield* Effect.forever(
+      Effect.sleep(SIGN_IN_WATCH_INTERVAL).pipe(
+        Effect.flatMap(() =>
+          Effect.gen(function* () {
+            const { snapshot } = yield* Ref.get(snapshotStateRef);
+            // Claude Code on Uno AI, or with no account named, is not a sign-in of its own.
+            const ownSignIn =
+              snapshot.auth.status === "authenticated" &&
+              snapshot.auth.type !== undefined &&
+              snapshot.auth.type !== "unoAi";
+            if (!snapshot.enabled || ownSignIn) {
+              yield* Ref.set(seenRef, null);
+              return;
+            }
+            const now = yield* signInWatch.trace;
+            const seen = yield* Ref.getAndSet(seenRef, now);
+            if (seen !== null && seen !== now) yield* refreshSnapshot();
+          }),
+        ),
+        Effect.ignoreCause({ log: true }),
+      ),
+    ).pipe(Effect.forkScoped);
+  }
 
   const creationProbe = yield* Deferred.make<ServerProvider, ServerSettingsError>();
   const creationProbeDoneAtRef = yield* Ref.make<number | null>(null);

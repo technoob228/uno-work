@@ -147,6 +147,9 @@ export const ServerProvider = Schema.Struct({
   // The installed CLI is older than the newest models need; installing the
   // harness again updates it (Settings shows "Update").
   updateAvailable: Schema.optional(Schema.Boolean),
+  // The newest model the installed CLI is too old for, while Uno Work updates
+  // that CLI by itself: it is on its way, nobody has to do anything.
+  updatingForModel: Schema.optional(TrimmedNonEmptyString),
   // Optional for back-compat: every legacy producer omits this field and
   // an absent value is interpreted as `"available"` by consumers (see
   // `isProviderAvailable`). New `ProviderInstanceRegistry` outputs set it
