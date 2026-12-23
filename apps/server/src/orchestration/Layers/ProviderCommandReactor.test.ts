@@ -3118,7 +3118,7 @@ describe("ProviderCommandReactor", () => {
           createdAt: new Date().toISOString(),
         }),
       );
-    const say = (harness: Harness, id: string, text: string) =>
+    const say = (harness: Harness, id: string, text: string, model?: ModelSelection) =>
       Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.turn.start",
@@ -3130,6 +3130,7 @@ describe("ProviderCommandReactor", () => {
             text,
             attachments: [],
           },
+          ...(model === undefined ? {} : { modelSelection: model }),
           interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
           runtimeMode: "approval-required",
           createdAt: new Date().toISOString(),
@@ -3178,6 +3179,32 @@ describe("ProviderCommandReactor", () => {
       await say(harness, "thread-1", "second");
       await waitFor(() => sentTo(harness).includes("second"));
       expect(sentTo(harness)).toEqual(["other", "second"]);
+    });
+
+    it("Stop reaches a turn that runs and is not on record yet, not only what waits", async () => {
+      const harness = await createHarness({ sessionModelSwitch: "unsupported" });
+      await say(harness, "thread-1", "first");
+      await waitFor(() => sentTo(harness).includes("first"));
+      await harness.drain();
+      // The agent works on it; "the turn has started" is still on its way here.
+      const [session] = harness.runtimeSessions;
+      harness.runtimeSessions[0] = {
+        ...session!,
+        status: "running",
+        activeTurnId: asTurnId("turn-1"),
+      };
+      expect((await chat(harness, "thread-1"))?.session?.activeTurnId).toBeNull();
+      nextStart(harness, Effect.never);
+      await say(harness, "thread-1", "second", {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+      });
+      await waitFor(() => harness.startSession.mock.calls.length === 2);
+
+      await stop(harness, "thread-1");
+      await harness.drain();
+      expect(harness.interruptTurn.mock.calls.length).toBe(1);
+      expect(sentTo(harness)).toEqual(["first"]);
     });
 
     it("messages that wait behind a hung start are called off with it", async () => {

@@ -1574,11 +1574,17 @@ const make = Effect.gen(function* () {
     if (!thread) {
       return;
     }
-    const calledOff =
-      lane.cancelled > 0 &&
+    const calledOff = lane.cancelled > 0;
+    const dropped = yield* dropHeldTurnStarts(thread.id);
+    if (
+      (calledOff || dropped) &&
       !ledger.isSending(thread.id) &&
-      (thread.session?.activeTurnId ?? null) === null;
-    if ((yield* dropHeldTurnStarts(thread.id)) || calledOff) {
+      (thread.session?.activeTurnId ?? null) === null &&
+      // An earlier message may be at work already, its turn not on record yet.
+      !(yield* providerService.listSessions()).some(
+        (live) => live.threadId === thread.id && live.activeTurnId !== undefined,
+      )
+    ) {
       // Nothing ran yet: the chat only has to stop reading as busy.
       const now = event.payload.createdAt;
       const status = thread.session?.status ?? "stopped";
