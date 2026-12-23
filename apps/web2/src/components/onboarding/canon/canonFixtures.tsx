@@ -472,6 +472,7 @@ export function canonFixture(
     ai: {
       unoAi: { state: "ready", line: "Included in your plan · 40 h left this month" },
       onRecheck: noop,
+      onSignIn: noop,
       sources: [
         {
           key: "src:claude",

@@ -128,6 +128,7 @@ import {
 import { botHandIdForComputer } from "../../../uno2/useUno2Computers";
 import type { ExistingBotRef } from "../../../uno2/onboarding/teamDesign";
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
+import { useUnoSignIn } from "../../account/useUnoSignIn";
 import { useThisMacHelper } from "../../computersLifecycle/WhereAgentsRun";
 import {
   accountReachable,
@@ -391,6 +392,7 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
     data: existingBots,
     errorUpdateCount: botsErrors,
     refetch: refetchBots,
+    signInNeeded,
   } = useFluidBots();
   const summon = useSummonShortcuts();
   const occupiedShortcuts = useMemo(
@@ -518,6 +520,8 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
     setBotsRetrying(true);
     void refetchBots().finally(() => setBotsRetrying(false));
   }, [refetchBots]);
+
+  const unoSignIn = useUnoSignIn(retryBots);
 
   const connectedFamilies = useMemo(
     () => new Set<string>(yourAi.plans.map((p) => p.family)),
@@ -955,6 +959,7 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
                 ? formatUnoAiStatusLine({ hours, balance, subscription })
                 : UNO_AI_STATE_LINE[unoAi],
           },
+          onSignIn: () => void unoSignIn.signIn(),
           onRecheck: () => {
             void subscriptionAsk.refetch();
             void balanceAsk.refetch();
@@ -999,6 +1004,10 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
           goesOn,
           onAnswer: answer,
           onRetry: botsUnread ? retryBots : setup.retry,
+          signIn:
+            botsUnread && signInNeeded
+              ? { onSignIn: () => void unoSignIn.signIn(), busy: unoSignIn.busy }
+              : null,
           onContinueWithout: snap.blocked ? setup.continueWithout : null,
         }}
         review={
