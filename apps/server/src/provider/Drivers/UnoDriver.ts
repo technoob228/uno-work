@@ -71,6 +71,7 @@ import {
 } from "../Layers/OpenCodeProvider.ts";
 import { ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
+import { knownModelsFile } from "../openCodeKnownModels.ts";
 import { OpenCodeRuntime } from "../opencodeRuntime.ts";
 import {
   defaultProviderContinuationIdentity,
@@ -98,11 +99,8 @@ import {
 
 const DRIVER_KIND = ProviderDriverKind.make("uno");
 /**
- * The periodic re-probe starts a whole `serve` process to read models and
- * agents: several seconds of a full processor on a small cloud computer. At
- * every five minutes that made an idle computer look busy on its own screen.
- * Settings changes, a finished install/sign-in and "Refresh" still probe at
- * once, so only a model added upstream shows up later.
+ * A few file checks while nothing here has changed; otherwise, and once a
+ * day, a whole `serve` process (see `OpenCodeDriver`).
  */
 export const SNAPSHOT_REFRESH_INTERVAL = Duration.minutes(30);
 
@@ -1322,21 +1320,23 @@ export const UnoDriver: ProviderDriver<OpenCodeSettings, UnoDriverEnv> = {
 
       const sortByCatalog = sortUnoModels(unoCatalog);
 
-      const checkProvider = Effect.suspend(() => {
-        const catalog = catalogState.catalog;
-        return checkOpenCodeProviderStatus(
-          effectiveConfig,
-          serverConfig.cwd,
-          currentProcessEnv(),
-          UNO_PRESENTATION,
-        ).pipe(
-          Effect.map(filterUnoModels),
-          Effect.map(filterCuratedUnoModels(catalog)),
-          Effect.map(withCatalogMetadata(catalog, personalCatalog)),
-          Effect.map(sortUnoModels(catalog)),
-          Effect.map(stampIdentity),
-        );
-      }).pipe(Effect.provideService(OpenCodeRuntime, openCodeRuntime));
+      const checkProvider = (reuse: boolean) =>
+        Effect.suspend(() => {
+          const catalog = catalogState.catalog;
+          return checkOpenCodeProviderStatus(
+            effectiveConfig,
+            serverConfig.cwd,
+            currentProcessEnv(),
+            UNO_PRESENTATION,
+            { file: knownModelsFile(serverConfig.providerStatusCacheDir, instanceId), reuse },
+          ).pipe(
+            Effect.map(filterUnoModels),
+            Effect.map(filterCuratedUnoModels(catalog)),
+            Effect.map(withCatalogMetadata(catalog, personalCatalog)),
+            Effect.map(sortUnoModels(catalog)),
+            Effect.map(stampIdentity),
+          );
+        }).pipe(Effect.provideService(OpenCodeRuntime, openCodeRuntime));
 
       const snapshot = yield* makeManagedServerProvider<OpenCodeSettings>({
         getSettings: Effect.succeed(effectiveConfig),
@@ -1355,7 +1355,8 @@ export const UnoDriver: ProviderDriver<OpenCodeSettings, UnoDriverEnv> = {
               ),
             ),
           ),
-        checkProvider,
+        checkProvider: checkProvider(false),
+        checkProviderUnasked: checkProvider(true),
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
       }).pipe(
         Effect.mapError(

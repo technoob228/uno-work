@@ -10,6 +10,7 @@ import { Context, Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from 
 import {
   OpenCodeSettings,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ProviderRuntimeEvent,
   ThreadId,
 } from "@t3tools/contracts";
@@ -33,6 +34,7 @@ interface FakeServer {
   readonly url: string;
   readonly env: NodeJS.ProcessEnv;
   readonly exit: Deferred.Deferred<number>;
+  endedBecause: string | null;
   closed: boolean;
 }
 
@@ -69,6 +71,7 @@ const runtimeDouble: OpenCodeRuntimeShape = {
         url: `http://127.0.0.1:${4400 + fake.servers.length}`,
         env: { ...environment },
         exit: yield* Deferred.make<number>(),
+        endedBecause: null,
         closed: false,
       };
       fake.servers.push(server);
@@ -77,7 +80,11 @@ const runtimeDouble: OpenCodeRuntimeShape = {
           server.closed = true;
         }),
       );
-      return { url: server.url, exitCode: Deferred.await(server.exit) };
+      return {
+        url: server.url,
+        exitCode: Deferred.await(server.exit),
+        endedBecause: Effect.sync(() => server.endedBecause),
+      };
     }),
   connectToOpenCodeServer: () => Effect.die(new Error("per-session servers are not expected here")),
   runOpenCodeCommand: () => Effect.succeed({ stdout: "", stderr: "", code: 0 }),
@@ -102,6 +109,7 @@ const runtimeDouble: OpenCodeRuntimeShape = {
           return { data: { id: input.sessionID } };
         },
         abort: async () => undefined,
+        promptAsync: async () => undefined,
       },
       global: {
         event: async ({ signal }: { signal?: AbortSignal } = {}) => {
@@ -301,6 +309,35 @@ it.effect("resumes the same OpenCode session after the thread was stopped", () =
     yield* adapter.stopSession(ThreadId.make("thread-1"));
     yield* start(adapter, "thread-1", { ...cursor, openCodeSessionId: "ses_gone" });
     assert.equal(fake.creates, 3);
+    yield* adapter.stopAll();
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("a running turn is told when its server was stopped for its memory", () =>
+  Effect.gen(function* () {
+    fake.reset();
+    const adapter = yield* SharedAdapter;
+    const events: ProviderRuntimeEvent[] = [];
+    const collector = yield* Stream.runForEach(adapter.streamEvents, (event) =>
+      Effect.sync(() => events.push(event)),
+    ).pipe(Effect.forkChild);
+
+    yield* start(adapter, "thread-1");
+    yield* adapter.sendTurn({
+      threadId: ThreadId.make("thread-1"),
+      input: "hello",
+      modelSelection: { instanceId: ProviderInstanceId.make("opencode"), model: "acme/one" },
+    });
+    const server = fake.servers[0];
+    assert.ok(server);
+    server.endedBecause = "OpenCode took 4.2 GB of memory, over its limit of 4.0 GB.";
+    yield* Deferred.succeed(server.exit, 0);
+    yield* sleep(20);
+
+    const error = events.find((event) => event.type === "runtime.error");
+    assert.ok(error && error.type === "runtime.error");
+    assert.equal(error.payload.message, server.endedBecause);
+    yield* Fiber.interrupt(collector);
     yield* adapter.stopAll();
   }).pipe(Effect.provide(makeLayer())),
 );

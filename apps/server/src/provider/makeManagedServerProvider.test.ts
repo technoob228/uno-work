@@ -346,6 +346,36 @@ describe("makeManagedServerProvider", () => {
     ),
   );
 
+  it.effect("a heavy check runs only when somebody asks for it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: string[] = [];
+        const check = (name: string) =>
+          Effect.sync(() => {
+            calls.push(name);
+            return refreshedSnapshot;
+          });
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => initialSnapshot,
+          checkProvider: check("asked"),
+          checkProviderUnasked: check("unasked"),
+          refreshInterval: "60 seconds",
+        });
+        // The registry's look at a new instance takes the creation check's answer.
+        yield* provider.refreshUnasked!;
+        assert.deepStrictEqual(calls, ["unasked"]);
+        yield* TestClock.adjust(Duration.seconds(60));
+        yield* provider.refreshUnasked!;
+        assert.deepStrictEqual(calls, ["unasked", "unasked", "unasked"]);
+        yield* provider.refresh;
+        assert.deepStrictEqual(calls, ["unasked", "unasked", "unasked", "asked"]);
+      }),
+    ),
+  );
+
   it.effect("keeps the periodic re-probe cadence while the provider is installed", () =>
     Effect.scoped(
       Effect.gen(function* () {
