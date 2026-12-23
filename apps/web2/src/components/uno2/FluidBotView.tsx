@@ -172,6 +172,15 @@ const STREAM_PAGE_SIZE = 50;
  */
 export const BOT_STICK_TO_END_PX = 80;
 
+/** Far from the end, but it is the content that has grown: the view goes on following it. */
+export function endMovedAway(at: {
+  readonly distance: number;
+  readonly contentChanged: boolean;
+  readonly mode: string;
+}): boolean {
+  return at.mode === "following" && at.contentChanged && at.distance > BOT_STICK_TO_END_PX;
+}
+
 /** A reply being written: its words so far, any 2s interim update, and once landed, its id. */
 interface LiveReply {
   readonly token: number;
@@ -620,7 +629,7 @@ export function FluidBotView(props: {
   const streamInnerRef = useRef<HTMLDivElement | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const lastScrollTopRef = useRef(0);
-  const lastScrollHeightRef = useRef(0);
+  const lastContentHeightRef = useRef(0);
   const [liveReply, setLiveReply] = useState<LiveReply | null>(null);
   const liveTokenRef = useRef(0);
   const pendingDeltasRef = useRef<{ step: number; delta: string }[]>([]);
@@ -732,17 +741,16 @@ export function FluidBotView(props: {
 
   // Instant, never smooth: a smooth scroll passes "far from the end" on its
   // way down, which reads as the person scrolling away.
-  const pinToEnd = useCallback(() => {
-    if (!scrollEl) return;
-    scrollEl.scrollTop = scrollEl.scrollHeight;
-    lastScrollTopRef.current = scrollEl.scrollTop;
-    lastScrollHeightRef.current = scrollEl.scrollHeight;
-  }, [scrollEl]);
+  const pinToEnd = useCallback((el: HTMLDivElement) => {
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    lastContentHeightRef.current = el.scrollHeight;
+  }, []);
   const scrollToEnd = useCallback(() => {
     timelineFollow.followEnd();
     setShowScrollToBottom(false);
-    pinToEnd();
-  }, [pinToEnd, timelineFollow]);
+    if (scrollEl) pinToEnd(scrollEl);
+  }, [pinToEnd, scrollEl, timelineFollow]);
 
   // Reader navigation (wheel, touch, scrollbar, keyboard) lets go of follow.
   useEffect(() => {
@@ -759,16 +767,16 @@ export function FluidBotView(props: {
 
   // Any way the person moves away (wheel, scrollbar, selecting text, keys)
   // lets go once they are more than BOT_STICK_TO_END_PX from the end; only
-  // moving back down near it takes follow back. The talk growing under the view
-  // (a finished task's card in place of its link) is not the person moving: the
-  // browser may report that scroll before the view is pinned again.
+  // moving back down near it takes follow back. The event of our own pin comes a
+  // frame later: if another answer has landed by then (the cards of several tasks
+  // and the bot's words come one after another), the end moved, not the person.
   const handleStreamScroll = useCallback(() => {
     if (!scrollEl) return;
     const distance = distanceFromEnd(scrollEl);
-    const resized = scrollEl.scrollHeight !== lastScrollHeightRef.current;
-    lastScrollHeightRef.current = scrollEl.scrollHeight;
-    if (resized && distance > 1 && timelineFollow.get().mode === "following") {
-      pinToEnd();
+    const contentChanged = scrollEl.scrollHeight !== lastContentHeightRef.current;
+    lastContentHeightRef.current = scrollEl.scrollHeight;
+    if (endMovedAway({ distance, contentChanged, mode: timelineFollow.get().mode })) {
+      pinToEnd(scrollEl);
       return;
     }
     const movedDown = scrollEl.scrollTop > lastScrollTopRef.current + 0.5;
@@ -788,8 +796,10 @@ export function FluidBotView(props: {
   const tailKey = `${botId ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.seq ?? 0}:${unresolvedOptimistic.length}`;
 
   useEffect(() => {
-    if (timelineFollow.get().mode === "following") pinToEnd();
-  }, [pinToEnd, tailKey, timelineFollow]);
+    if (!scrollEl) return;
+    if (timelineFollow.get().mode !== "following") return;
+    pinToEnd(scrollEl);
+  }, [pinToEnd, scrollEl, tailKey, timelineFollow]);
 
   // Keep bottom pinned as Shiki, Mermaid, images or HtmlRenderDocument resize while following.
   useEffect(() => {
@@ -797,7 +807,7 @@ export function FluidBotView(props: {
     if (!scrollEl || !inner || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (timelineFollow.get().mode === "following") {
-        pinToEnd();
+        pinToEnd(scrollEl);
       } else {
         setShowScrollToBottom(distanceFromEnd(scrollEl) > BOT_STICK_TO_END_PX);
       }
