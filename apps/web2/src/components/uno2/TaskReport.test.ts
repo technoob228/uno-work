@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { findTaskGroup, groupKey, groupTasks } from "../../uno2/taskApp.logic";
 import type { BotMessage, BotProfile, BotTask } from "../../uno2/types";
-import { isTaskReport, messageTasks } from "./TaskReport";
+import { isAnswerInWords, isTaskReport, messageTasks } from "./TaskReport";
 
 const bot = { id: "uno", name: "Uno" } as BotProfile;
 const task = (id: string, status: BotTask["status"], extra: Partial<BotTask> = {}): BotTask => ({
@@ -69,6 +69,21 @@ describe("a task in the conversation", () => {
       { report: true, shows: [] },
       { report: true, shows: ["b"] },
     ]);
+  });
+
+  it("a lone answer in words is read whole in the chat, also while it is being redone", () => {
+    const groupOf = (tasks: BotTask[]) => (id: string) =>
+      findTaskGroup(groupTasks([bot], { uno: tasks }), "uno", id);
+    const said = message("m", "system", "a");
+    const words = task("a", "done");
+    expect(isAnswerInWords(said, groupOf([words]))).toBe(true);
+    const again = task("b", "running", { retry_of: "a", created_at: "2026-12-22T09:10:00Z" });
+    expect(isAnswerInWords(said, groupOf([words, again]))).toBe(true);
+    // The bot tells it in its own words, there is a page to open, or it fell: a card.
+    expect(isAnswerInWords({ ...said, text: "" }, groupOf([words]))).toBe(false);
+    const page = task("a", "done", { summary: "Live: https://demo.uno4.me/plan" });
+    expect(isAnswerInWords(said, groupOf([page]))).toBe(false);
+    expect(isAnswerInWords(said, groupOf([task("a", "failed")]))).toBe(false);
   });
 
   it("a scheduled run, a task still at work and one nobody knows keep their words", () => {

@@ -148,6 +148,7 @@ import {
 import { BotShortcutHint } from "./BotShortcutHint";
 import {
   type ChatTasks,
+  isAnswerInWords,
   isTaskReport,
   messageTasks,
   TaskLinks,
@@ -301,7 +302,8 @@ function MessageItem(props: {
   }
 
   const shownTasks = messageTasks(message, props.chatTasks);
-  if (isTaskReport(message, props.chatTasks.groupOf)) {
+  const answer = isAnswerInWords(message, props.chatTasks.groupOf);
+  if (!answer && isTaskReport(message, props.chatTasks.groupOf)) {
     // What came later about the same task shows it: nothing is told twice.
     if (shownTasks.length === 0) return null;
     return (
@@ -373,7 +375,11 @@ function MessageItem(props: {
     }
     return (
       <div data-testid={`bot-message-${message.id}`}>
-        {systemText ? (
+        {/* The engine puts the task's name on top; it is in the link right below. */}
+        {systemText && answer ? (
+          <BotMessageContent text={systemText.replace(/^\*\*[^*\n]+\*\*\n+(?=\S)/, "")} />
+        ) : null}
+        {systemText && !answer ? (
           <div className="mb-2 text-xs text-muted-foreground">
             <BotMessageContent
               text={systemText}
