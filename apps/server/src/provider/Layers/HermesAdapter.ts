@@ -66,7 +66,7 @@ import {
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
 } from "../Errors.ts";
-import { endStartedTurn } from "../startedTurn.ts";
+import { endAcpTurn } from "../startedTurn.ts";
 import { acpPermissionResponse, mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { isUnoBillingFailureReply, normalizeUnoBillingErrorMessage } from "../unoBilling.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
@@ -305,6 +305,10 @@ interface HermesSessionContext {
   /** The prompt holding the prompt lock (interruptTurn may have to drop it). */
   inFlightPrompt: InFlightPrompt | undefined;
   stopped: boolean;
+  /** The agent's process ended by itself: the next message starts a new session (`hasSession`). */
+  agentGone: boolean;
+  /** The turn the person pressed Stop in: whatever its prompt fails with, it was stopped. */
+  stoppedTurnId: TurnId | undefined;
   /** LLM provider the hermes process was started with (env is per process). */
   readonly llmProvider: AssistantLlmProvider;
   /** Hermes' own provider id of that process (`openai-api`, `openai-codex`, the Claude plugin). */
@@ -1150,6 +1154,8 @@ export function makeHermesAdapter(
             lastTurnId: undefined,
             inFlightPrompt: undefined,
             stopped: false,
+            agentGone: false,
+            stoppedTurnId: undefined,
             llmProvider,
             hermesProvider,
             handoffPending: resumeSessionId === undefined || started.sessionId !== resumeSessionId,
@@ -1332,6 +1338,15 @@ export function makeHermesAdapter(
           ctx.notificationFiber = nf;
           sessions.set(input.threadId, ctx);
           sessionScopeTransferred = true;
+          const live = ctx;
+          yield* acp.awaitTermination.pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                live.agentGone = true;
+              }),
+            ),
+            Effect.forkIn(sessionScope),
+          );
 
           yield* offerRuntimeEvent({
             type: "session.started",
@@ -1698,20 +1713,31 @@ export function makeHermesAdapter(
                 resumeCursor: liveCtx.session.resumeCursor,
               };
             }).pipe(
-              endStartedTurn((payload) =>
-                Effect.gen(function* () {
-                  yield* endTurn(liveCtx, turnId);
-                  liveCtx.completedTurnId = turnId;
-                  yield* offerRuntimeEvent({
-                    type: "turn.completed",
-                    ...(yield* makeEventStamp()),
-                    provider: PROVIDER,
-                    threadId: input.threadId,
-                    turnId,
-                    payload,
-                  });
+              endAcpTurn({
+                provider: PROVIDER,
+                agentName: "Hermes",
+                acp: liveCtx.acp,
+                sessionClosed: () => liveCtx.stopped,
+                stoppedByPerson: () => liveCtx.stoppedTurnId === turnId,
+                emitEnd: (payload) =>
+                  Effect.gen(function* () {
+                    yield* endTurn(liveCtx, turnId);
+                    liveCtx.completedTurnId = turnId;
+                    yield* offerRuntimeEvent({
+                      type: "turn.completed",
+                      ...(yield* makeEventStamp()),
+                      provider: PROVIDER,
+                      threadId: input.threadId,
+                      turnId,
+                      payload,
+                    });
+                  }),
+                stopped: () => ({
+                  threadId: input.threadId,
+                  turnId,
+                  resumeCursor: liveCtx.session.resumeCursor,
                 }),
-              ),
+              }),
             );
           }),
         );
@@ -1720,6 +1746,7 @@ export function makeHermesAdapter(
     const interruptTurn: HermesAdapterShape["interruptTurn"] = (threadId) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(threadId);
+        ctx.stoppedTurnId = ctx.inFlightPrompt?.turnId;
         yield* settlePendingApprovalsAsCancelled(ctx.pendingApprovals);
         yield* Effect.ignore(
           ctx.acp.cancel.pipe(
@@ -1840,7 +1867,7 @@ export function makeHermesAdapter(
     const hasSession: HermesAdapterShape["hasSession"] = (threadId) =>
       Effect.gen(function* () {
         const c = sessions.get(threadId);
-        if (c === undefined || c.stopped) return false;
+        if (c === undefined || c.stopped || c.agentGone) return false;
         // Between turns only: a new session replaces it on the next message.
         if (!c.ownerOnly || c.activeTurnId !== undefined) return true;
         return !(yield* closedToOutsiders(threadId, c.inAssistantWorkspace));

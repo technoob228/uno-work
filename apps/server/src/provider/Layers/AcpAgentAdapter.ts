@@ -1422,43 +1422,54 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             return turnResult(liveCtx);
           });
 
+        const whenSessionEnds = (
+          endedCtx: SessionContext,
+          stopped: Effect.Effect<ReturnType<typeof turnResult>>,
+        ) =>
+          Deferred.await(endedCtx.ended).pipe(
+            Effect.flatMap((reason) => {
+              if (reason === undefined) return Effect.succeed(turnResult(endedCtx));
+              // Some agents answer Stop by leaving: nothing broke.
+              if (stoppedByPerson()) return stopped;
+              return Effect.fail(
+                new ProviderAdapterRequestError({
+                  provider: PROVIDER,
+                  method: "session/prompt",
+                  detail: reason,
+                }),
+              );
+            }),
+          );
+
         return yield* withPromptLock(
           input.threadId,
-          requireSession(input.threadId).pipe(
-            Effect.flatMap((liveCtx) =>
-              // The prompt ends with its session, or it would hold the lock
-              // of this chat for an agent that is gone.
-              Effect.raceFirst(
-                runTurn(liveCtx),
-                Deferred.await(liveCtx.ended).pipe(
-                  Effect.flatMap((reason) =>
-                    reason === undefined
-                      ? Effect.succeed(turnResult(liveCtx))
-                      : Effect.fail(
-                          new ProviderAdapterRequestError({
-                            provider: PROVIDER,
-                            method: "session/prompt",
-                            detail: reason,
-                          }),
-                        ),
-                  ),
-                ),
-              ).pipe(
-                endStartedTurn((payload) =>
-                  Effect.gen(function* () {
-                    yield* offerRuntimeEvent({
-                      type: "turn.completed",
-                      ...(yield* makeEventStamp()),
-                      provider: PROVIDER,
-                      threadId: input.threadId,
-                      turnId,
-                      payload,
-                    });
-                  }),
-                ),
+          Effect.suspend(() => {
+            // Another session may be here by now, or none: the agent can die on
+            // the message this one waited for.
+            const liveCtx = sessions.get(input.threadId) ?? ctx;
+            if (liveCtx.stopped) {
+              return whenSessionEnds(liveCtx, Effect.succeed(turnResult(liveCtx)));
+            }
+            // The prompt ends with its session, or it would hold the lock
+            // of this chat for an agent that is gone.
+            return Effect.raceFirst(
+              runTurn(liveCtx),
+              whenSessionEnds(liveCtx, endAsStopped(liveCtx)),
+            ).pipe(
+              endStartedTurn((payload) =>
+                Effect.gen(function* () {
+                  yield* offerRuntimeEvent({
+                    type: "turn.completed",
+                    ...(yield* makeEventStamp()),
+                    provider: PROVIDER,
+                    threadId: input.threadId,
+                    turnId,
+                    payload,
+                  });
+                }),
               ),
-            ),
-          ),
+            );
+          }),
         );
       });
 

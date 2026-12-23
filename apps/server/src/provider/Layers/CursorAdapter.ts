@@ -48,7 +48,7 @@ import {
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
 } from "../Errors.ts";
-import { endStartedTurn } from "../startedTurn.ts";
+import { endAcpTurn } from "../startedTurn.ts";
 import { acpPermissionResponse, mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
@@ -150,6 +150,10 @@ interface CursorSessionContext {
   lastPlanFingerprint: string | undefined;
   activeTurnId: TurnId | undefined;
   stopped: boolean;
+  /** The agent's process ended by itself: the next message starts a new session (`hasSession`). */
+  agentGone: boolean;
+  /** The turn the person pressed Stop in: whatever its prompt fails with, it was stopped. */
+  stoppedTurnId: TurnId | undefined;
   /** Instructions still owed to this ACP session (see harnessInstructions). */
   pendingHarnessInstructions: string | undefined;
 }
@@ -742,6 +746,8 @@ export function makeCursorAdapter(
             lastPlanFingerprint: undefined,
             activeTurnId: undefined,
             stopped: false,
+            agentGone: false,
+            stoppedTurnId: undefined,
             pendingHarnessInstructions:
               resumeSessionId !== undefined && started.sessionId === resumeSessionId
                 ? undefined
@@ -876,6 +882,15 @@ export function makeCursorAdapter(
           ctx.notificationFiber = nf;
           sessions.set(input.threadId, ctx);
           sessionScopeTransferred = true;
+          const live = ctx;
+          yield* acp.awaitTermination.pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                live.agentGone = true;
+              }),
+            ),
+            Effect.forkIn(sessionScope),
+          );
 
           yield* offerRuntimeEvent({
             type: "session.started",
@@ -1037,24 +1052,36 @@ export function makeCursorAdapter(
             resumeCursor: ctx.session.resumeCursor,
           };
         }).pipe(
-          endStartedTurn((payload) =>
-            Effect.gen(function* () {
-              yield* offerRuntimeEvent({
-                type: "turn.completed",
-                ...(yield* makeEventStamp()),
-                provider: PROVIDER,
-                threadId: input.threadId,
-                turnId,
-                payload,
-              });
+          endAcpTurn({
+            provider: PROVIDER,
+            agentName: "Cursor",
+            acp: ctx.acp,
+            sessionClosed: () => ctx.stopped,
+            stoppedByPerson: () => ctx.stoppedTurnId === turnId,
+            emitEnd: (payload) =>
+              Effect.gen(function* () {
+                yield* offerRuntimeEvent({
+                  type: "turn.completed",
+                  ...(yield* makeEventStamp()),
+                  provider: PROVIDER,
+                  threadId: input.threadId,
+                  turnId,
+                  payload,
+                });
+              }),
+            stopped: () => ({
+              threadId: input.threadId,
+              turnId,
+              resumeCursor: ctx.session.resumeCursor,
             }),
-          ),
+          }),
         );
       });
 
     const interruptTurn: CursorAdapterShape["interruptTurn"] = (threadId) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(threadId);
+        ctx.stoppedTurnId = ctx.activeTurnId;
         yield* settlePendingApprovalsAsCancelled(ctx.pendingApprovals);
         yield* settlePendingUserInputsAsEmptyAnswers(ctx.pendingUserInputs);
         yield* Effect.ignore(
@@ -1138,7 +1165,7 @@ export function makeCursorAdapter(
     const hasSession: CursorAdapterShape["hasSession"] = (threadId) =>
       Effect.sync(() => {
         const c = sessions.get(threadId);
-        return c !== undefined && !c.stopped;
+        return c !== undefined && !c.stopped && !c.agentGone;
       });
 
     const stopAll: CursorAdapterShape["stopAll"] = () =>
