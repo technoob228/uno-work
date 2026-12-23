@@ -56,7 +56,7 @@ async function open(input: { computers: FileComputer[]; inCloud: string[] }): Pr
   const stream = await renderToReadableStream(
     <QueryClientProvider client={client}>
       <ComputerFileLocator
-        file={{ id: "tab", name: "delivery-plan.md", path: PATH, kind: "markdown" } as PreviewFile}
+        file={{ id: "tab", name: "delivery-plan.md", path: PATH, kind: "markdown" } as unknown as PreviewFile}
         environmentId={"workshop" as EnvironmentId}
         render={(environmentId) => <p>read from {environmentId}</p>}
       />
