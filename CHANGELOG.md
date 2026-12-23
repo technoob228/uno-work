@@ -8,6 +8,17 @@
 
 ---
 
+## v0.0.231 — 2026-12-23
+
+- **A calmer first run (2.0).** One thought and one button per screen. While Uno sets up your space it asks a few questions made from your own projects and chats, and any of them can be skipped. Then you meet your bots one by one, press a bot's key and the key that calls Uno, and the first chat opens with Uno already listening.
+- **Files in an unsent message survive a reload.** Files and pictures you attached and didn't send are still there after a reload or a restart: up to 50 MB each, for 14 days, only on this device. Signing out clears them.
+- **Reminders and schedules in Tasks (2.0).** Everything a bot does on a schedule is in Tasks and on Home, in your own time, with Open, Run now, Pause and Delete.
+- **A request waits for a day.** A card that asks you to allow something stays open for 24 hours instead of 30 minutes.
+- **After a restart.** A message from Telegram no longer waits three minutes. A card that asks you to allow something works again, or says that the request expired. An automation whose letter was not sent is marked as failed, with the reason. A cut-off answer is marked under your message, also when others were waiting.
+- **Bot memory (2.0).** Old notes that wait for your OK are shown first, with Confirm.
+- **Sample data (2.0).** Samples open only on request, say so on every screen and never touch your computer or your settings.
+- **Faster long chats.** A chat updates its line in the list without reading its whole history.
+
 ## v0.0.230 — 2026-12-23
 
 - **Waiting messages survive a restart.** You write while the agent is busy, and Uno Work restarts or updates: the message is still there and goes once. If nobody can tell whether the agent got it, the chat marks it as not sent, with Send again.
