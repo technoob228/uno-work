@@ -9,6 +9,7 @@
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, SparklesIcon, XIcon } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
+import { botErrorText } from "../../uno2/botErrorText";
 import type { BotDiaryDay, BotWorkspacePulse, MemoryFact, MemoryFactKind } from "../../uno2/types";
 import { useBotMemory, useBotMemoryMutations } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
@@ -291,7 +292,7 @@ export function BotMemoryList(props: {
       toastManager.add({
         type: "error",
         title: "Couldn't tidy memory",
-        description: error instanceof Error ? error.message : String(error),
+        description: botErrorText(error),
       });
     }
   };
@@ -329,7 +330,7 @@ export function BotMemoryList(props: {
               toastManager.add({
                 type: "error",
                 title: "Note not saved",
-                description: error instanceof Error ? error.message : String(error),
+                description: botErrorText(error),
               });
             }
           }}
@@ -366,7 +367,7 @@ export function BotMemoryList(props: {
                         toastManager.add({
                           type: "error",
                           title: "Couldn't forget note",
-                          description: error instanceof Error ? error.message : String(error),
+                          description: botErrorText(error),
                         });
                       });
                     }}

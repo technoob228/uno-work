@@ -123,6 +123,17 @@ describe("desktop Uno account fallback for connectors", () => {
     });
   });
 
+  it("says the account didn't answer, not \"sign in\", when it fails for a signed-in person", async () => {
+    vi.mocked(environmentFetchJson).mockResolvedValueOnce({
+      available: false,
+      reason: "sign_in_required",
+      connectors: [],
+    });
+    vi.mocked(accountTransport).mockReturnValue("work-proxy");
+    vi.mocked(accountRequest).mockRejectedValueOnce(new Error("HTTP 500"));
+    expect((await listConnectors({ environmentId: envId })).reason).toBe("console_unreachable");
+  });
+
   it("falls back to POST/DELETE /api/v1/work/connectors on daemon 409 sign_in_required", async () => {
     vi.mocked(environmentFetchJson)
       .mockRejectedValueOnce(new EnvironmentHttpError(409, "sign_in_required", envId))

@@ -6,12 +6,15 @@
  *
  * @module components/onboarding/canon/CanonAiStep
  */
-import { CheckCircle2Icon, KeyRoundIcon, LogInIcon, PlusIcon } from "lucide-react";
+import { CheckCircle2Icon, ExternalLinkIcon, KeyRoundIcon, LogInIcon, PlusIcon } from "lucide-react";
 
+import { consoleLinks } from "../../../account/accountOverview";
+import { openInNewTab } from "../../../navigation/useOpenApp";
 import {
   CANON_AI_FAMILIES,
   type CanonAiFamily,
   type CanonAiSourceRow,
+  type UnoAiState,
 } from "../../../uno2/onboarding/canon/canonFlow";
 import type { AiRowWaits } from "../../../uno2/aiRowWaits";
 import { Skeleton } from "../../ui/skeleton";
@@ -39,8 +42,36 @@ function StillChecking(props: { readonly text: string | undefined }) {
   );
 }
 
+function UnoAiMark(props: { readonly state: UnoAiState; readonly onRecheck: () => void }) {
+  if (props.state === "ready") return <ReadyMark />;
+  if (props.state === "checking") {
+    // The same grey as the rows below: the whole list settles in one look.
+    return <Skeleton className="h-4 w-16 rounded" aria-label="Checking your plan" />;
+  }
+  // Plans live in the console: a new tab, so the setup stays where it is. Coming
+  // back re-asks the account by itself (the queries refetch on window focus).
+  if (props.state === "none") {
+    return (
+      <QuietButton
+        onClick={() => openInNewTab(consoleLinks.plans)}
+        data-testid="canon-ai-uno-plans"
+      >
+        See plans
+        <ExternalLinkIcon />
+      </QuietButton>
+    );
+  }
+  return (
+    <QuietButton onClick={props.onRecheck} data-testid="canon-ai-uno-retry">
+      Try again
+    </QuietButton>
+  );
+}
+
 export function CanonAiStep(props: {
-  readonly unoAi: { readonly ready: boolean; readonly line: string; readonly loading?: boolean };
+  readonly unoAi: { readonly state: UnoAiState; readonly line: string };
+  /** Asks the account about the plan once more. */
+  readonly onRecheck: () => void;
   readonly sources: readonly CanonAiSourceRow[];
   /** Rows not settled yet: neither "Connect" nor "Ready" is known. */
   readonly waits?: AiRowWaits;
@@ -52,26 +83,22 @@ export function CanonAiStep(props: {
     <div className="flex flex-col gap-7" data-testid="canon-step-ai">
       <CanonStepTitle
         title="Connect your AI"
-        lead="Your bots think with it. Uno AI comes with your plan. Add the subscription you already pay for, and bots use it for code and hard tasks."
+        lead={
+          props.unoAi.state === "none"
+            ? "Your bots think with it. Add the subscription you already pay for, or an API key."
+            : "Your bots think with it. Uno AI comes with your plan. Add the subscription you already pay for, and bots use it for code and hard tasks."
+        }
       />
 
-      <Uno2Section label="Included in your plan" testId="canon-ai-uno">
+      <Uno2Section
+        label={props.unoAi.state === "ready" ? "Included in your plan" : "Your Uno account"}
+        testId="canon-ai-uno"
+      >
         <Uno2Row
           leading={<ProviderLogo family="uno" />}
           title="Uno AI"
           description={props.unoAi.line}
-          trailing={
-            props.unoAi.ready ? (
-              <ReadyMark />
-            ) : props.unoAi.loading ? (
-              <Skeleton className="h-4 w-16 rounded" />
-            ) : (
-              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <StatusDot tone="off" />
-                Not in your plan
-              </span>
-            )
-          }
+          trailing={<UnoAiMark state={props.unoAi.state} onRecheck={props.onRecheck} />}
         />
       </Uno2Section>
 

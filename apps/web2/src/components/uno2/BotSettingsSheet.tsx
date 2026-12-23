@@ -18,6 +18,7 @@
  */
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import type { BotProfile } from "../../uno2/types";
 import { useBotMutations } from "../../uno2/useUno2Data";
 import { Sheet, SheetPanel, SheetPopup, SheetTitle } from "../ui/sheet";
@@ -46,8 +47,6 @@ function resolveInitialTab(part: BotSettingsPart | null | undefined): BotSetting
   if (part === "schedules") return "schedules";
   return "role";
 }
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function BotIdentity(props: { readonly bot: BotProfile }) {
   const { bot } = props;
@@ -210,10 +209,10 @@ export function BotSettingsSheet(props: {
     <Sheet open={effectiveOpen} onOpenChange={handleOpenChange}>
       <SheetPopup
         side="right"
-        className="w-[min(46rem,82vw)] max-w-none"
+        className="w-[min(46rem,82vw)] max-w-none max-sm:col-span-full max-sm:w-full max-sm:border-s-0"
         data-testid="bot-settings-sheet"
       >
-        <SheetPanel className="px-6 pt-6 pb-8">
+        <SheetPanel className="px-6 pt-6 pb-8 max-sm:px-4">
           <SheetTitle className="sr-only">
             {props.bot ? `${props.bot.name} settings` : "Bot settings"}
           </SheetTitle>

@@ -16,6 +16,7 @@ import { DicesIcon } from "lucide-react";
 import { type FormEvent, type ReactElement, useEffect, useState } from "react";
 
 import { botRulesFromSetup, isTalkRole, type AiRole } from "../../uno2/aiSetup.logic";
+import { botErrorText } from "../../uno2/botErrorText";
 import { useAccountAiSetup } from "../../uno2/useAiSetup";
 import { useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -32,7 +33,7 @@ import {
 import { PrimaryButton, QuietButton } from "./uno2Layout";
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return botErrorText(error);
 }
 
 /** The name field and Create; `onCreated` gets the new bot's id. */

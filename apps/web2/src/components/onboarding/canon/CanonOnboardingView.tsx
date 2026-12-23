@@ -12,6 +12,7 @@ import {
   CANON_STEPS,
   type CanonGateInput,
   type CanonStepId,
+  aiStepHint,
   canLeaveStep,
   canonStepIndex,
   canReachStep,
@@ -51,7 +52,7 @@ function footerFor(props: CanonOnboardingViewProps): {
     case "ai":
       return {
         label: "Continue",
-        hint: props.gate.aiReady ? null : "Connect one AI to continue",
+        hint: aiStepHint(props.ai.unoAi.state, props.gate.aiReady),
         busy: false,
       };
     case "computers":

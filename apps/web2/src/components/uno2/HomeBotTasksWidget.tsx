@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { botErrorText } from "../../uno2/botErrorText";
 import { describeCron, formatRelativeTime } from "../../uno2/botSchedules.logic";
 import { synthesizeHumanTasks, useHumanTaskActions, useHumanTasks } from "../../uno2/humanTasksApi";
 import { requestNewTaskHint } from "../../uno2/newTaskHint";
@@ -230,7 +231,7 @@ function GroupHeading(props: { readonly children: string; readonly count?: numbe
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return botErrorText(error);
 }
 
 /** The same choices as on the task's page, one click away. */

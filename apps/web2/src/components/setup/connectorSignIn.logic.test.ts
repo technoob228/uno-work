@@ -36,9 +36,10 @@ describe("connectorsGate", () => {
 
   it("a console without the Mac routes yet, the console down, no answer: no false Sign in", () => {
     expect(connectorsGate({ available: false, reason: "console_outdated" })).toBe("outdated");
-    expect(connectorsGate({ available: false, reason: "console_unreachable" })).toBe("soon");
-    expect(connectorsGate({ available: false, reason: "unavailable" })).toBe("soon");
-    expect(connectorsGate(undefined)).toBe("soon");
+    expect(connectorsGate({ available: false, reason: "console_unreachable" })).toBe("unreachable");
+    expect(connectorsGate({ available: false, reason: "unavailable" })).toBe("unreachable");
+    expect(connectorsGate({ available: false, reason: "something_new" })).toBe("soon");
+    expect(connectorsGate(undefined)).toBe("checking");
   });
 });
 

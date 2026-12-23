@@ -49,6 +49,7 @@ import { computerFileTab } from "../navigation/useOpenComputerFile";
 import { findComputerWithFile, useFileComputers } from "../navigation/useFileComputers";
 import { cloudOnlyKey, cloudProjectForPath } from "../components/files2/cloudProjects";
 import { cloudProjectsQueryOptions } from "../components/files2/useCloudProjects";
+import { botErrorText } from "../uno2/botErrorText";
 import { getSharedFluidBotsClient } from "../uno2/fluidBotsClient";
 import type { PinnedItem } from "../uno2/types";
 import { DEFAULT_BOT_ID, readLastBotId, uno2QueryKeys } from "../uno2/useUno2Data";
@@ -221,7 +222,7 @@ export function useOpenPinnedItem(): (item: PinnedItem) => void {
               toastManager.add({
                 type: "error",
                 title: "Couldn't open the doc",
-                description: error instanceof Error ? error.message : String(error),
+                description: botErrorText(error),
               }),
             );
           return;

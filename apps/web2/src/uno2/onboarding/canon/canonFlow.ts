@@ -20,6 +20,7 @@ import {
   type OnboardingScanManifestV1,
   type OnboardingScannedProject,
 } from "../onboardingContract";
+import { AccountSignInRequiredError } from "../../../account/unoAccount";
 import type { OnboardingReviewSelections } from "../onboardingApply";
 import {
   existingMainBot,
@@ -99,6 +100,39 @@ export function canonAiReady(input: {
   readonly sources: readonly Pick<CanonAiSourceRow, "state">[];
 }): boolean {
   return input.unoAiReady || input.sources.some((s) => s.state === "ready");
+}
+
+/**
+ * What the Uno AI row knows. "Not in your plan" is said only after the account
+ * answered: a lost sign-in or a silent account is not a missing plan.
+ */
+export type UnoAiState = "ready" | "checking" | "signed-out" | "unreachable" | "none";
+
+export function unoAiState(input: {
+  readonly ready: boolean;
+  /** The account's plan and balance are still being asked. */
+  readonly pending: boolean;
+  /** The first error of the two questions, if any. */
+  readonly error: unknown;
+}): UnoAiState {
+  if (input.ready) return "ready";
+  if (input.error instanceof AccountSignInRequiredError) return "signed-out";
+  if (input.error) return "unreachable";
+  return input.pending ? "checking" : "none";
+}
+
+/** The row's words for every state but `ready`, which has its own hours line. */
+export const UNO_AI_STATE_LINE: Readonly<Record<Exclude<UnoAiState, "ready">, string>> = {
+  checking: "Checking your plan…",
+  "signed-out": "You're signed out of Uno. Reload the page to sign in again.",
+  unreachable: "Your Uno account didn't answer.",
+  none: "Not in your plan. Connect a subscription or an API key below.",
+};
+
+/** Why Continue is closed on the AI step. */
+export function aiStepHint(state: UnoAiState, aiReady: boolean): string | null {
+  if (aiReady) return null;
+  return state === "checking" ? "Checking your plan…" : "Connect one AI to continue";
 }
 
 /** Subscription families still missing (the row shows a Connect button). */

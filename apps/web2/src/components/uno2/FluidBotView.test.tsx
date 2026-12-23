@@ -197,7 +197,8 @@ describe("FluidBotView", () => {
     );
     expect(html).toContain('data-testid="bot-service-error"');
     expect(html).toContain("Couldn&#x27;t reach your bots.");
-    expect(html).toContain("HTTP 503: upstream unavailable");
+    expect(html).toContain("Uno isn’t answering right now.");
+    expect(html).not.toContain("HTTP 503");
     expect(html).toContain('data-testid="bot-retry"');
     expect(html).toContain("Try again");
     expect(html).not.toContain('data-testid="bot-service-unreachable"');

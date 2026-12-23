@@ -53,7 +53,7 @@ export function BotReviewPill(props: {
       title={props.reviewOpen ? "Back" : "Tasks of this bot"}
       // ui-primitives-ok: a status pill in the header
       className={cn(
-        "no-drag inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
+        "no-drag ml-auto inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
         props.reviewOpen
           ? "border-border bg-secondary font-medium text-foreground"
           : "border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",

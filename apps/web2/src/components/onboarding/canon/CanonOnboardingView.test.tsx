@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { UNO_AI_STATE_LINE } from "../../../uno2/onboarding/canon/canonFlow";
 import { CanonComputersStep } from "./CanonComputersStep";
 import { CANON_FIXTURE_SCREENS, canonFixture } from "./canonFixtures";
 import { CanonOnboardingView } from "./CanonOnboardingView";
@@ -82,6 +83,19 @@ describe("canonical setup screens", () => {
     const one = step({ waits: { gemini: "checking" } });
     expect(one).toContain("canon-ai-connect-chatgpt");
     expect(row(one, "canon-ai-gemini")).toContain("Still checking");
+  });
+
+  it("without a plan, step 1 leads to the plans; with one, it doesn't", () => {
+    const fixture = canonFixture("ai", { desktop: false, advanced: null });
+    const html = render(
+      <CanonOnboardingView
+        {...fixture}
+        ai={{ ...fixture.ai, unoAi: { state: "none", line: UNO_AI_STATE_LINE.none } }}
+      />,
+    );
+    expect(html).toContain('data-testid="canon-ai-uno-plans"');
+    expect(html).toContain("Not in your plan");
+    expect(screen("ai")).not.toContain("See plans");
   });
 
   it("step 2 shows resources and temporary computers on, with no question", () => {

@@ -25,6 +25,7 @@ import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { APP_DISPLAY_NAME } from "../branding";
 import { hideBootShell } from "../lib/bootShell";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
+import { PageNotFound } from "../components/RouteDeadEnd";
 import { DevModeSync } from "../components/DevModeSync";
 import { SplashScreen } from "../components/SplashScreen";
 import { StaleBundleNotice } from "../components/StaleBundleNotice";
@@ -217,6 +218,7 @@ export const Route = createRootRouteWithContext<{
   pendingMs: 0,
   pendingMinMs: 0,
   errorComponent: RootRouteErrorView,
+  notFoundComponent: PageNotFound,
   head: () => ({
     meta: [{ name: "title", content: APP_DISPLAY_NAME }],
   }),
