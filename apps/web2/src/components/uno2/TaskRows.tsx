@@ -121,7 +121,11 @@ export function LaterWordsRow(props: { readonly entry: LaterEntry; readonly hide
               Not needed
             </TextAction>
           </div>
-          <FeedbackBox placeholder="Say what to do with it…" busy={busy} onSend={start} />
+          <FeedbackBox
+            placeholder="Say what to do with it…"
+            busy={busy}
+            onSend={async (words) => ((await start(words)) ? "sent" : "failed")}
+          />
         </div>
       ) : null}
     </li>

@@ -28,7 +28,7 @@ function hostnameOf(rawUrl: string): string {
 export function SummonRichCards(props: {
   readonly cards: readonly JarvisRichCard[];
   readonly busy?: boolean;
-  readonly onChooseOption: (answer: string) => void;
+  readonly onChooseOption: (answer: string, label: string) => void;
 }) {
   const [chosenById, setChosenById] = useState<Readonly<Record<string, string>>>({});
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export function SummonRichCards(props: {
           }));
           return (
             <div key={card.id} data-testid="summon-choice-card" className={CARD_CLASS}>
-              <div className="mb-2 text-[0.8125rem] font-medium text-foreground">
+              <div className="mb-2 text-[0.8125rem] font-medium whitespace-pre-line text-foreground">
                 {card.question}
               </div>
               <ChoiceOptions
@@ -59,7 +59,7 @@ export function SummonRichCards(props: {
                 onChoose={(option) => {
                   const answer = choiceAnswer(option);
                   setChosenById((prev) => ({ ...prev, [card.id]: answer }));
-                  props.onChooseOption(answer);
+                  props.onChooseOption(answer, option.label);
                 }}
               />
             </div>

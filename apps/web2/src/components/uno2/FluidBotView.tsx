@@ -43,6 +43,7 @@ import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
 import { botErrorText as errorText } from "../../uno2/botErrorText";
+import { questionOfCard } from "../../uno2/questionNumber";
 import {
   clearBotAwaitingReply,
   dedupeChoiceCardText,
@@ -1110,11 +1111,6 @@ export function FluidBotView(props: {
     }
   }, [botId]);
 
-  const steer = async (taskId: string, text: string) => {
-    if (!botId) return;
-    await steerTask.mutateAsync({ botId, taskId, input: { text } });
-  };
-
   const stopTask = async (task: BotTask) => {
     if (!botId) return;
     try {
@@ -1140,7 +1136,13 @@ export function FluidBotView(props: {
       timelineFollow.followEnd();
       if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
       try {
-        await steer(card.task_id, answer);
+        if (botId) {
+          await steerTask.mutateAsync({
+            botId,
+            taskId: card.task_id,
+            input: { text: answer, question_id: questionOfCard(card) },
+          });
+        }
       } catch (error) {
         removeOptimisticUserMessage(optimisticId);
         toastManager.add({

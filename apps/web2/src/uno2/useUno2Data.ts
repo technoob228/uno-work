@@ -48,6 +48,7 @@ import type {
   UpdateBotScheduleInput,
   VoiceInterimUpdate,
 } from "./types";
+import { questionOver } from "./questionNumber";
 import { refreshWorkspaceUI } from "./workspaceUiStore";
 
 export {
@@ -356,6 +357,17 @@ export function useBotMutations() {
     ]);
   };
 
+  const refreshTask = async (botId: string) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botBursts(botId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
+    ]);
+  };
+
   const createBot = useMutation({
     mutationFn: (input: CreateBotInput) => client.createBot(input),
     onSuccess: async (bot) => {
@@ -455,15 +467,10 @@ export function useBotMutations() {
       readonly taskId: string;
       readonly input: SteerTaskInput;
     }) => client.steerTask(botId, taskId, input),
-    onSuccess: async (_res, vars) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(vars.botId) }),
-        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(vars.botId) }),
-        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botBursts(vars.botId) }),
-        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
-        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard }),
-        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
-      ]);
+    onSuccess: (_res, vars) => refreshTask(vars.botId),
+    // The question on screen is over: show what the task asks now.
+    onError: (error, vars) => {
+      if (questionOver(error)) void refreshTask(vars.botId);
     },
   });
 
@@ -515,8 +522,17 @@ export function useBotInboxMutations() {
       readonly botId: string;
       readonly taskId: string;
       readonly text: string;
-    }) => getSharedFluidBotsClient().steerTask(vars.botId, vars.taskId, { text: vars.text }),
+      /** The question the words are for, when the service named it. */
+      readonly question?: string | undefined;
+    }) =>
+      getSharedFluidBotsClient().steerTask(vars.botId, vars.taskId, {
+        text: vars.text,
+        ...(vars.question ? { question_id: vars.question } : {}),
+      }),
     onSuccess: (_task, vars) => refresh(vars.botId),
+    onError: (error, vars) => {
+      if (questionOver(error)) void refresh(vars.botId);
+    },
   });
 
   return { dismiss, answer };

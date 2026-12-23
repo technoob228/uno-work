@@ -21,6 +21,8 @@
 import type { InboxItemKind } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
+import { answersInWords } from "../uno2/questionNumber";
+
 const STORAGE_KEY = "uno:inbox-system-notifications";
 const ASKED_KEY = "uno:inbox-system-notifications-asked";
 
@@ -273,8 +275,11 @@ export function showSystemNotification(input: {
     return;
   }
   try {
-    const body = systemNotificationBody(input.kind, input.body);
-    const notification = new window.Notification(input.title, {
+    const { title, body } = answersInWords({
+      title: input.title,
+      body: systemNotificationBody(input.kind, input.body),
+    });
+    const notification = new window.Notification(title, {
       ...(body ? { body } : {}),
       tag: input.tag,
     });
