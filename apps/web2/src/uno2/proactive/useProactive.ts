@@ -19,6 +19,7 @@ import {
   PROACTIVE_LAST_VISIT_KEY,
   type ProactiveSettingsPatch,
 } from "./proactiveContract";
+import { ownStorage } from "../ownStorage";
 
 export const proactiveQueryKeys = {
   settings: ["uno2", "proactive", "settings"] as const,
@@ -39,7 +40,7 @@ export const proactiveQueryKeys = {
 
 function readStorage(key: string): string | null {
   try {
-    return typeof window !== "undefined" ? (window.localStorage?.getItem(key) ?? null) : null;
+    return ownStorage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -47,7 +48,7 @@ function readStorage(key: string): string | null {
 
 function writeStorage(key: string, value: string): void {
   try {
-    if (typeof window !== "undefined") window.localStorage?.setItem(key, value);
+    ownStorage()?.setItem(key, value);
   } catch {
     // ignore storage failures
   }

@@ -31,6 +31,7 @@ import {
 } from "../documentBuffer/liveDocumentEditor";
 import { useBotReviewPanelStore } from "../uno2/botReviewPanelStore";
 import { getSharedFluidBotsClient } from "../uno2/fluidBotsClient";
+import { ownStorage } from "../uno2/ownStorage";
 import type { BotDoc, BotDocSummary, BotProfile } from "../uno2/types";
 import { LAST_BOT_STORAGE_KEY, uno2QueryKeys } from "../uno2/useUno2Data";
 import { botIdFromPathname } from "../uno2/workHotkeys";
@@ -46,7 +47,7 @@ import { answerPillCommand, setGrammarContextProvider } from "./spokenPhrase";
 
 function lastBotId(): string | null {
   try {
-    return window.localStorage.getItem(LAST_BOT_STORAGE_KEY);
+    return ownStorage()?.getItem(LAST_BOT_STORAGE_KEY) ?? null;
   } catch {
     return null;
   }

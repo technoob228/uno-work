@@ -16,6 +16,7 @@ import { GLOBAL_SCOPE_KEY, scopeOfKey } from "./previewTabScopes";
 // Только тип: значение из PreviewPaneContext здесь импортировать нельзя —
 // контекст сам импортирует этот модуль, и вышел бы цикл на уровне значений.
 import type { PreviewFile } from "./PreviewPaneContext";
+import { ownStorage } from "../../uno2/ownStorage";
 
 const STORAGE_KEY = "uno_preview_tabs_v1";
 const MAX_TABS_PER_BUCKET = 20;
@@ -76,7 +77,7 @@ export function restoreTabs(buckets: PersistedTabBuckets): Record<string, Previe
 export function readPersistedTabs(): PersistedTabBuckets {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = ownStorage()?.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (typeof parsed !== "object" || parsed === null) return {};
@@ -101,10 +102,10 @@ export function writePersistedTabs(buckets: PersistedTabBuckets): void {
   if (typeof window === "undefined") return;
   try {
     if (Object.keys(buckets).length === 0) {
-      window.localStorage.removeItem(STORAGE_KEY);
+      ownStorage()?.removeItem(STORAGE_KEY);
       return;
     }
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(buckets));
+    ownStorage()?.setItem(STORAGE_KEY, JSON.stringify(buckets));
   } catch {
     // Приватный режим/переполненный storage — вкладки просто не переживут перезагрузку.
   }
@@ -121,7 +122,7 @@ const PINNED_OPEN_STORAGE_KEY = "uno_preview_pinned_open_v2";
 export function readPinnedPanelOpen(): boolean {
   if (typeof window === "undefined") return false;
   try {
-    return window.localStorage.getItem(PINNED_OPEN_STORAGE_KEY) === "1";
+    return ownStorage()?.getItem(PINNED_OPEN_STORAGE_KEY) === "1";
   } catch {
     return false;
   }
@@ -130,8 +131,8 @@ export function readPinnedPanelOpen(): boolean {
 export function writePinnedPanelOpen(open: boolean): void {
   if (typeof window === "undefined") return;
   try {
-    if (open) window.localStorage.setItem(PINNED_OPEN_STORAGE_KEY, "1");
-    else window.localStorage.removeItem(PINNED_OPEN_STORAGE_KEY);
+    if (open) ownStorage()?.setItem(PINNED_OPEN_STORAGE_KEY, "1");
+    else ownStorage()?.removeItem(PINNED_OPEN_STORAGE_KEY);
   } catch {
     // Приватный режим — закреплённая панель просто не переживёт перезагрузку.
   }

@@ -8,6 +8,7 @@
  * @module uno2/taskLine.logic
  */
 import { type TaskAppGroup, tryingAgain } from "./taskApp.logic";
+import { ownStorage } from "./ownStorage";
 
 export interface TaskLine {
   readonly text: string;
@@ -96,9 +97,7 @@ const SEEN_LIMIT = 100;
 
 export function readSeenFailures(botId: string): ReadonlySet<string> {
   try {
-    const parsed: unknown = JSON.parse(
-      globalThis.localStorage?.getItem(SEEN_KEY_PREFIX + botId) ?? "[]",
-    );
+    const parsed: unknown = JSON.parse(ownStorage()?.getItem(SEEN_KEY_PREFIX + botId) ?? "[]");
     return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : []);
   } catch {
     return new Set();
@@ -112,7 +111,7 @@ export function rememberSeenFailures(
 ): ReadonlySet<string> {
   const next = [...new Set([...seen, ...ids])].slice(-SEEN_LIMIT);
   try {
-    globalThis.localStorage?.setItem(SEEN_KEY_PREFIX + botId, JSON.stringify(next));
+    ownStorage()?.setItem(SEEN_KEY_PREFIX + botId, JSON.stringify(next));
   } catch {
     // Private mode or a full disk: seen for this visit only.
   }

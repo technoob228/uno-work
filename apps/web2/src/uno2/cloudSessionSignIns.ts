@@ -7,12 +7,13 @@
  * @module uno2/cloudSessionSignIns
  */
 import { create } from "zustand";
+import { ownStorage } from "./ownStorage";
 
 const STORAGE_KEY = "uno2.cloudSessionSignIns";
 
 function readStoredIds(): readonly string[] {
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+    const raw = ownStorage()?.getItem(STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
   } catch {
@@ -22,7 +23,7 @@ function readStoredIds(): readonly string[] {
 
 function writeStoredIds(ids: readonly string[]) {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(ids));
+    ownStorage()?.setItem(STORAGE_KEY, JSON.stringify(ids));
   } catch {
     // Private mode: the ids live for this tab only.
   }

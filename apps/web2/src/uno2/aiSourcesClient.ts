@@ -31,7 +31,7 @@ import type {
 } from "./types";
 import { isCloudSessionSource } from "./cloudSession.logic";
 import type { ClientTransportMode } from "./fluidBotsClient";
-import { samplesAllowed } from "./sampleData";
+import { samplesAllowed, samplesOnly } from "./sampleData";
 
 export const AI_SOURCES_ROLES: readonly AISourceRole[] = ["voice", "coder", "deep", "distill"];
 
@@ -814,15 +814,15 @@ export function createAISourcesClient(options: AISourcesClientOptions = {}): AIS
   const envUrl = (
     import.meta.env as Record<string, string | undefined> | undefined
   )?.VITE_AI_SOURCES_URL?.trim();
-  const baseUrl =
-    options.baseUrl !== undefined
-      ? options.baseUrl?.trim().replace(/\/+$/, "") || null
-      : envUrl?.replace(/\/+$/, "") || null;
+  // `?demo=1`: sample accounts only, nothing is read from or written to the real ones.
+  const samples = samplesOnly();
+  const setUpUrl = options.baseUrl !== undefined ? options.baseUrl?.trim() : envUrl;
+  const baseUrl = samples ? null : setUpUrl?.replace(/\/+$/, "") || null;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const fallbackToDemo = options.fallbackToDemo ?? samplesAllowed();
+  const fallbackToDemo = samples || (options.fallbackToDemo ?? samplesAllowed());
   const useAccount = options.useAccountRequest ?? true;
   const demo = createDemoAISourcesStore();
-  const liveAccount = () => useAccount && accountTransport() !== "none";
+  const liveAccount = () => !samples && useAccount && accountTransport() !== "none";
   let mode: ClientTransportMode = baseUrl || liveAccount() || !fallbackToDemo ? "live" : "demo";
 
   const callApi = async <T>(

@@ -122,7 +122,7 @@ import { useChatDockInset } from "../chat/useChatDockInset";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset, useOptionalSidebar } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
-import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAccessKey";
+import { BotAccessKeyCard, BotAccessKeyDialog } from "./BotAccessKey";
 import { BotCards, type BotPromptSender, choiceAnswer } from "./BotCards";
 import { BotModelLine } from "./AiModelPicker";
 import { BotComposer, StarterPrompts } from "./BotComposer";
@@ -496,12 +496,10 @@ export function FluidBotView(props: {
     authRequired,
     keyRejected,
     baseUrl,
-    mode,
     hasApiKey,
   } = useFluidBots();
   const { reload } = useFluidBotsAccessKey();
   const viaProxy = isProxyBotsBaseUrl(baseUrl);
-  const showingSamples = Boolean(baseUrl) && mode === "demo" && !isLoading && !isError;
 
   const activeBot: BotProfile | null = useMemo(() => {
     const requested = props.botId ? bots.find((bot) => bot.id === props.botId) : undefined;
@@ -1620,22 +1618,6 @@ export function FluidBotView(props: {
                 find.bar ? "pt-16" : "pt-6",
               )}
             >
-              {showingSamples ? (
-                <p
-                  className="text-center text-xs text-muted-foreground"
-                  data-testid="bot-service-unreachable"
-                >
-                  Can't reach {viaProxy ? "your bots" : botServiceHost(baseUrl)} — showing sample
-                  bots.{" "}
-                  <TextAction
-                    className="inline"
-                    disabled={isFetching}
-                    onClick={() => void reload()}
-                  >
-                    Try again
-                  </TextAction>
-                </p>
-              ) : null}
               {isLoading ? null : connecting && !activeBot ? (
                 <div
                   className="mx-auto mt-[18vh] flex max-w-[360px] flex-col items-center gap-2 text-center"

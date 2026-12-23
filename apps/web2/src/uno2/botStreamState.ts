@@ -9,6 +9,7 @@
  * @module uno2/botStreamState
  */
 import type { BotBurst, BotCard, BotMessage, BotStreamResponse, BotTask } from "./types";
+import { ownStorage } from "./ownStorage";
 
 // ── Optimistic user messages ─────────────────────────────────────────────────
 
@@ -378,7 +379,7 @@ export const HOME_DRAFT_ID = "home:message";
 export function readBotDraft(botId: string | null): string {
   if (!botId || typeof window === "undefined") return "";
   try {
-    return window.localStorage?.getItem(`${BOT_DRAFT_KEY_PREFIX}${botId}`) ?? "";
+    return ownStorage()?.getItem(`${BOT_DRAFT_KEY_PREFIX}${botId}`) ?? "";
   } catch {
     return "";
   }
@@ -388,8 +389,8 @@ export function writeBotDraft(botId: string | null, draft: string): void {
   if (!botId || typeof window === "undefined") return;
   try {
     const key = `${BOT_DRAFT_KEY_PREFIX}${botId}`;
-    if (draft) window.localStorage?.setItem(key, draft);
-    else window.localStorage?.removeItem(key);
+    if (draft) ownStorage()?.setItem(key, draft);
+    else ownStorage()?.removeItem(key);
   } catch {
     // ignore storage errors
   }

@@ -13,6 +13,7 @@
  */
 import { accountRequest, accountTransport } from "../../account/unoAccount";
 import { type FluidBotsClient, getSharedFluidBotsClient } from "../fluidBotsClient";
+import { samplesOnly } from "../sampleData";
 import {
   type AwaySummary,
   createDefaultProactiveSettings,
@@ -30,12 +31,13 @@ import {
   type ProactiveSettingsPatch,
   type ProactiveSettingsResponse,
 } from "./proactiveContract";
+import { ownStorage } from "../ownStorage";
 
 const DEFAULT_PROXY_PREFIX = "/api/v1/work/proactive";
 
 function readStorage(key: string): string | null {
   try {
-    return typeof window !== "undefined" ? (window.localStorage?.getItem(key) ?? null) : null;
+    return ownStorage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -43,7 +45,7 @@ function readStorage(key: string): string | null {
 
 function writeStorage(key: string, value: string): void {
   try {
-    if (typeof window !== "undefined") window.localStorage?.setItem(key, value);
+    ownStorage()?.setItem(key, value);
   } catch {
     // Private browsing or quota full — ignore silently.
   }
@@ -60,6 +62,7 @@ function normalizeBaseUrl(raw: string | null | undefined): string | null {
  * default account proxy (`/api/v1/work/proactive/*`).
  */
 export function resolveProactiveDirectBaseUrl(explicit?: string | null): string | null {
+  if (samplesOnly()) return null;
   if (explicit !== undefined) return normalizeBaseUrl(explicit);
   const stored = normalizeBaseUrl(readStorage(PROACTIVE_URL_STORAGE_KEY));
   if (stored) return stored;

@@ -37,6 +37,7 @@ import {
 } from "../../blocks/sidebarRow";
 import { cn } from "../../lib/utils";
 import { FILE_KIND_ICON, FILE_KIND_TINT } from "../files/fileTypes";
+import { ownStorage } from "../../uno2/ownStorage";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BotMonogram } from "../uno2/uno2Layout";
 import type { FinderViewMode, PlaceEntry } from "./finderModel";
@@ -46,7 +47,7 @@ import type { FinderItem, FinderProject } from "./useFinderData";
 
 function readStored(key: string): string | null {
   try {
-    return window.localStorage.getItem(key);
+    return ownStorage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -54,7 +55,7 @@ function readStored(key: string): string | null {
 
 function writeStored(key: string, value: string) {
   try {
-    window.localStorage.setItem(key, value);
+    ownStorage()?.setItem(key, value);
   } catch {
     // Private mode: the choice lasts for this visit.
   }

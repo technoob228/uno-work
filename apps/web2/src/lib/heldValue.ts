@@ -14,6 +14,7 @@
  * Values must be JSON (they are cached for the next start).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ownStorage } from "../uno2/ownStorage";
 
 const CACHE_PREFIX = "uno-work:held:";
 
@@ -30,9 +31,9 @@ export function pickShownValue<T>(input: {
 }
 
 function readCached<T>(cacheKey: string | null): T | undefined {
-  if (!cacheKey || typeof localStorage === "undefined") return undefined;
+  if (!cacheKey) return undefined;
   try {
-    const raw = localStorage.getItem(CACHE_PREFIX + cacheKey);
+    const raw = ownStorage()?.getItem(CACHE_PREFIX + cacheKey) ?? null;
     return raw === null ? undefined : (JSON.parse(raw) as T);
   } catch {
     return undefined;
@@ -40,11 +41,12 @@ function readCached<T>(cacheKey: string | null): T | undefined {
 }
 
 function writeCached(cacheKey: string | null, value: unknown): void {
-  if (!cacheKey || typeof localStorage === "undefined") return;
+  if (!cacheKey) return;
   try {
     const next = JSON.stringify(value);
-    if (localStorage.getItem(CACHE_PREFIX + cacheKey) !== next) {
-      localStorage.setItem(CACHE_PREFIX + cacheKey, next);
+    const storage = ownStorage();
+    if (storage && storage.getItem(CACHE_PREFIX + cacheKey) !== next) {
+      storage.setItem(CACHE_PREFIX + cacheKey, next);
     }
   } catch {
     // Storage full or blocked: the next start just has no first-frame value.

@@ -322,20 +322,30 @@ describe("fluidBotsClient (live HTTP contract)", () => {
     });
   });
 
-  it("falls back to demo mode cleanly on network error when fallbackToDemo is true", async () => {
-    const failingFetch = vi.fn(async () => {
-      throw new Error("ECONNREFUSED");
-    }) as unknown as typeof fetch;
-
-    const client = createFluidBotsClient({
-      baseUrl: "https://unreachable.local",
-      fetchImpl: failingFetch,
-      fallbackToDemo: true,
-    });
-
-    const bots = await client.listBots();
-    expect(client.getMode()).toBe("demo");
-    expect(bots.length).toBeGreaterThan(0);
+  it("a service that is set up and fails shows its failure, never sample bots", async () => {
+    const failures = [
+      [async () => Promise.reject(new Error("ECONNREFUSED")), "Can't reach bot service"],
+      [async () => jsonResponse({ error: "boom" }, 500), "HTTP 500"],
+      [async () => jsonResponse({ error: "gone" }, 404), "HTTP 404"],
+    ] as const;
+    for (const [answer, words] of failures) {
+      const client = createFluidBotsClient({
+        baseUrl: "https://unreachable.local",
+        fetchImpl: vi.fn(answer) as unknown as typeof fetch,
+        // Even where samples are allowed (the dev server).
+        fallbackToDemo: true,
+      });
+      for (const ask of [
+        () => client.listBots(),
+        () => client.createBot({ name: "Maya", role: "Orders" }),
+        () => client.sendMessage("uno", { text: "hi" }),
+        () => client.deleteBot("uno"),
+      ]) {
+        await expect(ask()).rejects.toThrow(words);
+        expect(client.getMode()).toBe("live");
+      }
+      await expect(client.sendMessageStream("uno", { text: "hi" })).rejects.toThrow();
+    }
   });
 
   it("reads ?botsUrl and ?botsKey, keeps the key only for this tab, and sends X-Bot-Api-Key", async () => {
@@ -457,6 +467,7 @@ describe("fluidBotsClient (live HTTP contract)", () => {
       () => client.listBots(),
       () => client.getInbox(),
       () => client.sendMessage("uno", { text: "hi" }),
+      () => client.sendMessageStream("uno", { text: "hi" }),
     ]) {
       await expect(ask()).rejects.toMatchObject({ name: "FluidBotsConnectingError", status: 401 });
     }

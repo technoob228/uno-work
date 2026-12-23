@@ -12,6 +12,7 @@
 import type { OnboardingBotReviewOverride, OnboardingReviewSelections } from "../onboardingApply";
 import type { OnboardingProposalV1 } from "../onboardingContract";
 import { CANON_STEPS, type CanonStepId } from "./canonFlow";
+import { ownStorage } from "../../ownStorage";
 
 const KEY = "uno2.setup-draft.v1";
 /** After a week the projects and bots have moved on: start fresh. */
@@ -40,11 +41,7 @@ export interface CanonDraft {
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 function deviceStore(): Store | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
+  return ownStorage();
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

@@ -17,6 +17,7 @@ import { syncDocumentWindowControlsOverlayClass } from "./lib/windowControlsOver
 import { syncDocumentFullscreenClass } from "./lib/windowFullscreen";
 import { BotShortcutPickerControl } from "./components/uno2/BotShortcutSection";
 import { registerBotShortcutPicker } from "./components/uno2/BotShortcutSlot";
+import { SampleTabLineWhenAsked } from "./components/uno2/SampleTabLine";
 import { DEMO, DEMO_ASSIST, DEMO_LOOM } from "./demo/demoFlag";
 import { createDemoHashHistory } from "./demo/demoHistory";
 
@@ -96,6 +97,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
 }).render(
   <React.StrictMode>
     <RouterProvider router={router} />
+    <SampleTabLineWhenAsked />
     {window.desktopBridge?.uno2 && new URLSearchParams(window.location.search).get("uno2First") === "1"
       ? <FirstEnableDialog /> : null}
     {DEMO && DemoPanelLazy ? (

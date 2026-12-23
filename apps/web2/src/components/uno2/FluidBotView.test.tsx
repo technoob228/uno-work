@@ -201,7 +201,6 @@ describe("FluidBotView", () => {
     expect(html).not.toContain("HTTP 503");
     expect(html).toContain('data-testid="bot-retry"');
     expect(html).toContain("Try again");
-    expect(html).not.toContain('data-testid="bot-service-unreachable"');
     expect(html).not.toContain("sample bots");
     expect(html).not.toContain("Scout");
   });

@@ -4,6 +4,7 @@
  *
  * @module components/uno2/SummonPrefs
  */
+import { ownStorage } from "../../uno2/ownStorage";
 
 export const VOICE_REPLY_STORAGE_KEY = "uno-work:summon:voice-reply";
 /** The switch itself is gone; who turned it off stays off (`readSeesScreenPref`). */
@@ -11,7 +12,7 @@ export const SEES_SCREEN_STORAGE_KEY = "uno-work:summon:sees-screen";
 
 export function readVoiceReplyPref(): boolean {
   try {
-    return window.localStorage.getItem(VOICE_REPLY_STORAGE_KEY) !== "0";
+    return ownStorage()?.getItem(VOICE_REPLY_STORAGE_KEY) !== "0";
   } catch {
     return true;
   }
@@ -20,7 +21,7 @@ export function readVoiceReplyPref(): boolean {
 /** False when the person turned "Sees your screen" off: words alone never open the screen then. */
 export function readSeesScreenPref(): boolean {
   try {
-    return window.localStorage.getItem(SEES_SCREEN_STORAGE_KEY) !== "0";
+    return ownStorage()?.getItem(SEES_SCREEN_STORAGE_KEY) !== "0";
   } catch {
     return true;
   }
@@ -28,7 +29,7 @@ export function readSeesScreenPref(): boolean {
 
 export function writePref(key: string, on: boolean): void {
   try {
-    window.localStorage.setItem(key, on ? "1" : "0");
+    ownStorage()?.setItem(key, on ? "1" : "0");
   } catch {
     // ignore storage errors
   }

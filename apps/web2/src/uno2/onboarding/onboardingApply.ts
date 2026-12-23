@@ -38,6 +38,7 @@ import {
   getSharedFluidBotsClient,
   isOnboardingJournalVersionConflictError,
 } from "../fluidBotsClient";
+import { samplesOnly } from "../sampleData";
 import type {
   BotArtifactBlock,
   BotHtmlBlock,
@@ -552,7 +553,7 @@ export async function registerDesktopBotShortcutsViaBridge(
   summonOverride?: Pick<DesktopSummonBridge, "getState" | "setShortcuts"> | null,
   options?: { readonly platform?: string; readonly timeoutMs?: number },
 ): Promise<void> {
-  if (entries.length === 0) return;
+  if (entries.length === 0 || samplesOnly()) return;
   const summon =
     summonOverride ?? (typeof window !== "undefined" ? window.desktopBridge?.summon : undefined);
   if (
