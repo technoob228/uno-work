@@ -837,6 +837,19 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
             Retry
           </button>
         </div>
+      ) : noBots ? (
+        // Setup shows by itself only once: after "Set up later" this is the way back.
+        <button
+          type="button"
+          onClick={() => {
+            closeOverlay();
+            void navigate({ to: "/onboarding", search: { rerun: "1" } });
+          }}
+          data-testid="uno2-bots-empty-setup"
+          className={cn(ROW_CLASS, "text-muted-foreground hover:bg-sidebar-row-hover")}
+        >
+          <span className="min-w-0 flex-1 truncate">Set up your bots</span>
+        </button>
       ) : null}
 
       <DndContext

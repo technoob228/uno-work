@@ -73,7 +73,7 @@ describe("deduplicating the same Mac between Work daemon and My computers helper
             status: "online",
             protocol: HAND_PROTOCOL_V1,
             serverVersion: "0.0.210",
-            detail: "The machine this app is running on",
+            detail: "Uno Work runs here",
             capabilities: ["exec", "files"],
             environmentId: "env-mac-air",
             boxId: null,

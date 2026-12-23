@@ -256,7 +256,7 @@ export function buildMachineRows(sources: MachineRowSources): ReadonlyArray<Mach
       (box
         ? boxSpecs(box) || `seen ${formatRelativeTime(machine.lastSeenAt, sources.now)}`
         : isPrimary
-          ? "The machine this app is running on"
+          ? "Uno Work runs here"
           : `seen ${formatRelativeTime(machine.lastSeenAt, sources.now)}`);
 
     const label = labelFor({ label: machine.label, box, descriptor });
@@ -321,7 +321,7 @@ export function buildMachineRows(sources: MachineRowSources): ReadonlyArray<Mach
       (box
         ? boxSpecs(box)
         : isPrimary
-          ? "The machine this app is running on"
+          ? "Uno Work runs here"
           : record.lastConnectedAt
             ? `connected ${formatRelativeTime(record.lastConnectedAt, sources.now)}`
             : "never connected");
@@ -367,7 +367,7 @@ export function buildMachineRows(sources: MachineRowSources): ReadonlyArray<Mach
       label,
       kind: deriveMachineKind({ descriptor, matchedBox: box !== null }),
       status: "online",
-      detail: "The machine this app is running on",
+      detail: "Uno Work runs here",
       projects: projectsFor(sources.primaryEnvironmentId),
       box,
       inRegistry: false,
