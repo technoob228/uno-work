@@ -91,7 +91,8 @@ export function sanitizeHumanTaskText(
  * reply that starts with "**Resend …**" reads as "Resend …" (night QA 18.12).
  */
 export function plainHumanTaskLine(raw: string | undefined): string | undefined {
-  const clean = sanitizeHumanTaskText(raw);
+  // A table in one line is a row of bars: it is read where the whole result opens.
+  const clean = sanitizeHumanTaskText(raw?.replace(/^[ \t]*\|.*\|[ \t]*$/gm, ""));
   if (!clean) return undefined;
   const plain = clean
     .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1")

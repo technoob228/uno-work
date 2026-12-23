@@ -20,7 +20,7 @@ import {
   RotateCwIcon,
   SquareIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { saveBotArtifactFile, useBotArtifactImageSrc } from "../../uno2/botArtifactImage";
 import { formatRelativeTime } from "../../uno2/botSchedules.logic";
@@ -534,6 +534,11 @@ export function TaskPage(props: {
   const { group } = props;
   const { task, bot, outcome, title } = group;
   const [viewing, setViewing] = useState<TaskResultItem | null>(null);
+  // A file the result names opens from here, as it does in the chat: the task's own project first.
+  const projects = useMemo(
+    () => [...new Set([task.project ?? "", ...bot.projects])].filter(Boolean),
+    [task.project, bot.projects],
+  );
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="task-page">
@@ -598,16 +603,15 @@ export function TaskPage(props: {
               </div>
             </header>
 
-            {/* A file the result names opens from here, as it does in the chat. */}
-            <BotProjectsContext.Provider value={bot.projects}>
+            <BotProjectsContext.Provider value={projects}>
               <OutcomeBlock group={group} onOpenItem={setViewing} />
+
+              {group.parts.length > 0 ? (
+                <PartsList parts={group.parts} onOpenPart={props.onOpenPart} />
+              ) : null}
+
+              <Details group={group} />
             </BotProjectsContext.Provider>
-
-            {group.parts.length > 0 ? (
-              <PartsList parts={group.parts} onOpenPart={props.onOpenPart} />
-            ) : null}
-
-            <Details group={group} />
           </div>
         </div>
       )}

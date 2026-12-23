@@ -18,6 +18,10 @@ describe("plainHumanTaskLine", () => {
     expect(plainHumanTaskLine("Fixed __init__ in my_mod.py")).toBe("Fixed __init__ in my_mod.py");
     expect(plainHumanTaskLine("__Done today__, merged")).toBe("Done today, merged");
     expect(plainHumanTaskLine("")).toBeUndefined();
+    expect(plainHumanTaskLine("| Shop | A month |\n|---|---|\n| Lumo | 27 |")).toBeUndefined();
+    expect(
+      plainHumanTaskLine("Prices:\n\n| Shop | A month |\n|---|---|\n| Lumo | 27 |\n\nOn average 34."),
+    ).toBe("Prices: On average 34.");
   });
 });
 

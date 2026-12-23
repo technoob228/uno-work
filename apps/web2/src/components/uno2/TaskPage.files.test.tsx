@@ -17,12 +17,13 @@ vi.mock("./useTaskApp", () => ({ useTaskPageActions: () => ({}) }));
 vi.mock("../../uno2/useUno2Computers", () => ({ useConnectedComputers: () => [] }));
 
 describe("a file named in a task's result", () => {
-  it("is looked for in the projects of the bot that did the task", () => {
-    const bot = { id: "uno", name: "Uno", projects: ["aurora-shop", "garden-blog"] } as unknown as BotProfile;
+  it("is looked for in the task's own project, then in the other projects of its bot", () => {
+    const bot = { id: "uno", name: "Uno", projects: ["garden-blog", "aurora-shop"] } as unknown as BotProfile;
     const task = {
       id: "t1",
       bot_id: "uno",
       title: "Pricing page",
+      project: "aurora-shop",
       status: "done",
       summary: "The pricing page is ready: site/pricing.html. Monthly goes first.",
       created_at: "2026-12-23T00:00:00Z",
