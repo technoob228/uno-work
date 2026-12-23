@@ -8,6 +8,13 @@
 
 ---
 
+## v0.0.227 — 2026-12-23
+
+- **A file stays with its chat.** A file attached to a message you have not sent no longer leaves with a question asked from Home or from another chat. Each chat keeps its own files and text, on every computer.
+- **Unsent messages.** All of them are kept and listed; the sixth used to push out the oldest one. The folded Threads line says how many there are.
+- **Shared links.** The list says when each link was made and how many times it was opened, and the Share window of a file shows every link to it that works now.
+- **Delete copy** is offered only for the exact copy behind a link. When the list of links can't be read, it says so and deletes nothing.
+
 ## v0.0.226 — 2026-12-23
 
 - **Chats no longer wait for each other.** Switching the mode of a chat with a background command running, or a slow agent in one chat, no longer holds up your message in another.
