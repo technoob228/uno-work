@@ -414,8 +414,6 @@ export function Uno2FilesView() {
     (id: string | null) => setSelection({ key: currentKey, id }),
     [currentKey],
   );
-  /** Several at once (⌘-click): moved, downloaded or deleted together. */
-  const marks = useMarkedItems(currentKey);
   const goAndSelect = (next: FinderLocation, id: string | null) => {
     setSelection({ key: locationKey(next), id });
     go(next);
@@ -450,6 +448,9 @@ export function Uno2FilesView() {
   // Columns need width: on a phone one column took half the screen and left the rest blank.
   const effectiveMode: FinderViewMode =
     (flat || narrow) && viewMode === "columns" ? "list" : viewMode;
+  /** Several at once (⌘-click): moved, downloaded or deleted together. */
+  const marksView = JSON.stringify([trimmedQuery, showHidden, effectiveMode === "columns"]);
+  const marks = useMarkedItems(currentKey, marksView);
 
   // ── The open folder's listing (Icons, List) ──
   const listingInput = useMemo(
