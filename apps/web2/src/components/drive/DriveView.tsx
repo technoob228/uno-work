@@ -6,6 +6,7 @@
  * over everything, recent files, share links that work while the computer
  * sleeps, and Telegram: send a file to the bot, it lands here.
  */
+import { withoutCopyFolder } from "@t3tools/shared/sharedCopy";
 import { describeSharePeople } from "@t3tools/shared/sharePeople";
 import type { FilesDriveFile } from "@t3tools/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -375,7 +376,7 @@ export function DriveView() {
           <li key={share.id} className="flex items-center gap-3 px-3 py-2.5 sm:px-5">
             <LinkIcon className="size-4 shrink-0 text-sky-500" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">{share.key}</span>
+              <span className="block truncate text-sm font-medium">{withoutCopyFolder(share.key)}</span>
               <span className="block text-xs text-muted-foreground">
                 {share.expiresAt
                   ? `Until ${new Date(share.expiresAt).toLocaleDateString()}`

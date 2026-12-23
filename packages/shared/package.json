@@ -180,6 +180,10 @@
       "types": "./src/unoDrive.ts",
       "import": "./src/unoDrive.ts"
     },
+    "./sharedCopy": {
+      "types": "./src/sharedCopy.ts",
+      "import": "./src/sharedCopy.ts"
+    },
     "./sharePeople": {
       "types": "./src/sharePeople.ts",
       "import": "./src/sharePeople.ts"

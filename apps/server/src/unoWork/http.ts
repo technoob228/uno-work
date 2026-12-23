@@ -844,6 +844,7 @@ const makeDeps = (input: {
         driveSearch: (args) => files.driveSearch(args),
         driveRecent: (args) => files.driveRecent(args),
         driveShareCreate: (args) => files.driveShareCreate(args),
+        driveShareList: files.driveShareList,
         cloudCopyToCloud: (args) => files.cloudCopyToCloud(args),
         cloudCopyToComputer: (args) => files.cloudCopyToComputer(args),
       },

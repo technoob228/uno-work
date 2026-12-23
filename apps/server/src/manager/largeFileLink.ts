@@ -8,9 +8,8 @@
  *
  * @module manager/largeFileLink
  */
-import * as nodePath from "node:path";
-
 import type { ServerSettings } from "@t3tools/contracts";
+import { copyKeyIn, newCopyFolder, SENT_COPIES_FOLDER } from "@t3tools/shared/sharedCopy";
 
 import { copyToCloud, type CloudDeps } from "../files/cloudStorage.ts";
 import { driveShareCreate, driveState } from "../files/drive.ts";
@@ -21,7 +20,6 @@ export const SLACK_UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024;
 
 /** How long the link works, in the text the person reads too. */
 const LINK_DAYS = 7;
-const DRIVE_FOLDER = "sent-from-chats/";
 
 /** The Drive of this computer's account; null when it isn't linked. */
 export const largeFileCloudDeps = (settings: Pick<ServerSettings, "uno">): CloudDeps | null => {
@@ -33,14 +31,16 @@ export const largeFileCloudDeps = (settings: Pick<ServerSettings, "uno">): Cloud
 export async function driveLinkForFile(deps: CloudDeps, file: string): Promise<string | null> {
   const state = await driveState(deps);
   if (!state.available || state.bucketId === null) return null;
+  // Its own folder: a file sent later under the same name is another link.
+  const folder = newCopyFolder(SENT_COPIES_FOLDER);
   const copied = await copyToCloud(deps, {
     paths: [file],
     bucketId: state.bucketId,
-    prefix: DRIVE_FOLDER,
+    prefix: `${folder}/`,
   });
   if (copied.files === 0) return null;
   const share = await driveShareCreate(deps, {
-    key: `${DRIVE_FOLDER}${nodePath.basename(file)}`,
+    key: copyKeyIn(folder, file),
     expiresInHours: LINK_DAYS * 24,
     via: "agent",
   });

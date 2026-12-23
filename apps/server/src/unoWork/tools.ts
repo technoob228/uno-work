@@ -27,6 +27,7 @@ import type {
   FilesCloudTransferResult,
   FilesDriveFileList,
   FilesDriveShare,
+  FilesDriveShareList,
   FilesDriveState,
   FilesCloudState,
   FilesEntry,
@@ -127,6 +128,7 @@ import { saysTelegramBot, scanFolderForTelegramBot } from "../machineApps/telegr
 import { forgetSiteChat, recordSiteChat } from "../sites/siteChats.ts";
 import { validateArgs, type ObjectSchema } from "./argsSchema.ts";
 import { appServerTools } from "./appServerTools.ts";
+import { copyForLink, olderLinksNote, replacedLinksNote } from "./driveShareCopy.ts";
 import {
   CONTENT_FILE_ARG,
   describeContentFile,
@@ -484,6 +486,7 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
       readonly emails?: ReadonlyArray<string>;
       readonly domains?: ReadonlyArray<string>;
     }) => Effect.Effect<FilesDriveShare, { readonly message: string }>;
+    readonly driveShareList?: Effect.Effect<FilesDriveShareList, { readonly message: string }>;
     readonly cloudCopyToCloud?: (input: {
       readonly paths: ReadonlyArray<string>;
       readonly bucketId: number;
@@ -2877,7 +2880,15 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             ...(folder ? { prefix: folder } : {}),
           }),
         );
-        return { ok: true, folder: folder || "/", ...result };
+        return {
+          ok: true,
+          folder: folder || "/",
+          ...result,
+          ...(yield* replacedLinksNote(
+            drive,
+            (result.overwritten ?? []).map((file) => file.key),
+          )),
+        };
       }),
   },
   {
@@ -3070,20 +3081,27 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
   {
     name: "drive_share_link",
     group: "files",
-    description: `Make a link to one Uno Drive file (key from drive_find) that works even while this computer sleeps: anyone with it can download, or only the people you list. Expires after expiresInHours (default 7 days, max 90 days); the person can turn it off in Uno Drive → Shared links. ${PEOPLE_RULE} With password (4-72 characters) the visitor must enter it before the file opens; give the password separately from the link. In Ask mode the person approves it first. To send someone a file (a file of this computer: drive_save it first); a report for the person themselves goes out with report_publish.`,
+    description: `Make a link to one file that works even while this computer sleeps: anyone with it can download, or only the people you list. Give path for a file of this computer (Uno puts a copy in the Drive just for this link; don't drive_save it first) or key for a file already in Uno Drive (from drive_find). Expires after expiresInHours (default 7 days, max 90 days); the person can turn it off in Uno Drive → Shared links. ${PEOPLE_RULE} With password (4-72 characters) the visitor must enter it before the file opens; give the password separately from the link. In Ask mode the person approves it first. A new link closes none made before: olderLinks names the ones that still open the file for others. To send someone a file; a report for the person themselves goes out with report_publish.`,
     inputSchema: {
       type: "object",
       properties: {
+        path: {
+          type: "string",
+          minLength: 1,
+          description: "A file of this computer, e.g. ~/Documents/report.pdf. Or key.",
+        },
         key: { type: "string", minLength: 1, maxLength: 1024 },
         expiresInHours: { type: "integer", minimum: 1, maximum: 24 * 90 },
         password: { type: "string", minLength: 4, maxLength: 72 },
         ...PEOPLE_ARG_SCHEMA,
       },
-      required: ["key"],
       additionalProperties: false,
     },
     level: "change",
-    approvalTitle: (args) => `Create a download link to ${str(args, "key")} (Uno Drive)`,
+    approvalTitle: (args) =>
+      str(args, "path")
+        ? `Create a download link to a copy of ${str(args, "path")} in Uno Drive`
+        : `Create a download link to ${str(args, "key")} (Uno Drive)`,
     approvalDetail: (args) =>
       namesPeople(args)
         ? `Only ${describePeopleArgs(args)} can download it (they sign in with their email), for ${num(args, "expiresInHours") ?? 168} h.`
@@ -3097,9 +3115,19 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           password: str(args, "password") !== undefined,
           fail: toolError,
         });
+        const file = str(args, "path");
+        const driveKey = str(args, "key");
+        if ((file === undefined) === (driveKey === undefined)) {
+          return yield* toolError(
+            "Name one file: path (a file of this computer) or key (a file in Uno Drive).",
+          );
+        }
+        const key =
+          driveKey ??
+          (yield* asToolError(copyForLink(deps.files, deps.home, resolveUserPath(file!, deps))));
         const share = yield* asToolError(
           deps.files.driveShareCreate({
-            key: str(args, "key")!,
+            key,
             via: "agent",
             ...(num(args, "expiresInHours")
               ? { expiresInHours: num(args, "expiresInHours")! }
@@ -3117,6 +3145,14 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           ...(people
             ? // The console's own list (driveShareCreate refused anything but "people").
               peopleResult({ emails: share.emails ?? [], domains: share.domains ?? [] })
+            : {}),
+          ...(people || share.hasPassword
+            ? yield* olderLinksNote(deps.files, {
+                id: share.id,
+                key: share.key,
+                name: path.basename(share.key),
+                people,
+              })
             : {}),
         };
       }),
@@ -3169,7 +3205,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "file_share_link",
     group: "files",
     description:
-      "Make a link to a file or folder of this computer that someone else can open (view; comment/edit for Office documents). Anyone with the link gets access; in Ask mode the person approves it first. Optionally expires. For specific people or a company (they sign in with their email): drive_save the file to Uno Drive and use drive_share_link with emails/domains instead.",
+      "Make a link to a file or folder of this computer that someone else can open (view; comment/edit for Office documents). Anyone with the link gets access; in Ask mode the person approves it first. Optionally expires. For specific people or a company (they sign in with their email): use drive_share_link with emails/domains instead; it takes the same path.",
     inputSchema: {
       type: "object",
       properties: {
