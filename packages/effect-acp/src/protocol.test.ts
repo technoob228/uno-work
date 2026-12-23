@@ -23,6 +23,12 @@ import {
 } from "./_internal/shared.ts";
 import { makeInMemoryStdio, makeTerminationError, makeChildStdio } from "./_internal/stdio.ts";
 
+const failure = <A, E>(request: Effect.Effect<A, E>) =>
+  Effect.match(request, {
+    onFailure: (error) => error,
+    onSuccess: () => assert.fail("Expected the request to fail"),
+  });
+
 const SessionCancelNotification = jsonRpcNotification(
   "session/cancel",
   AcpSchema.CancelNotification,
@@ -460,7 +466,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       yield* Queue.end(input);
       yield* Deferred.await(ended);
 
-      const late = yield* transport.request("x/test", {}).pipe(Effect.flip, Effect.forkScoped);
+      const late = yield* transport.request("x/test", {}).pipe(failure, Effect.forkScoped);
       for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
       const exit = late.pollUnsafe();
       assert.isDefined(exit, "the request still waits for an agent that is gone");
@@ -476,7 +482,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         terminationError: Effect.never,
         serverRequestMethods: new Set(),
       });
-      const pending = yield* transport.request("x/test", {}).pipe(Effect.flip, Effect.forkScoped);
+      const pending = yield* transport.request("x/test", {}).pipe(failure, Effect.forkScoped);
       yield* Queue.take(output);
       yield* Queue.end(input);
       yield* TestClock.adjust("250 millis");
