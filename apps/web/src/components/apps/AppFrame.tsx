@@ -21,7 +21,7 @@ import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { cn } from "../../lib/utils";
 import { openInNewTab } from "../../navigation/useOpenApp";
 import { ProgramIcon } from "../computer/ComputerPrograms";
-import { machineAppsQueryOptions } from "../computer/computerQueries";
+import { MACHINE_APPS_ON_SCREEN_MS, machineAppsQueryOptions } from "../computer/computerQueries";
 import { originOf } from "../computer/useProgramTiles";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -162,7 +162,9 @@ function BrowserAppFrame({
     else if (verdict === "ok") rememberOwnTabVerdict(url, false);
   }, [url, verdict]);
   // What the app is, in its own words (the manifest's description).
-  const machineApps = useQuery(machineAppsQueryOptions(environmentId, verdict === "blocked"));
+  const machineApps = useQuery(
+    machineAppsQueryOptions(environmentId, verdict === "blocked", MACHINE_APPS_ON_SCREEN_MS),
+  );
   const appOrigin = originOf(url);
   const description =
     machineApps.data?.apps

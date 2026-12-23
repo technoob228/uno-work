@@ -14,6 +14,8 @@ import { isPrimaryEnvironmentId } from "../../environments/http/target";
 import { usePrimaryEnvironmentDescriptor } from "../../environments/primary";
 import { usePrimaryEnvironmentId } from "../../environments/primary/context";
 import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime";
+import type { SavedEnvironmentConnectionState } from "../../environments/runtime/catalog";
+import { getSelfHealNeedsAttention } from "../../environments/runtime/selfHeal";
 import {
   updateEnvironmentSettings,
   useEnvironmentSettings,
@@ -294,13 +296,20 @@ export const LOCAL_ASSISTANTS_KEY = ["uno-assistants", "local"] as const;
  * polling it anyway is what turned one dead saved environment into
  * thousands of CORS-refused `/api/manager/assistants` fetches a day.
  */
+export function isEnvironmentPollable(
+  environmentId: EnvironmentId | null,
+  connectionState: SavedEnvironmentConnectionState | undefined,
+): boolean {
+  if (environmentId === null) return false;
+  if (isPrimaryEnvironmentId(environmentId)) return true;
+  return connectionState === "connected" && getSelfHealNeedsAttention(environmentId) === null;
+}
+
 function useEnvironmentPollable(environmentId: EnvironmentId | null): boolean {
   const connectionState = useSavedEnvironmentRuntimeStore((state) =>
     environmentId ? state.byId[environmentId]?.connectionState : undefined,
   );
-  if (environmentId === null) return false;
-  if (isPrimaryEnvironmentId(environmentId)) return true;
-  return connectionState === "connected";
+  return isEnvironmentPollable(environmentId, connectionState);
 }
 
 /**

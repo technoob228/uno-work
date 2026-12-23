@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
-import { machineAppsQueryOptions } from "../components/computer/computerQueries";
+import { MACHINE_APPS_OTHER_COMPUTERS_MS, machineAppsQueryOptions } from "../components/computer/computerQueries";
 import { isBrowserOnMachine, machineAppOpenUrl } from "../components/computer/programModel";
 import type { PinnableApp } from "../components/preview/previewPinTarget";
 import {
@@ -109,7 +109,7 @@ export function useConnectedMachineApps(): ReadonlyArray<WidgetApp> {
   );
   return useQueries({
     queries: connected.map((computer) =>
-      machineAppsQueryOptions(computer.environmentId as EnvironmentId),
+      machineAppsQueryOptions(computer.environmentId as EnvironmentId, true, MACHINE_APPS_OTHER_COMPUTERS_MS),
     ),
     combine: (results) => {
       const out: WidgetApp[] = [];

@@ -204,7 +204,7 @@ export function entriesByProject(
 
 /** How often to ask again: quickly while something syncs, else now and then. */
 export function refreshEveryMs(status: ProjectSyncSnapshot | undefined): number {
-  return status?.projects.some((entry) => entry.state === "syncing") ? 2_000 : 30_000;
+  return status?.projects.some((entry) => entry.state === "syncing") ? 5_000 : 30_000;
 }
 
 /** The menu item's label: a check when it's on. */

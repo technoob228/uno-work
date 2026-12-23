@@ -21,6 +21,7 @@ import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { DEMO_PROTOTYPE } from "../../demo/demoFlag";
+import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime";
 import { useMachineLabels } from "../../hooks/useMachineRows";
 import { listAssistants } from "../../lib/managerApi";
 import { toSortableTimestamp } from "../../lib/threadSort";
@@ -45,7 +46,11 @@ import {
 import { pickAccountUno, useAccountHomeEnvironmentId } from "./accountUno";
 import { useAssistantTeamStore } from "./assistantTeamStore";
 import { isConfigured, profileFromDaemon } from "./teamFromDaemon.logic";
-import { LOCAL_ASSISTANTS_KEY, useAssistantsAvailability } from "./useAssistants";
+import {
+  isEnvironmentPollable,
+  LOCAL_ASSISTANTS_KEY,
+  useAssistantsAvailability,
+} from "./useAssistants";
 
 export interface TeamMember {
   readonly key: AssistantKey;
@@ -150,6 +155,7 @@ export function useAssistantTeam(teamShownOverride?: boolean): ReadonlyArray<Tea
   const teamShown = teamShownOverride ?? shownByAccount;
   const projects = useStore(useShallow(selectProjectsAcrossEnvironments));
   const threads = useStore(useShallow(selectSidebarThreadsAcrossEnvironments));
+  const runtimeById = useSavedEnvironmentRuntimeStore((state) => state.byId);
   const storeProfiles = useAssistantTeamStore((state) => state.profiles);
   const labels = useMachineLabels();
   const homeEnvironmentId = useAccountHomeEnvironmentId();
@@ -169,14 +175,18 @@ export function useAssistantTeam(teamShownOverride?: boolean): ReadonlyArray<Tea
     [fromDaemon, projects],
   );
   const summaryLists = useQueries({
-    queries: environmentIds.map((environmentId) => ({
-      queryKey: [...TEAM_SUMMARIES_KEY, environmentId],
-      queryFn: async () =>
-        (await listAssistants({ environmentId: environmentId as EnvironmentId })).assistants,
-      refetchInterval: 15_000,
-      staleTime: 5_000,
-      retry: false,
-    })),
+    queries: environmentIds.map((environmentId) => {
+      const envId = environmentId as EnvironmentId;
+      const pollable = isEnvironmentPollable(envId, runtimeById[envId]?.connectionState);
+      return {
+        queryKey: [...TEAM_SUMMARIES_KEY, environmentId],
+        queryFn: async () => (await listAssistants({ environmentId: envId })).assistants,
+        enabled: pollable,
+        refetchInterval: pollable ? 15_000 : false,
+        staleTime: 5_000,
+        retry: false,
+      };
+    }),
     combine: summariesData,
   });
   const daemon = useMemo(() => {

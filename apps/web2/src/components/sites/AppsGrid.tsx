@@ -49,6 +49,7 @@ import type { ProgramTile } from "../computer/programModel";
 import { useAppInstalls } from "../computer/useAppInstalls";
 import { useAppPrimaryAction, useStartingAppId } from "../computer/useAppPrimaryAction";
 import { useHomeLaunchers } from "../computer/useHomeLaunchers";
+import { MACHINE_APPS_ON_SCREEN_MS } from "../computer/computerQueries";
 import { useProgramTiles } from "../computer/useProgramTiles";
 import { SidebarAppServers } from "../sidebar/SidebarAppServers";
 import { useSidebar } from "../ui/sidebar";
@@ -94,7 +95,7 @@ export function AppsGrid(
     readonly installedElsewhere?: { readonly notetaker: boolean; readonly terminal: boolean };
   } = {},
 ) {
-  const { tiles, loading, hasStore, computer } = useProgramTiles();
+  const { tiles, loading, hasStore, computer } = useProgramTiles(undefined, MACHINE_APPS_ON_SCREEN_MS);
   const machine = useActiveMachine();
   const launchers = useHomeLaunchers(machine.environmentId);
   const primary = useAppPrimaryAction({ environmentId: machine.environmentId });

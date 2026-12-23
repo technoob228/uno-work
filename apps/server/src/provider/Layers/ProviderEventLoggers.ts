@@ -30,6 +30,7 @@
 import { Context, Effect, Layer } from "effect";
 
 import { ServerConfig } from "../../config.ts";
+import { keepProviderLogsSmall } from "../providerLogRetention.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 
 export interface ProviderEventLoggersShape {
@@ -68,7 +69,8 @@ export const NoOpProviderEventLoggers: ProviderEventLoggersShape = {
 export const ProviderEventLoggersLive = Layer.effect(
   ProviderEventLoggers,
   Effect.gen(function* () {
-    const { providerEventLogPath } = yield* ServerConfig;
+    const { providerEventLogPath, providerLogsDir } = yield* ServerConfig;
+    yield* Effect.forkScoped(keepProviderLogsSmall(providerLogsDir));
     const native = yield* makeEventNdjsonLogger(providerEventLogPath, {
       stream: "native",
     });

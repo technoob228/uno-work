@@ -128,7 +128,7 @@ const lastUp = new Map<string, boolean>();
  */
 const GLANCE_METRICS_MS = 30_000;
 const GLANCE_TICK_MS = 10_000;
-const FAST_METRICS_MS = 3_000;
+const FAST_METRICS_MS = 5_000;
 const FAST_TICK_MS = 1_000;
 
 export function useLive(environmentId: EnvironmentId, fast = false): Live {

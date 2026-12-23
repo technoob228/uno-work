@@ -49,6 +49,7 @@ import {
   computerAppsQueryOptions,
   computerQueryKeys,
   machineAppActionMutationOptions,
+  MACHINE_APPS_ON_SCREEN_MS,
   machineAppsQueryOptions,
   removeStoreAppMutationOptions,
   setAppAiLimitMutationOptions,
@@ -127,7 +128,9 @@ export function ComputerView() {
     homeComputer,
   } = home;
   const hasBox = box !== null;
-  const machineAppsQuery = useQuery(machineAppsQueryOptions(environmentId, true));
+  const machineAppsQuery = useQuery(
+    machineAppsQueryOptions(environmentId, true, MACHINE_APPS_ON_SCREEN_MS),
+  );
   const activityQuery = useQuery(computerActivityQueryOptions(environmentId, null, hasBox));
   const appsQuery = useQuery(computerAppsQueryOptions(environmentId, null, hasBox));
   // Apps' cloud folders (Settings → Apps): only this machine's daemon knows them.

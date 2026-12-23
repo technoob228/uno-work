@@ -11,6 +11,9 @@ import {
   onDeliveryOutcome,
   onPollFailure,
   onPollSuccess,
+  BOT_CONFLICT_MESSAGE,
+  CONFLICT_BACKOFF_MAX_MS,
+  CONFLICT_CLEAR_MS,
   WARN_INTERVAL_MS,
 } from "./connectorHealth.ts";
 
@@ -30,7 +33,12 @@ describe("classifyTelegramApiError", () => {
       "provider",
     );
     expect(classifyTelegramApiError({ errorCode: 429 }).kind).toBe("provider");
-    expect(classifyTelegramApiError({ errorCode: 409 }).kind).toBe("provider");
+    expect(
+      classifyTelegramApiError({
+        errorCode: 409,
+        description: "Conflict: can't use getUpdates method while webhook is active",
+      }).kind,
+    ).toBe("provider");
     expect(classifyTelegramApiError({}).message).toBe("Telegram request rejected.");
   });
 
@@ -100,6 +108,45 @@ describe("poll health transitions", () => {
     expect(recovered.runtime.consecutiveFailures).toBe(0);
     expect(recovered.runtime.nextAttemptAtMs).toBe(0);
     expect(onPollSuccess(recovered.runtime, T0 + 70_000).statusChanged).toBe(false);
+  });
+});
+
+describe("two programs on one bot", () => {
+  const conflict = classifyTelegramApiError({
+    errorCode: 409,
+    description:
+      "Conflict: terminated by other getUpdates request; make sure that only one bot instance is running",
+  });
+
+  it("names the reason in plain words", () => {
+    expect(conflict).toEqual({ kind: "conflict", message: BOT_CONFLICT_MESSAGE });
+    expect(onPollFailure(INITIAL_CONNECTOR_HEALTH, "conflict", T0).status).toBe(
+      "provider_unavailable",
+    );
+  });
+
+  it("backs off further each time although polls succeed in between", () => {
+    let runtime = INITIAL_CONNECTOR_HEALTH;
+    let now = T0;
+    const delays: number[] = [];
+    for (let i = 0; i < 9; i += 1) {
+      runtime = onPollFailure(runtime, "conflict", now).runtime;
+      delays.push(runtime.nextAttemptAtMs - now);
+      now = runtime.nextAttemptAtMs + 30_000;
+      runtime = onPollSuccess(runtime, now).runtime;
+      expect(runtime.status).toBe("connected");
+      expect(runtime.nextAttemptAtMs).toBe(0);
+    }
+    expect(delays.slice(0, 3)).toEqual([5_000, 10_000, 20_000]);
+    expect(delays.at(-1)).toBe(CONFLICT_BACKOFF_MAX_MS);
+  });
+
+  it("starts over once the bot has been ours alone for a while", () => {
+    let runtime = INITIAL_CONNECTOR_HEALTH;
+    for (let i = 0; i < 6; i += 1) runtime = onPollFailure(runtime, "conflict", T0).runtime;
+    runtime = onPollSuccess(runtime, T0 + CONFLICT_CLEAR_MS).runtime;
+    const again = onPollFailure(runtime, "conflict", T0 + CONFLICT_CLEAR_MS).runtime;
+    expect(again.nextAttemptAtMs).toBe(T0 + CONFLICT_CLEAR_MS + 5_000);
   });
 });
 

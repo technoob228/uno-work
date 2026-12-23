@@ -225,7 +225,7 @@ describe("project sync marks", () => {
       elsewhere: [],
       projects: [entry({ state: "syncing" })],
     };
-    expect(refreshEveryMs(snapshot)).toBe(2_000);
+    expect(refreshEveryMs(snapshot)).toBe(5_000);
     expect(refreshEveryMs(undefined)).toBe(30_000);
     const map = entriesByProject([{ environmentId: "env-a" as EnvironmentId, status: snapshot }]);
     expect(map.get("env-a:p1")?.state).toBe("syncing");

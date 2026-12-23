@@ -31,9 +31,17 @@ const STATE_REFETCH_MS = 15_000;
 const METRICS_REFETCH_MS = 5_000;
 const ACTIVITY_REFETCH_MS = 10_000;
 const APPS_REFETCH_MS = 30_000;
-/** Programs on the machine: a new one should appear within seconds. */
-const MACHINE_APPS_REFETCH_MS = 5_000;
-const LOCAL_METRICS_REFETCH_MS = 3_000;
+/**
+ * Programs on the machine. Every ask makes that computer look through its
+ * processes and ports, so only a screen that shows them asks every few
+ * seconds; a list on the side (sidebar, panel) and the other computers of the
+ * workspace ask rarely. Before 23.12 all of them asked every 5 s: with five
+ * computers connected that was 60 scans a minute for an idle app.
+ */
+export const MACHINE_APPS_ON_SCREEN_MS = 5_000;
+export const MACHINE_APPS_GLANCE_MS = 20_000;
+export const MACHINE_APPS_OTHER_COMPUTERS_MS = 60_000;
+const LOCAL_METRICS_REFETCH_MS = 5_000;
 /** How long a "coming soon" answer is trusted before asking again. */
 const UNAVAILABLE_RECHECK_MS = 5 * 60_000;
 
@@ -178,13 +186,20 @@ export function computerEconomyMutationOptions(
   });
 }
 
-/** Programs found on the machine behind this environment (not another picked box). */
-export function machineAppsQueryOptions(environmentId: EnvironmentId | null, enabled = true) {
+/**
+ * Programs found on the machine behind this environment (not another picked
+ * box). `refetchMs`: the fastest one on screen wins, as in localMetrics.
+ */
+export function machineAppsQueryOptions(
+  environmentId: EnvironmentId | null,
+  enabled = true,
+  refetchMs = MACHINE_APPS_GLANCE_MS,
+) {
   return queryOptions({
     queryKey: computerQueryKeys.machineApps(environmentId),
     queryFn: () => api(environmentId).machineApps(),
     enabled: environmentId !== null && enabled,
-    refetchInterval: MACHINE_APPS_REFETCH_MS,
+    refetchInterval: refetchMs,
   });
 }
 

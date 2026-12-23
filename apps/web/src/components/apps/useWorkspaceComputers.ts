@@ -8,7 +8,10 @@ import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { useMachineRows } from "../../hooks/useMachineRows";
-import { machineAppsQueryOptions } from "../computer/computerQueries";
+import {
+  MACHINE_APPS_OTHER_COMPUTERS_MS,
+  machineAppsQueryOptions,
+} from "../computer/computerQueries";
 import type { WorkspaceComputer } from "./workspaceApps";
 
 export function useWorkspaceComputers(): {
@@ -27,7 +30,9 @@ export function useWorkspaceComputers(): {
   );
   // `combine` is structurally shared: the same lists keep the same identity.
   const { appLists, loading } = useQueries({
-    queries: online.map((row) => machineAppsQueryOptions(row.environmentId)),
+    queries: online.map((row) =>
+      machineAppsQueryOptions(row.environmentId, true, MACHINE_APPS_OTHER_COMPUTERS_MS),
+    ),
     combine: (results) => ({
       appLists: results.map((result) => result.data?.apps ?? []),
       loading: results.some((result) => result.isPending),

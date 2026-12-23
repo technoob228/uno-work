@@ -9,7 +9,11 @@
  * - network errors → `reconnecting`, exponential backoff (5s … 60s);
  * - provider 401/403 → `auth_expired`, retried at the slowest cadence (a bad
  *   token does not fix itself; the owner saving a new one resets the runtime);
- * - provider 5xx / 429 / 409 → `provider_unavailable`, same backoff as network;
+ * - provider 5xx / 429 → `provider_unavailable`, same backoff as network;
+ * - Telegram 409 (another program polls the same bot) → `provider_unavailable`
+ *   with its own backoff (5s … 5min) that a good poll does not reset: two
+ *   copies take turns, so each sees successes between the conflicts and would
+ *   otherwise fight every few seconds for hours (23.12: 921 conflicts a night);
  * - outbound send rejected after retries → `delivery_failed`, cleared by the
  *   next successful send (a good poll does not disprove an outbound problem);
  * - a successful poll → `connected` unless the connector is `delivery_failed`.
@@ -20,7 +24,7 @@
 import type { ManagerConnectorHealthStatus } from "@t3tools/contracts";
 import { Effect } from "effect";
 
-export type ConnectorFailureKind = "network" | "auth" | "provider" | "delivery";
+export type ConnectorFailureKind = "network" | "auth" | "provider" | "conflict" | "delivery";
 
 export interface ConnectorFailure {
   readonly kind: ConnectorFailureKind;
@@ -35,6 +39,10 @@ export interface ConnectorHealthRuntime {
   readonly nextAttemptAtMs: number;
   /** Epoch ms of the last warning written for this connector (rate limit). */
   readonly lastWarnedAtMs: number;
+  /** Conflicts with another program on the same bot, successes in between included. */
+  readonly conflicts: number;
+  /** Epoch ms of the last such conflict. */
+  readonly lastConflictAtMs: number;
 }
 
 export const INITIAL_CONNECTOR_HEALTH: ConnectorHealthRuntime = {
@@ -42,11 +50,18 @@ export const INITIAL_CONNECTOR_HEALTH: ConnectorHealthRuntime = {
   consecutiveFailures: 0,
   nextAttemptAtMs: 0,
   lastWarnedAtMs: 0,
+  conflicts: 0,
+  lastConflictAtMs: 0,
 };
 
 export const BACKOFF_BASE_MS = 5_000;
 export const BACKOFF_MAX_MS = 60_000;
 export const WARN_INTERVAL_MS = 60_000;
+export const CONFLICT_BACKOFF_MAX_MS = 5 * 60_000;
+/** This long without a conflict and the bot is ours alone again. */
+export const CONFLICT_CLEAR_MS = 15 * 60_000;
+export const BOT_CONFLICT_MESSAGE =
+  "Another program is using this bot, so some messages may go there. Turn the bot off in the other place, or give this assistant its own bot.";
 
 /** Delays between outbound send attempts: 3 attempts in total. */
 export const SEND_RETRY_DELAYS_MS: ReadonlyArray<number> = [1_000, 3_000];
@@ -58,6 +73,7 @@ export const failureStatus = (kind: ConnectorFailureKind): ManagerConnectorHealt
     case "auth":
       return "auth_expired";
     case "provider":
+    case "conflict":
       return "provider_unavailable";
     case "delivery":
       return "delivery_failed";
@@ -78,6 +94,10 @@ export const classifyTelegramApiError = (input: {
   if (input.errorCode === 401 || input.errorCode === 403) {
     return { kind: "auth", message: description };
   }
+  // A webhook conflict is healed by the relay (ownBotRelay.ts), not by waiting.
+  if (input.errorCode === 409 && !/webhook/i.test(description)) {
+    return { kind: "conflict", message: BOT_CONFLICT_MESSAGE };
+  }
   return { kind: "provider", message: description };
 };
 
@@ -90,7 +110,8 @@ export const backoffDelayMs = (consecutiveFailures: number, kind: ConnectorFailu
     return BACKOFF_MAX_MS;
   }
   const exponent = Math.max(0, Math.min(consecutiveFailures - 1, 8));
-  return Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** exponent);
+  const max = kind === "conflict" ? CONFLICT_BACKOFF_MAX_MS : BACKOFF_MAX_MS;
+  return Math.min(max, BACKOFF_BASE_MS * 2 ** exponent);
 };
 
 export interface HealthTransition {
@@ -102,14 +123,17 @@ export interface HealthTransition {
   readonly shouldWarn: boolean;
 }
 
-export const onPollSuccess = (
-  runtime: ConnectorHealthRuntime,
-  _nowMs: number,
-): HealthTransition => {
+export const onPollSuccess = (runtime: ConnectorHealthRuntime, nowMs: number): HealthTransition => {
   const status: ManagerConnectorHealthStatus =
     runtime.status === "delivery_failed" ? "delivery_failed" : "connected";
   return {
-    runtime: { ...runtime, status, consecutiveFailures: 0, nextAttemptAtMs: 0 },
+    runtime: {
+      ...runtime,
+      status,
+      consecutiveFailures: 0,
+      nextAttemptAtMs: 0,
+      conflicts: nowMs - runtime.lastConflictAtMs >= CONFLICT_CLEAR_MS ? 0 : runtime.conflicts,
+    },
     status,
     statusChanged: runtime.status !== status,
     shouldWarn: false,
@@ -123,14 +147,18 @@ export const onPollFailure = (
 ): HealthTransition => {
   const status = failureStatus(kind);
   const consecutiveFailures = runtime.consecutiveFailures + 1;
+  const conflicts = kind === "conflict" ? runtime.conflicts + 1 : runtime.conflicts;
   const statusChanged = runtime.status !== status;
   const shouldWarn = statusChanged || nowMs - runtime.lastWarnedAtMs >= WARN_INTERVAL_MS;
   return {
     runtime: {
       status,
       consecutiveFailures,
-      nextAttemptAtMs: nowMs + backoffDelayMs(consecutiveFailures, kind),
+      nextAttemptAtMs:
+        nowMs + backoffDelayMs(kind === "conflict" ? conflicts : consecutiveFailures, kind),
       lastWarnedAtMs: shouldWarn ? nowMs : runtime.lastWarnedAtMs,
+      conflicts,
+      lastConflictAtMs: kind === "conflict" ? nowMs : runtime.lastConflictAtMs,
     },
     status,
     statusChanged,

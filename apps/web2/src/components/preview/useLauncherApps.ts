@@ -18,7 +18,7 @@ import { demoDesktop } from "../../demo/demoFlag";
 import { isElectron } from "../../env";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { appPrimaryAction } from "../computer/appPrimaryAction";
-import { computerAppsQueryOptions, machineAppsQueryOptions } from "../computer/computerQueries";
+import { computerAppsQueryOptions, MACHINE_APPS_OTHER_COMPUTERS_MS, machineAppsQueryOptions } from "../computer/computerQueries";
 import { buildProgramTiles, isBrowserOnMachine } from "../computer/programModel";
 import { type LauncherAppRow, launcherAppState, sortLauncherApps } from "./panelLauncher.logic";
 
@@ -47,7 +47,11 @@ export function useLauncherApps(): {
   );
   const machineApps = useQueries({
     queries: online.map((machine) =>
-      machineAppsQueryOptions(machine.environmentId as EnvironmentId),
+      machineAppsQueryOptions(
+        machine.environmentId as EnvironmentId,
+        true,
+        MACHINE_APPS_OTHER_COMPUTERS_MS,
+      ),
     ),
     combine: (all) => ({
       data: all.map((result) => result.data as UnoMachineApps | undefined),

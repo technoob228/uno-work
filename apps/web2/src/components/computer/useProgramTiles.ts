@@ -40,8 +40,15 @@ export interface ProgramTilesState {
   };
 }
 
-/** `environmentId`: another computer than the active one (the app window opens apps anywhere). */
-export function useProgramTiles(environmentIdOverride?: EnvironmentId | null): ProgramTilesState {
+/**
+ * `environmentId`: another computer than the active one (the app window opens
+ * apps anywhere). `appsRefetchMs`: a screen that shows the tiles passes
+ * `MACHINE_APPS_ON_SCREEN_MS`; the sidebar and the like keep the rare default.
+ */
+export function useProgramTiles(
+  environmentIdOverride?: EnvironmentId | null,
+  appsRefetchMs?: number,
+): ProgramTilesState {
   const machine = useActiveMachine();
   const environmentId =
     environmentIdOverride === undefined ? machine.environmentId : environmentIdOverride;
@@ -49,7 +56,7 @@ export function useProgramTiles(environmentIdOverride?: EnvironmentId | null): P
   const box = stateQuery.data?.box ?? null;
   const hasBox = box !== null;
   const computerOn = box ? computerPowerState(box.status) === "on" : true;
-  const machineAppsQuery = useQuery(machineAppsQueryOptions(environmentId, true));
+  const machineAppsQuery = useQuery(machineAppsQueryOptions(environmentId, true, appsRefetchMs));
   const appsQuery = useQuery(computerAppsQueryOptions(environmentId, null, hasBox));
   // "Uses AI" on a tile's tooltip; read once, Settings → Apps keeps polling.
   const appAiQuery = useQuery({ ...appAiQueryOptions(environmentId), refetchInterval: false });

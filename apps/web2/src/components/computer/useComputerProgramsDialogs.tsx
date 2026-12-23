@@ -25,6 +25,7 @@ import {
   computerAppsQueryOptions,
   computerQueryKeys,
   machineAppActionMutationOptions,
+  MACHINE_APPS_ON_SCREEN_MS,
   machineAppsQueryOptions,
   removeStoreAppMutationOptions,
   setAppAiLimitMutationOptions,
@@ -55,7 +56,7 @@ export interface ComputerProgramsInput {
 export function useComputerProgramsDialogs(input: ComputerProgramsInput) {
   const { environmentId, hasBox, computerOn } = input;
   const queryClient = useQueryClient();
-  const machineAppsQuery = useQuery(machineAppsQueryOptions(environmentId, true));
+  const machineAppsQuery = useQuery(machineAppsQueryOptions(environmentId, true, MACHINE_APPS_ON_SCREEN_MS));
   const appsQuery = useQuery(computerAppsQueryOptions(environmentId, null, hasBox));
   // Apps' cloud folders (Settings → Apps): only this machine's daemon knows them.
   const appAiQuery = useQuery({

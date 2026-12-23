@@ -45,6 +45,7 @@ import type { ProgramTile } from "../computer/programModel";
 import { useAppInstalls } from "../computer/useAppInstalls";
 import { useAppPrimaryAction, useStartingAppId } from "../computer/useAppPrimaryAction";
 import { useHomeLaunchers } from "../computer/useHomeLaunchers";
+import { MACHINE_APPS_ON_SCREEN_MS } from "../computer/computerQueries";
 import { useProgramTiles } from "../computer/useProgramTiles";
 import { SidebarAppServers } from "../sidebar/SidebarAppServers";
 import { useSidebar } from "../ui/sidebar";
@@ -66,7 +67,10 @@ interface BuiltIn {
 const GRID = "grid grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))] gap-x-1 gap-y-2";
 
 export function AppsGrid() {
-  const { tiles, loading, hasStore, computer } = useProgramTiles();
+  const { tiles, loading, hasStore, computer } = useProgramTiles(
+    undefined,
+    MACHINE_APPS_ON_SCREEN_MS,
+  );
   const machine = useActiveMachine();
   const launchers = useHomeLaunchers(machine.environmentId);
   const primary = useAppPrimaryAction({ environmentId: machine.environmentId });
