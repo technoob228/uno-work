@@ -12,7 +12,9 @@ import {
   CANON_AI_FAMILIES,
   type CanonAiFamily,
   type CanonAiSourceRow,
+  type UnoAiState,
 } from "../../../uno2/onboarding/canon/canonFlow";
+import { Spinner } from "../../ui/spinner";
 import { ProviderLogo } from "../../uno2/AISourcesView";
 import { QuietButton, StatusDot, TextAction, Uno2Row, Uno2Section } from "../../uno2/uno2Layout";
 import { CanonStepTitle } from "./CanonShell";
@@ -28,8 +30,30 @@ export function ReadyMark(props: { readonly label?: string }) {
   );
 }
 
+function UnoAiMark(props: { readonly state: UnoAiState; readonly onRecheck: () => void }) {
+  if (props.state === "ready") return <ReadyMark />;
+  if (props.state === "checking") {
+    return <Spinner className="size-3.5 text-muted-foreground" aria-label="Checking your plan" />;
+  }
+  if (props.state === "none") {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <StatusDot tone="off" />
+        Not in your plan
+      </span>
+    );
+  }
+  return (
+    <QuietButton onClick={props.onRecheck} data-testid="canon-ai-uno-retry">
+      Try again
+    </QuietButton>
+  );
+}
+
 export function CanonAiStep(props: {
-  readonly unoAi: { readonly ready: boolean; readonly line: string };
+  readonly unoAi: { readonly state: UnoAiState; readonly line: string };
+  /** Asks the account about the plan once more. */
+  readonly onRecheck: () => void;
   readonly sources: readonly CanonAiSourceRow[];
   readonly onConnect: (choice: CanonConnectChoice) => void;
 }) {
@@ -38,24 +62,22 @@ export function CanonAiStep(props: {
     <div className="flex flex-col gap-7" data-testid="canon-step-ai">
       <CanonStepTitle
         title="Connect your AI"
-        lead="Your bots think with it. Uno AI comes with your plan. Add the subscription you already pay for, and bots use it for code and hard tasks."
+        lead={
+          props.unoAi.state === "none"
+            ? "Your bots think with it. Add the subscription you already pay for, or an API key."
+            : "Your bots think with it. Uno AI comes with your plan. Add the subscription you already pay for, and bots use it for code and hard tasks."
+        }
       />
 
-      <Uno2Section label="Included in your plan" testId="canon-ai-uno">
+      <Uno2Section
+        label={props.unoAi.state === "ready" ? "Included in your plan" : "Your Uno account"}
+        testId="canon-ai-uno"
+      >
         <Uno2Row
           leading={<ProviderLogo family="uno" />}
           title="Uno AI"
           description={props.unoAi.line}
-          trailing={
-            props.unoAi.ready ? (
-              <ReadyMark />
-            ) : (
-              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <StatusDot tone="off" />
-                Not in your plan
-              </span>
-            )
-          }
+          trailing={<UnoAiMark state={props.unoAi.state} onRecheck={props.onRecheck} />}
         />
       </Uno2Section>
 

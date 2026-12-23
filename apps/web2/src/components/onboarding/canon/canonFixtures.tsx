@@ -429,7 +429,8 @@ export function canonFixture(
     onGo: noop,
     onLater: noop,
     ai: {
-      unoAi: { ready: true, line: "Included in your plan · 40 h left this month" },
+      unoAi: { state: "ready", line: "Included in your plan · 40 h left this month" },
+      onRecheck: noop,
       sources: [
         {
           key: "src:claude",

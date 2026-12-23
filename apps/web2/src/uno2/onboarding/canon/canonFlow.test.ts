@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { AccountSignInRequiredError } from "../../../account/unoAccount";
 import { workingStyleSection } from "../magic/importPlan";
 import type { SetupScanV1 } from "../magic/setupScanTypes";
 import { createDefaultQuizAnswers, type OnboardingScanManifestV1 } from "../onboardingContract";
 import {
   agentUsage,
+  aiStepHint,
   applyQuizAnswer,
   buildCanonPhases,
   buildComputerRows,
@@ -30,6 +32,7 @@ import {
   readsNeedAttention,
   setupRunKey,
   subscriptionNudges,
+  unoAiState,
 } from "./canonFlow";
 
 function scan(partial: Partial<SetupScanV1> = {}): SetupScanV1 {
@@ -477,5 +480,24 @@ describe("setup step view models", () => {
   it("keeps the picked option", () => {
     expect(quizPicked("focus", applyQuizAnswer({}, "focus", "project:site"))).toBe("project:site");
     expect(quizPicked("focus", applyQuizAnswer({}, "focus", null, "Launch"))).toBeNull();
+  });
+});
+
+describe("what the Uno AI row claims", () => {
+  const ask = (over: Partial<Parameters<typeof unoAiState>[0]>) =>
+    unoAiState({ ready: false, pending: false, error: null, ...over });
+
+  it("says the plan has no Uno AI only after the account answered so", () => {
+    expect(ask({})).toBe("none");
+    expect(ask({ pending: true })).toBe("checking");
+    expect(ask({ error: new Error("502") })).toBe("unreachable");
+    expect(ask({ error: new AccountSignInRequiredError(), pending: true })).toBe("signed-out");
+    expect(ask({ ready: true, error: new Error("502") })).toBe("ready");
+  });
+
+  it("doesn't ask for another AI while the plan is still being checked", () => {
+    expect(aiStepHint("checking", false)).toBe("Checking your plan…");
+    expect(aiStepHint("none", false)).toBe("Connect one AI to continue");
+    expect(aiStepHint("checking", true)).toBeNull();
   });
 });

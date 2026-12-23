@@ -40,6 +40,7 @@ import {
   buildQuizQuestion,
   type CanonAiFamily,
   type CanonAiSourceRow,
+  UNO_AI_STATE_LINE,
   canonAiReady,
   type CanonComputeHours,
   type CanonConnectorId,
@@ -63,6 +64,7 @@ import {
   phasesBeforeBotsKnown,
   setupRunKey,
   subscriptionNudges,
+  unoAiState,
 } from "../../../uno2/onboarding/canon/canonFlow";
 import { launchCanonWorkspace } from "../../../uno2/onboarding/canon/canonLaunch";
 import { joinNames } from "../../../uno2/onboarding/teamDesign";
@@ -131,8 +133,10 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
   const aiAccount = useAccountAiSetup({ nowMs });
   const yourAi = aiAccount.yourAi;
   const reachable = accountReachable();
-  const subscription = useQuery({ ...subscriptionQuery(), enabled: reachable }).data ?? null;
-  const balance = useQuery({ ...balanceQuery(), enabled: reachable }).data ?? null;
+  const subscriptionAsk = useQuery({ ...subscriptionQuery(), enabled: reachable });
+  const balanceAsk = useQuery({ ...balanceQuery(), enabled: reachable });
+  const subscription = subscriptionAsk.data ?? null;
+  const balance = balanceAsk.data ?? null;
   const hours = aiHoursSummary({ subscription, balance });
   // Not reachable (a local build without an account): never lock the person out.
   const unoAiReady = Boolean(
@@ -142,6 +146,11 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     subscription?.status === "trialing" ||
     !reachable,
   );
+  const unoAi = unoAiState({
+    ready: unoAiReady,
+    pending: subscriptionAsk.isPending || balanceAsk.isPending,
+    error: subscriptionAsk.error ?? balanceAsk.error,
+  });
   const aiSources = useMemo<readonly CanonAiSourceRow[]>(
     () => [
       ...yourAi.plans.map(
@@ -649,8 +658,15 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         onLater={() => void later()}
         ai={{
           unoAi: {
-            ready: unoAiReady,
-            line: formatUnoAiStatusLine({ hours, balance, subscription }),
+            state: unoAi,
+            line:
+              unoAi === "ready"
+                ? formatUnoAiStatusLine({ hours, balance, subscription })
+                : UNO_AI_STATE_LINE[unoAi],
+          },
+          onRecheck: () => {
+            void subscriptionAsk.refetch();
+            void balanceAsk.refetch();
           },
           sources: aiSources,
           onConnect: setAiDialog,
