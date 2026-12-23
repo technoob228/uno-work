@@ -294,6 +294,8 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
   const { updateSource, deleteSource } = useAISourcesMutations();
   const busy = updateSource.isPending || deleteSource.isPending;
   const waits = Object.values(yourAi.waits);
+  const nothingYet = yourAi.plans.length === 0 && yourAi.keys.length === 0;
+  const grey = nothingYet && waits.includes("loading");
   const pause = (sourceId: string, paused: boolean) =>
     void updateSource.mutateAsync({ id: sourceId, patch: { enabled: !paused } });
   const remove = (sourceId: string, title: string) =>
@@ -303,7 +305,15 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
 
   return (
     <div data-testid="your-ai-section">
-      <SettingsSection title="Your AI">
+      <SettingsSection
+        title="Your AI"
+        // In the header, so the list doesn't move when the last source answers.
+        headerAction={
+          waits.length > 0 && !grey ? (
+            <span data-testid="your-ai-still-checking">{yourAi.checkingText}</span>
+          ) : null
+        }
+      >
         <div className="divide-y divide-border/60">
           <UnoAiRow />
           {yourAi.plans.map((plan) => (
@@ -329,17 +339,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
               onRemove={() => remove(item.sourceId, item.title)}
             />
           ))}
-          {/* Below what is known, so nothing moves when the rest is in. */}
-          {waits.includes("loading") ? (
-            <PlansLoadingRow />
-          ) : waits.length > 0 ? (
-            <p
-              className="px-5 py-3 text-xs text-muted-foreground"
-              data-testid="your-ai-still-checking"
-            >
-              {yourAi.checkingText}
-            </p>
-          ) : null}
+          {grey ? <PlansLoadingRow /> : null}
           {yourAi.isError ? (
             <Uno2Row
               testId="your-ai-load-error"
@@ -351,7 +351,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
                 </TextAction>
               }
             />
-          ) : yourAi.plans.length === 0 && yourAi.keys.length === 0 && waits.length === 0 ? (
+          ) : nothingYet && waits.length === 0 ? (
             <Uno2Row
               testId="your-ai-empty"
               title="Have Claude, ChatGPT or Antigravity? Add it and Uno uses it first."

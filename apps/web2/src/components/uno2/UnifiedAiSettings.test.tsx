@@ -276,10 +276,11 @@ describe("Settings → AI: one screen, four parts", () => {
       <UnifiedAiSettings />,
       client([cloudSource("w", "Claude · Work Max", "anthropic", "work")]),
     );
-    // The plan saved on the account is here at once, the rest is on its way.
+    // The plan saved on the account is here at once, and what it does for bots.
     expect(html).toContain("Ready · In your cloud session");
-    expect(html).toContain('data-testid="your-ai-loading"');
-    expect(html).not.toContain('data-testid="your-ai-empty"');
+    expect(html).toContain('aria-label="Does the work: Opus 5.5 · Claude Max (work)"');
+    expect(html).not.toContain('data-testid="your-ai-loading"');
+    expect(html).toContain("Still checking uno-work");
 
     // Nothing saved: "Add it" isn't offered while the computer may have a plan.
     const nothingSaved = render(<UnifiedAiSettings />);

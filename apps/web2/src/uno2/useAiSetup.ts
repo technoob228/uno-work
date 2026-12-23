@@ -215,7 +215,7 @@ const MODELS_REFETCH_MS = 5 * 60_000;
  * row settles by itself (`waits`); a family still grey has no plans here.
  */
 export function useYourAi(nowMs: number = Date.now()): YourAi & {
-  /** The list as a whole isn't final: what is made from it waits. */
+  /** Too early to pick models from the list. */
   readonly isLoading: boolean;
   readonly waits: AiRowWaits;
   /** Who is still silent, in words (`Still checking Mac mini`). */
@@ -302,7 +302,10 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
   return {
     plans,
     keys: yourAi.keys,
-    isLoading: accountSilent || Object.values(waits).includes("loading"),
+    // With a plan bots can use at hand, a slow computer holds nothing.
+    isLoading:
+      accountSilent ||
+      (Object.values(waits).includes("loading") && !plans.some((plan) => plan.state !== "local")),
     waits,
     checkingText: stillCheckingText({ accountSilent, silentComputers }),
     isError,
