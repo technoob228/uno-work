@@ -213,13 +213,13 @@ it.effect("a refused API key comes back as a failed turn with xAI's own words", 
       Effect.gen(function* () {
         const threadId = ThreadId.make("grok-api-error");
         yield* start(adapter, threadId, "approval-required");
-        const sent = yield* Effect.exit(
-          adapter.sendTurn({ threadId, input: "DO_API_ERROR", attachments: [] }),
+        const { events } = yield* runTurn(adapter, threadId, "DO_API_ERROR");
+        const end = events.find((event) => event.type === "turn.completed");
+        assert.equal(end?.type === "turn.completed" ? end.payload.state : undefined, "failed");
+        assert.match(
+          end?.type === "turn.completed" ? (end.payload.errorMessage ?? "") : "",
+          /Incorrect API key provided/,
         );
-        assert.ok(Exit.isFailure(sent));
-        const failure = Cause.findErrorOption(sent.cause);
-        assert.ok(Option.isSome(failure), Cause.pretty(sent.cause));
-        assert.match(String(failure.value.message), /Incorrect API key provided/);
         yield* adapter.stopSession(threadId);
       }),
     );

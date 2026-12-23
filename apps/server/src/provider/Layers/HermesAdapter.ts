@@ -67,6 +67,7 @@ import {
 import { acpPermissionResponse, mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { isUnoBillingFailureReply, normalizeUnoBillingErrorMessage } from "../unoBilling.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
+import { endSessionWithAgent, runStartedTurn, type SessionEnded } from "../acp/acpTurnEnds.ts";
 import {
   makeAcpAssistantItemEvent,
   makeAcpContentDeltaEvent,
@@ -293,6 +294,7 @@ interface HermesSessionContext {
   /** The prompt holding the prompt lock (interruptTurn may have to drop it). */
   inFlightPrompt: InFlightPrompt | undefined;
   stopped: boolean;
+  readonly ended: SessionEnded;
   /** LLM provider the hermes process was started with (env is per process). */
   readonly llmProvider: AssistantLlmProvider;
   /** Hermes' own provider id of that process (`openai-api`, `openai-codex`, the Claude plugin). */
@@ -385,6 +387,7 @@ export function makeHermesAdapter(
   options?: HermesAdapterLiveOptions,
 ) {
   return Effect.gen(function* () {
+    const adapterScope = yield* Scope.Scope;
     const boundInstanceId = options?.instanceId ?? ProviderInstanceId.make("hermes");
     const interruptSettleTimeoutMs =
       options?.interruptSettleTimeoutMs ?? HERMES_INTERRUPT_SETTLE_TIMEOUT_MS;
@@ -568,10 +571,11 @@ export function makeHermesAdapter(
       return Effect.succeed(ctx);
     };
 
-    const stopSessionInternal = (ctx: HermesSessionContext) =>
+    const stopSessionInternal = (ctx: HermesSessionContext, failure?: string) =>
       Effect.gen(function* () {
         if (ctx.stopped) return;
         ctx.stopped = true;
+        yield* Deferred.succeed(ctx.ended, failure);
         yield* settlePendingApprovalsAsCancelled(ctx.pendingApprovals);
         if (ctx.notificationFiber) {
           yield* Fiber.interrupt(ctx.notificationFiber);
@@ -583,9 +587,13 @@ export function makeHermesAdapter(
           ...(yield* makeEventStamp()),
           provider: PROVIDER,
           threadId: ctx.threadId,
-          payload: { exitKind: "graceful" },
+          payload:
+            failure === undefined
+              ? { exitKind: "graceful" }
+              : { exitKind: "error", reason: failure },
         });
-      });
+        // Whoever asked may be the turn itself, which the end calls off.
+      }).pipe(Effect.uninterruptible);
 
     /**
      * Применяет model+mode к сессии, пропуская уже применённые значения.
@@ -1101,6 +1109,7 @@ export function makeHermesAdapter(
             lastTurnId: undefined,
             inFlightPrompt: undefined,
             stopped: false,
+            ended: yield* Deferred.make<string | undefined>(),
             llmProvider,
             hermesProvider,
             handoffPending: resumeSessionId === undefined || started.sessionId !== resumeSessionId,
@@ -1278,9 +1287,18 @@ export function makeHermesAdapter(
             Effect.forkIn(sessionScope),
           );
 
+          const liveCtx = ctx;
           ctx.notificationFiber = nf;
           sessions.set(input.threadId, ctx);
           sessionScopeTransferred = true;
+          // In the adapter's scope: ending the session closes the session's own.
+          yield* endSessionWithAgent({
+            acp,
+            sessionEnded: ctx.ended,
+            agent: "Hermes",
+            threadId: input.threadId,
+            end: (reason) => stopSessionInternal(liveCtx, reason),
+          }).pipe(Effect.forkIn(adapterScope));
 
           yield* offerRuntimeEvent({
             type: "session.started",
@@ -1507,6 +1525,12 @@ export function makeHermesAdapter(
           Effect.gen(function* () {
             // Сессия могла быть перезапущена, пока ждали лок.
             const liveCtx = yield* requireSession(input.threadId);
+            const turnResult = () => ({
+              threadId: input.threadId,
+              turnId,
+              resumeCursor: liveCtx.session.resumeCursor,
+            });
+            const run = Effect.gen(function* () {
             yield* offerRuntimeEvent({
               type: "turn.started",
               ...(yield* makeEventStamp()),
@@ -1565,11 +1589,7 @@ export function makeHermesAdapter(
               // interruptTurn already emitted turn.completed(interrupted).
               yield* endTurn(liveCtx, turnId);
               liveCtx.completedTurnId = turnId;
-              return {
-                threadId: input.threadId,
-                turnId,
-                resumeCursor: liveCtx.session.resumeCursor,
-              };
+              return turnResult();
             }
             const result = outcome.result;
 
@@ -1640,11 +1660,24 @@ export function makeHermesAdapter(
               );
             }
 
-            return {
-              threadId: input.threadId,
-              turnId,
-              resumeCursor: liveCtx.session.resumeCursor,
-            };
+            return turnResult();
+            });
+            return yield* runStartedTurn({
+              run,
+              sessionEnded: liveCtx.ended,
+              result: turnResult,
+              fail: (errorMessage) =>
+                Effect.gen(function* () {
+                  yield* offerRuntimeEvent({
+                    type: "turn.completed",
+                    ...(yield* makeEventStamp()),
+                    provider: PROVIDER,
+                    threadId: input.threadId,
+                    turnId,
+                    payload: { state: "failed", errorMessage },
+                  });
+                }),
+            });
           }),
         );
       });
@@ -1776,10 +1809,10 @@ export function makeHermesAdapter(
       });
 
     const stopAll: HermesAdapterShape["stopAll"] = () =>
-      Effect.forEach(sessions.values(), stopSessionInternal, { discard: true });
+      Effect.forEach(sessions.values(), (ctx) => stopSessionInternal(ctx), { discard: true });
 
     yield* Effect.addFinalizer(() =>
-      Effect.forEach(sessions.values(), stopSessionInternal, { discard: true }).pipe(
+      Effect.forEach(sessions.values(), (ctx) => stopSessionInternal(ctx), { discard: true }).pipe(
         Effect.tap(() => PubSub.shutdown(runtimeEventPubSub)),
         Effect.tap(() => managedNativeEventLogger?.close() ?? Effect.void),
       ),

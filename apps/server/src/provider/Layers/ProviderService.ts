@@ -25,7 +25,19 @@ import {
   type ProviderSession,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import { Cause, Effect, Layer, Option, PubSub, Ref, Schema, SchemaIssue, Stream } from "effect";
+import {
+  Cause,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  PubSub,
+  Ref,
+  Schema,
+  SchemaIssue,
+  Scope,
+  Stream,
+} from "effect";
 
 import {
   increment,
@@ -40,6 +52,8 @@ import {
 import {
   type ProviderAdapterError,
   ProviderAdapterRequestError,
+  ProviderAdapterSessionClosedError,
+  ProviderAdapterSessionNotFoundError,
   ProviderValidationError,
 } from "../Errors.ts";
 import type { ProviderAdapterShape } from "../Services/ProviderAdapter.ts";
@@ -77,6 +91,8 @@ import {
   lastActivityMs,
   recordRuntimeEvent,
 } from "../sessionActivity.ts";
+import { makeOpenTurns } from "../openTurns.ts";
+import { makeTurnStops } from "../turnStops.ts";
 
 /**
  * Hook for tests that want to override the canonical event logger pulled
@@ -91,6 +107,8 @@ export interface ProviderServiceLiveOptions {
    * on their thread's next message. `null`/absent — no cap.
    */
   readonly maxLiveProcesses?: number | null;
+  /** Tests only: how long a stopped agent may take (`turnStops.ts`). */
+  readonly stopGraceMs?: number;
 }
 
 /** A restricted assistant's chat on a harness that can't run in the sandbox. */
@@ -218,6 +236,17 @@ const dieOnMissingBindingInstanceId = (
   );
 };
 
+/**
+ * The adapter had no live session for the message, so no agent has seen it:
+ * safe to hand over again. An error with a cause came from the agent itself,
+ * which may have taken the message before it died.
+ */
+const sessionGoneUnsent = (error: unknown): boolean =>
+  isSessionGone(error) && error.cause === undefined;
+const isSessionGone = Schema.is(
+  Schema.Union([ProviderAdapterSessionNotFoundError, ProviderAdapterSessionClosedError]),
+);
+
 const correlateRuntimeEventWithInstance = (
   source: {
     readonly instanceId: ProviderInstanceId;
@@ -252,6 +281,8 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   const registry = yield* ProviderAdapterRegistry;
   const directory = yield* ProviderSessionDirectory;
   const runtimeEventPubSub = yield* PubSub.unbounded<ProviderRuntimeEvent>();
+  const serviceScope = yield* Scope.Scope;
+  const openTurns = makeOpenTurns();
   // Restricted assistants' chats run in the sandbox (or not at all); see
   // HarnessSandboxPolicy. Absent (tests): every chat runs as always.
   const sandboxPolicy = Option.getOrUndefined(yield* Effect.serviceOption(HarnessSandboxPolicy));
@@ -459,12 +490,28 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     },
     event: ProviderRuntimeEvent,
   ): Effect.Effect<void> =>
-    Effect.sync(() => correlateRuntimeEventWithInstance(source, event)).pipe(
-      Effect.flatMap((canonicalEvent) =>
-        increment(providerRuntimeEventsTotal, {
-          provider: canonicalEvent.provider,
-          eventType: canonicalEvent.type,
-        }).pipe(Effect.andThen(publishRuntimeEvent(canonicalEvent))),
+    Effect.suspend(() =>
+      Effect.forEach(
+        openTurns.pass(correlateRuntimeEventWithInstance(source, event)),
+        (canonicalEvent) =>
+          increment(providerRuntimeEventsTotal, {
+            provider: canonicalEvent.provider,
+            eventType: canonicalEvent.type,
+          }).pipe(Effect.andThen(publishRuntimeEvent(canonicalEvent))),
+        { discard: true },
+      ),
+    ).pipe(
+      // One bad event must not end the subscription: every chat of this agent
+      // would go silent until a restart.
+      Effect.catchCause((cause) =>
+        Effect.logError("provider runtime event dropped").pipe(
+          Effect.annotateLogs({
+            instanceId: source.instanceId,
+            eventType: event.type,
+            threadId: event.threadId,
+            cause: Cause.pretty(cause),
+          }),
+        ),
       ),
     );
 
@@ -996,6 +1043,28 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     );
   });
 
+  const turnStops = makeTurnStops({
+    openTurns,
+    ...(options?.stopGraceMs !== undefined ? { graceMs: options.stopGraceMs } : {}),
+    interrupt: (threadId, turnId) =>
+      resolveRoutableSession({
+        threadId,
+        operation: "ProviderService.interruptTurn",
+        allowRecovery: false,
+      }).pipe(
+        Effect.flatMap((routed) =>
+          routed.isActive ? routed.adapter.interruptTurn(threadId, turnId) : Effect.void,
+        ),
+        Effect.timeoutOption("5 seconds"),
+        Effect.ignoreCause({ log: true }),
+      ),
+    end: (threadId) =>
+      Effect.suspend(() => stopSession({ threadId })).pipe(
+        Effect.timeoutOption("30 seconds"),
+        Effect.ignoreCause({ log: true }),
+      ),
+  });
+
   const sendTurn: ProviderServiceShape["sendTurn"] = Effect.fn("sendTurn")(function* (rawInput) {
     const parsed = yield* decodeInputOrValidationError({
       operation: "ProviderService.sendTurn",
@@ -1021,21 +1090,54 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     });
     let metricProvider = "unknown";
     let metricModel = input.modelSelection?.model;
+    const handOver = (stopped: () => boolean) =>
+      Effect.gen(function* () {
+        const routed = yield* resolveRoutableSession({
+          threadId: input.threadId,
+          operation: "ProviderService.sendTurn",
+          allowRecovery: true,
+        });
+        metricProvider = routed.adapter.provider;
+        metricModel = input.modelSelection?.model;
+        yield* Effect.annotateCurrentSpan({
+          "provider.kind": routed.adapter.provider,
+          ...(input.modelSelection?.model ? { "provider.model": input.modelSelection.model } : {}),
+        });
+        if (stopped()) {
+          return yield* new ProviderAdapterRequestError({
+            provider: routed.adapter.provider,
+            method: "sendTurn",
+            detail: "Stopped before the agent got the message.",
+          });
+        }
+        const turn = yield* routed.adapter.sendTurn(input);
+        return { routed, turn, turnId: turn.turnId };
+      });
     return yield* Effect.gen(function* () {
       yield* reconcileHarnessSandbox(input.threadId);
       yield* reconcileComputerWorkspace(input.threadId);
-      const routed = yield* resolveRoutableSession({
-        threadId: input.threadId,
-        operation: "ProviderService.sendTurn",
-        allowRecovery: true,
-      });
-      metricProvider = routed.adapter.provider;
-      metricModel = input.modelSelection?.model;
-      yield* Effect.annotateCurrentSpan({
-        "provider.kind": routed.adapter.provider,
-        ...(input.modelSelection?.model ? { "provider.model": input.modelSelection.model } : {}),
-      });
-      const turn = yield* routed.adapter.sendTurn(input);
+      const { routed, turn } = yield* turnStops.send(input.threadId, (stopped) =>
+        handOver(stopped).pipe(
+          Effect.catchIf(
+            (error) => sessionGoneUnsent(error) && !stopped(),
+            // The session ended while the message was on its way (idle for long,
+            // a Stop of a hung agent): open it again and hand over once more.
+            () =>
+              handOver(stopped).pipe(
+                Effect.mapError((error) =>
+                  sessionGoneUnsent(error)
+                    ? new ProviderAdapterRequestError({
+                        provider: metricProvider,
+                        method: "sendTurn",
+                        detail:
+                          "The agent closed before it took your message, twice. Send the message again.",
+                      })
+                    : error,
+                ),
+              ),
+          ),
+        ),
+      );
       yield* directory.upsert({
         threadId: input.threadId,
         provider: routed.adapter.provider,
@@ -1081,11 +1183,13 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         payload: rawInput,
       });
       let metricProvider = "unknown";
+      const watch = yield* turnStops.stop(input.threadId).pipe(Effect.forkIn(serviceScope));
       return yield* Effect.gen(function* () {
         const routed = yield* resolveRoutableSession({
           threadId: input.threadId,
           operation: "ProviderService.interruptTurn",
-          allowRecovery: true,
+          // No agent, nothing to stop: starting one for that takes a while.
+          allowRecovery: false,
         });
         metricProvider = routed.adapter.provider;
         yield* Effect.annotateCurrentSpan({
@@ -1094,7 +1198,16 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           "provider.thread_id": input.threadId,
           "provider.turn_id": input.turnId,
         });
-        yield* routed.adapter.interruptTurn(routed.threadId, input.turnId);
+        if (routed.isActive) {
+          yield* routed.adapter.interruptTurn(routed.threadId, input.turnId).pipe(
+            // A hung agent doesn't answer the interrupt either.
+            Effect.raceFirst(
+              Fiber.join(watch).pipe(
+                Effect.flatMap((outcome) => (outcome === "ended" ? Effect.void : Effect.never)),
+              ),
+            ),
+          );
+        }
         yield* analytics.record("provider.turn.interrupted", {
           provider: routed.adapter.provider,
         });
@@ -1189,6 +1302,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         schema: ProviderStopSessionInput,
         payload: rawInput,
       });
+      if (input.callOffMessages === true) turnStops.callOff(input.threadId);
       let metricProvider = "unknown";
       return yield* Effect.gen(function* () {
         const routed = yield* resolveRoutableSession({

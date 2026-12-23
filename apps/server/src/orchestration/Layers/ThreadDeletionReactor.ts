@@ -40,7 +40,7 @@ const make = Effect.gen(function* () {
 
   const stopProviderSession = (threadId: ThreadDeletedEvent["payload"]["threadId"]) =>
     logCleanupCauseUnlessInterrupted({
-      effect: providerService.stopSession({ threadId }),
+      effect: providerService.stopSession({ threadId, callOffMessages: true }),
       message: "thread deletion cleanup skipped provider session stop",
       threadId,
     });

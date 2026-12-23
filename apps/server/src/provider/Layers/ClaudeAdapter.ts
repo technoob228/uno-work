@@ -69,6 +69,7 @@ import {
   Exit,
   FileSystem,
   Fiber,
+  Option,
   Path,
   Queue,
   Random,
@@ -722,6 +723,9 @@ function buildClaudeImageContentBlock(input: {
     },
   };
 }
+
+/** Long enough for a cold start with slow MCP servers. */
+const CONTROL_REQUEST_TIMEOUT = "90 seconds";
 
 const buildUserMessageEffect = Effect.fn("buildUserMessageEffect")(function* (
   input: ProviderSendTurnInput,
@@ -3473,6 +3477,41 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     },
   );
 
+  const closedUnsent = (context: ClaudeSessionContext) =>
+    new ProviderAdapterSessionClosedError({
+      provider: PROVIDER,
+      threadId: context.session.threadId,
+    });
+
+  /**
+   * What Claude must agree to before it gets the message. A process that hangs
+   * never answers, and the message waited with it for ever: its session is
+   * ended, and ProviderService hands the message to a new one.
+   */
+  const askBeforeTurn = (
+    context: ClaudeSessionContext,
+    method: string,
+    ask: () => Promise<unknown>,
+  ): Effect.Effect<void, ProviderAdapterError> =>
+    Effect.tryPromise({
+      try: ask,
+      catch: (cause) =>
+        context.stopped
+          ? closedUnsent(context)
+          : toRequestError(context.session.threadId, method, cause),
+    }).pipe(
+      Effect.timeoutOption(CONTROL_REQUEST_TIMEOUT),
+      Effect.flatMap((answer) =>
+        Option.isSome(answer)
+          ? Effect.void
+          : Effect.logWarning("claude.control-request.unanswered; ending the session").pipe(
+              Effect.annotateLogs({ threadId: context.session.threadId, method }),
+              Effect.andThen(stopSessionInternal(context)),
+              Effect.andThen(Effect.fail(closedUnsent(context))),
+            ),
+      ),
+    );
+
   const sendTurn: ClaudeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(function* (input) {
     const context = yield* requireSession(input.threadId);
     const modelSelection =
@@ -3489,10 +3528,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     if (modelSelection?.model) {
       const apiModelId = resolveClaudeApiModelId(modelSelection);
       if (context.currentApiModelId !== apiModelId) {
-        yield* Effect.tryPromise({
-          try: () => context.query.setModel(apiModelId),
-          catch: (cause) => toRequestError(input.threadId, "turn/setModel", cause),
-        });
+        yield* askBeforeTurn(context, "turn/setModel", () => context.query.setModel(apiModelId));
         context.currentApiModelId = apiModelId;
       }
       context.session = {
@@ -3506,16 +3542,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     // "default" restores the session's original permission mode.
     // When interactionMode is absent we leave the current mode unchanged.
     if (input.interactionMode === "plan") {
-      yield* Effect.tryPromise({
-        try: () => context.query.setPermissionMode("plan"),
-        catch: (cause) => toRequestError(input.threadId, "turn/setPermissionMode", cause),
-      });
+      yield* askBeforeTurn(context, "turn/setPermissionMode", () =>
+        context.query.setPermissionMode("plan"),
+      );
     } else if (input.interactionMode === "default") {
-      yield* Effect.tryPromise({
-        try: () => context.query.setPermissionMode(context.basePermissionMode ?? "default"),
-        catch: (cause) => toRequestError(input.threadId, "turn/setPermissionMode", cause),
-      });
+      yield* askBeforeTurn(context, "turn/setPermissionMode", () =>
+        context.query.setPermissionMode(context.basePermissionMode ?? "default"),
+      );
     }
+
+    // Before the turn starts: a message that can't be put together never starts one.
+    const message = yield* buildUserMessageEffect(input, {
+      fileSystem,
+      attachmentsDir: serverConfig.attachmentsDir,
+      boundInstanceId,
+    });
+
+    // The session may have been closed since the first line (idle for long, too
+    // many agents at once): ProviderService opens it again and sends once more.
+    if (context.stopped) return yield* closedUnsent(context);
 
     const turnId = TurnId.make(yield* Random.nextUUIDv4);
     const turnState: ClaudeTurnState = {
@@ -3552,16 +3597,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       providerRefs: {},
     });
 
-    const message = yield* buildUserMessageEffect(input, {
-      fileSystem,
-      attachmentsDir: serverConfig.attachmentsDir,
-      boundInstanceId,
-    });
-
-    yield* Queue.offer(context.promptQueue, {
-      type: "message",
-      message,
-    }).pipe(Effect.mapError((cause) => toRequestError(input.threadId, "turn/start", cause)));
+    // A closed queue takes nothing and says so only here.
+    const taken = yield* Queue.offer(context.promptQueue, { type: "message", message });
+    if (!taken) return yield* closedUnsent(context);
 
     return {
       threadId: context.session.threadId,

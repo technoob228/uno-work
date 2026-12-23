@@ -1363,6 +1363,8 @@ const make = Effect.gen(function* () {
       // turn the waiting thread red.
       const suppressedByAutoRetry =
         (event.type === "runtime.error" ||
+          // The process whose death ended the turn: the continuation starts a new one.
+          event.type === "session.exited" ||
           (event.type === "session.state.changed" && event.payload.state === "error")) &&
         (yield* turnAutoRetry.isPending(thread.id));
 
@@ -1392,11 +1394,18 @@ const make = Effect.gen(function* () {
             case "turn.started":
               return "running";
             case "session.exited":
-              return "stopped";
+              // The death that failed the turn a moment ago: the chat still reads "failed".
+              return event.payload.exitKind === "error" && thread.session?.status === "error"
+                ? "error"
+                : "stopped";
             case "turn.completed":
               return autoRetryScheduled
                 ? "running"
-                : normalizeRuntimeTurnState(event.payload.state) === "failed"
+                : normalizeRuntimeTurnState(event.payload.state) === "failed" ||
+                    // Ended by us after an error already shown (a turn that hung too long).
+                    (activeTurnId === null &&
+                      thread.session?.status === "error" &&
+                      normalizeRuntimeTurnState(event.payload.state) !== "completed")
                   ? "error"
                   : "ready";
             case "session.started":
@@ -1903,17 +1912,14 @@ const make = Effect.gen(function* () {
 
   const processInputSafely = (input: RuntimeIngestionInput) =>
     processInput(input).pipe(
-      Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) {
-          return Effect.failCause(cause);
-        }
-        return Effect.logWarning("provider runtime ingestion failed to process event", {
+      Effect.catchCause((cause) =>
+        Effect.logWarning("provider runtime ingestion failed to process event", {
           source: input.source,
           eventId: input.event.eventId,
           eventType: input.event.type,
           cause: Cause.pretty(cause),
-        });
-      }),
+        }),
+      ),
     );
 
   const worker = yield* makeDrainableWorker(processInputSafely);

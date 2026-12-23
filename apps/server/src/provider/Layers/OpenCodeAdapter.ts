@@ -2750,23 +2750,22 @@ export function makeOpenCodeAdapter(
         }),
       ).pipe(
         Effect.mapError(toRequestError),
-        // On failure: clear active-turn state, flip the session back to ready
-        // with lastError set, emit turn.aborted, then let the typed error
-        // propagate. We don't need to rebuild the error here — `toRequestError`
-        // already produced the right shape.
-        Effect.tapError((requestError) =>
+        // The turn has started, so this is how it ends: told as its own
+        // `turn.completed`, not as a message no agent has taken.
+        Effect.catch((requestError) =>
           Effect.gen(function* () {
             context.activeTurnId = undefined;
             context.activeAgent = undefined;
             context.activeModel = undefined;
             context.activeVariant = undefined;
             yield* completePromptIdle(context);
+            const lastError = normalizeUnoBillingErrorMessage(requestError.detail);
             updateProviderSession(
               context,
               {
                 status: "ready",
                 model: modelSelection?.model ?? context.session.model,
-                lastError: normalizeUnoBillingErrorMessage(requestError.detail),
+                lastError,
                 lastErrorClass: classifyProviderErrorDetail(requestError.detail),
               },
               { clearActiveTurnId: true },
@@ -2776,9 +2775,10 @@ export function makeOpenCodeAdapter(
                 threadId: input.threadId,
                 turnId,
               })),
-              type: "turn.aborted",
+              type: "turn.completed",
               payload: {
-                reason: normalizeUnoBillingErrorMessage(requestError.detail),
+                state: "failed",
+                errorMessage: lastError.trim() || "OpenCode did not take the message.",
               },
             });
           }),

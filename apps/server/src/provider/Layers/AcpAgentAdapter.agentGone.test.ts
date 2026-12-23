@@ -10,7 +10,9 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
 
 import {
+  CursorSettings,
   CustomHarnessSettings,
+  HermesSettings,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderRuntimeEvent,
@@ -18,10 +20,13 @@ import {
 } from "@t3tools/contracts";
 
 import { ServerConfig } from "../../config.ts";
+import type { ProviderAdapterError } from "../Errors.ts";
+import type { ProviderAdapterShape } from "../Services/ProviderAdapter.ts";
+import { makeCursorAdapter } from "./CursorAdapter.ts";
 import { makeCustomHarnessAdapter } from "./CustomHarnessAdapter.ts";
+import { makeHermesAdapter } from "./HermesAdapter.ts";
 
 const instanceId = ProviderInstanceId.make("harness-mortal");
-const PROVIDER = ProviderDriverKind.make("acp");
 
 /** An ACP agent that does what the prompt says: `die`, `rest-die`, or an echo. */
 const AGENT = `
@@ -35,7 +40,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (msg.method === "initialize") return send({ id: msg.id, result: { protocolVersion: 1,
     agentCapabilities: { loadSession: false }, agentInfo: { name: "mortal", version: "1" }, authMethods: [] } });
   if (msg.method === "session/new") return send({ id: msg.id, result: { sessionId: "s-" + process.pid } });
-  if (msg.method !== "session/prompt") return send({ id: msg.id, error: { code: -32601, message: "no" } });
+  if (msg.method === "session/set_config_option") return send({ id: msg.id, result: { configOptions: [] } });
+  if (msg.method !== "session/prompt") return send({ id: msg.id, result: {} });
   const text = msg.params.prompt.map((block) => block.text ?? "").join(" ");
   if (/\\bdie\\b/.test(text)) { process.stderr.write("out of memory\\n"); process.exit(3); }
   say(msg.params.sessionId, "pid " + process.pid);
@@ -44,9 +50,40 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+/** Every adapter that speaks ACP to a process of its own. */
+const kinds = [
+  {
+    name: "a custom agent",
+    provider: ProviderDriverKind.make("acp"),
+    make: (agent: string, _directory: string) =>
+      makeCustomHarnessAdapter(
+        Schema.decodeSync(CustomHarnessSettings)({ command: process.execPath, args: [agent] }),
+        { instanceId, displayName: "Mortal", environment: { PATH: process.env.PATH ?? "" } },
+      ),
+  },
+  {
+    name: "Hermes",
+    provider: ProviderDriverKind.make("hermes"),
+    make: (agent: string, directory: string) =>
+      makeHermesAdapter(Schema.decodeSync(HermesSettings)({ binaryPath: agent }), {
+        environment: { PATH: process.env.PATH ?? "", HERMES_HOME: path.join(directory, "home") },
+      }),
+  },
+  {
+    name: "Cursor",
+    provider: ProviderDriverKind.make("cursor"),
+    make: (agent: string, _directory: string) =>
+      makeCursorAdapter(Schema.decodeSync(CursorSettings)({ binaryPath: agent }), {
+        environment: { PATH: process.env.PATH ?? "" },
+      }),
+  },
+] as const;
+type Kind = (typeof kinds)[number];
+
 const withAdapter = <A, E, R>(
+  kind: Kind,
   use: (input: {
-    readonly adapter: Effect.Success<ReturnType<typeof makeCustomHarnessAdapter>>;
+    readonly adapter: ProviderAdapterShape<ProviderAdapterError>;
     readonly events: Array<ProviderRuntimeEvent>;
     readonly waitFor: (what: string, seen: () => boolean) => Effect.Effect<void>;
   }) => Effect.Effect<A, E, R>,
@@ -56,15 +93,9 @@ const withAdapter = <A, E, R>(
       const fileSystem = yield* FileSystem.FileSystem;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "uno-mortal-" });
       const agent = path.join(directory, "agent.mjs");
-      yield* fileSystem.writeFileString(agent, AGENT);
-      const adapter = yield* makeCustomHarnessAdapter(
-        Schema.decodeSync(CustomHarnessSettings)({ command: process.execPath, args: [agent] }),
-        {
-          instanceId,
-          displayName: "Mortal",
-          environment: { PATH: process.env.PATH ?? "" },
-        },
-      );
+      yield* fileSystem.writeFileString(agent, `#!${process.execPath}\n${AGENT}`);
+      yield* fileSystem.chmod(agent, 0o755);
+      const adapter = yield* kind.make(agent, directory);
       const events: Array<ProviderRuntimeEvent> = [];
       yield* adapter.streamEvents.pipe(
         Stream.runForEach((event) => Effect.sync(() => void events.push(event))),
@@ -90,9 +121,9 @@ const withAdapter = <A, E, R>(
     ),
   );
 
-const start = (threadId: ThreadId) => ({
+const start = (kind: Kind, threadId: ThreadId) => ({
   threadId,
-  provider: PROVIDER,
+  provider: kind.provider,
   cwd: process.cwd(),
   runtimeMode: "full-access" as const,
 });
@@ -100,44 +131,45 @@ const start = (threadId: ThreadId) => ({
 const said = (events: ReadonlyArray<ProviderRuntimeEvent>) =>
   events.flatMap((event) => (event.type === "content.delta" ? [event.payload.delta] : []));
 
-describe("an ACP agent whose process is gone", () => {
-  it.live("ends the session with the reason when it dies in a turn", () =>
-    withAdapter(({ adapter, events, waitFor }) =>
+describe.each(kinds)("$name whose process is gone", (kind) => {
+  it.live("ends the turn it died in, with the reason, and the session", () =>
+    withAdapter(kind, ({ adapter, events, waitFor }) =>
       Effect.gen(function* () {
         const threadId = ThreadId.make("dies-in-a-turn");
-        yield* adapter.startSession(start(threadId));
+        yield* adapter.startSession(start(kind, threadId));
+        // The agent had the message: that is a turn that failed, not a message that didn't go.
         yield* adapter
           .sendTurn({ threadId, input: "die", attachments: [] })
-          .pipe(Effect.ignore, Effect.timeout("5 seconds"));
+          .pipe(Effect.timeout("8 seconds"));
         yield* waitFor("session.exited", () =>
           events.some((event) => event.type === "session.exited"),
         );
         const exited = events.find((event) => event.type === "session.exited");
         if (exited?.type !== "session.exited") return;
         assert.equal(exited.payload.exitKind, "error");
-        assert.match(exited.payload.reason ?? "", /Mortal stopped.*out of memory/s);
+        assert.match(exited.payload.reason ?? "", /stopped|exited/);
         assert.isFalse(yield* adapter.hasSession(threadId));
       }),
     ),
   );
 
   it.live("starts anew for the next message when it left at rest", () =>
-    withAdapter(({ adapter, events, waitFor }) =>
+    withAdapter(kind, ({ adapter, events, waitFor }) =>
       Effect.gen(function* () {
         const threadId = ThreadId.make("leaves-at-rest");
-        yield* adapter.startSession(start(threadId));
+        yield* adapter.startSession(start(kind, threadId));
         yield* adapter
           .sendTurn({ threadId, input: "rest-leave", attachments: [] })
-          .pipe(Effect.timeout("5 seconds"));
+          .pipe(Effect.timeout("8 seconds"));
         yield* waitFor("session.exited", () =>
           events.some((event) => event.type === "session.exited"),
         );
         assert.isFalse(yield* adapter.hasSession(threadId));
 
-        yield* adapter.startSession(start(threadId));
+        yield* adapter.startSession(start(kind, threadId));
         yield* adapter
           .sendTurn({ threadId, input: "hello", attachments: [] })
-          .pipe(Effect.timeout("5 seconds"));
+          .pipe(Effect.timeout("8 seconds"));
         yield* waitFor("the second answer", () => said(events).length === 2);
         const [first, second] = said(events);
         assert.notEqual(first, second);

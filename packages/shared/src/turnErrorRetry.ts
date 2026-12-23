@@ -59,7 +59,7 @@ const NO_ANSWER_PATTERNS: ReadonlyArray<RegExp> = [
  */
 const AGENT_STOPPED_PATTERNS: ReadonlyArray<RegExp> = [
   /\bOpenCode server exited unexpectedly\b/i,
-  /\bCodex App Server exited\b/i,
+  /\bCodex App Server (?:process )?(?:exited|ended|stopped answering)\b/i,
   /\bACP process exited\b/i,
 ];
 

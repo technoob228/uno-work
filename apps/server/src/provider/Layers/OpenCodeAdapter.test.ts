@@ -444,37 +444,39 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
     }),
   );
 
-  it.effect("rolls back session state when sendTurn fails before OpenCode accepts the prompt", () =>
+  it.effect("a prompt OpenCode refuses comes back as a failed turn, and the chat is free", () =>
     Effect.gen(function* () {
       const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-send-turn-failure");
+      const eventsFiber = yield* adapter.streamEvents.pipe(
+        Stream.filter((event) => event.threadId === threadId && event.type.startsWith("turn.")),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
       yield* adapter.startSession({
         provider: ProviderDriverKind.make("opencode"),
-        threadId: asThreadId("thread-send-turn-failure"),
+        threadId,
         runtimeMode: "full-access",
       });
 
       runtimeMock.state.promptAsyncError = new Error("prompt failed");
-      const error = yield* adapter
-        .sendTurn({
-          threadId: asThreadId("thread-send-turn-failure"),
-          input: "Fix it",
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("opencode"),
-            model: "openai/gpt-5",
-          },
-        })
-        .pipe(Effect.flip);
+      const { turnId } = yield* adapter.sendTurn({
+        threadId,
+        input: "Fix it",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("opencode"),
+          model: "openai/gpt-5",
+        },
+      });
+      const [started, ended] = Array.from(yield* Fiber.join(eventsFiber));
+      assert.equal(started?.type, "turn.started");
+      assert.equal(ended?.turnId, turnId);
+      assert.deepEqual(ended?.type === "turn.completed" ? ended.payload : undefined, {
+        state: "failed",
+        errorMessage: "prompt failed",
+      });
       const sessions = yield* adapter.listSessions();
-
-      assert.equal(error._tag, "ProviderAdapterRequestError");
-      if (error._tag !== "ProviderAdapterRequestError") {
-        throw new Error("Unexpected error type");
-      }
-      assert.equal(error.detail, "prompt failed");
-      assert.equal(
-        error.message,
-        "Provider adapter request failed (opencode) for session.promptAsync: prompt failed",
-      );
       assert.equal(sessions.length, 1);
       assert.equal(sessions[0]?.status, "ready");
       assert.equal(sessions[0]?.activeTurnId, undefined);

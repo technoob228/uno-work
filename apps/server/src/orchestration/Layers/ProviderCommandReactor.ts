@@ -351,11 +351,16 @@ const make = Effect.gen(function* () {
    * the harness is: a prewarm restart must never kill a running turn.
    */
   const turnsInFlight = new Map<string, number>();
+  /** Stops the person asked for, per chat: what they call off is no error. */
+  const stopsAsked = new Map<string, number>();
+  const noteStop = (threadId: string) =>
+    stopsAsked.set(threadId, (stopsAsked.get(threadId) ?? 0) + 1);
 
   const appendProviderFailureActivity = (input: {
     readonly threadId: ThreadId;
     readonly kind:
       | "provider.turn.start.failed"
+      | "message.not-delivered"
       | "provider.turn.interrupt.failed"
       | "provider.approval.respond.failed"
       | "provider.user-input.respond.failed"
@@ -1150,7 +1155,25 @@ const make = Effect.gen(function* () {
     if (isDaemonStopping()) return Effect.void;
     const { threadId, createdAt } = event.payload;
     const detail = formatFailureDetail(cause);
-    return setThreadSessionErrorOnTurnStartFailure({ threadId, detail, createdAt }).pipe(
+    // A second message the agent refused while it works on the first one: that
+    // work goes on, so the refusal is told where the work is, not as its end.
+    const told = resolveThread(threadId).pipe(
+      Effect.flatMap((thread) => {
+        const workingOn =
+          thread?.session?.status === "running" ? thread.session.activeTurnId : null;
+        return workingOn === null
+          ? setThreadSessionErrorOnTurnStartFailure({ threadId, detail, createdAt })
+          : appendProviderFailureActivity({
+              threadId,
+              kind: "message.not-delivered",
+              summary: "Your last message didn't reach the agent. Send it again.",
+              detail,
+              turnId: workingOn,
+              createdAt,
+            });
+      }),
+    );
+    return told.pipe(
       Effect.andThen(
         appendProviderFailureActivity({
           threadId,
@@ -1365,8 +1388,15 @@ const make = Effect.gen(function* () {
     const inFlightKey = String(event.payload.threadId);
     yield* Effect.suspend(() => {
       turnsInFlight.set(inFlightKey, (turnsInFlight.get(inFlightKey) ?? 0) + 1);
+      const stopsBefore = stopsAsked.get(inFlightKey);
       return providerService.sendTurn(sendTurnRequest.value).pipe(
-        Effect.catchCause((cause) => turnStartFailed(event, cause)),
+        Effect.catchCause((cause) =>
+          stopsAsked.get(inFlightKey) === stopsBefore
+            ? turnStartFailed(event, cause)
+            : Effect.logInfo("the message was called off by Stop").pipe(
+                Effect.annotateLogs({ threadId: inFlightKey, cause: Cause.pretty(cause) }),
+              ),
+        ),
         Effect.ensuring(
           Effect.sync(() => {
             const left = (turnsInFlight.get(inFlightKey) ?? 1) - 1;
@@ -1543,6 +1573,7 @@ const make = Effect.gen(function* () {
     event: Extract<ProviderIntentEvent, { type: "thread.turn-interrupt-requested" }>,
     lane: ChatLaneContext,
   ) {
+    noteStop(event.payload.threadId);
     const thread = yield* resolveThread(event.payload.threadId);
     if (!thread) {
       return;
@@ -1748,6 +1779,7 @@ const make = Effect.gen(function* () {
   const processSessionStopRequested = Effect.fn("processSessionStopRequested")(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.session-stop-requested" }>,
   ) {
+    noteStop(event.payload.threadId);
     const thread = yield* resolveThread(event.payload.threadId);
     if (!thread) {
       return;
@@ -1756,7 +1788,7 @@ const make = Effect.gen(function* () {
     yield* dropHeldTurnStarts(thread.id);
     const now = event.payload.createdAt;
     if (thread.session && thread.session.status !== "stopped") {
-      yield* providerService.stopSession({ threadId: thread.id });
+      yield* providerService.stopSession({ threadId: thread.id, callOffMessages: true });
     }
 
     yield* setThreadSession({

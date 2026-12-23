@@ -71,6 +71,13 @@ import {
 import { mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
+  agentErrorText,
+  endSessionWithAgent,
+  runStartedTurn,
+  type SessionEnded,
+  withStderr,
+} from "../acp/acpTurnEnds.ts";
+import {
   buildAcpPromptUsageSnapshot,
   makeAcpAssistantItemEvent,
   makeAcpContentDeltaEvent,
@@ -313,8 +320,7 @@ interface SessionContext {
    */
   openToolCalls: Map<string, AcpToolCallState>;
   stopped: boolean;
-  /** Done when `stopped` is set: with the reason when the agent ended by itself. */
-  readonly ended: Deferred.Deferred<string | undefined>;
+  readonly ended: SessionEnded;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -326,59 +332,6 @@ function parseResume(raw: unknown): { sessionId: string } | undefined {
   if (raw.schemaVersion !== RESUME_VERSION) return undefined;
   if (typeof raw.sessionId !== "string" || !raw.sessionId.trim()) return undefined;
   return { sessionId: raw.sessionId.trim() };
-}
-
-/**
- * The words of an agent's JSON-RPC error. The ACP client turns an error
- * answer to `session/prompt` into a defect carrying only its message, and
- * some agents put an API's whole JSON body there — Gemini CLI 0.70 answers a
- * refused key with `{"error":{"message":"{\n \"error\": {\"message\":
- * \"API key not valid…\"…`. Unwraps such JSON down to the innermost message.
- */
-export function agentErrorText(defect: unknown): string {
-  // Grok CLI answers a refused key with a bare "Internal error" and the
-  // words in `data.message` ("API error (status 400 Bad Request): …
-  // Incorrect API key provided…", seen live 23.11.2026).
-  const data =
-    typeof defect === "object" && defect !== null && "data" in defect
-      ? (defect as { data: unknown }).data
-      : undefined;
-  const dataMessage =
-    typeof data === "string"
-      ? data
-      : typeof data === "object" && data !== null && "message" in data
-        ? (data as { message: unknown }).message
-        : undefined;
-  let text =
-    typeof dataMessage === "string" && dataMessage.trim()
-      ? dataMessage
-      : defect instanceof Error
-        ? defect.message
-        : typeof defect === "object" && defect !== null && "message" in defect
-          ? String((defect as { message: unknown }).message)
-          : String(defect);
-  for (let depth = 0; depth < 4; depth += 1) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      break;
-    }
-    if (typeof parsed !== "object" || parsed === null) break;
-    const record = parsed as { error?: unknown; message?: unknown };
-    const inner =
-      typeof record.error === "object" && record.error !== null
-        ? (record.error as { message?: unknown }).message
-        : record.message;
-    if (typeof inner !== "string") break;
-    text = inner;
-  }
-  return text.trim() || "The agent failed without a message.";
-}
-
-function withStderr(detail: string, stderr: string): string {
-  const tail = stderr.trim().split("\n").slice(-12).join("\n").trim();
-  return tail.length > 0 ? `${detail}\n\nAgent stderr (last lines):\n${tail}` : detail;
 }
 
 function settleAsCancelled(pending: ReadonlyMap<ApprovalRequestId, PendingApproval>) {
@@ -506,30 +459,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               ? { exitKind: "graceful" }
               : { exitKind: "error", reason: failure },
         });
-      });
-
-    /**
-     * The agent died, in a turn or at rest: the session ends with it, and the
-     * next message starts a new one (resumed). A dead session used to stay
-     * here as "ready", and every later message waited for it forever.
-     */
-    const endWithAgent = (ctx: SessionContext) =>
-      ctx.acp.awaitTermination.pipe(
-        Effect.raceFirst(Effect.as(Deferred.await(ctx.ended), undefined)),
-        Effect.flatMap((error) =>
-          Effect.suspend(() => {
-            if (ctx.stopped || error === undefined) return Effect.void;
-            const detail = withStderr(
-              `${options.displayName} stopped: ${error.message}`,
-              ctx.stderr.get(),
-            );
-            return Effect.logWarning("acp agent ended by itself").pipe(
-              Effect.annotateLogs({ provider: PROVIDER, threadId: ctx.threadId, detail }),
-              Effect.andThen(stopSessionInternal(ctx, detail)),
-            );
-          }),
-        ),
-      );
+        // Whoever asked may be the turn itself, which the end calls off.
+      }).pipe(Effect.uninterruptible);
 
     const applyModel = (
       ctx: SessionContext,
@@ -1142,7 +1073,14 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           sessions.set(input.threadId, ctx);
           sessionScopeTransferred = true;
           // In the adapter's scope: ending the session closes the session's own.
-          yield* endWithAgent(ctx).pipe(Effect.forkIn(adapterScope));
+          yield* endSessionWithAgent({
+            acp,
+            sessionEnded: ctx.ended,
+            agent: options.displayName,
+            threadId: ctx.threadId,
+            stderr: ctx.stderr.get,
+            end: (reason) => stopSessionInternal(ctx, reason),
+          }).pipe(Effect.forkIn(adapterScope));
 
           yield* offerRuntimeEvent({
             type: "session.started",
@@ -1425,24 +1363,24 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           input.threadId,
           requireSession(input.threadId).pipe(
             Effect.flatMap((liveCtx) =>
-              // The prompt ends with its session, or it would hold the lock
+              // With its session ends the prompt too, or it would hold the lock
               // of this chat for an agent that is gone.
-              Effect.raceFirst(
-                runTurn(liveCtx),
-                Deferred.await(liveCtx.ended).pipe(
-                  Effect.flatMap((reason) =>
-                    reason === undefined
-                      ? Effect.succeed(turnResult(liveCtx))
-                      : Effect.fail(
-                          new ProviderAdapterRequestError({
-                            provider: PROVIDER,
-                            method: "session/prompt",
-                            detail: reason,
-                          }),
-                        ),
-                  ),
-                ),
-              ),
+              runStartedTurn({
+                run: runTurn(liveCtx),
+                sessionEnded: liveCtx.ended,
+                result: () => turnResult(liveCtx),
+                fail: (errorMessage) =>
+                  Effect.gen(function* () {
+                    yield* offerRuntimeEvent({
+                      type: "turn.completed",
+                      ...(yield* makeEventStamp()),
+                      provider: PROVIDER,
+                      threadId: input.threadId,
+                      turnId,
+                      payload: { state: "failed", errorMessage },
+                    });
+                  }),
+              }),
             ),
           ),
         );

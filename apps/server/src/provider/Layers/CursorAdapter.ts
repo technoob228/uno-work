@@ -50,6 +50,7 @@ import {
 } from "../Errors.ts";
 import { acpPermissionResponse, mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
+import { endSessionWithAgent, runStartedTurn, type SessionEnded } from "../acp/acpTurnEnds.ts";
 import {
   makeAcpAssistantItemEvent,
   makeAcpContentDeltaEvent,
@@ -149,6 +150,7 @@ interface CursorSessionContext {
   lastPlanFingerprint: string | undefined;
   activeTurnId: TurnId | undefined;
   stopped: boolean;
+  readonly ended: SessionEnded;
   /** Instructions still owed to this ACP session (see harnessInstructions). */
   pendingHarnessInstructions: string | undefined;
 }
@@ -328,6 +330,7 @@ export function makeCursorAdapter(
   options?: CursorAdapterLiveOptions,
 ) {
   return Effect.gen(function* () {
+    const adapterScope = yield* Scope.Scope;
     const boundInstanceId = options?.instanceId ?? ProviderInstanceId.make("cursor");
     const fileSystem = yield* FileSystem.FileSystem;
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -445,10 +448,11 @@ export function makeCursorAdapter(
       return Effect.succeed(ctx);
     };
 
-    const stopSessionInternal = (ctx: CursorSessionContext) =>
+    const stopSessionInternal = (ctx: CursorSessionContext, failure?: string) =>
       Effect.gen(function* () {
         if (ctx.stopped) return;
         ctx.stopped = true;
+        yield* Deferred.succeed(ctx.ended, failure);
         yield* settlePendingApprovalsAsCancelled(ctx.pendingApprovals);
         yield* settlePendingUserInputsAsEmptyAnswers(ctx.pendingUserInputs);
         if (ctx.notificationFiber) {
@@ -461,9 +465,13 @@ export function makeCursorAdapter(
           ...(yield* makeEventStamp()),
           provider: PROVIDER,
           threadId: ctx.threadId,
-          payload: { exitKind: "graceful" },
+          payload:
+            failure === undefined
+              ? { exitKind: "graceful" }
+              : { exitKind: "error", reason: failure },
         });
-      });
+        // Whoever asked may be the turn itself, which the end calls off.
+      }).pipe(Effect.uninterruptible);
 
     const startSession: CursorAdapterShape["startSession"] = (input) =>
       withThreadLock(
@@ -741,6 +749,7 @@ export function makeCursorAdapter(
             lastPlanFingerprint: undefined,
             activeTurnId: undefined,
             stopped: false,
+            ended: yield* Deferred.make<string | undefined>(),
             pendingHarnessInstructions:
               resumeSessionId !== undefined && started.sessionId === resumeSessionId
                 ? undefined
@@ -872,9 +881,18 @@ export function makeCursorAdapter(
             Effect.forkIn(sessionScope),
           );
 
+          const liveCtx = ctx;
           ctx.notificationFiber = nf;
           sessions.set(input.threadId, ctx);
           sessionScopeTransferred = true;
+          // In the adapter's scope: ending the session closes the session's own.
+          yield* endSessionWithAgent({
+            acp,
+            sessionEnded: ctx.ended,
+            agent: "Cursor",
+            threadId: input.threadId,
+            end: (reason) => stopSessionInternal(liveCtx, reason),
+          }).pipe(Effect.forkIn(adapterScope));
 
           yield* offerRuntimeEvent({
             type: "session.started",
@@ -924,23 +942,6 @@ export function makeCursorAdapter(
           mapError: ({ cause, method }) =>
             mapAcpToAdapterError(PROVIDER, input.threadId, method, cause),
         });
-        ctx.activeTurnId = turnId;
-        ctx.lastPlanFingerprint = undefined;
-        ctx.session = {
-          ...ctx.session,
-          activeTurnId: turnId,
-          updatedAt: yield* nowIso,
-        };
-
-        yield* offerRuntimeEvent({
-          type: "turn.started",
-          ...(yield* makeEventStamp()),
-          provider: PROVIDER,
-          threadId: input.threadId,
-          turnId,
-          payload: { model: resolvedModel },
-        });
-
         const promptParts: Array<EffectAcpSchema.ContentBlock> = [];
         if (input.input?.trim()) {
           promptParts.push({ type: "text", text: input.input.trim() });
@@ -989,6 +990,29 @@ export function makeCursorAdapter(
           });
         }
 
+        ctx.activeTurnId = turnId;
+        ctx.lastPlanFingerprint = undefined;
+        ctx.session = {
+          ...ctx.session,
+          activeTurnId: turnId,
+          updatedAt: yield* nowIso,
+        };
+
+        yield* offerRuntimeEvent({
+          type: "turn.started",
+          ...(yield* makeEventStamp()),
+          provider: PROVIDER,
+          threadId: input.threadId,
+          turnId,
+          payload: { model: resolvedModel },
+        });
+
+        const turnResult = () => ({
+          threadId: input.threadId,
+          turnId,
+          resumeCursor: ctx.session.resumeCursor,
+        });
+        const run = Effect.gen(function* () {
         const pendingInstructions = ctx.pendingHarnessInstructions;
         const result = yield* ctx.acp
           .prompt({
@@ -1029,11 +1053,24 @@ export function makeCursorAdapter(
           },
         });
 
-        return {
-          threadId: input.threadId,
-          turnId,
-          resumeCursor: ctx.session.resumeCursor,
-        };
+        return turnResult();
+        });
+        return yield* runStartedTurn({
+          run,
+          sessionEnded: ctx.ended,
+          result: turnResult,
+          fail: (errorMessage) =>
+            Effect.gen(function* () {
+              yield* offerRuntimeEvent({
+                type: "turn.completed",
+                ...(yield* makeEventStamp()),
+                provider: PROVIDER,
+                threadId: input.threadId,
+                turnId,
+                payload: { state: "failed", errorMessage },
+              });
+            }),
+        });
       });
 
     const interruptTurn: CursorAdapterShape["interruptTurn"] = (threadId) =>
@@ -1126,10 +1163,10 @@ export function makeCursorAdapter(
       });
 
     const stopAll: CursorAdapterShape["stopAll"] = () =>
-      Effect.forEach(sessions.values(), stopSessionInternal, { discard: true });
+      Effect.forEach(sessions.values(), (ctx) => stopSessionInternal(ctx), { discard: true });
 
     yield* Effect.addFinalizer(() =>
-      Effect.forEach(sessions.values(), stopSessionInternal, { discard: true }).pipe(
+      Effect.forEach(sessions.values(), (ctx) => stopSessionInternal(ctx), { discard: true }).pipe(
         Effect.tap(() => PubSub.shutdown(runtimeEventPubSub)),
         Effect.tap(() => managedNativeEventLogger?.close() ?? Effect.void),
       ),

@@ -431,6 +431,112 @@ describe("ProviderRuntimeIngestion", () => {
     });
   });
 
+  describe("an agent whose process died", () => {
+    /** As ProviderService tells it (openTurns.ts): the turn's end, then the exit. */
+    const die = (harness: Awaited<ReturnType<typeof createHarness>>, reason: string) => {
+      const base = {
+        provider: ProviderDriverKind.make("codex"),
+        threadId: asThreadId("thread-1"),
+        createdAt: new Date().toISOString(),
+      };
+      harness.emit({
+        ...base,
+        type: "turn.started",
+        eventId: asEventId("evt-dies"),
+        turnId: asTurnId("turn-1"),
+      });
+      harness.emit({
+        ...base,
+        type: "content.delta",
+        eventId: asEventId("evt-dies-said"),
+        turnId: asTurnId("turn-1"),
+        itemId: asItemId("item-dies"),
+        payload: { streamKind: "assistant_text", delta: "Half of the answer" },
+      });
+      harness.emit({
+        ...base,
+        type: "turn.completed",
+        eventId: asEventId("evt-dies-end"),
+        turnId: asTurnId("turn-1"),
+        payload: { state: "failed", errorMessage: reason },
+      });
+      harness.emit({
+        ...base,
+        type: "session.exited",
+        eventId: asEventId("evt-dies-exit"),
+        payload: { reason, recoverable: false, exitKind: "error" },
+      });
+    };
+
+    it("leaves the chat with the error and what the agent had written", async () => {
+      const harness = await createHarness();
+      die(harness, "The agent is broken.");
+      await harness.drain();
+      await waitForThread(harness.readModel, (entry) => entry.session?.activeTurnId === null);
+      await harness.drain();
+      const thread = await waitForThread(
+        harness.readModel,
+        (entry) => entry.session?.lastError === "The agent is broken.",
+      );
+      expect(thread.session?.status).toBe("error");
+      expect(thread.messages.map((message) => [message.text, message.streaming])).toEqual([
+        ["Half of the answer", false],
+      ]);
+    });
+
+    it("continues the turn by itself when the process was killed", async () => {
+      const harness = await createHarness({ autoRetryDelayMs: 100 });
+      die(harness, "Codex App Server ended: killed by SIGKILL");
+      const thread = await waitForThread(harness.readModel, (entry) =>
+        entry.messages.some((message) => message.text.includes("stopped unexpectedly")),
+      );
+      expect(thread.session?.status).toBe("running");
+      expect(thread.session?.lastError).toBeNull();
+    });
+
+    it("an error already shown stays when the turn is ended after it", async () => {
+      const harness = await createHarness();
+      const now = new Date().toISOString();
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.make("cmd-hung-too-long"),
+          threadId: asThreadId("thread-1"),
+          session: {
+            threadId: asThreadId("thread-1"),
+            status: "error",
+            providerName: "codex",
+            runtimeMode: "approval-required",
+            activeTurnId: null,
+            updatedAt: now,
+            lastError: "No answer for too long.",
+          },
+          createdAt: now,
+        }),
+      );
+      harness.emit({
+        type: "turn.completed",
+        eventId: asEventId("evt-ended-by-us"),
+        provider: ProviderDriverKind.make("codex"),
+        threadId: asThreadId("thread-1"),
+        createdAt: now,
+        turnId: asTurnId("turn-1"),
+        payload: { state: "interrupted" },
+      });
+      harness.emit({
+        type: "thread.metadata.updated",
+        eventId: asEventId("evt-after"),
+        provider: ProviderDriverKind.make("codex"),
+        threadId: asThreadId("thread-1"),
+        createdAt: now,
+        payload: { name: "After" },
+      });
+      const thread = await waitForThread(harness.readModel, (entry) => entry.title === "After");
+      expect(thread.session?.status).toBe("error");
+      expect(thread.session?.lastError).toBe("No answer for too long.");
+    });
+  });
+
   describe("automatic continuation of a turn Uno AI didn't answer", () => {
     const UPSTREAM_TIMEOUT =
       '{"message":"Uno AI didn\'t answer in time — try again.","type":"upstream_timeout","code":"upstream_timeout"}';

@@ -9,7 +9,7 @@
  * @module DrainableWorker
  */
 import type { Scope } from "effect";
-import { Effect, TxQueue, TxRef } from "effect";
+import { Cause, Effect, TxQueue, TxRef } from "effect";
 
 export interface DrainableWorker<A> {
   /**
@@ -32,6 +32,10 @@ export interface DrainableWorker<A> {
  * The worker is forked into the current scope and will be interrupted when
  * the scope closes. A finalizer shuts down the queue.
  *
+ * One item that fails, dies or was interrupted from inside is logged and
+ * skipped: the queue belongs to every chat, and it used to end with that item,
+ * silently, until the server was restarted.
+ *
  * @param process - The effect to run for each queued item.
  * @returns A `DrainableWorker` with `queue` and `drain`.
  */
@@ -45,7 +49,14 @@ export const makeDrainableWorker = <A, E, R>(
     yield* TxQueue.take(queue).pipe(
       Effect.tap((a) =>
         Effect.ensuring(
-          process(a),
+          process(a).pipe(
+            // Never our own shutdown: an interrupted fiber runs no handlers.
+            Effect.catchCause((cause) =>
+              Effect.logError("a queued item failed and was skipped", {
+                cause: Cause.pretty(cause),
+              }),
+            ),
+          ),
           TxRef.update(outstanding, (n) => n - 1),
         ),
       ),
