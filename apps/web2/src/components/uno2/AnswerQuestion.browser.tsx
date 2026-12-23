@@ -257,7 +257,8 @@ describe("a button", () => {
     const screen = await show(<FluidBotView botId="cooper" />);
     await screen.getByRole("button", { name: "Yes, send" }).click();
     await expect.poll(() => toasts).toEqual([`Answer not sent: ${CLOSED}`]);
-    await expect.element(screen.getByText("And to the partners?")).toBeVisible();
+    // At once, not with the look the window takes at the chat every five seconds.
+    await expect.element(screen.getByText("And to the partners?"), { timeout: 2500 }).toBeVisible();
   });
 });
 
@@ -340,6 +341,33 @@ describe("typed words", () => {
       .poll(() => answers[1])
       .toEqual({ text: "only to the first ten", question_id: "card_2" });
     await expect.element(screen.getByTestId("home-bot-reply")).toHaveValue("");
+  });
+
+  it("in the Inbox name the question of a row without buttons too", async () => {
+    const plain = (question: string, number: string) => {
+      task = { ...task, ...asks(question, number) };
+      delete (task as { waiting_options?: unknown }).waiting_options;
+    };
+    plain("Whom to write to?", "card_1");
+    const screen = await show(<NeedsYou />);
+    await expect.element(screen.getByText("Whom to write to?")).toBeVisible();
+    await expect.poll(() => queries.isFetching()).toBe(0);
+    await typeIn(screen, "home-bot-reply", "to the first ten");
+    // Two lines: why the answer was not used, and the question again.
+    plain("The computer is full.\nWhom to write to?", "card_2");
+    refuse = () => "QUESTION_CHANGED";
+    await lookAgain();
+    await expect
+      .poll(() => screen.getByTestId("home-bot-needs-you").element().textContent)
+      .toContain("The computer is full.");
+    expect((screen.getByTestId("home-bot-needs-you").element() as HTMLElement).innerText).toContain(
+      "The computer is full.\nWhom to write to?",
+    );
+    await userEvent.type(screen.getByTestId("home-bot-reply"), "{Enter}");
+    await expect.poll(() => answers).toEqual([{ text: "to the first ten", question_id: "card_1" }]);
+    await expect.element(screen.getByTestId("home-bot-reply")).toHaveValue("to the first ten");
+    // Unsent words outlive the row: none are left for the next test.
+    await userEvent.clear(screen.getByTestId("home-bot-reply"));
   });
 
   it("in the Inbox stay when nothing waits there any more", async () => {

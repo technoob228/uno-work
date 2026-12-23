@@ -27,7 +27,7 @@ import {
   writeDraft,
 } from "../../uno2/answerDraft";
 import { botErrorText } from "../../uno2/botErrorText";
-import { questionOfOptions, questionOver } from "../../uno2/questionNumber";
+import { questionOfInboxItem, questionOver } from "../../uno2/questionNumber";
 import type { BotInboxItem, BotInboxResponse, BotProfile, BotTask } from "../../uno2/types";
 import {
   handLabel,
@@ -103,8 +103,14 @@ function BotNeedsYouRow(props: {
   const pressed = pressedAmong(item.options, picked);
   const draft = useReplyDrafts((state) => state.drafts[item.id]) ?? NO_DRAFT;
   const writeReply = useReplyDrafts((state) => state.write);
+  const tasks = useAllBotTasksMap(useFluidBots().data ?? NO_BOTS).data?.[item.bot_id];
   // The question on screen: what typed words are for. One that is over has none.
-  const question = item.closed ? undefined : (item.question_id ?? questionOfOptions(item.options));
+  const question = item.closed
+    ? undefined
+    : questionOfInboxItem(
+        item,
+        tasks?.find((task) => task.id === item.task_id),
+      );
   const hasOptions = !item.closed && (item.options?.length ?? 0) > 0;
   // With options the box waits behind `Reply`; asked for, it takes the focus.
   const [replyOpen, setReplyOpen] = useState(!hasOptions || draft.text !== "");
@@ -160,7 +166,7 @@ function BotNeedsYouRow(props: {
           {ago ? <span className="ml-auto shrink-0 tabular-nums">{ago}</span> : null}
         </div>
         {item.summary ? (
-          <p className="mt-0.5 text-sm leading-snug text-foreground [overflow-wrap:anywhere]">
+          <p className="mt-0.5 text-sm leading-snug whitespace-pre-line text-foreground [overflow-wrap:anywhere]">
             {item.summary}
           </p>
         ) : null}

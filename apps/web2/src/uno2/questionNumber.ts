@@ -8,7 +8,7 @@
  *
  * @module uno2/questionNumber
  */
-import type { BotChoiceCard, BotChoiceOption } from "./types";
+import type { BotChoiceCard, BotChoiceOption, BotInboxItem, BotTask } from "./types";
 
 const NUMBERED = /@(card_[\w-]+)$/;
 /** What goes back to the service or finds a card: never put into words. */
@@ -39,6 +39,19 @@ export function questionOfOptions(
     if (number) return number;
   }
   return undefined;
+}
+
+/**
+ * The question an Inbox row asks. A row without buttons comes without a number:
+ * its task has one, as long as it still asks these very words.
+ */
+export function questionOfInboxItem(
+  item: Pick<BotInboxItem, "question_id" | "options" | "summary">,
+  task: BotTask | undefined,
+): string | undefined {
+  const named = item.question_id ?? questionOfOptions(item.options);
+  if (named || task?.status !== "waiting_user") return named;
+  return (task.waiting_question || task.summary) === item.summary ? task.question_id : undefined;
 }
 
 /** An answer as the person knows it: the label of its button, else the words. */

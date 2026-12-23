@@ -48,7 +48,7 @@ export function SummonRichCards(props: {
           }));
           return (
             <div key={card.id} data-testid="summon-choice-card" className={CARD_CLASS}>
-              <div className="mb-2 text-[0.8125rem] font-medium text-foreground">
+              <div className="mb-2 text-[0.8125rem] font-medium whitespace-pre-line text-foreground">
                 {card.question}
               </div>
               <ChoiceOptions
