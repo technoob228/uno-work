@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime";
 import type {
   ApprovalRequestId,
   EnvironmentId,
@@ -219,6 +219,7 @@ import { useRecordingBox } from "../../screenRecording/RecordingAutoSend";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import { useTeammateOfThread } from "../assistants/useAssistantTeam";
 import type { ProjectUploadFile } from "../../projectUpload";
+import { holdReloadUntil, useReloadHold } from "../../reloadHold";
 import { dataTransferHasFolderOrZip, readDroppedUploadFiles } from "../../projectUploadPickers";
 
 const ANSWER_IS_THE_FILES = "See the attached files.";
@@ -866,6 +867,7 @@ export const ChatComposer = memo(
     const [composerFiles, setComposerFiles] = useState<ComposerFileAttachment[]>([]);
     // Files for the agent's open question; the message draft stays as it is.
     const [answerFiles, setAnswerFiles] = useState<ComposerFileAttachment[]>([]);
+    useReloadHold(composerVideos.length + composerFiles.length + answerFiles.length > 0);
     const answerFilesRef = useRef(answerFiles);
     answerFilesRef.current = answerFiles;
     const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
@@ -2992,9 +2994,6 @@ export const ChatComposer = memo(
       setThreadError(activeThreadId, error);
     };
 
-    const addComposerPlainFilesRef = useRef(addComposerPlainFiles);
-    addComposerPlainFilesRef.current = addComposerPlainFiles;
-
     const removeComposerFile = (fileId: string) => {
       setComposerFilesState((current) => current.filter((file) => file.id !== fileId));
     };
@@ -3156,6 +3155,20 @@ export const ChatComposer = memo(
       return registerStashTarget((entry) => restoreStashedEntryRef.current(entry));
     }, [isEmbedded]);
 
+    // What was dropped on this chat waits here until it opens. A new chat is
+    // also known by the address it keeps after its first message.
+    const composerDropKey =
+      typeof composerDraftTarget === "string"
+        ? composerDraftTarget
+        : scopedThreadKey(composerDraftTarget);
+    const chatDropKey = activeThreadId
+      ? scopedThreadKey(scopeThreadRef(environmentId, activeThreadId))
+      : composerDropKey;
+    /** Files that took a while to read: they belong to this chat, whichever is open by then. */
+    const attachToThisChat = (files: ReadonlyArray<File>) => {
+      if (files.length > 0) useComposerDropStore.getState().offer(chatDropKey, { files, chats: [] });
+    };
+
     /** Another chat's transcript goes along as a file the agent opens when it needs it. */
     const attachChats = async (chats: ReadonlyArray<ScopedThreadRef>) => {
       const others = chats.filter(
@@ -3163,7 +3176,7 @@ export const ChatComposer = memo(
       );
       for (const chat of others) {
         try {
-          addComposerPlainFilesRef.current([await chatTranscriptFile(chat)]);
+          attachToThisChat([await holdReloadUntil(chatTranscriptFile(chat))]);
         } catch (error) {
           toastManager.add({
             type: "error",
@@ -3174,13 +3187,11 @@ export const ChatComposer = memo(
       }
     };
 
-    const addComposerFilesRef = useRef(addComposerFiles);
-    addComposerFilesRef.current = addComposerFiles;
     const acceptDrop = (drop: ComposerDrop) => {
       if (drop.files.length > 0) addComposerFiles([...drop.files]);
       if (drop.chats.length > 0) void attachChats(drop.chats);
       if (drop.computerFiles) {
-        void filesForChat(drop.computerFiles).then((files) => addComposerFilesRef.current(files));
+        void holdReloadUntil(filesForChat(drop.computerFiles)).then(attachToThisChat);
       }
     };
 
@@ -3218,19 +3229,17 @@ export const ChatComposer = memo(
     const acceptDropRef = useRef(acceptDrop);
     acceptDropRef.current = acceptDrop;
 
-    // What was dropped on this chat in the sidebar waits here until it opens.
-    const composerDropKey =
-      typeof composerDraftTarget === "string"
-        ? composerDraftTarget
-        : scopedThreadKey(composerDraftTarget);
     const hasOfferedDrop = useComposerDropStore(
-      (store) => store.pending[composerDropKey] !== undefined,
+      (store) =>
+        store.pending[composerDropKey] !== undefined || store.pending[chatDropKey] !== undefined,
     );
     useEffect(() => {
       if (!hasOfferedDrop) return;
-      const drop = useComposerDropStore.getState().take(composerDropKey);
-      if (drop) acceptDropRef.current(drop);
-    }, [composerDropKey, hasOfferedDrop]);
+      for (const key of new Set([composerDropKey, chatDropKey])) {
+        const drop = useComposerDropStore.getState().take(key);
+        if (drop) acceptDropRef.current(drop);
+      }
+    }, [chatDropKey, composerDropKey, hasOfferedDrop]);
     const onImageAttachmentInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
       const files = Array.from(event.currentTarget.files ?? []);
       event.currentTarget.value = "";

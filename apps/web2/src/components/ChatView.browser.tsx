@@ -55,12 +55,14 @@ import {
 import { isMacPlatform } from "../lib/utils";
 import { __resetLocalApiForTests } from "../localApi";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { reloadLosesWork } from "../reloadHold";
 import { getServerConfig } from "../rpc/serverState";
 import { getRouter } from "../router";
 import { deriveLogicalProjectKeyFromSettings } from "../logicalProject";
 import { selectBootstrapCompleteForActiveEnvironment, useStore } from "../store";
 import { useTerminalStateStore } from "../terminalStateStore";
 import { useUiStateStore } from "../uiStateStore";
+import { useComposerDropStore } from "./chat/chatDrop";
 import { useSidebarDStore } from "./sidebar/sidebarDState";
 import { createAuthenticatedSessionHandlers } from "../../test/authHttpHandlers";
 import { BrowserWsRpcHarness, type NormalizedWsRpcRequestBody } from "../../test/wsRpcHarness";
@@ -93,6 +95,19 @@ vi.mock("@legendapp/list/react", async (original) => {
   });
   return { ...actual, LegendList: List };
 });
+
+const fileReading = vi.hoisted(() => ({ finish: null as null | (() => void) }));
+vi.mock("./files2/moveByDrag", async (original) => ({
+  ...(await original<object>()),
+  // A file dropped from Files is read from another computer: that takes a while.
+  filesForChat: (dragged: { readonly paths: ReadonlyArray<string> }) =>
+    new Promise<File[]>((resolve) => {
+      fileReading.finish = () =>
+        resolve(
+          dragged.paths.map((path) => new File(["x"], path.split("/").pop()!, { type: "" })),
+        );
+    }),
+}));
 
 vi.mock("../lib/gitStatusState", () => ({
   useGitStatus: () => ({ data: null, error: null, cause: null, isPending: false }),
@@ -1851,6 +1866,53 @@ describe("ChatView timeline estimator parity (full app)", () => {
   afterEach(() => {
     customWsRpcResolver = null;
     document.body.innerHTML = "";
+  });
+
+  it("a file dropped on one chat stays with it when another is opened meanwhile", async () => {
+    const otherChat = "thread-other-chat" as ThreadId;
+    const snapshot = addThreadToSnapshot(
+      createSnapshotForTargetUser({
+        targetMessageId: "msg-drop" as MessageId,
+        targetText: "the chat the file is for",
+      }),
+      otherChat,
+    );
+    const mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+    const openChat = async (threadId: ThreadId) => {
+      await mounted.router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: LOCAL_ENVIRONMENT_ID, threadId },
+      });
+      await waitForLayout();
+    };
+    try {
+      useComposerDropStore
+        .getState()
+        .offer(scopedThreadKey(scopeThreadRef(LOCAL_ENVIRONMENT_ID, THREAD_ID)), {
+          files: [],
+          chats: [],
+          computerFiles: {
+            environmentId: LOCAL_ENVIRONMENT_ID,
+            paths: ["/home/me/salaries.txt"],
+            folders: [],
+          },
+        });
+      await vi.waitFor(() => expect(fileReading.finish).not.toBeNull(), { timeout: 8_000 });
+
+      await openChat(otherChat);
+      fileReading.finish!();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(document.body.innerText).not.toContain("salaries.txt");
+
+      await openChat(THREAD_ID);
+      await vi.waitFor(() => expect(document.body.innerText).toContain("salaries.txt"), {
+        timeout: 8_000,
+      });
+      // It is only in this page: no reload by itself after an update.
+      expect(reloadLosesWork()).toBe(true);
+    } finally {
+      await mounted.cleanup();
+    }
   });
 
   it("renders locked single-environment mobile run context as a static workspace label", async () => {

@@ -121,6 +121,7 @@ import { takeOpensEyes, turnLooksAtScreen, useSummonEyes } from "./useSummonEyes
 import type { ScreenPicture } from "./summonScreenSummary";
 import { BotAttachmentChips } from "./BotAttachmentChips";
 import { useSummonFiles } from "./useSummonFiles";
+import { forgetUnsentQuickTurn } from "./quickBarUnsent";
 import { dropQuickBarVoice, keepQuickBarVoice } from "./quickBarVoice";
 import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
@@ -494,7 +495,6 @@ export function SummonBar() {
     setPickerOpen,
     setCapturedScreen,
     setDirectReply,
-    setSelectedBotId,
     setSessionBaselineSeq,
     setOptimisticUser,
     setAwaitingSince,
@@ -508,6 +508,10 @@ export function SummonBar() {
     onFirstTtsAudioRef,
     voiceReplyEnabled,
   });
+  // Words that didn't go out are back in the box; once they change there, they are a new message.
+  useEffect(() => {
+    if (!sending) forgetUnsentQuickTurn(draft);
+  }, [draft, sending]);
 
   // The turn carries the window when the eyes are on, or when the words name the screen.
   const screenRefused = isPermissionRefused(summonState?.permissions.screen);
@@ -605,6 +609,7 @@ export function SummonBar() {
         unseen: taken.unseen,
         camera,
         pointed,
+        newPicture: capturedScreen !== null,
         ...(options?.cardId ? { cardId: options.cardId } : {}),
         ...(options?.shownText ? { shownText: options.shownText } : {}),
         ...(options?.forceBotDirect ? { forceBotDirect: true } : {}),

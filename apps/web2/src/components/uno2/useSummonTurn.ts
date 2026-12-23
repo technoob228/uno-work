@@ -27,11 +27,7 @@ import { type Dispatch, type RefObject, type SetStateAction, useCallback } from 
 
 import { takeLastFirstFrameMs } from "../../hooks/pcmCapture";
 import { readLocalApi } from "../../localApi";
-import {
-  appendVoiceRecordingsToPrompt,
-  type VoiceRecordingForAgent,
-} from "../../mediaCapture/voiceRecording";
-import { extractSentFiles } from "../../uno2/botMessageFiles";
+import { appendVoiceRecordingsToPrompt } from "../../mediaCapture/voiceRecording";
 import { maxMessageSeq, type OptimisticUserMessage } from "../../uno2/botStreamState";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type {
@@ -79,6 +75,14 @@ import {
   EMPTY_BRAIN_REPLY,
   isSummonLiveBrainOn,
 } from "./summonLiveBrain";
+import {
+  historyWithTasks,
+  keepUnsentQuickTurn,
+  newQuickMark,
+  type QuickMessage,
+  takeUnsentQuickTurn,
+  wordsForBox,
+} from "./quickBarUnsent";
 import { takeQuickBarVoice } from "./quickBarVoice";
 import { readCameraSummary, readScreenSummary, type ScreenPicture } from "./summonScreenSummary";
 import { visualToChatBlock } from "./summonVisualStore";
@@ -126,7 +130,6 @@ export function useSummonTurn(deps: {
   readonly setPickerOpen: Dispatch<SetStateAction<boolean>>;
   readonly setCapturedScreen: Dispatch<SetStateAction<ScreenCaptureSuccess | null>>;
   readonly setDirectReply: Dispatch<SetStateAction<DirectReplyState | null>>;
-  readonly setSelectedBotId: Dispatch<SetStateAction<string | null>>;
   readonly setSessionBaselineSeq: Dispatch<SetStateAction<number | null>>;
   readonly setOptimisticUser: Dispatch<SetStateAction<OptimisticUserMessage | null>>;
   readonly setAwaitingSince: Dispatch<SetStateAction<string | null>>;
@@ -166,7 +169,6 @@ export function useSummonTurn(deps: {
     setPickerOpen,
     setCapturedScreen,
     setDirectReply,
-    setSelectedBotId,
     setSessionBaselineSeq,
     setOptimisticUser,
     setAwaitingSince,
@@ -245,37 +247,19 @@ export function useSummonTurn(deps: {
     [patchReply, planAbortRef],
   );
 
-  /**
-   * Sends words to a real bot and streams its answer into the pill.
-   * `mirror: false` = a task handed to another bot (the pill only says "passed").
-   */
+  /** Sends a message to a real bot and streams its answer into the pill. */
   const dispatchToFluidBot = useCallback(
     async (
-      targetBotId: string,
-      finalText: string,
-      options?: {
-        readonly cardId?: string;
-        readonly shownText?: string;
-        readonly activePanel?: ReturnType<typeof buildPillActivePanel>;
-        readonly switchBot?: boolean;
-        readonly mirror?: boolean;
-        /** The sound of the person's words, kept with the message. */
-        readonly voice?: readonly VoiceRecordingForAgent[];
-      },
+      message: QuickMessage,
     ): Promise<{ readonly text: string; readonly taskIds: readonly string[] }> => {
-      if (options?.switchBot && targetBotId !== activeBotId) {
-        setSelectedBotId(targetBotId);
-        writeLastBotId(targetBotId);
-        setSessionBaselineSeq(null);
-      }
-      const mirror = options?.mirror !== false;
+      const { botId: targetBotId, mirror } = message;
       const isSameBot = targetBotId === activeBotId;
       const currentMaxSeq = isSameBot ? maxMessageSeq(streamMessages) : 0;
       if (isSameBot) {
         setSessionBaselineSeq((prev) => (prev === null ? currentMaxSeq : prev));
         setOptimisticUser({
-          id: `summon-opt-${Date.now()}`,
-          text: options?.shownText ?? finalText,
+          id: message.sentId,
+          text: message.shownText ?? message.text,
           created_at: new Date().toISOString(),
           baselineMaxSeq: currentMaxSeq,
         });
@@ -287,12 +271,13 @@ export function useSummonTurn(deps: {
       const response = await getSharedFluidBotsClient().sendMessageStream(
         targetBotId,
         {
-          text: appendVoiceRecordingsToPrompt(finalText, options?.voice ?? []),
+          text: message.text,
+          sent_id: message.sentId,
           surface: "quick",
           // The reply pane draws the same card as the chat; without this the bot answers "make it yourself".
           ui_can: [CREATE_BOT_CARD],
-          ...(options?.cardId ? { card_id: options.cardId } : {}),
-          ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
+          ...(message.cardId ? { card_id: message.cardId } : {}),
+          ...(message.activePanel ? { active_panel: message.activePanel } : {}),
         },
         {
           onDelta: (n, delta) => {
@@ -347,7 +332,6 @@ export function useSummonTurn(deps: {
       queryClient,
       setAwaitingSince,
       setOptimisticUser,
-      setSelectedBotId,
       setSessionBaselineSeq,
       startSpeech,
       streamMessages,
@@ -402,6 +386,8 @@ export function useSummonTurn(deps: {
       readonly camera?: ScreenPicture | null;
       /** The take had eyes: the pictures are what it is about. */
       readonly pointed?: boolean;
+      /** A picture was attached to these very words: they are a new message, also when they repeat. */
+      readonly newPicture?: boolean;
       readonly forceBotDirect?: boolean;
       readonly cardId?: string;
       /** The words on the pressed button: a card's answer goes out as a code ("create_bot"). */
@@ -419,11 +405,32 @@ export function useSummonTurn(deps: {
       setSending(true);
       void summonBridge?.clearAnnotations?.();
       if (!hasAudio) setDraft("");
-      // It didn't go out: the words are back in the box, unless something new is typed there.
-      const wordsBack = () => {
-        if (!typed || input.cardId) return;
-        setDraft((prev) => (prev.trim() ? prev : extractSentFiles(typed).text));
+      /** What of this turn got no answer from its bot. */
+      const unsent: QuickMessage[] = [];
+      const send = async (message: QuickMessage) => {
+        try {
+          return await dispatchToFluidBot(message);
+        } catch (error) {
+          unsent.push(message);
+          throw error;
+        }
       };
+      // It didn't go out: the words are back in the box, unless something new is typed there.
+      // The bot may have them all the same, so Enter on them sends the same message again.
+      const wordsBack = (history?: readonly RecordBotMessageItem[]) => {
+        if (!typed) return;
+        if (unsent.length > 0) {
+          keepUnsentQuickTurn({
+            typed,
+            botId: activeBotId,
+            ...(input.cardId ? { cardId: input.cardId } : {}),
+            messages: [...unsent],
+            ...(history ? { history } : {}),
+          });
+        }
+        if (!input.cardId) setDraft((prev) => (prev.trim() ? prev : wordsForBox(typed)));
+      };
+      const again = takeUnsentQuickTurn({ typed, botId: activeBotId, cardId: input.cardId });
 
       const commandStartedAt = Date.now();
       const keydownAt = lastKeydownAtRef.current;
@@ -432,6 +439,47 @@ export function useSummonTurn(deps: {
       lastKeyupAtRef.current = null;
       const originAt = keyupAt ?? commandStartedAt;
       const commandId = `q-${commandStartedAt}`;
+
+      // The same words after a lost answer: only what didn't go out, exactly as it was.
+      if (again && !input.newPicture && !input.pointed) {
+        setDirectReply({ ...emptyReply(), prompt: input.shownText ?? typed, streaming: true });
+        const taskIds: string[] = [];
+        const sendAgain = async (message: QuickMessage) => {
+          taskIds.push(...(await send(message)).taskIds);
+          const other = message.botId === activeBotId ? null : message.botId;
+          if (other)
+            patchReply({
+              delegatedBotId: other,
+              delegatedBotName: bots.find((bot) => bot.id === other)?.name ?? other,
+              phrase: again.history?.find((item) => item.sender === "bot")?.text ?? "Sent",
+            });
+        };
+        if (botsUnavailable) unsent.push(...again.messages);
+        else await Promise.allSettled(again.messages.map(sendAgain));
+        const history = again.history ? historyWithTasks(again.history, taskIds) : undefined;
+        if (unsent.length > 0) {
+          setAwaitingSince(null);
+          setOptimisticUser(null);
+          setDirectReply(null);
+          setStatusError(BOTS_UNAVAILABLE_LINE);
+          wordsBack(history);
+        } else {
+          patchReply({ streaming: false, status: undefined });
+          if (history && activeBotId) {
+            recordToBot(activeBotId, history);
+            appendSessionTurns(
+              memoryKey,
+              history.map((item) => ({
+                role: item.sender === "user" ? ("user" as const) : ("assistant" as const),
+                text: item.sender === "user" ? typed : item.text,
+              })),
+            );
+          }
+        }
+        setCapturedScreen(null);
+        setSending(false);
+        return unsent.length === 0;
+      }
       const stepDoneMs: number[] = [];
       let firstTokenMs: number | null = null;
       /** End of speech (key up / send) → the first real words or action of the brain. */
@@ -450,6 +498,26 @@ export function useSummonTurn(deps: {
         turnLooksAtScreen({ eyesOpen: input.pointed === true, text });
       const journalBefore = readActionJournal(activeBotId);
       const voice = takeQuickBarVoice();
+      /** A message of this turn, whole. `spoken`: the sound of the person's words goes with it. */
+      const compose = async (
+        botId: string,
+        text: string,
+        options: {
+          readonly activePanel: ReturnType<typeof buildPillActivePanel>;
+          readonly mirror?: boolean;
+          readonly spoken?: boolean;
+          readonly cardId?: string | undefined;
+          readonly shownText?: string | undefined;
+        },
+      ): Promise<QuickMessage> => ({
+        botId,
+        text: appendVoiceRecordingsToPrompt(text, options.spoken ? await voice() : []),
+        sentId: newQuickMark(),
+        shownText: options.shownText ?? text,
+        mirror: options.mirror !== false,
+        ...(options.cardId ? { cardId: options.cardId } : {}),
+        ...(options.activePanel ? { activePanel: options.activePanel } : {}),
+      });
       const describe = readLocalApi()?.server.describeScreen;
       const screenSummaryPromise = Promise.all([
         readScreenSummary({
@@ -480,13 +548,14 @@ export function useSummonTurn(deps: {
         }
         setDirectReply({ ...emptyReply(), prompt: input.shownText ?? typed, streaming: true });
         try {
-          const activePanel = await panelFor(journalBefore);
-          await dispatchToFluidBot(activeBotId, typed || "What's on my screen right now?", {
-            ...(input.cardId ? { cardId: input.cardId } : {}),
-            ...(input.shownText ? { shownText: input.shownText } : {}),
-            ...(activePanel ? { activePanel } : {}),
-            voice: await voice(),
-          });
+          await send(
+            await compose(activeBotId, typed || "What's on my screen right now?", {
+              activePanel: await panelFor(journalBefore),
+              cardId: input.cardId,
+              shownText: input.shownText,
+              spoken: true,
+            }),
+          );
           return true;
         } catch {
           setAwaitingSince(null);
@@ -781,6 +850,36 @@ export function useSummonTurn(deps: {
           ...(startedTaskIds.length > 0 ? { task_ids: [...new Set(startedTaskIds)] } : {}),
         });
 
+        /** What was said both ways, for the bot's history. */
+        const exchange = async (): Promise<readonly RecordBotMessageItem[]> => [
+          await saidItem(),
+          ...(phrase
+            ? [
+                {
+                  id: `${commandId}-b`,
+                  sender: "bot" as const,
+                  text: phrase.slice(0, 4_000),
+                  surface: "quick" as const,
+                },
+              ]
+            : []),
+        ];
+
+        /** Gives a task to a bot; one that doesn't go out is not "passed", and the words are back. */
+        const handOver = async (botId: string, task: string, mirror: boolean) => {
+          const message = await compose(botId, task, {
+            activePanel: await panelFor(journalBefore),
+            mirror,
+          });
+          try {
+            startedTaskIds.push(...(await send(message)).taskIds);
+          } catch {
+            patchReply({ delegatedBotId: undefined, delegatedBotName: undefined });
+            setStatusError(BOTS_UNAVAILABLE_LINE);
+            wordsBack();
+          }
+        };
+
         // 2) Microthreads / other bots.
         for (const d of delegates) {
           const target = resolveDelegatedBot(bots, d.botId, activeBotId);
@@ -797,13 +896,7 @@ export function useSummonTurn(deps: {
                 : false;
               if (intercepted) return;
               // "Make a page from this mock-up": the one who does it needs to see it too.
-              const activePanel = await panelFor(journalBefore);
-              const { taskIds } = await dispatchToFluidBot(target.id, d.task || words, {
-                mirror: target.id === activeBotId,
-                switchBot: false,
-                ...(activePanel ? { activePanel } : {}),
-              });
-              startedTaskIds.push(...taskIds);
+              await handOver(target.id, d.task || words, target.id === activeBotId);
             })().catch(() => setStatusError(BOTS_UNAVAILABLE_LINE)),
           );
         }
@@ -819,11 +912,12 @@ export function useSummonTurn(deps: {
                 (s) =>
                   `… the quick bar is doing this on the Mac right now (don't refuse or repeat it): ${describeComputerAction(s.action)}`,
               );
-              const activePanel = await panelFor([...journalBefore, ...plannedLines]);
-              const sent = await dispatchToFluidBot(activeBotId, words, {
-                ...(activePanel ? { activePanel } : {}),
-                voice: await voice(),
-              });
+              const sent = await send(
+                await compose(activeBotId, words, {
+                  activePanel: await panelFor([...journalBefore, ...plannedLines]),
+                  spoken: true,
+                }),
+              );
               botReply = sent.text;
             })().catch(() => {
               setAwaitingSince(null);
@@ -836,6 +930,8 @@ export function useSummonTurn(deps: {
 
         // 4) Hands on the Mac.
         let loop: PillLoopResult | null = null;
+        /** Tasks the hands gave to other bots on their way. */
+        const handedOver: Promise<unknown>[] = [];
         if (
           (steps.length > 0 || lookAgain) &&
           summonBridge?.executeComputerAction &&
@@ -904,14 +1000,11 @@ export function useSummonTurn(deps: {
                   if (d.kind === "delegate") {
                     const target = resolveDelegatedBot(bots, d.botId, activeBotId);
                     if (target) {
-                      void (async () => {
-                        const activePanel = await panelFor(journalBefore);
-                        const { taskIds } = await dispatchToFluidBot(target.id, d.task, {
-                          mirror: false,
-                          ...(activePanel ? { activePanel } : {}),
-                        });
-                        startedTaskIds.push(...taskIds);
-                      })().catch(() => undefined);
+                      handedOver.push(
+                        handOver(target.id, d.task, false).catch(() =>
+                          setStatusError(BOTS_UNAVAILABLE_LINE),
+                        ),
+                      );
                     }
                   } else {
                     handleInstantDirective(d);
@@ -927,6 +1020,7 @@ export function useSummonTurn(deps: {
         }
 
         await Promise.all(jobs);
+        await Promise.all(handedOver);
         setActionStatusLabel(null);
         setCapturedScreen(null);
 
@@ -967,19 +1061,14 @@ export function useSummonTurn(deps: {
         ) {
           // Nothing said, nothing done: never an empty bar.
           patchReply({ text: EMPTY_BRAIN_REPLY, phrase: undefined });
+        } else if (unsent.length > 0 && !converse) {
+          // "Passed on" is written to the bot's history once it is true.
+          wordsBack(await exchange());
+          if (live && phrase) patchReply({ text: phrase, phrase: undefined });
         } else if (live && phrase) {
           // The live brain's answer stays in the bar, goes to the bot's history, is heard if voice replies are on.
           patchReply({ text: phrase, phrase: undefined });
-          if (activeBotId)
-            recordToBot(activeBotId, [
-              await saidItem(),
-              {
-                id: `${commandId}-b`,
-                sender: "bot",
-                text: phrase.slice(0, 4_000),
-                surface: "quick",
-              },
-            ]);
+          if (activeBotId) recordToBot(activeBotId, await exchange());
           const speech = startSpeech();
           speech?.push(phrase);
           speech?.finish();
@@ -989,27 +1078,26 @@ export function useSummonTurn(deps: {
           (handledVisualIds.size > 0 || openedWork || delegates.length > 0)
         ) {
           // Pictures / Uno Work / microthreads only: keep the exchange in the bot's history.
-          recordToBot(activeBotId, [
-            await saidItem(),
-            ...(phrase
-              ? [
-                  {
-                    id: `${commandId}-b`,
-                    sender: "bot" as const,
-                    text: phrase,
-                    surface: "quick" as const,
-                  },
-                ]
-              : []),
-          ]);
+          recordToBot(activeBotId, await exchange());
         }
 
         const answer = botReply || finished?.finalLine || phrase;
-        patchReply({ streaming: false, status: undefined, totalMs: Date.now() - originAt });
-        appendSessionTurns(memoryKey, [
-          ...(words ? [{ role: "user" as const, text: words }] : []),
-          ...(answer ? [{ role: "assistant" as const, text: answer }] : []),
-        ]);
+        const nothingDone =
+          !finished &&
+          !botReply &&
+          !live &&
+          !openedWork &&
+          handledVisualIds.size === 0 &&
+          appCommandsRun === 0;
+        // Only the words are back: no "Asking the bot…" over them.
+        if (unsent.length > 0 && nothingDone) setDirectReply(null);
+        else patchReply({ streaming: false, status: undefined, totalMs: Date.now() - originAt });
+        // Words that wait in the box again were not said yet.
+        if (unsent.length === 0)
+          appendSessionTurns(memoryKey, [
+            ...(words ? [{ role: "user" as const, text: words }] : []),
+            ...(answer ? [{ role: "assistant" as const, text: answer }] : []),
+          ]);
 
         const telemetry: DesktopJarvisTelemetryEntry = {
           commandId,
@@ -1036,7 +1124,7 @@ export function useSummonTurn(deps: {
           createdAt: new Date().toISOString(),
         };
         void summonBridge?.logTelemetry?.(telemetry);
-        return true;
+        return unsent.length === 0;
       } catch (error) {
         setActionStatusLabel(null);
         if (error instanceof JarvisStreamError && error.code === "stt_failed") {
@@ -1047,11 +1135,12 @@ export function useSummonTurn(deps: {
         // The router is down: talk to the bot directly rather than fail.
         if (activeBotId && !botsUnavailable && typed) {
           try {
-            const activePanel = await panelFor(journalBefore);
-            await dispatchToFluidBot(activeBotId, typed, {
-              ...(activePanel ? { activePanel } : {}),
-              voice: await voice(),
-            });
+            await send(
+              await compose(activeBotId, typed, {
+                activePanel: await panelFor(journalBefore),
+                spoken: true,
+              }),
+            );
             patchReply({ streaming: false, phrase: undefined });
             return true;
           } catch {

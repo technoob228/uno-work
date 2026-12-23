@@ -193,6 +193,7 @@ import {
 import { acceptsChatDrop } from "./chat/chatDrop";
 import { useComposerFileHandoffStore } from "./computer/composerFileHandoffStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { holdReload } from "../reloadHold";
 import { recordingFrameAttachments } from "../screenRecording/frameAttachments";
 import { appendRecordingToPrompt } from "../screenRecording/recordingLogic";
 import { recordingReadiness } from "../screenRecording/pipeline";
@@ -3731,6 +3732,8 @@ export default function ChatView(props: ChatViewProps) {
     // goes on to the next one once the computer has the message.
     const backgroundDraftId = inBackground && isLocalDraftThread ? (draftId ?? null) : null;
     sendInFlightRef.current = true;
+    // Files are out of the box and still on their way to the computer.
+    const releaseReload = holdReload();
     setUnsentThreadId(null);
     if (!backgroundDraftId) {
       beginLocalDispatch({ preparingWorktree: Boolean(baseBranchForWorktree) });
@@ -4187,6 +4190,7 @@ export default function ChatView(props: ChatViewProps) {
         err instanceof Error ? err.message : "Failed to send message.",
       );
     });
+    releaseReload();
     if (backgroundDraftId) {
       if (turnStartSucceeded) {
         const startedRef = scopeThreadRef(environmentId, threadIdForSend);

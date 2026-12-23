@@ -25,10 +25,13 @@ import { useSavedEnvironmentRuntimeStore } from "../environments/runtime";
 import { useFeatureFlag } from "../hooks/useFeatureFlags";
 import { useServerConfig } from "../rpc/serverState";
 import { cn } from "../lib/utils";
+import { reloadPageByItself } from "../reloadHold";
+import { reloadPage } from "../reloadPage";
 import {
   PAGE_LOADED_AT,
   cancelWaitingSelfUpdate,
   dismissSelfUpdateNotice,
+  formatClock,
   isSelfUpdateNoticeDismissed,
   requestSelfUpdate,
   resolveSelfUpdateView,
@@ -38,7 +41,6 @@ import {
   type SelfUpdateStatus,
   type SelfUpdateView,
   type SelfUpdateWhen,
-  workingAgentsOf,
 } from "./selfUpdate";
 import { UpdateEverythingDialog } from "../updateEverything/UpdateEverythingDialog";
 
@@ -56,6 +58,10 @@ export interface SelfUpdateController {
   /** Call off "Update when they finish". */
   readonly cancelWaiting: () => void;
   readonly dismiss: () => void;
+  /** The new version is up and this page is still the old one. */
+  readonly needsReload: boolean;
+  /** It would have loaded again by itself, but something here isn't sent yet. */
+  readonly reloadHeld: boolean;
   readonly reload: () => void;
   /** Mount once next to the notice: the confirmation dialog. */
   readonly dialog: ReactNode;
@@ -85,6 +91,7 @@ export function useSelfUpdate(
   const [startError, setStartError] = useState<string | null>(null);
   /** This tab started the update: it reloads by itself when the new version is up. */
   const startedHere = useRef(false);
+  const [reloadHeld, setReloadHeld] = useState(false);
 
   // The "Update now" of a waiting update. Starting one goes through the dialog.
   const mutation = useMutation({
@@ -142,14 +149,13 @@ export function useSelfUpdate(
   const dismissed =
     key !== null && (dismissedKey === key || isSelfUpdateNoticeDismissed(environmentId, key));
 
-  const reload = useCallback(() => window.location.reload(), []);
   const needsReload = view?.kind === "done" && view.needsReload && !isElectron;
   useEffect(() => {
     if (!needsReload || !startedHere.current) return;
     startedHere.current = false;
-    const timer = setTimeout(reload, 1_500);
+    const timer = setTimeout(() => setReloadHeld(!reloadPageByItself()), 1_500);
     return () => clearTimeout(timer);
-  }, [needsReload, reload]);
+  }, [needsReload]);
 
   const dismiss = useCallback(() => {
     if (key === null) return;
@@ -164,10 +170,14 @@ export function useSelfUpdate(
     startError,
     askToUpdate: () => setDialogOpen(true),
     updateNow: () => mutation.mutate("now"),
-    start: () => mutation.mutate(workingAgentsOf(query.data) > 0 ? "after-agents" : "now"),
+    // Whether anyone works is for the computer to say at this moment: the count
+    // here is up to half an hour old, and "now" cuts whoever started since.
+    start: () => mutation.mutate("after-agents"),
     cancelWaiting: () => cancelMutation.mutate(),
     dismiss,
-    reload,
+    needsReload,
+    reloadHeld: needsReload && reloadHeld,
+    reload: reloadPage,
     // Mounted only when open. Update is about this computer (and this app);
     // the other computers are one click further, never the default.
     dialog: dialogOpen ? (
@@ -187,14 +197,6 @@ interface NoticeParts {
   readonly description: string;
   readonly actions: ReactNode;
   readonly dismissable: boolean;
-}
-
-/** "14:35" in the person's own clock. */
-function formatClock(iso: string): string | null {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime())
-    ? null
-    : at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 /** One wording for the banner and the card. */
@@ -260,13 +262,16 @@ function noticeParts(update: SelfUpdateController, size: "xs" | "sm"): NoticePar
         variant: "success",
         icon: <CircleCheckIcon />,
         title: COPY.doneTitle(view.version),
-        description: view.needsReload && !isElectron ? COPY.doneReload : "",
-        actions:
-          view.needsReload && !isElectron ? (
-            <Button size={size} variant="outline" onClick={update.reload}>
-              {COPY.reload}
-            </Button>
-          ) : null,
+        description: update.reloadHeld
+          ? COPY.doneReloadHeld
+          : update.needsReload
+            ? COPY.doneReload
+            : "",
+        actions: update.needsReload ? (
+          <Button size={size} variant="outline" onClick={update.reload}>
+            {COPY.reload}
+          </Button>
+        ) : null,
         dismissable: true,
       };
     case "failed":

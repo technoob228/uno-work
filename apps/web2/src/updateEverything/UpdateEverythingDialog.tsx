@@ -37,6 +37,7 @@ import {
 import { Spinner } from "../components/ui/spinner";
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
+import { reloadPageByItself } from "../reloadHold";
 import { SELF_UPDATE_COPY, type SelfUpdateWhen } from "../selfUpdate/selfUpdate";
 import {
   isSelectedByDefault,
@@ -228,7 +229,7 @@ export function UpdateEverythingDialog(props: {
       const pageUpdated = plan.some(
         (row) => row.isPrimary && row.work !== null && !notUpdated.has(row.key),
       );
-      if (pageUpdated && !isElectron) setTimeout(() => window.location.reload(), 1_500);
+      if (pageUpdated && !isElectron) setTimeout(reloadPageByItself, 1_500);
     },
     [app, chosen, runDeps, updateApp],
   );
@@ -411,7 +412,9 @@ export function UpdateEverythingDialog(props: {
                   </Button>
                 </>
               ) : count > 0 ? (
-                <Button data-testid="self-update-confirm" onClick={() => void start("now")}>
+                // Nobody works as far as this window knows. An agent may have
+                // started since: the computer updates at once if it has none.
+                <Button data-testid="self-update-confirm" onClick={() => void start("after-agents")}>
                   {scope === "this" ? UPDATE_COPY.updateThis : UPDATE_COPY.update(count)}
                 </Button>
               ) : null}

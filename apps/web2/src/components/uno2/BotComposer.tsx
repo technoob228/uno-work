@@ -56,6 +56,7 @@ import {
   ensureVoiceRecordingRuntime,
   useVoiceRecordingStore,
 } from "../../mediaCapture/voiceRecordingStore";
+import { holdReloadUntil } from "../../reloadHold";
 import { botErrorText } from "../../uno2/botErrorText";
 import {
   createSendQueue,
@@ -102,6 +103,7 @@ import {
   type SavedBotImage,
   saveRecordingFrames,
 } from "./botComposerImages";
+import { useBoxFiles } from "./botBoxFiles";
 import { savedAttachments, useBotAttachments } from "./useBotAttachments";
 
 export interface ComposerAttachment {
@@ -316,7 +318,9 @@ export function BotComposer(props: {
   /** The bot's own chat: takes what was dropped on the bot's row in the sidebar. */
   readonly takesSidebarDrops?: boolean;
 }) {
-  const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
+  // A bot's chat keeps its files while another one is open; Home is one box for any bot.
+  const boxKey = props.takesSidebarDrops && props.botId ? `bot:${props.botId}` : "home";
+  const [attachments, setAttachments] = useBoxFiles("texts", boxKey);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [dictationSupported, setDictationSupported] = useState(false);
   const [recordingSupported, setRecordingSupported] = useState(false);
@@ -331,6 +335,7 @@ export function BotComposer(props: {
     addChat,
     remove: removeImage,
   } = useBotAttachments({
+    box: boxKey,
     environmentId: effectiveEnvId,
     projectCwd: props.projectCwd ?? null,
   });
@@ -613,6 +618,8 @@ export function BotComposer(props: {
     boxTakenRef.current = true;
     setAttachments([]);
     setImages([]);
+    // Out of the box, and its pictures are still being saved: only then is it written down whole.
+    if (typeof message !== "string") void holdReloadUntil(message.text);
     const sent = await props.onSend(message);
     if (!sent) {
       setAttachments((prev) => (prev.length === 0 ? sentAttachments : prev));
@@ -748,7 +755,9 @@ export function BotComposer(props: {
     if (drop.files.length > 0) void attachFiles(drop.files);
     if (drop.chats.length > 0) void attachChats(drop.chats);
     if (drop.computerFiles) {
-      void filesForChat(drop.computerFiles).then((files) => attachFilesRef.current(files));
+      void holdReloadUntil(filesForChat(drop.computerFiles)).then((files) =>
+        attachFilesRef.current(files),
+      );
     }
   };
   const attachFilesRef = useRef(attachFiles);

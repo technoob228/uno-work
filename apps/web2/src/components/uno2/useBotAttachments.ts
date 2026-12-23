@@ -6,7 +6,7 @@
  * @module components/uno2/useBotAttachments
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { type Dispatch, type SetStateAction, useCallback, useState } from "react";
+import { type SetStateAction, useCallback } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { realRawMediaWriterDeps } from "../../mediaCapture/rawMediaRuntime";
@@ -14,6 +14,7 @@ import { botErrorText } from "../../uno2/botErrorText";
 import { localPictureUrl, rememberLocalPicture } from "../../uno2/localPictures";
 import { pictureForBot } from "../../uno2/pictureForBot";
 import { toastManager } from "../ui/toast";
+import { useBoxFiles } from "./botBoxFiles";
 import {
   isAttachableImageFile,
   MAX_IMAGE_ATTACHMENT_BYTES,
@@ -33,23 +34,25 @@ export interface BotAttachment {
 }
 
 export function useBotAttachments(target: {
+  /** Which box: its files wait in it, open or not (botBoxFiles.ts). */
+  readonly box: string;
   readonly environmentId: EnvironmentId | null;
   readonly projectCwd: string | null;
 }): {
   readonly items: readonly BotAttachment[];
-  readonly setItems: Dispatch<SetStateAction<readonly BotAttachment[]>>;
+  readonly setItems: (next: SetStateAction<readonly BotAttachment[]>) => void;
   /** Files of any kind; false when there is no computer to save them on. */
   readonly add: (files: readonly File[]) => boolean;
   /** Another chat's transcript, under an id of its own: dropped twice, it is there once. */
   readonly addChat: (id: string, file: File) => void;
   readonly remove: (id: string) => void;
 } {
-  const { environmentId, projectCwd } = target;
-  const [items, setItems] = useState<readonly BotAttachment[]>([]);
+  const { box, environmentId, projectCwd } = target;
+  const [items, setItems] = useBoxFiles("saved", box);
 
   const remove = useCallback(
     (id: string) => setItems((prev) => prev.filter((item) => item.id !== id)),
-    [],
+    [setItems],
   );
 
   const start = useCallback(
@@ -103,7 +106,7 @@ export function useBotAttachments(target: {
       if (added.length > 0) setItems((prev) => [...prev, ...added]);
       return added.length > 0;
     },
-    [start],
+    [setItems, start],
   );
 
   const addChat = useCallback(
@@ -111,7 +114,7 @@ export function useBotAttachments(target: {
       const added = start(file, id, "chat");
       if (added) setItems((prev) => [...prev.filter((item) => item.id !== id), added]);
     },
-    [start],
+    [setItems, start],
   );
 
   return { items, setItems, add, addChat, remove };

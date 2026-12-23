@@ -27,6 +27,7 @@ import { APP_VERSION } from "./branding";
 import { isWorkProxyHost } from "./hooks/useDirectMachineAddress";
 import { isElectron } from "./env";
 import { isWebLite } from "./lite/flag";
+import { reloadLosesWork } from "./reloadHold";
 import {
   evaluateHandProtocolCompatibility,
   normalizeHandProtocol,
@@ -207,6 +208,8 @@ export const PRELOAD_RELOAD_STORAGE_KEY = "uno-work:preload-reload-at";
 export const PRELOAD_RELOAD_WINDOW_MS = 60_000;
 
 export interface PreloadReloadDeps {
+  /** Something unsent would be lost: the screen that didn't open says so instead. */
+  readonly losesWork: () => boolean;
   readonly now: () => number;
   readonly readLastReloadAt: () => number;
   readonly writeLastReloadAt: (at: number) => void;
@@ -220,6 +223,7 @@ export function handlePreloadError(deps: PreloadReloadDeps): "reload" | "skip" {
   if (Number.isFinite(last) && last > 0 && now - last < PRELOAD_RELOAD_WINDOW_MS) {
     return "skip";
   }
+  if (deps.losesWork()) return "skip";
   deps.writeLastReloadAt(now);
   deps.reload();
   return "reload";
@@ -245,6 +249,7 @@ function writeSession(key: string, at: number): void {
 export function installPreloadErrorReload(target: Window = window): void {
   target.addEventListener("vite:preloadError", (event) => {
     const action = handlePreloadError({
+      losesWork: reloadLosesWork,
       now: () => Date.now(),
       readLastReloadAt: () => readSession(PRELOAD_RELOAD_STORAGE_KEY),
       writeLastReloadAt: (at) => writeSession(PRELOAD_RELOAD_STORAGE_KEY, at),

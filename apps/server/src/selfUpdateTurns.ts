@@ -130,6 +130,18 @@ export function deferredUpdateFor(now: number): DeferredUpdate {
 }
 
 /**
+ * Does an update asked for now wait for the agents first? `turns` is null when
+ * they couldn't be counted: then someone may well be working, so it waits too
+ * and the next look decides.
+ */
+export function updateWaitsForAgents(
+  when: unknown,
+  turns: ReadonlyArray<WorkingTurn> | null,
+): boolean {
+  return when === "after-agents" && (turns === null || turns.length > 0);
+}
+
+/**
  * Start the waiting update now? `idleSince`: since when no agent has been
  * working (null: one works right now).
  */

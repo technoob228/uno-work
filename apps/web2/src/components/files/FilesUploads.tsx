@@ -13,6 +13,7 @@ import {
   PROJECT_UPLOAD_SIZE_LIMIT_LABEL,
   type ProjectUploadFile,
 } from "../../projectUpload";
+import { useReloadHold } from "../../reloadHold";
 import { Button } from "../ui/button";
 import { formatFileSize } from "./fileTypes";
 import { invalidateFileMutation, uploadIntoFolder } from "./filesApi";
@@ -59,6 +60,7 @@ export function useFilesUploads(environmentId: EnvironmentId | null) {
   const chain = useRef<Promise<unknown>>(Promise.resolve());
 
   const hasActiveUpload = batches.some((batch) => batch.status === "uploading");
+  useReloadHold(hasActiveUpload);
   useEffect(() => {
     if (!hasActiveUpload || typeof window === "undefined") return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {

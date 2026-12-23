@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 
 import { usePrimaryEnvironmentDescriptor } from "../../environments/primary";
 import { cn } from "../../lib/utils";
-import { SELF_UPDATE_COPY as COPY } from "../../selfUpdate/selfUpdate";
+import { formatClock, SELF_UPDATE_COPY as COPY } from "../../selfUpdate/selfUpdate";
 import { useSelfUpdate } from "../../selfUpdate/SelfUpdateNotice";
 import { useStore } from "../../store";
 import { Button } from "../ui/button";
@@ -21,6 +21,7 @@ function Pill(props: {
   readonly label: string;
   readonly hint: string;
   readonly calm?: boolean;
+  /** Without it the pill only tells what goes on; nothing in it can be pressed by accident. */
   readonly onPress?: (() => void) | undefined;
   readonly disabled?: boolean;
   readonly close?: { readonly label: string; readonly onPress: () => void } | undefined;
@@ -34,20 +35,32 @@ function Pill(props: {
         props.calm ? "bg-muted text-foreground" : "bg-primary/15 text-primary",
       )}
     >
-      <Tooltip>
+      {/* The hint listens to its element: a new one for a button turned into a label. */}
+      <Tooltip key={props.onPress ? "button" : "label"}>
         <TooltipTrigger
+          closeOnClick={props.onPress !== undefined}
           render={
-            <Button
-              size="xs"
-              variant="ghost"
-              className="h-full min-w-0 flex-1 justify-start gap-2 px-2.5 font-medium text-inherit hover:bg-transparent"
-              disabled={props.disabled || !props.onPress}
-              onClick={props.onPress}
-              data-testid="computer-update-action"
-            >
-              {props.icon}
-              <span className="truncate">{props.label}</span>
-            </Button>
+            props.onPress ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="h-full min-w-0 flex-1 justify-start gap-2 px-2.5 font-medium text-inherit hover:bg-transparent"
+                disabled={props.disabled}
+                onClick={props.onPress}
+                data-testid="computer-update-action"
+              >
+                {props.icon}
+                <span className="truncate">{props.label}</span>
+              </Button>
+            ) : (
+              <div
+                className="flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 font-medium [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:opacity-80"
+                data-testid="computer-update-action"
+              >
+                {props.icon}
+                <span className="truncate">{props.label}</span>
+              </div>
+            )
           }
         />
         <TooltipPopup side="top" className="w-60">
@@ -93,14 +106,14 @@ export function SidebarComputerUpdatePill() {
         />
       );
     case "waiting":
+      // Not a button: a second click on the same spot used to update at once and
+      // cut the agents. "Update now" is asked for by name, in the banner.
       return (
         <Pill
           icon={<HourglassIcon />}
-          label="Updates after the agents"
-          hint={COPY.waitingTitle(view.version)}
+          label={update.startError ? "Didn't cancel. Try again" : "Updates after the agents"}
+          hint={update.startError ?? COPY.waitingBody(view.agents, formatClock(view.deadlineAt))}
           calm
-          onPress={view.canUpdate ? update.updateNow : undefined}
-          disabled={update.starting}
           close={
             view.canUpdate ? { label: COPY.cancelWaiting, onPress: update.cancelWaiting } : undefined
           }
@@ -119,10 +132,16 @@ export function SidebarComputerUpdatePill() {
       return (
         <Pill
           icon={<CircleCheckIcon />}
-          label={view.needsReload ? "Updated. Reload" : "Updated"}
-          hint={COPY.doneTitle(view.version)}
+          label={
+            update.reloadHeld
+              ? "Updated. Reload when ready"
+              : update.needsReload
+                ? "Updated. Reload"
+                : "Updated"
+          }
+          hint={update.reloadHeld ? COPY.doneReloadHeld : COPY.doneTitle(view.version)}
           calm
-          onPress={view.needsReload ? update.reload : undefined}
+          onPress={update.needsReload ? update.reload : undefined}
           close={{ label: "Hide", onPress: update.dismiss }}
         />
       );

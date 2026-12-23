@@ -42,6 +42,7 @@ import {
   clearDeferredUpdate,
   deferredUpdateFor,
   readDeferredUpdate,
+  updateWaitsForAgents,
   writeDeferredUpdate,
   type DeferredUpdate,
 } from "./selfUpdateTurns.ts";
@@ -208,12 +209,12 @@ export const selfUpdateStartRouteLayer = HttpRouter.add(
   Effect.gen(function* () {
     const confirmed = yield* ownerConfirmed("update");
     if (!confirmed.ok) return badBody("update");
-    const afterAgents = confirmed.body["when"] === "after-agents";
     const config = yield* ServerConfig;
     const update = selfUpdateController();
-    const turns = yield* workingTurnsNow.pipe(Effect.orElseSucceed(() => []));
+    const counted = yield* workingTurnsNow.pipe(Effect.orElseSucceed(() => null));
+    const turns = counted ?? [];
 
-    if (afterAgents && turns.length > 0) {
+    if (updateWaitsForAgents(confirmed.body["when"], counted)) {
       const current = yield* Effect.promise(() =>
         update.status({ canUpdate: true, refresh: true }),
       );

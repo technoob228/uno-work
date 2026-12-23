@@ -95,6 +95,7 @@ import {
   consumeUiSafeModeRequest,
   fallBackToBuiltinUi,
   prepareUiForLaunch,
+  reloadIdleWindow,
   requestUiSafeModeOnNextLaunch,
   UI_FIRST_MOUNT_TIMEOUT_MS,
   UI_MOUNT_TIMEOUT_MS,
@@ -511,16 +512,17 @@ function onUiContentReady(): void {
     const win = getNonSummonWindow();
     if (!win || win.isDestroyed() || win.isFocused()) return;
     if (powerMonitor.getSystemIdleTime() < UI_IDLE_RELOAD_SECONDS) return;
-    void flushWindowsBeforeQuit({
-      windows: [win],
-      ipcMain,
-      timeoutMs: QUIT_DRAFT_FLUSH_TIMEOUT_MS,
-      isTrustedSender: (event) => isTrustedIpcSender(event as Electron.IpcMainEvent),
-    })
-      .catch(() => {})
-      .then(() => {
-        if (!win.isDestroyed() && uiPending) win.webContents.reload();
-      });
+    void reloadIdleWindow({
+      window: win,
+      stillWaiting: () => uiPending !== null,
+      saveDrafts: () =>
+        flushWindowsBeforeQuit({
+          windows: [win],
+          ipcMain,
+          timeoutMs: QUIT_DRAFT_FLUSH_TIMEOUT_MS,
+          isTrustedSender: (event) => isTrustedIpcSender(event as Electron.IpcMainEvent),
+        }),
+    });
   }, 60_000);
   uiIdleTimer.unref?.();
 }
