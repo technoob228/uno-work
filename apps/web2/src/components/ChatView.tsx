@@ -876,8 +876,8 @@ export default function ChatView(props: ChatViewProps) {
   );
   const promptRef = useRef("");
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
-  const shownThreadIdRef = useRef(threadId);
-  shownThreadIdRef.current = threadId;
+  const shownThreadKeyRef = useRef(routeThreadKey);
+  shownThreadKeyRef.current = routeThreadKey;
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const sharedComposerRef = useComposerHandleContext();
@@ -3638,6 +3638,7 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     const threadIdForSend = activeThread.id;
+    const chatForSend = scopeThreadRef(environmentId, threadIdForSend);
     const projectRefForNextChat = scopeProjectRef(activeProject.environmentId, activeProject.id);
     const nextChatOptions = {
       envMode: sendEnvMode,
@@ -3911,7 +3912,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!queued) {
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
-      emptyChatBox(threadIdForSend);
+      emptyChatBox(chatForSend);
       composerRef.current?.resetCursorState();
     }
 
@@ -4092,7 +4093,7 @@ export default function ChatView(props: ChatViewProps) {
           backgroundDraftId,
           composerImagesSnapshot.map(cloneComposerImageForRetry),
         );
-        changeChatBox(threadIdForSend, (box) => ({
+        changeChatBox(chatForSend, (box) => ({
           files: [...composerFilesSnapshot, ...box.files],
           videos: [...composerVideosSnapshot.map(cloneComposerVideoForRetry), ...box.videos],
         }));
@@ -4129,9 +4130,9 @@ export default function ChatView(props: ChatViewProps) {
         return;
       }
       // What the box of this chat holds by now: another chat may be on screen.
-      const onScreen = shownThreadIdRef.current === threadIdForSend;
+      const onScreen = shownThreadKeyRef.current === routeThreadKey;
       const draftNow = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-      const boxNow = chatBox(threadIdForSend);
+      const boxNow = chatBox(chatForSend);
       const textNow = onScreen ? promptRef.current : (draftNow?.prompt ?? "");
       const boxIsEmpty =
         textNow.length === 0 &&
@@ -4184,7 +4185,7 @@ export default function ChatView(props: ChatViewProps) {
         }
         setComposerDraftPrompt(composerDraftTarget, promptForSend);
         addComposerDraftImages(composerDraftTarget, retryComposerImages);
-        changeChatBox(threadIdForSend, () => ({
+        changeChatBox(chatForSend, () => ({
           files: composerFilesSnapshot,
           videos: composerVideosSnapshot.map(cloneComposerVideoForRetry),
         }));

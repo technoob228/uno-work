@@ -1,21 +1,29 @@
 /**
- * Files and videos waiting in a chat's box, by chat: they stay with their chat
- * when another one is opened (or none) before the message goes out, and a video
- * goes on being prepared meanwhile. In this page only: `reloadGuards.ts` keeps
- * the page from reloading by itself, and after a reload the box says by name
- * what has to be attached again.
+ * Files and videos waiting in a chat's box, by computer and chat (a copy of a
+ * computer has the same chats): they stay with their chat when another one is
+ * opened (or none) before the message goes out, and a video goes on being
+ * prepared meanwhile. In this page only: `reloadGuards.ts` keeps the page from
+ * reloading by itself, and after a reload the box says by name what has to be
+ * attached again.
  *
  * They leave when the message goes, when the person removes them, when the chat
- * is deleted. A file picked on this computer costs nothing here (the browser
- * holds a reference to it); one read from a cloud computer is a copy in memory,
- * so those have a limit for all chats together (`MAX_COPIED_BYTES`).
+ * or the unsent draft is deleted. A file picked on this computer costs nothing
+ * here (the browser holds a reference to it); one read from a cloud computer is
+ * a copy in memory, so those have a limit for all chats together
+ * (`MAX_COPIED_BYTES`).
  *
  * @module components/chat/chatBoxFiles
  */
-import type { ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
-import type { ComposerFileAttachment, ComposerVideoAttachment } from "../../composerDraftStore";
+import {
+  type ComposerFileAttachment,
+  type ComposerVideoAttachment,
+  type DraftThreadState,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 
 export interface ChatBox {
   readonly files: ReadonlyArray<ComposerFileAttachment>;
@@ -28,7 +36,7 @@ export interface ChatBox {
 }
 
 interface ChatBoxFiles {
-  /** The box changed last is last. */
+  /** By `scopedThreadKey`; the box changed last is last. */
   readonly boxes: Readonly<Record<string, ChatBox>>;
   /** Names of what was attached and isn't here anymore. */
   readonly gone: Readonly<Record<string, ReadonlyArray<string>>>;
@@ -87,14 +95,14 @@ useChatBoxFiles.subscribe(({ boxes, gone }) => {
   }
 });
 
-export const chatBox = (chat: ThreadId): ChatBox =>
-  useChatBoxFiles.getState().boxes[chat] ?? EMPTY_BOX;
+export const chatBox = (chat: ScopedThreadRef): ChatBox =>
+  useChatBoxFiles.getState().boxes[scopedThreadKey(chat)] ?? EMPTY_BOX;
 
-export const useChatBox = (chat: ThreadId): ChatBox =>
-  useChatBoxFiles((state) => state.boxes[chat] ?? EMPTY_BOX);
+export const useChatBox = (chat: ScopedThreadRef): ChatBox =>
+  useChatBoxFiles((state) => state.boxes[scopedThreadKey(chat)] ?? EMPTY_BOX);
 
-export const useGoneFileNames = (chat: ThreadId): ReadonlyArray<string> =>
-  useChatBoxFiles((state) => state.gone[chat] ?? NO_NAMES);
+export const useGoneFileNames = (chat: ScopedThreadRef): ReadonlyArray<string> =>
+  useChatBoxFiles((state) => state.gone[scopedThreadKey(chat)] ?? NO_NAMES);
 
 const isEmpty = (box: ChatBox) =>
   box.files.length === 0 && box.videos.length === 0 && (box.answer?.files.length ?? 0) === 0;
@@ -104,7 +112,11 @@ function without<T>(byChat: Readonly<Record<string, T>>, chat: string): Record<s
   return others;
 }
 
-export function changeChatBox(chat: ThreadId, change: (box: ChatBox) => Partial<ChatBox>): void {
+export function changeChatBox(
+  ref: ScopedThreadRef,
+  change: (box: ChatBox) => Partial<ChatBox>,
+): void {
+  const chat = scopedThreadKey(ref);
   useChatBoxFiles.setState(({ boxes, gone }) => {
     const before = boxes[chat] ?? EMPTY_BOX;
     const box = { ...before, ...change(before) };
@@ -119,24 +131,35 @@ export function changeChatBox(chat: ThreadId, change: (box: ChatBox) => Partial<
 }
 
 /** The message went, or the chat is deleted: nothing of it stays here. */
-export function emptyChatBox(chat: ThreadId): void {
-  stopVideos(chatBox(chat).videos);
+export function emptyChatBox(ref: ScopedThreadRef): void {
+  const chat = scopedThreadKey(ref);
+  stopVideos(chatBox(ref).videos);
   useChatBoxFiles.setState(({ boxes, gone }) => ({
     boxes: without(boxes, chat),
     gone: without(gone, chat),
   }));
 }
 
-export function forgetGoneFiles(chat: ThreadId): void {
-  useChatBoxFiles.setState(({ gone }) => ({ gone: without(gone, chat) }));
+export function forgetGoneFiles(ref: ScopedThreadRef): void {
+  useChatBoxFiles.setState(({ gone }) => ({ gone: without(gone, scopedThreadKey(ref)) }));
 }
 
 /** A new chat moved to another folder or computer: what was attached goes along. */
-export function moveChatBox(from: ThreadId, to: ThreadId): void {
-  if (from === to) return;
+export function moveChatBox(from: ScopedThreadRef, to: ScopedThreadRef): void {
+  const fromKey = scopedThreadKey(from);
+  const toKey = scopedThreadKey(to);
+  if (fromKey === toKey) return;
   const moved = chatBox(from);
+  useChatBoxFiles.setState(({ boxes, gone }) => {
+    const names = gone[fromKey];
+    return {
+      boxes: without(boxes, fromKey),
+      gone: names
+        ? { ...without(gone, fromKey), [toKey]: [...(gone[toKey] ?? NO_NAMES), ...names] }
+        : gone,
+    };
+  });
   if (isEmpty(moved)) return;
-  useChatBoxFiles.setState(({ boxes }) => ({ boxes: without(boxes, from) }));
   changeChatBox(to, (box) => ({
     files: [...box.files, ...moved.files],
     videos: [...box.videos, ...moved.videos],
@@ -216,3 +239,26 @@ export function stopVideos(videos: ReadonlyArray<ComposerVideoAttachment>): void
     URL.revokeObjectURL(video.previewUrl);
   }
 }
+
+// ── Unsent drafts: the files go where the draft goes, and away with it ──
+
+const chatOf = (draft: DraftThreadState) => scopeThreadRef(draft.environmentId, draft.threadId);
+
+useComposerDraftStore.subscribe((state, before) => {
+  const drafts = state.draftThreadsByThreadKey;
+  if (drafts === before.draftThreadsByThreadKey) return;
+  for (const [draftId, was] of Object.entries(before.draftThreadsByThreadKey)) {
+    const now = drafts[draftId];
+    if (now === was) continue;
+    if (now) {
+      // The same folder on another computer.
+      moveChatBox(chatOf(was), chatOf(now));
+      continue;
+    }
+    // Sent: the box is the chat's by now. Or another draft has the same chat.
+    const chat = scopedThreadKey(chatOf(was));
+    if (was.promotedTo) continue;
+    if (Object.values(drafts).some((draft) => scopedThreadKey(chatOf(draft)) === chat)) continue;
+    emptyChatBox(chatOf(was));
+  }
+});

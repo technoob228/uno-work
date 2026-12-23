@@ -1,11 +1,19 @@
-import { ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ComposerFileAttachment, ComposerVideoAttachment } from "../../composerDraftStore";
+import type {
+  ComposerFileAttachment,
+  ComposerVideoAttachment,
+  DraftId,
+} from "../../composerDraftStore";
 
-const A = ThreadId.make("chat-a");
-const B = ThreadId.make("chat-b");
-const C = ThreadId.make("chat-c");
+const COMPUTER = EnvironmentId.make("computer");
+const COPY = EnvironmentId.make("copy-of-the-computer");
+const A = scopeThreadRef(COMPUTER, ThreadId.make("chat-a"));
+const B = scopeThreadRef(COMPUTER, ThreadId.make("chat-b"));
+const C = scopeThreadRef(COMPUTER, ThreadId.make("chat-c"));
+const key = scopedThreadKey;
 const GB = 1024 ** 3;
 
 function attachment(name: string, sizeBytes = 10): ComposerFileAttachment {
@@ -53,7 +61,7 @@ describe("what waits in a chat's box", () => {
 
     box.emptyChatBox(A);
     expect(box.chatBox(A).files).toEqual([]);
-    expect(Object.keys(box.useChatBoxFiles.getState().boxes)).toEqual([B]);
+    expect(Object.keys(box.useChatBoxFiles.getState().boxes)).toEqual([key(B)]);
   });
 
   it("goes along with a new chat moved elsewhere, and its video goes on", async () => {
@@ -63,7 +71,7 @@ describe("what waits in a chat's box", () => {
     box.moveChatBox(A, B);
     box.patchChatVideo("clip.mp4", { status: "ready", progress: 100 });
 
-    expect(Object.keys(box.useChatBoxFiles.getState().boxes)).toEqual([B]);
+    expect(Object.keys(box.useChatBoxFiles.getState().boxes)).toEqual([key(B)]);
     expect(box.chatBox(B).files.map((file) => file.name)).toEqual(["a.pdf"]);
     expect(box.chatBox(B).videos[0]?.status).toBe("ready");
     expect(work.signal.aborted).toBe(false);
@@ -89,10 +97,10 @@ describe("after the page loads again", () => {
 
     const box = await loadPage();
     expect(box.chatBox(A).files).toEqual([]);
-    expect(box.useChatBoxFiles.getState().gone).toEqual({ [A]: ["a.pdf", "clip.mp4"] });
+    expect(box.useChatBoxFiles.getState().gone).toEqual({ [key(A)]: ["a.pdf", "clip.mp4"] });
 
     box.changeChatBox(A, () => ({ files: [attachment("a.pdf")] }));
-    expect(box.useChatBoxFiles.getState().gone).toEqual({ [A]: ["clip.mp4"] });
+    expect(box.useChatBoxFiles.getState().gone).toEqual({ [key(A)]: ["clip.mp4"] });
     box.forgetGoneFiles(A);
     expect(box.useChatBoxFiles.getState().gone).toEqual({});
   });
@@ -101,7 +109,7 @@ describe("after the page loads again", () => {
     (await loadPage()).changeChatBox(A, () => ({ files: [attachment("a.pdf")] }));
     (await loadPage()).changeChatBox(B, () => ({ files: [attachment("b.pdf")] }));
     const box = await loadPage();
-    expect(box.useChatBoxFiles.getState().gone).toEqual({ [A]: ["a.pdf"], [B]: ["b.pdf"] });
+    expect(box.useChatBoxFiles.getState().gone).toEqual({ [key(A)]: ["a.pdf"], [key(B)]: ["b.pdf"] });
   });
 });
 
@@ -121,7 +129,7 @@ describe("the limit on copies in memory", () => {
     expect(box.chatBox(A).files.map((file) => file.name)).toEqual(["mine.pdf"]);
     expect(box.chatBox(B).files).toHaveLength(1);
     expect(box.chatBox(C).files).toHaveLength(1);
-    expect(box.useChatBoxFiles.getState().gone).toEqual({ [A]: ["old.csv"] });
+    expect(box.useChatBoxFiles.getState().gone).toEqual({ [key(A)]: ["old.csv"] });
   });
 
   it("doesn't count files that stay on the person's disk, nor empties the open box", async () => {
@@ -132,5 +140,55 @@ describe("the limit on copies in memory", () => {
     box.changeChatBox(B, () => ({ files: [big] }));
     expect(box.chatBox(A).files).toHaveLength(1);
     expect(box.chatBox(B).files).toHaveLength(1);
+  });
+});
+
+describe("the same chat on a copy of the computer", () => {
+  it("has a box of its own", async () => {
+    const box = await loadPage();
+    const there = scopeThreadRef(COPY, A.threadId);
+    box.changeChatBox(A, () => ({ files: [attachment("passport.pdf")] }));
+    expect(box.chatBox(there).files).toEqual([]);
+
+    box.emptyChatBox(there);
+    expect(box.chatBox(A).files).toHaveLength(1);
+  });
+});
+
+describe("files of an unsent draft", () => {
+  const DRAFT = "draft-1" as DraftId;
+  const folder = (computer: EnvironmentId) =>
+    scopeProjectRef(computer, ProjectId.make("project"));
+
+  /** A page with a file in an unsent draft (chat A). */
+  async function withDraft() {
+    const box = await loadPage();
+    const { useComposerDraftStore } = await import("../../composerDraftStore");
+    const drafts = useComposerDraftStore.getState();
+    drafts.setLogicalProjectDraftThreadId("folder", folder(COMPUTER), DRAFT, {
+      threadId: A.threadId,
+    });
+    box.changeChatBox(A, () => ({ files: [attachment("passport.pdf")] }));
+    return { box, drafts };
+  }
+
+  it("go with it to the same folder on another computer", async () => {
+    const { box, drafts } = await withDraft();
+    drafts.setLogicalProjectDraftThreadId("folder", folder(COPY), DRAFT, { threadId: A.threadId });
+    expect(box.chatBox(A).files).toEqual([]);
+    expect(box.chatBox(scopeThreadRef(COPY, A.threadId)).files).toHaveLength(1);
+  });
+
+  it("leave with it when its project is deleted", async () => {
+    const { box, drafts } = await withDraft();
+    drafts.clearProjectDraftThreadId(folder(COMPUTER));
+    expect(box.useChatBoxFiles.getState().boxes).toEqual({});
+  });
+
+  it("stay with the chat it became", async () => {
+    const { box, drafts } = await withDraft();
+    drafts.markDraftThreadPromoting(DRAFT, A);
+    drafts.finalizePromotedDraftThread(DRAFT);
+    expect(box.chatBox(A).files).toHaveLength(1);
   });
 });

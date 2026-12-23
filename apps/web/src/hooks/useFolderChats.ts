@@ -8,7 +8,7 @@
  * Used by New chat (sidebar, rail, ⇧⌘O), Home's composer, the Uno program,
  * Terminal, and the folder chip on a new chat that moves the draft.
  */
-import { scopeProjectRef } from "@t3tools/client-runtime";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
 import {
   DEFAULT_MODEL,
   ProviderInstanceId,
@@ -17,8 +17,8 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ScopedProjectRef,
+  type ScopedThreadRef,
   type ServerProvider,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { NO_PROJECT_TITLE, isNoProjectRoot } from "@t3tools/shared/noProject";
 import { useQuery } from "@tanstack/react-query";
@@ -148,18 +148,19 @@ export async function ensureFolderProjectOn(
 interface DraftCarry {
   readonly modelSelection: ModelSelection | undefined;
   readonly runtimeMode: RuntimeMode | null;
-  readonly threadId: ThreadId | null;
+  readonly chat: ScopedThreadRef | null;
 }
 
 function readDraftCarry(draftId: DraftId): DraftCarry {
   const store = useComposerDraftStore.getState();
   const before = store.getComposerDraft(draftId);
+  const session = store.getDraftSession(draftId);
   return {
     modelSelection: before?.activeProvider
       ? before.modelSelectionByProvider[before.activeProvider]
       : undefined,
     runtimeMode: before?.runtimeMode ?? null,
-    threadId: store.getDraftSession(draftId)?.threadId ?? null,
+    chat: session ? scopeThreadRef(session.environmentId, session.threadId) : null,
   };
 }
 
@@ -182,8 +183,10 @@ function applyDraftCarry(
   const moved = route.draftId;
   const next = useComposerDraftStore.getState();
   next.moveComposerContent(draftId, moved);
-  const movedThreadId = next.getDraftSession(moved)?.threadId;
-  if (carry.threadId && movedThreadId) moveChatBox(carry.threadId, movedThreadId);
+  const session = next.getDraftSession(moved);
+  if (carry.chat && session) {
+    moveChatBox(carry.chat, scopeThreadRef(session.environmentId, session.threadId));
+  }
   if (options.keepModel && carry.modelSelection) {
     next.setModelSelection(moved, carry.modelSelection);
   }

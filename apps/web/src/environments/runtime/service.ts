@@ -1120,7 +1120,7 @@ function applyRecoveredEventBatch(
   }
   for (const threadId of batchEffects.clearDeletedThreadIds) {
     draftStore.clearDraftThread(scopeThreadRef(environmentId, threadId));
-    emptyChatBox(threadId);
+    emptyChatBox(scopeThreadRef(environmentId, threadId));
     useUiStateStore
       .getState()
       .clearThreadUi(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
@@ -1204,7 +1204,7 @@ function applyShellEvent(event: OrchestrationShellStreamEvent, environmentId: En
       if (threadRef) {
         disposeThreadDetailSubscriptionByKey(scopedThreadKey(threadRef));
         useComposerDraftStore.getState().clearDraftThread(threadRef);
-        emptyChatBox(threadRef.threadId);
+        emptyChatBox(threadRef);
         useQueuedMessageStore.getState().clearThread(scopedThreadKey(threadRef));
         useUiStateStore.getState().clearThreadUi(scopedThreadKey(threadRef));
         useTerminalStateStore.getState().removeTerminalState(threadRef);

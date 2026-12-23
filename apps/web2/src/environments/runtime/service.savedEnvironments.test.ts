@@ -93,6 +93,7 @@ vi.mock("~/composerDraftStore", () => ({
       getDraftThreadByRef: vi.fn(() => null),
       clearDraftThread: vi.fn(),
     }),
+    subscribe: vi.fn(),
   },
 }));
 
