@@ -212,6 +212,24 @@ describe("fluidBotsClient (demo fallback)", () => {
     ).toBe(false);
   });
 
+  it("confirms an old note by its own address", async () => {
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ fact: { id: "mem 1" }, scope: "project:shop" }),
+    );
+    const client = createFluidBotsClient({
+      baseUrl: "https://bots.uno.test",
+      apiKey: "made-up",
+      fetchImpl,
+      fallbackToDemo: false,
+    });
+    await client.confirmMemoryFact("cooper", "mem 1", "project:shop");
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(String(url)).toMatch(
+      /\/v1\/bots\/cooper\/memory\/facts\/mem%201\/confirm\?scope=project%3Ashop$/,
+    );
+    expect(init?.method).toBe("POST");
+  });
+
   it("returns a step-by-step trace for a task", async () => {
     const client = createDemoFluidBotsStore();
     const trace = await client.getTaskTrace("scout", "task_scout_email");

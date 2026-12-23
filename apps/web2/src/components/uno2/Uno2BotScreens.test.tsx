@@ -391,6 +391,28 @@ describe("Memory", () => {
     expect(html.indexOf(">General<")).toBeLessThan(html.indexOf(">bakery<"));
   });
 
+  it("puts the notes that wait for the person first, once, each with Confirm", async () => {
+    const { demo, queryClient } = await seededClient();
+    const memory = await demo.getMemory("cooper");
+    const [first, ...others] = memory.scopes["bot"]!.facts;
+    queryClient.setQueryData(uno2QueryKeys.botMemory("cooper"), {
+      ...memory,
+      scopes: {
+        ...memory.scopes,
+        bot: { ...memory.scopes["bot"]!, facts: [{ ...first!, awaits_confirmation: true }, ...others] },
+      },
+    });
+    const list = <BotMemoryList botId="cooper" botName="Cooper" projects={["uno-project"]} />;
+    const html = render(queryClient, list);
+    expect(html.split(`memory-fact-${first!.id}`)).toHaveLength(2);
+    expect(html.split(">Confirm<")).toHaveLength(2);
+    expect(html).toContain("Waiting for your OK");
+    expect(html.indexOf(`memory-fact-${first!.id}`)).toBeLessThan(html.indexOf(">General<"));
+
+    queryClient.setQueryData(uno2QueryKeys.botMemory("cooper"), memory);
+    expect(render(queryClient, list)).not.toMatch(/Waiting for your OK|>Confirm</);
+  });
+
   it("labels and orders scopes General first", () => {
     expect(memoryScopeLabel("bot")).toBe("General");
     expect(memoryScopeLabel("project:fishcode")).toBe("fishcode");

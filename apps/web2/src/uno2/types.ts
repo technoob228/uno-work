@@ -702,6 +702,8 @@ export interface MemoryFact {
   readonly kind: MemoryFactKind;
   readonly text: string;
   readonly source_seq?: number;
+  /** An old note that would have the bot ask less: no task gets it until the person confirms it. */
+  readonly awaits_confirmation?: boolean;
   readonly updated_at: string;
 }
 

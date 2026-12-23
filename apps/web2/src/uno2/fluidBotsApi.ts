@@ -104,6 +104,7 @@ export interface FluidBotsClient {
   readonly getMemory: (botId: string) => Promise<BotMemoryResponse>;
   readonly addMemoryFact: (botId: string, input: CreateMemoryFactInput) => Promise<MemoryFact>;
   readonly deleteMemoryFact: (botId: string, factId: string, scope: string) => Promise<void>;
+  readonly confirmMemoryFact: (botId: string, factId: string, scope: string) => Promise<void>;
   readonly distillMemory: (botId: string) => Promise<DistillMemoryResponse>;
   readonly listSchedules: (botId: string) => Promise<readonly BotSchedule[]>;
   readonly createSchedule: (botId: string, input: CreateBotScheduleInput) => Promise<BotSchedule>;
