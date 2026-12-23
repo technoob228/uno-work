@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Effect, Exit, Layer } from "effect";
+import { Effect, Exit, Layer, Schedule } from "effect";
 
 import { ServerConfig, type ServerConfigShape } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -764,3 +764,62 @@ it("parseAppLinks tells an open address from one behind sign-in", () => {
   assert.strictEqual(links.get(8444)?.open, true);
   assert.strictEqual(links.get(8660)?.open, false);
 });
+
+it.live("without an app to bring back the background pass doesn't scan the computer", () =>
+  Effect.gen(function* () {
+    const manifestDir = yield* Effect.promise(() => mkdtemp(path.join(os.tmpdir(), "uno-quiet-")));
+    let scans = 0;
+    const counting: Partial<MachineProbe> = {
+      ...probe,
+      run: async (command) => {
+        if (command === "ss") scans += 1;
+        return command === "ss" ? { ok: true, stdout: SS } : { ok: false, stdout: "" };
+      },
+    };
+    yield* Effect.gen(function* () {
+      const service = yield* MachineAppsService;
+      yield* Effect.sleep("200 millis");
+      assert.strictEqual(scans, 0);
+
+      // A screen still gets its list, because it asks itself.
+      const listed = yield* service.list;
+      assert.isAbove(listed.apps.length, 0);
+      assert.strictEqual(scans, 1);
+
+      // An app that only listens (no command to start) is not a reason to scan.
+      yield* Effect.promise(() =>
+        writeFile(
+          path.join(manifestDir, "viewer.json"),
+          JSON.stringify({ name: "Viewer", port: 3000 }),
+        ),
+      );
+      yield* Effect.sleep("200 millis");
+      assert.strictEqual(scans, 1);
+
+      // An app that starts on its own is: port 3000 answers, so nothing is started here.
+      yield* Effect.promise(() =>
+        writeFile(
+          path.join(manifestDir, "notes.json"),
+          JSON.stringify({ name: "Notes", port: 3000, command: "true" }),
+        ),
+      );
+      yield* Effect.suspend(() =>
+        scans > 1 ? Effect.void : Effect.fail(new Error("no scan yet")),
+      ).pipe(Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }));
+    }).pipe(
+      Effect.provide(
+        serviceLayer({
+          ownBoxId: null,
+          probe: counting,
+          options: {
+            manifestDir,
+            background: true,
+            backgroundEveryMs: 20,
+            scanOnlyForAutostart: true,
+          },
+        }),
+      ),
+      Effect.ensuring(Effect.promise(() => rm(manifestDir, { recursive: true, force: true }))),
+    );
+  }),
+);

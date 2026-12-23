@@ -198,9 +198,14 @@ interface CreateManagerOptions {
   env?: NodeJS.ProcessEnv;
   subprocessChecker?: (terminalPid: number) => Effect.Effect<boolean>;
   subprocessPollIntervalMs?: number;
+  quietSubprocessPolling?: boolean;
+  subprocessSettleMs?: number;
+  subprocessQuietPollMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
   ptyAdapter?: FakePtyAdapter;
+  /** False: nobody listens to the manager until the test subscribes. */
+  listen?: boolean;
 }
 
 interface ManagerFixture {
@@ -238,6 +243,15 @@ const createManager = (
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
+        ...(options.quietSubprocessPolling !== undefined
+          ? { quietSubprocessPolling: options.quietSubprocessPolling }
+          : {}),
+        ...(options.subprocessSettleMs !== undefined
+          ? { subprocessSettleMs: options.subprocessSettleMs }
+          : {}),
+        ...(options.subprocessQuietPollMs !== undefined
+          ? { subprocessQuietPollMs: options.subprocessQuietPollMs }
+          : {}),
         ...(options.processKillGraceMs !== undefined
           ? { processKillGraceMs: options.processKillGraceMs }
           : {}),
@@ -247,10 +261,12 @@ const createManager = (
       });
       const eventsRef = yield* Ref.make<ReadonlyArray<TerminalEvent>>([]);
       const scope = yield* Effect.scope;
-      const unsubscribe = yield* manager.subscribe((event) =>
-        Ref.update(eventsRef, (events) => [...events, event]),
-      );
-      yield* Scope.addFinalizer(scope, Effect.sync(unsubscribe));
+      if (options.listen !== false) {
+        const unsubscribe = yield* manager.subscribe((event) =>
+          Ref.update(eventsRef, (events) => [...events, event]),
+        );
+        yield* Scope.addFinalizer(scope, Effect.sync(unsubscribe));
+      }
 
       return {
         baseDir,
@@ -608,6 +624,103 @@ it.layer(NodeServices.layer, { excludeTestServices: true })("TerminalManager", (
         Effect.sync(() => checks > 0),
         "1200 millis",
       );
+    }),
+  );
+
+  it.effect("quiet polling looks at a silent terminal once, and again as soon as it stirs", () =>
+    Effect.gen(function* () {
+      let checks = 0;
+      let hasRunningSubprocess = false;
+      const { manager, ptyAdapter, getEvents } = yield* createManager(5, {
+        subprocessChecker: () => {
+          checks += 1;
+          return Effect.succeed(hasRunningSubprocess);
+        },
+        subprocessPollIntervalMs: 10,
+        quietSubprocessPolling: true,
+        subprocessSettleMs: 60_000,
+        subprocessQuietPollMs: 60_000,
+      });
+
+      yield* manager.open(openInput());
+      yield* waitFor(
+        Effect.sync(() => checks > 0),
+        "5 seconds",
+      );
+      yield* Effect.sleep("150 millis");
+      assert.equal(checks, 1);
+
+      hasRunningSubprocess = true;
+      ptyAdapter.processes[0]?.emitData("$ sleep 60\r\n");
+      yield* waitFor(
+        Effect.map(getEvents, (events) =>
+          events.some((event) => event.type === "activity" && event.hasRunningSubprocess === true),
+        ),
+        "5 seconds",
+      );
+    }),
+  );
+
+  it.effect("quiet polling still notices a program that ends without a word", () =>
+    Effect.gen(function* () {
+      let hasRunningSubprocess = true;
+      const { manager, getEvents } = yield* createManager(5, {
+        subprocessChecker: () => Effect.succeed(hasRunningSubprocess),
+        subprocessPollIntervalMs: 10,
+        quietSubprocessPolling: true,
+        subprocessSettleMs: 0,
+        subprocessQuietPollMs: 100,
+      });
+
+      const activity = (running: boolean) =>
+        Effect.map(getEvents, (events) =>
+          events.some(
+            (event) => event.type === "activity" && event.hasRunningSubprocess === running,
+          ),
+        );
+      yield* manager.open(openInput());
+      yield* waitFor(activity(true), "5 seconds");
+      hasRunningSubprocess = false;
+      yield* waitFor(activity(false), "5 seconds");
+    }),
+  );
+
+  it.effect("quiet polling asks nothing while nobody listens, and at once when someone does", () =>
+    Effect.gen(function* () {
+      let checks = 0;
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        listen: false,
+        subprocessChecker: () => {
+          checks += 1;
+          return Effect.succeed(true);
+        },
+        subprocessPollIntervalMs: 10,
+        quietSubprocessPolling: true,
+        subprocessQuietPollMs: 60_000,
+      });
+
+      yield* manager.open(openInput());
+      ptyAdapter.processes[0]?.emitData("hello\r\n");
+      yield* Effect.sleep("150 millis");
+      assert.equal(checks, 0);
+
+      const seen: TerminalEvent[] = [];
+      const unsubscribe = yield* manager.subscribe((event) =>
+        Effect.sync(() => {
+          seen.push(event);
+        }),
+      );
+      yield* waitFor(
+        Effect.sync(() => seen.some((event) => event.type === "activity")),
+        "5 seconds",
+      );
+
+      unsubscribe();
+      yield* Effect.sleep("50 millis");
+      const before = checks;
+      ptyAdapter.processes[0]?.emitData("more\r\n");
+      yield* Effect.sleep("150 millis");
+      assert.equal(checks, before);
     }),
   );
 

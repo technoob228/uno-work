@@ -57,6 +57,7 @@ import { MachineAppsService } from "../machineApps/MachineAppsService.ts";
 import { parseDockerPs } from "../machineApps/discoveryParsers.ts";
 import { resolveManifestDir } from "../machineApps/manifestDir.ts";
 import type { ScannedApp } from "../machineApps/machineAppsScan.ts";
+import { loopsWaitForAScreen, ServerConfig } from "../config.ts";
 import { UnoCloudFetchError } from "../workspaceRegistry/UnoCloudService.ts";
 import {
   groupProcesses,
@@ -87,6 +88,8 @@ import { CpuLoadWindow } from "./cpuWindow.ts";
 
 const HISTORY_STEP = Duration.seconds(5);
 const HISTORY_POINTS = 120;
+/** How long after the last question the sampler still counts as being watched. */
+const WATCHED_FOR_MS = 30_000;
 /** A process snapshot older than this can't be diffed for CPU: sample twice. */
 const CPU_BASELINE_MAX_AGE_MS = 20_000;
 const CPU_BASELINE_WAIT_MS = 1_000;
@@ -287,6 +290,15 @@ export interface ComputerResourcesOptions {
   readonly exec?: typeof execCommand;
   /** Tests turn the history sampler off. */
   readonly background?: boolean;
+  /**
+   * Sample only while someone looks: the readings start with the first
+   * question and stop {@link WATCHED_FOR_MS} after the last one. The chart
+   * then begins when the screen opens instead of ten minutes earlier.
+   */
+  readonly onlyWhileWatched?: boolean;
+  /** Tests shorten the step and the watch. */
+  readonly historyStepMs?: number;
+  readonly watchedForMs?: number;
 }
 
 interface DiskScan {
@@ -414,7 +426,7 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
     let lastNet: { rx: number; tx: number; at: number } | null = null;
     let lastPoint: UnoResourcesPoint | null = null;
     // The headline share covers ~15 s (three samples), not the last 5 s alone.
-    const headlineWindow = new CpuLoadWindow();
+    let headlineWindow = new CpuLoadWindow();
     let headlineCpuPct: number | null = null;
 
     const sampleHistory = async () => {
@@ -450,6 +462,54 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
         if (history.length > HISTORY_POINTS) history.splice(0, history.length - HISTORY_POINTS);
       }
       return { point, memory };
+    };
+
+    const historyStepMs = options.historyStepMs ?? Duration.toMillis(HISTORY_STEP);
+    const watchedForMs = options.watchedForMs ?? WATCHED_FOR_MS;
+    let askedAt: number | null = null;
+    let sampledAt = Number.NEGATIVE_INFINITY;
+    let sampling: Promise<void> | null = null;
+
+    const sampleOnce = (): Promise<void> => {
+      sampling ??= sampleHistory()
+        .then(() => undefined)
+        .finally(() => {
+          sampledAt = Date.now();
+          sampling = null;
+        });
+      return sampling;
+    };
+
+    /** Readings from before a pause would draw the pause as one long step. */
+    const forgetHistory = () => {
+      history.length = 0;
+      lastCpu = null;
+      lastNet = null;
+      lastPoint = null;
+      headlineWindow = new CpuLoadWindow();
+      headlineCpuPct = null;
+    };
+
+    const backgroundSample = async () => {
+      if (options.onlyWhileWatched) {
+        if (askedAt === null) return;
+        if (Date.now() - askedAt > watchedForMs) {
+          askedAt = null;
+          return;
+        }
+        // The question that woke the sampler took a reading itself.
+        if (Date.now() - sampledAt < historyStepMs / 2) return;
+      }
+      await sampleOnce();
+    };
+
+    const noteAsked = async () => {
+      if (!options.onlyWhileWatched || options.background === false) return;
+      const wasIdle = askedAt === null || Date.now() - askedAt > watchedForMs;
+      askedAt = Date.now();
+      if (!wasIdle) return;
+      forgetHistory();
+      await sampleOnce().catch(() => undefined);
     };
 
     /* ---------------- processes ---------------- */
@@ -711,6 +771,7 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
       scannedApps,
       (scanned) =>
         Effect.promise(async () => {
+          await noteAsked();
           const [grouped, memory, vols] = await Promise.all([
             buildGroups(true, scanned),
             readMemory(),
@@ -746,7 +807,7 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
             netRxBps: point?.netRxBps ?? null,
             netTxBps: point?.netTxBps ?? null,
             history: [...history],
-            historyStepS: Duration.toSeconds(HISTORY_STEP),
+            historyStepS: historyStepMs / 1000,
             groups: grouped.groups,
             processCount: grouped.processes.length,
             docker: grouped.docker.access,
@@ -1345,9 +1406,9 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
 
     if (options.background !== false) {
       yield* Effect.forkScoped(
-        Effect.promise(() => sampleHistory()).pipe(
+        Effect.promise(() => backgroundSample()).pipe(
           Effect.catchCause(() => Effect.void),
-          Effect.repeat(Schedule.spaced(HISTORY_STEP)),
+          Effect.repeat(Schedule.spaced(Duration.millis(historyStepMs))),
         ),
       );
     }
@@ -1357,7 +1418,10 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
 
 export const ComputerResourcesServiceLive = Layer.effect(
   ComputerResourcesService,
-  makeComputerResourcesService(),
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    return yield* makeComputerResourcesService({ onlyWhileWatched: loopsWaitForAScreen(config) });
+  }),
 );
 
 function clampPct(n: number): number {

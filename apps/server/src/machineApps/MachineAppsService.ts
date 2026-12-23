@@ -32,7 +32,7 @@ import os from "node:os";
 import path from "node:path";
 import { Context, Duration, Effect, Layer, Schedule } from "effect";
 
-import { ServerConfig } from "../config.ts";
+import { loopsWaitForAScreen, ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { UnoBoxIdentity } from "../unoBoxIdentity.ts";
 import { UnoCloudFetchError } from "../workspaceRegistry/UnoCloudService.ts";
@@ -464,6 +464,10 @@ export const makeMachineAppsService = (
     readonly stopProcesses?: (pids: ReadonlyArray<number>) => Promise<number[]>;
     /** Tests turn the background pass and autostart off. */
     readonly background?: boolean;
+    /** The background pass scans only when a registered app starts on its own. */
+    readonly scanOnlyForAutostart?: boolean;
+    /** Tests shorten the background pass. */
+    readonly backgroundEveryMs?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -1168,6 +1172,12 @@ export const makeMachineAppsService = (
      * `manuallyStopped` and `pickAutostartApps`.
      */
     const autostart = Effect.promise(async () => {
+      // A scan asks the system about every open port and process. Without an
+      // app to bring back it only serves a screen, and a screen asks itself.
+      if (options.scanOnlyForAutostart ?? loopsWaitForAScreen(config)) {
+        const { manifests } = await readManifestDir({ manifestDir, home });
+        if (!manifests.some((m) => m.autostart && m.command)) return;
+      }
       const scanned = await scan(true);
       for (const app of pickAutostartApps(scanned.apps, {
         manuallyStopped,
@@ -1183,14 +1193,18 @@ export const makeMachineAppsService = (
     });
 
     if (options.background !== false) {
+      const every =
+        options.backgroundEveryMs === undefined
+          ? BACKGROUND_EVERY
+          : Duration.millis(options.backgroundEveryMs);
       yield* Effect.forkScoped(
-        Effect.sleep(AUTOSTART_DELAY).pipe(
+        Effect.sleep(options.backgroundEveryMs === undefined ? AUTOSTART_DELAY : every).pipe(
           Effect.andThen(autostart),
           Effect.catchCause(() => Effect.void),
           Effect.andThen(
             autostart.pipe(
               Effect.catchCause(() => Effect.void),
-              Effect.repeat(Schedule.spaced(BACKGROUND_EVERY)),
+              Effect.repeat(Schedule.spaced(every)),
             ),
           ),
         ),

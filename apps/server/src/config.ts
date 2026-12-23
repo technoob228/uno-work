@@ -91,6 +91,15 @@ export interface ServerConfigShape extends ServerDerivedPaths {
   readonly tailscaleServePort: number;
 }
 
+/**
+ * Loops that only feed a screen run while that screen is looked at. For now
+ * just under the desktop's "window first" switch, which is what hands sockets
+ * over: a cloud computer and the classic window keep the loops they have.
+ */
+export const loopsWaitForAScreen = (
+  config: Pick<ServerConfigShape, "socketsFromDesktop">,
+): boolean => config.socketsFromDesktop === true;
+
 export const deriveServerPaths = Effect.fn(function* (
   baseDir: ServerConfigShape["baseDir"],
   devUrl: ServerConfigShape["devUrl"],

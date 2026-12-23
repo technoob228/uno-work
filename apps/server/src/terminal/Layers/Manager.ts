@@ -22,7 +22,7 @@ import {
   SynchronizedRef,
 } from "effect";
 
-import { ServerConfig } from "../../config.ts";
+import { loopsWaitForAScreen, ServerConfig } from "../../config.ts";
 import {
   increment,
   terminalRestartsTotal,
@@ -48,6 +48,10 @@ import {
 const DEFAULT_HISTORY_LINE_LIMIT = 5_000;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 40;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
+/** A program that starts or ends shows in the terminal: look every tick for this long after it. */
+const SUBPROCESS_SETTLE_MS = 3_000;
+/** A silent terminal is still looked at now and then (`sleep 60 &` ends without a word). */
+const SUBPROCESS_QUIET_POLL_MS = 10_000;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const DEFAULT_OPEN_COLS = 120;
@@ -698,16 +702,25 @@ interface TerminalManagerOptions {
   env?: NodeJS.ProcessEnv;
   subprocessChecker?: TerminalSubprocessChecker;
   subprocessPollIntervalMs?: number;
+  /**
+   * Ask the system about a terminal's programs only while someone listens, and
+   * rarely while the terminal is silent. Each question starts a process.
+   */
+  quietSubprocessPolling?: boolean;
+  /** Tests shorten these. */
+  subprocessSettleMs?: number;
+  subprocessQuietPollMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
 }
 
 const makeTerminalManager = Effect.fn("makeTerminalManager")(function* () {
-  const { terminalLogsDir } = yield* ServerConfig;
+  const config = yield* ServerConfig;
   const ptyAdapter = yield* PtyAdapter;
   return yield* makeTerminalManagerWithOptions({
-    logsDir: terminalLogsDir,
+    logsDir: config.terminalLogsDir,
     ptyAdapter,
+    quietSubprocessPolling: loopsWaitForAScreen(config),
   });
 });
 
@@ -737,6 +750,27 @@ export const makeTerminalManagerWithOptions = Effect.fn("makeTerminalManagerWith
     });
     const threadLocksRef = yield* SynchronizedRef.make(new Map<string, Semaphore.Semaphore>());
     const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
+    const quietSubprocessPolling = options.quietSubprocessPolling ?? false;
+    const subprocessSettleMs = options.subprocessSettleMs ?? SUBPROCESS_SETTLE_MS;
+    const subprocessQuietPollMs = options.subprocessQuietPollMs ?? SUBPROCESS_QUIET_POLL_MS;
+    /** When each terminal last said or was told something, and when it was last looked at. */
+    const lastStirredAt = new WeakMap<TerminalSessionState, number>();
+    let lastLookedAt = new WeakMap<TerminalSessionState, number>();
+    const noteStirred = (session: TerminalSessionState) => {
+      if (quietSubprocessPolling) lastStirredAt.set(session, Date.now());
+    };
+    const isDueForLook = (session: TerminalSessionState) => {
+      if (!quietSubprocessPolling) return true;
+      if (terminalEventListeners.size === 0) return false;
+      const now = Date.now();
+      const looked = lastLookedAt.get(session);
+      const stirred = lastStirredAt.get(session);
+      return (
+        looked === undefined ||
+        now - looked >= subprocessQuietPollMs ||
+        (stirred !== undefined && now - stirred <= subprocessSettleMs)
+      );
+    };
     const workerScope = yield* Scope.make("sequential");
     yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void));
 
@@ -1392,6 +1426,7 @@ export const makeTerminalManagerWithOptions = Effect.fn("makeTerminalManagerWith
 
               const processPid = ptyProcess.pid;
               const unsubscribeData = ptyProcess.onData((data) => {
+                noteStirred(session);
                 if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
                   return;
                 }
@@ -1502,7 +1537,7 @@ export const makeTerminalManagerWithOptions = Effect.fn("makeTerminalManagerWith
       const state = yield* readManagerState;
       const runningSessions = [...state.sessions.values()].filter(
         (session): session is TerminalSessionState & { pid: number } =>
-          session.status === "running" && Number.isInteger(session.pid),
+          session.status === "running" && Number.isInteger(session.pid) && isDueForLook(session),
       );
 
       if (runningSessions.length === 0) {
@@ -1513,6 +1548,7 @@ export const makeTerminalManagerWithOptions = Effect.fn("makeTerminalManagerWith
         session: TerminalSessionState & { pid: number },
       ) {
         const terminalPid = session.pid;
+        if (quietSubprocessPolling) lastLookedAt.set(session, Date.now());
         const hasRunningSubprocess = yield* subprocessChecker(terminalPid).pipe(
           Effect.map(Option.some),
           Effect.catch((reason) =>
@@ -1753,6 +1789,7 @@ export const makeTerminalManagerWithOptions = Effect.fn("makeTerminalManagerWith
           terminalId,
         });
       }
+      noteStirred(session);
       yield* Effect.sync(() => process.write(input.data));
     });
 
@@ -1915,6 +1952,8 @@ export const makeTerminalManagerWithOptions = Effect.fn("makeTerminalManagerWith
         ),
       subscribe: (listener) =>
         Effect.sync(() => {
+          // Nobody was told of changes while nobody listened: look at every terminal anew.
+          if (terminalEventListeners.size === 0) lastLookedAt = new WeakMap();
           terminalEventListeners.add(listener);
           return () => {
             terminalEventListeners.delete(listener);
