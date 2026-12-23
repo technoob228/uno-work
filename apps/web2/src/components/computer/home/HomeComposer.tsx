@@ -131,6 +131,7 @@ import {
 } from "../../computerSwitcher/useComputerSwitcher";
 import { useSpacesOn } from "../../../spaces";
 import { useStore } from "../../../store";
+import { homeTextGoesOut, keepHomeText, keptHomeText } from "../../../windowFirst/homeText";
 import { SendsWhenReady } from "../../../windowFirst/SendsWhenReady";
 import { HomePlanRoomLine } from "../../chat/PlanRoomNotice";
 import { NewChatFolderPicker } from "../../chat/NewChatFolderPicker";
@@ -298,7 +299,8 @@ export function HomeComposer({
 }) {
   // A first task handed over by the setup's last step is typed in, once.
   const [handoff] = useState(() => useSetupHandoff.getState().take());
-  const [text, setText] = useState(handoff?.text ?? "");
+  const [text, setText] = useState(() => handoff?.text ?? keptHomeText());
+  useEffect(() => keepHomeText(text), [text]);
   const [folder, setFolder] = useState<PickedFolder | null>(handoff?.folder ?? defaultFolder);
   const assistants = useStartableAssistants();
   const [assistant, setAssistant] = useState<TeamMember | null>(null);
@@ -600,6 +602,7 @@ export function HomeComposer({
       return;
     }
     setStarting(true);
+    const textIsGone = homeTextGoesOut(text);
     try {
       await onStart(prompt, {
         environmentId: targetEnvironmentId,
@@ -620,12 +623,14 @@ export function HomeComposer({
         ...(voiceClips.length > 0 && voiceKey ? { voiceRecordingKey: voiceKey } : {}),
         ...(options?.inBackground ? { inBackground: true } : {}),
       });
+      textIsGone(true);
       // The new chat's draft owns the previews now (no revoke). What was added
       // while the chat was starting didn't go with it and stays here.
       setImages((current) => current.filter((image) => !images.includes(image)));
       setFiles((current) => current.filter((file) => !files.includes(file)));
       setText((current) => (current === text ? "" : current));
     } catch (error) {
+      textIsGone(false);
       toastManager.add({
         type: "error",
         title: "Couldn't start the chat",

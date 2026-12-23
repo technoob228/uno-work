@@ -373,9 +373,13 @@ const scenarios = {
     const run = await start({ port, serverDelayMs: 5_000 });
     const second = await mainPage(run);
     await sees(second, "home-composer");
+    await second.fill('[data-testid="home-composer"]', "typed before the page starts over");
     await markPage(second);
     await waitFor("the page starts over", async () => !(await samePage(second)), 30_000);
     await mounted(second);
+    await sees(second, "home-composer");
+    const typed = await second.inputValue('[data-testid="home-composer"]');
+    assert(typed === "typed before the page starts over", `the text is gone: ${typed}`);
     const after = await remembered(second);
     assert(after && after !== before, "still remembers the computer that is gone");
   },
@@ -392,13 +396,13 @@ const scenarios = {
     await sees(page, "hands-down-notice", 45_000);
     assert(/several times/.test(await text(page, "hands-down-notice")), "the reason is not said");
     await shot(page, "server-gone");
+    await page.fill('[data-testid="home-composer"]', "typed while it was away");
     await goTo(page, "/settings/general");
     await waitFor("Settings open", async () => !(await visible(page, "home-composer")));
     await sees(page, "hands-down-notice");
     await shot(page, "server-gone-settings");
     await goTo(page, "/");
     await sees(page, "home-composer");
-    await page.fill('[data-testid="home-composer"]', "typed while it was away");
     setServerKind(workspace, "broken", false);
     await page.click('[data-testid="hands-down-notice"] button:has-text("Try again")');
     await handsAre(page, "ready");
