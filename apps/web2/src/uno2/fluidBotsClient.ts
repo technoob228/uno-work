@@ -145,6 +145,18 @@ export function isFluidBotsConnectingError(error: unknown): error is FluidBotsCo
   return error instanceof FluidBotsConnectingError;
 }
 
+/**
+ * A message the Mac app couldn't send: the service's own refusal, worded as the
+ * browser words it, or the road to the service (lost, busy, restarting).
+ */
+function desktopSendError(status: number | null, body: string): Error {
+  const refused =
+    status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
+  if (!refused) return new FluidBotsConnectingError(status);
+  const said = status === 401 ? "Sign in to Uno and send it again." : body.trim();
+  return new Error(said ? `HTTP ${status}: ${said}` : `HTTP ${status}`);
+}
+
 function parseVersionConflictDetails(error: unknown): {
   readonly isConflict: boolean;
   readonly version: number | null;
@@ -756,7 +768,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
             if (ev.done) {
               unsub();
               if (ev.error) {
-                reject(new FluidBotsConnectingError(ev.status ?? null));
+                reject(desktopSendError(ev.status ?? null, rawAll));
                 return;
               }
               if (sse.error) {
