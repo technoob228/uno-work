@@ -112,6 +112,8 @@ function humanizeTraceText(text: string, computers: readonly ConnectedComputer[]
 
 function TraceStepRow(props: {
   readonly entry: TaskTraceEntry;
+  /** Its place in the list: `entry.step` is the engine's turn, several rows share one. */
+  readonly place: number;
   readonly computers?: readonly ConnectedComputer[] | undefined;
 }) {
   const { entry } = props;
@@ -128,7 +130,7 @@ function TraceStepRow(props: {
   return (
     <li className="flex gap-3">
       <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full border border-border text-[10px] tabular-nums text-muted-foreground">
-        {entry.step}
+        {props.place}
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium text-foreground">
@@ -207,8 +209,8 @@ export function TraceSteps(props: {
   );
   return (
     <ol className="flex flex-col gap-3" data-testid="bot-task-trace">
-      {keyed.map(({ key, item: entry }) => (
-        <TraceStepRow key={key} entry={entry} computers={props.computers} />
+      {keyed.map(({ key, item: entry }, index) => (
+        <TraceStepRow key={key} entry={entry} place={index + 1} computers={props.computers} />
       ))}
     </ol>
   );

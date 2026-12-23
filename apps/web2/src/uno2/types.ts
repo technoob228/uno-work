@@ -641,6 +641,8 @@ export interface BotTask {
   readonly goal?: string;
   readonly project?: string;
   readonly mode: BotTaskMode;
+  /** Finished without changing or making anything: its answer is words. */
+  readonly only_looked?: boolean;
   readonly status: BotTaskStatus;
   readonly role_tier: BotTaskRoleTier;
   readonly target_hand?: string;

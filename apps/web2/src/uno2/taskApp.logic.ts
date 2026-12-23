@@ -262,9 +262,9 @@ export function taskOutcome(task: BotTask): TaskOutcome {
         .find((candidate) => candidate !== null && !own.has(normalized(candidate)));
       const stoppedEarly = /reached step budget/i.test(`${task.result ?? ""} ${task.summary}`);
       if (stoppedEarly) return outcome("failed", text ?? null);
-      // A quick look answers a question: an address in it is a source, not a page that was made.
+      // Only looking answers a question: a file or an address in the words is a source, not something made.
       const made =
-        task.mode === "micro"
+        task.mode === "micro" || task.only_looked
           ? hasProof({ ...proof, links: [] })
           : hasProof(proof) || FILE_NAME_RE.test(text ?? "");
       if (made) return outcome("ready", text ?? null);

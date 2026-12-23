@@ -573,6 +573,22 @@ describe("Task bar and trace", () => {
     expect(html).not.toContain("computer:395");
   });
 
+  it("numbers the steps by their place, also when several belong to one turn of the engine", () => {
+    const entries: TaskTraceEntry[] = [
+      { step: 0, kind: "note" },
+      { step: 1, kind: "think" },
+      { step: 1, kind: "exec", label: "Ran a command" },
+      { step: 1, kind: "error", label: "Failed" },
+    ];
+    const html = renderToStaticMarkup(<TraceSteps entries={entries} computers={[]} />);
+    expect([...html.matchAll(/tabular-nums[^>]*>(\d+)<\/span>/g)].map((m) => m[1])).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+    ]);
+  });
+
   const line = (...tasks: BotTask[]) => {
     const groups = groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: tasks });
     const { now } = taskSections(groups, { now: Date.now() });
