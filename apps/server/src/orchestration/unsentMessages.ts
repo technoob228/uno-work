@@ -21,6 +21,7 @@ import {
   type OrchestrationEvent,
   type ThreadId,
 } from "@t3tools/contracts";
+import { parseUnoWorkNote } from "@t3tools/shared/secretRequestCopy";
 import { MESSAGE_NOT_SENT_ACTIVITY_KIND } from "@t3tools/shared/unsentMessage";
 import { Cause, Effect, Option, Stream } from "effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -94,6 +95,8 @@ export interface MessagesLeftUnsent {
   readonly working: ReadonlySet<string>;
   /** When the last daemon was last seen working. */
   readonly downSince: number;
+  /** Last event written by the previous daemon: distinguishes new startup continuations from old ones. */
+  readonly lastSequence: number;
 }
 
 export const chatsLeftWaiting = (left: MessagesLeftUnsent): ReadonlySet<string> =>
@@ -119,8 +122,8 @@ export const readMessagesLeftUnsent = Effect.gen(function* () {
     FROM unsent_messages
     ORDER BY sequence
   `;
-  const [last] = yield* sql<{ readonly at: string }>`
-    SELECT occurred_at AS at FROM orchestration_events ORDER BY sequence DESC LIMIT 1
+  const [last] = yield* sql<{ readonly sequence: number; readonly at: string }>`
+    SELECT sequence, occurred_at AS at FROM orchestration_events ORDER BY sequence DESC LIMIT 1
   `;
   const working = yield* sql<{ readonly threadId: string }>`
     SELECT thread_id AS "threadId" FROM projection_thread_sessions WHERE active_turn_id IS NOT NULL
@@ -129,6 +132,7 @@ export const readMessagesLeftUnsent = Effect.gen(function* () {
     messages,
     working: new Set(working.map(({ threadId }) => threadId)),
     downSince: last === undefined ? 0 : Date.parse(last.at),
+    lastSequence: last === undefined ? 0 : last.sequence,
   } satisfies MessagesLeftUnsent;
 });
 
@@ -195,44 +199,75 @@ const connectorWatches = ({ commandId }: Pick<OrchestrationEvent, "commandId">) 
     commandId?.startsWith(`${kind}:`),
   );
 
-/** Uno Work's own note "go on where you stopped" (selfUpdateTurnsRuntime.ts). */
-const isContinuation = ({ commandId }: Pick<OrchestrationEvent, "commandId">) =>
-  commandId?.startsWith(SELF_UPDATE_CONTINUE_COMMAND_PREFIX) === true;
+const CONTINUATION_NOTE_KINDS = new Set(["update-restart", "auto-retry", "plan-resume"]);
 
 interface AskedTurn extends Pick<OrchestrationEvent, "commandId" | "sequence"> {
   readonly messageId: MessageId;
+  readonly text?: string | null;
 }
+
+const noteOf = ({ text }: Pick<AskedTurn, "text">) =>
+  text == null ? null : parseUnoWorkNote(text);
+
+/** Uno Work's own note that continues a previous turn (restart, auto-retry, plan limit, account switch). */
+const isContinuation = (turn: Pick<AskedTurn, "commandId" | "text">) =>
+  turn.commandId?.startsWith(SELF_UPDATE_CONTINUE_COMMAND_PREFIX) === true ||
+  CONTINUATION_NOTE_KINDS.has(noteOf(turn)?.kind ?? "");
+
+/** Any other Uno Work note: rendered without a "Not sent" line and not continuing a prior message. */
+const isNonContinuationNote = (turn: Pick<AskedTurn, "text">) => {
+  const note = noteOf(turn);
+  return note !== null && !CONTINUATION_NOTE_KINDS.has(note.kind);
+};
 
 /**
  * The person's message that a cut-off turn worked on: the newest of `asked`
- * (newest first) that no longer waits. A turn that went on after a restart was
- * asked for by a note, and the chat says nothing under those: it is about the
- * app's message before it, for a connector runs its own again itself.
+ * (newest first) that no longer waits. A turn that went on by a continuation
+ * note is about the app's message before it, for the UI shows no mark under
+ * notes and a connector runs its own again itself.
  */
 export const workedOn = (asked: ReadonlyArray<AskedTurn>, waiting: ReadonlySet<string>) => {
   const had = asked.filter(({ messageId }) => !waiting.has(messageId));
   const last = had[0];
-  if (last !== undefined && isContinuation(last)) {
-    return had.find((turn) => !isContinuation(turn) && !connectorWatches(turn));
+  if (last === undefined) return undefined;
+  if (isContinuation(last)) {
+    const target = had.find((turn) => !isContinuation(turn) && !connectorWatches(turn));
+    return target === undefined || isNonContinuationNote(target) ? undefined : target;
   }
-  return last === undefined || connectorWatches(last) ? undefined : last;
+  return connectorWatches(last) || isNonContinuationNote(last) ? undefined : last;
 };
+
+const messageText = (sql: Sql, messageId: MessageId) =>
+  sql<{ readonly text: string }>`
+    SELECT text FROM projection_thread_messages WHERE message_id = ${messageId} LIMIT 1
+  `.pipe(Effect.map(([row]) => row?.text ?? null));
 
 /** The turn that was asked for last, up to `upTo`, was cut off: its message says so. */
 const markWorkedOn = (threadId: ThreadId, upTo: number, waiting: ReadonlySet<string>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClientTag.SqlClient;
+    // Exclude requests that were resent or marked not-sent later: those never ran before `upTo`.
     const asked = yield* sql<AskedTurn>`
       SELECT
-        sequence,
-        command_id AS "commandId",
-        json_extract(payload_json, '$.messageId') AS "messageId"
-      FROM orchestration_events
-      WHERE aggregate_kind = 'thread'
-        AND stream_id = ${threadId}
-        AND event_type = 'thread.turn-start-requested'
-        AND sequence <= ${upTo}
-      ORDER BY sequence DESC
+        e.sequence,
+        e.command_id AS "commandId",
+        json_extract(e.payload_json, '$.messageId') AS "messageId",
+        m.text
+      FROM orchestration_events AS e
+      LEFT JOIN projection_thread_messages AS m
+        ON m.message_id = json_extract(e.payload_json, '$.messageId')
+      WHERE e.aggregate_kind = 'thread'
+        AND e.stream_id = ${threadId}
+        AND e.event_type = 'thread.turn-start-requested'
+        AND e.sequence <= ${upTo}
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_events AS later
+          WHERE later.aggregate_kind = 'thread'
+            AND later.stream_id = ${threadId}
+            AND later.sequence > e.sequence
+            AND later.command_id IN ('resend:' || e.sequence, 'not-sent:' || e.sequence)
+        )
+      ORDER BY e.sequence DESC
       LIMIT 100
     `;
     const cut = workedOn(asked, waiting);
@@ -258,21 +293,22 @@ export const markCutOff = ({ sequence, payload: { threadId } }: TurnRequest) =>
  * on (after a clean stop selfUpdateTurnsRuntime.ts does), and the messages that
  * waited behind it take the chat further, over its "Stopped by a restart".
  */
-const markKilledTurn = (left: MessagesLeftUnsent, { threadId, sequence }: UnsentMessage) =>
+const markKilledTurn = (left: MessagesLeftUnsent, { threadId }: UnsentMessage) =>
   Effect.gen(function* () {
     if (!left.working.has(threadId)) return;
     const sql = yield* SqlClientTag.SqlClient;
+    // Only a continuation dispatched during this startup counts as going on.
     const goesOn = yield* sql`
       SELECT 1 FROM orchestration_events
       WHERE aggregate_kind = 'thread'
         AND stream_id = ${threadId}
-        AND sequence > ${sequence}
+        AND sequence > ${left.lastSequence}
         AND command_id LIKE ${`${SELF_UPDATE_CONTINUE_COMMAND_PREFIX}%`}
       LIMIT 1
     `;
     if (goesOn.length > 0) return;
     const ids = new Set<string>(left.messages.map(({ messageId }) => messageId));
-    yield* markWorkedOn(threadId, sequence, ids);
+    yield* markWorkedOn(threadId, left.lastSequence, ids);
   }).pipe(Effect.ignore);
 
 /** The same request again: the chat gets no second copy of the message. */
@@ -334,6 +370,23 @@ export const sendMessagesLeftUnsent = (left: MessagesLeftUnsent) =>
           const sent = yield* Effect.exit(resend(message, request));
           if (sent._tag === "Success") return;
           if (Cause.hasInterruptsOnly(sent.cause)) return yield* Effect.failCause(sent.cause);
+        }
+        // Notes never render a "Not sent" line; a lost continuation marks the person's message cut off.
+        const text = yield* messageText(sql, message.messageId);
+        const turn = { commandId: request?.commandId ?? null, text };
+        if (isContinuation(turn)) {
+          if (message.stopped === 0 && thread.archivedAt === null) {
+            const others = new Set<string>(
+              left.messages
+                .filter((other) => other.messageId !== message.messageId)
+                .map(({ messageId }) => messageId),
+            );
+            yield* markWorkedOn(message.threadId, message.sequence, others).pipe(Effect.ignore);
+          }
+          return yield* forget;
+        }
+        if (isNonContinuationNote(turn)) {
+          return yield* forget;
         }
         yield* markNotSent(message);
         yield* forget;

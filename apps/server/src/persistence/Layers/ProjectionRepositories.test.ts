@@ -1,19 +1,22 @@
-import { MessageId, ProjectId, ThreadId, ProviderInstanceId } from "@t3tools/contracts";
+import { EventId, MessageId, ProjectId, ThreadId, ProviderInstanceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { SqlitePersistenceMemory } from "./Sqlite.ts";
 import { ProjectionProjectRepositoryLive } from "./ProjectionProjects.ts";
+import { ProjectionThreadActivityRepositoryLive } from "./ProjectionThreadActivities.ts";
 import { ProjectionThreadRepositoryLive } from "./ProjectionThreads.ts";
 import { ProjectionThreadMessageRepositoryLive } from "./ProjectionThreadMessages.ts";
 import { ProjectionProjectRepository } from "../Services/ProjectionProjects.ts";
+import { ProjectionThreadActivityRepository } from "../Services/ProjectionThreadActivities.ts";
 import { ProjectionThreadRepository } from "../Services/ProjectionThreads.ts";
 import { ProjectionThreadMessageRepository } from "../Services/ProjectionThreadMessages.ts";
 
 const projectionRepositoriesLayer = it.layer(
   Layer.mergeAll(
     ProjectionProjectRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
+    ProjectionThreadActivityRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
     ProjectionThreadRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
     ProjectionThreadMessageRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
     SqlitePersistenceMemory,
@@ -470,5 +473,177 @@ projectionRepositoriesLayer("Projection repositories", (it) => {
       assert.strictEqual(byId.has(ProjectId.make("project-identity-list-b")), true);
       assert.strictEqual(byId.get(ProjectId.make("project-identity-list-b")), null);
     }),
+  );
+
+  it.effect(
+    "lists only user-input lifecycle activities in the same order as listByThreadId",
+    () =>
+      Effect.gen(function* () {
+        const activities = yield* ProjectionThreadActivityRepository;
+        const threadId = ThreadId.make("thread-user-input-filter");
+        const otherThreadId = ThreadId.make("thread-user-input-other");
+
+        const rows = [
+          {
+            activityId: EventId.make("act-ui-seq-2"),
+            threadId,
+            turnId: null,
+            tone: "info" as const,
+            kind: "user-input.resolved",
+            summary: "Resolved",
+            payload: { requestId: "req-1" },
+            sequence: 2,
+            createdAt: "2026-04-01T00:00:02.000Z",
+          },
+          {
+            activityId: EventId.make("act-ui-unseq"),
+            threadId,
+            turnId: null,
+            tone: "info" as const,
+            kind: "user-input.requested",
+            summary: "Requested",
+            payload: { requestId: "req-1" },
+            createdAt: "2026-04-01T00:00:05.000Z",
+          },
+          {
+            activityId: EventId.make("act-ui-seq-1"),
+            threadId,
+            turnId: null,
+            tone: "error" as const,
+            kind: "provider.user-input.respond.failed",
+            summary: "Failed",
+            payload: { requestId: "req-2", detail: "stale pending user-input request" },
+            sequence: 1,
+            createdAt: "2026-04-01T00:00:01.000Z",
+          },
+          {
+            activityId: EventId.make("act-other-kind-tool"),
+            threadId,
+            turnId: null,
+            tone: "tool" as const,
+            kind: "tool.completed",
+            summary: "Tool",
+            payload: { requestId: "req-1" },
+            sequence: 3,
+            createdAt: "2026-04-01T00:00:03.000Z",
+          },
+          {
+            activityId: EventId.make("act-other-kind-approval"),
+            threadId,
+            turnId: null,
+            tone: "approval" as const,
+            kind: "approval.requested",
+            summary: "Approval",
+            payload: { requestId: "req-3" },
+            sequence: 4,
+            createdAt: "2026-04-01T00:00:04.000Z",
+          },
+          {
+            activityId: EventId.make("act-other-thread"),
+            threadId: otherThreadId,
+            turnId: null,
+            tone: "info" as const,
+            kind: "user-input.requested",
+            summary: "Other thread",
+            payload: { requestId: "req-other" },
+            sequence: 1,
+            createdAt: "2026-04-01T00:00:01.000Z",
+          },
+        ];
+
+        for (const row of rows) {
+          yield* activities.upsert(row);
+        }
+
+        const all = yield* activities.listByThreadId({ threadId });
+        const narrow = yield* activities.listUserInputByThreadId({ threadId });
+        const expected = all.filter(
+          (row) =>
+            row.kind === "user-input.requested" ||
+            row.kind === "user-input.resolved" ||
+            row.kind === "provider.user-input.respond.failed",
+        );
+
+        assert.deepStrictEqual(narrow, expected);
+        assert.deepStrictEqual(
+          narrow.map((row) => row.activityId),
+          [
+            EventId.make("act-ui-unseq"),
+            EventId.make("act-ui-seq-1"),
+            EventId.make("act-ui-seq-2"),
+          ],
+        );
+      }),
+  );
+
+  it.effect(
+    "reads latest user message timestamp regardless of insertion order or later assistant messages",
+    () =>
+      Effect.gen(function* () {
+        const messages = yield* ProjectionThreadMessageRepository;
+        const threadId = ThreadId.make("thread-latest-user-msg");
+        const emptyThreadId = ThreadId.make("thread-latest-user-msg-empty");
+        const otherThreadId = ThreadId.make("thread-latest-user-msg-other");
+
+        yield* messages.upsert({
+          messageId: MessageId.make("msg-latest-u1"),
+          threadId,
+          turnId: null,
+          role: "user",
+          text: "later timestamp inserted first",
+          isStreaming: false,
+          createdAt: "2026-04-01T00:30:00.000Z",
+          updatedAt: "2026-04-01T00:30:00.000Z",
+        });
+        yield* messages.upsert({
+          messageId: MessageId.make("msg-latest-u2"),
+          threadId,
+          turnId: null,
+          role: "user",
+          text: "earlier timestamp inserted second",
+          isStreaming: false,
+          createdAt: "2026-04-01T00:10:00.000Z",
+          updatedAt: "2026-04-01T00:10:00.000Z",
+        });
+        yield* messages.upsert({
+          messageId: MessageId.make("msg-latest-a1"),
+          threadId,
+          turnId: null,
+          role: "assistant",
+          text: "newer assistant message",
+          isStreaming: false,
+          createdAt: "2026-04-01T00:50:00.000Z",
+          updatedAt: "2026-04-01T00:50:00.000Z",
+        });
+        yield* messages.upsert({
+          messageId: MessageId.make("msg-latest-other"),
+          threadId: otherThreadId,
+          turnId: null,
+          role: "user",
+          text: "newer user message in another thread",
+          isStreaming: false,
+          createdAt: "2026-04-01T01:00:00.000Z",
+          updatedAt: "2026-04-01T01:00:00.000Z",
+        });
+        yield* messages.upsert({
+          messageId: MessageId.make("msg-empty-assistant"),
+          threadId: emptyThreadId,
+          turnId: null,
+          role: "assistant",
+          text: "only assistant",
+          isStreaming: false,
+          createdAt: "2026-04-01T00:20:00.000Z",
+          updatedAt: "2026-04-01T00:20:00.000Z",
+        });
+
+        assert.strictEqual(
+          yield* messages.getLatestUserMessageAtByThreadId({ threadId }),
+          "2026-04-01T00:30:00.000Z",
+        );
+        assert.strictEqual(
+          yield* messages.getLatestUserMessageAtByThreadId({ threadId: emptyThreadId }),
+          null,
+        );
+      }),
   );
 });
