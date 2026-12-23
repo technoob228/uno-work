@@ -33,6 +33,7 @@ import {
 } from "../../store";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { aiTimeNote, formatAiMinutes } from "../../account/aiHours";
+import { samplesOnly } from "../../uno2/sampleData";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -344,6 +345,7 @@ export function useGatewayAiHours(apiKey: string) {
   return useQuery({
     queryKey: ["uno-gateway-ai-status", apiKey],
     queryFn: async () => {
+      if (samplesOnly()) return null;
       const response = await fetch(`${UNO_GATEWAY_BASE_URL}/ai/status`, {
         headers: { authorization: `Bearer ${apiKey}` },
       });
@@ -357,17 +359,19 @@ export function useGatewayAiHours(apiKey: string) {
         ? { unlimited: false, leftMinutes: body.hours_left_minutes }
         : null;
     },
-    enabled: apiKey.length > 0,
+    enabled: apiKey.length > 0 && !samplesOnly(),
     staleTime: 60_000,
     retry: false,
   });
 }
 
 export function UnoGatewayBalance({ apiKey }: { readonly apiKey: string }) {
+  const inSamples = samplesOnly();
   const hours = useGatewayAiHours(apiKey).data ?? null;
   const query = useQuery({
     queryKey: ["uno-gateway-credits", apiKey],
     queryFn: async () => {
+      if (samplesOnly()) return null;
       const response = await fetch(`${UNO_GATEWAY_BASE_URL}/credits`, {
         headers: { authorization: `Bearer ${apiKey}` },
       });
@@ -381,9 +385,11 @@ export function UnoGatewayBalance({ apiKey }: { readonly apiKey: string }) {
         readonly balance?: number;
       };
     },
+    enabled: apiKey.length > 0 && !inSamples,
     staleTime: 60_000,
     retry: 1,
   });
+  if (inSamples) return null;
   const oneWallet = query.data?.one_wallet === true;
 
   const topUpLink = (

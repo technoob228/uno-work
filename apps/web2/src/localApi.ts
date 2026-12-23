@@ -25,6 +25,7 @@ import {
   writeBrowserSavedEnvironmentRegistry,
   writeBrowserSavedEnvironmentSecret,
 } from "./clientPersistenceStorage";
+import { samplesOnly } from "./uno2/sampleData";
 
 let cachedApi: LocalApi | undefined;
 
@@ -76,43 +77,43 @@ function createBrowserLocalApi(rpcClient?: WsRpcClient): LocalApi {
     },
     persistence: {
       getClientSettings: async () => {
-        if (window.desktopBridge) {
+        if (!samplesOnly() && window.desktopBridge) {
           return window.desktopBridge.getClientSettings();
         }
         return readBrowserClientSettings();
       },
       setClientSettings: async (settings) => {
-        if (window.desktopBridge) {
+        if (!samplesOnly() && window.desktopBridge) {
           return window.desktopBridge.setClientSettings(settings);
         }
         writeBrowserClientSettings(settings);
       },
       getSavedEnvironmentRegistry: async () => {
-        if (window.desktopBridge) {
+        if (!samplesOnly() && window.desktopBridge) {
           return window.desktopBridge.getSavedEnvironmentRegistry();
         }
         return readBrowserSavedEnvironmentRegistry();
       },
       setSavedEnvironmentRegistry: async (records) => {
-        if (window.desktopBridge) {
+        if (!samplesOnly() && window.desktopBridge) {
           return window.desktopBridge.setSavedEnvironmentRegistry(records);
         }
         writeBrowserSavedEnvironmentRegistry(records);
       },
       getSavedEnvironmentSecret: async (environmentId) => {
-        if (window.desktopBridge) {
+        if (!samplesOnly() && window.desktopBridge) {
           return window.desktopBridge.getSavedEnvironmentSecret(environmentId);
         }
         return readBrowserSavedEnvironmentSecret(environmentId);
       },
       setSavedEnvironmentSecret: async (environmentId, secret) => {
-        if (window.desktopBridge) {
+        if (!samplesOnly() && window.desktopBridge) {
           return window.desktopBridge.setSavedEnvironmentSecret(environmentId, secret);
         }
         return writeBrowserSavedEnvironmentSecret(environmentId, secret);
       },
       removeSavedEnvironmentSecret: async (environmentId) => {
-        if (window.desktopBridge) {
+        if (!samplesOnly() && window.desktopBridge) {
           return window.desktopBridge.removeSavedEnvironmentSecret(environmentId);
         }
         removeBrowserSavedEnvironmentSecret(environmentId);
@@ -208,9 +209,11 @@ function createBrowserLocalApi(rpcClient?: WsRpcClient): LocalApi {
           ? rpcClient.server.describeVideo(input)
           : Promise.reject(unavailableLocalBackendError()),
       describeScreen: (input) =>
-        rpcClient
-          ? rpcClient.server.describeScreen(input)
-          : Promise.reject(unavailableLocalBackendError()),
+        samplesOnly()
+          ? Promise.reject(new Error("Screen reading is disabled in samples."))
+          : rpcClient
+            ? rpcClient.server.describeScreen(input)
+            : Promise.reject(unavailableLocalBackendError()),
       perceiveMultimodal: (input) =>
         rpcClient
           ? rpcClient.server.perceiveMultimodal(input)

@@ -130,6 +130,7 @@ import { useReportSummonProjectRoot } from "../components/uno2/useReportSummonPr
 import {
   DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
   DesktopSignInGate,
+  shouldUseDesktopStageSignInGate,
 } from "../components/uno2/DesktopSignInGate";
 import { UnsentMessagesResender } from "../components/uno2/UnsentMessagesResender";
 import { pushSummonVisual, summonVisualToPreviewFile } from "../components/uno2/summonVisualStore";
@@ -243,12 +244,12 @@ function RootRouteScreens() {
   const stageChannel = useIsStageChannel();
   const context = Route.useRouteContext();
   const { authGateState } = context;
-  const useDesktopStageSignInGate =
-    isElectron &&
-    stageChannel &&
-    Boolean(window.desktopBridge?.unoAccount) &&
-    pathname !== "/summon" &&
-    pathname !== "/pair";
+  const useDesktopStageSignInGate = shouldUseDesktopStageSignInGate({
+    isElectron,
+    stageChannel,
+    hasDesktopAccount: Boolean(window.desktopBridge?.unoAccount),
+    pathname,
+  });
   const desktopAccountQuery = useQuery({
     queryKey: DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
     queryFn: () => window.desktopBridge!.unoAccount!.status(),

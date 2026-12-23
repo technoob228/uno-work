@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { DevModeState } from "./devMode.logic";
+import { ownStorage } from "./uno2/ownStorage";
 
 const DEV_MODE_STORAGE_KEY = "ui_dev_mode";
 const DEV_MODE_CHANGED_AT_STORAGE_KEY = "ui_dev_mode_at";
@@ -15,9 +16,10 @@ export function readDevModeState(): DevModeState {
   if (typeof window === "undefined") return { enabled: false, changedAt: null };
   try {
     // No storage (a locked-down browser, a test window) reads as "off".
+    const storage = ownStorage();
     return {
-      enabled: window.localStorage?.getItem(DEV_MODE_STORAGE_KEY) === "1",
-      changedAt: window.localStorage?.getItem(DEV_MODE_CHANGED_AT_STORAGE_KEY) ?? null,
+      enabled: storage?.getItem(DEV_MODE_STORAGE_KEY) === "1",
+      changedAt: storage?.getItem(DEV_MODE_CHANGED_AT_STORAGE_KEY) ?? null,
     };
   } catch {
     return { enabled: false, changedAt: null };
@@ -39,9 +41,10 @@ export function useDevMode(): boolean {
 /** Stores a state that came from a computer; it doesn't count as a new choice. */
 export function writeDevModeState(state: DevModeState): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(DEV_MODE_STORAGE_KEY, state.enabled ? "1" : "0");
-  if (state.changedAt === null) window.localStorage.removeItem(DEV_MODE_CHANGED_AT_STORAGE_KEY);
-  else window.localStorage.setItem(DEV_MODE_CHANGED_AT_STORAGE_KEY, state.changedAt);
+  const storage = ownStorage();
+  storage?.setItem(DEV_MODE_STORAGE_KEY, state.enabled ? "1" : "0");
+  if (state.changedAt === null) storage?.removeItem(DEV_MODE_CHANGED_AT_STORAGE_KEY);
+  else storage?.setItem(DEV_MODE_CHANGED_AT_STORAGE_KEY, state.changedAt);
   window.dispatchEvent(new Event(DEV_MODE_EVENT));
 }
 

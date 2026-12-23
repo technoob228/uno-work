@@ -22,6 +22,7 @@ import {
   useUpdateEnvironmentSettings,
 } from "../../environments/settings/serverSettings";
 import { showHarnessUpFront } from "../../secondaryHarnesses";
+import { samplesOnly } from "../../uno2/sampleData";
 import { unoCreditsAllowed, unoCreditsHarnessLabel } from "../chat/unoCreditsChoice.logic";
 import { ProviderSetupPane } from "../chat/ProviderSetupPane";
 import { resolveProviderPaneKind } from "../chat/modelPickerProviderPane";
@@ -151,7 +152,7 @@ export function useUnoAiKey(environmentId: EnvironmentId | null): string {
 /** Uno AI: AI time this month, premium credit and the balance (only with a Uno key). */
 export function UnoAiBalanceSection(props: { readonly environmentId: EnvironmentId | null }) {
   const apiKey = useUnoAiKey(props.environmentId);
-  if (!apiKey) return null;
+  if (!apiKey || samplesOnly()) return null;
   return (
     <SettingsSection title="AI">
       <SettingsRow

@@ -46,6 +46,7 @@ import { Button } from "../../ui/button";
 import { ConnectedBadge, SetupHeading, SetupNote, SetupShell } from "../SetupShell";
 import { useSetupNavigation } from "../useSetupNavigation";
 import { showHarnessUpFront } from "../../../secondaryHarnesses";
+import { samplesOnly } from "../../../uno2/sampleData";
 
 type AiId = "uno" | "claudeAgent" | "codex" | "antigravity" | "gemini" | "grok" | "opencode";
 type AuthAiId = "claudeAgent" | "codex" | "antigravity" | "gemini" | "grok";
@@ -269,13 +270,16 @@ export function AiStep() {
           } else if (status === "checking") {
             side = <Loader2Icon className="size-4 animate-spin text-muted-foreground" />;
           } else if (status === "notInstalled" && row.id !== "uno") {
+            const inSamples = samplesOnly();
             side = (
               <Button
                 size="xs"
                 variant="outline"
-                disabled={installing}
+                disabled={installing || inSamples}
+                title={inSamples ? "Leave samples to install on your computer." : undefined}
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (inSamples) return;
                   setPicked(row.id);
                   void setup.startInstall(ProviderDriverKind.make(row.id));
                 }}

@@ -25,12 +25,14 @@ export function SampleTabLine({ onLeave = leaveSamples }: { readonly onLeave?: (
   return createPortal(
     <aside
       aria-label="Samples"
-      className="fixed inset-x-0 bottom-0 flex h-(--sample-line) items-center justify-center gap-2 border-t border-border bg-muted px-3 pb-[env(safe-area-inset-bottom)] text-xs text-muted-foreground"
+      // Modal dialogs mark outside body children aria-hidden except [aria-live].
+      aria-live="off"
+      className="pointer-events-auto fixed inset-x-0 bottom-0 z-[110] flex h-(--sample-line) items-center justify-center gap-2 border-t border-border bg-muted px-3 pb-[env(safe-area-inset-bottom)] text-xs text-muted-foreground"
       data-testid="sample-tab-line"
     >
       <p className="truncate">
-        Bots, tasks and AI here are samples
-        <span className="max-sm:hidden">: nothing you do with them is saved</span>
+        Bots, tasks and AI<span className="max-sm:hidden"> plans</span> here are samples.
+        <span className="max-sm:hidden"> Chats, files and apps are yours and real.</span>
       </p>
       <button
         type="button"

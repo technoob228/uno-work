@@ -15,9 +15,25 @@ import { refreshAccountQueries } from "../../account/unoAccount";
 import { isElectron } from "../../env";
 import { useUpdateSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { samplesOnly } from "../../uno2/sampleData";
 import { PrimaryButton } from "./uno2Layout";
 
 export const DESKTOP_ACCOUNT_STATUS_QUERY_KEY = ["account", "desktop-status"] as const;
+
+/**
+ * Desktop stage sign-in gate stays off in `?demo=1` tabs so samples never read
+ * the desktop Uno account or cover themselves with a sign-in screen.
+ */
+export function shouldUseDesktopStageSignInGate(input: {
+  readonly isElectron: boolean;
+  readonly stageChannel: boolean;
+  readonly hasDesktopAccount: boolean;
+  readonly pathname?: string;
+}): boolean {
+  if (samplesOnly()) return false;
+  if (!input.isElectron || !input.stageChannel || !input.hasDesktopAccount) return false;
+  return input.pathname !== "/summon" && input.pathname !== "/pair";
+}
 
 export function DesktopSignInGate(props: { readonly onSignedIn?: () => void }) {
   const queryClient = useQueryClient();

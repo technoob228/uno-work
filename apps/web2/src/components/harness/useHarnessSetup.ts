@@ -29,6 +29,7 @@ import { isPrimaryEnvironmentId } from "~/environments/http/target";
 import { refreshEnvironmentProviders } from "~/environments/settings/serverSettings";
 import { usePrimaryEnvironmentId } from "~/environments/primary/context";
 import type { WsRpcClient } from "~/rpc/wsRpcClient";
+import { samplesOnly } from "~/uno2/sampleData";
 
 import { isJobActive, LOST_SIGN_IN_MESSAGE } from "./harnessSetupState";
 import { type AdoptSignedInAgentOptions, useAdoptSignedInAgent } from "./useAdoptSignedInAgent";
@@ -149,6 +150,8 @@ export function useHarnessSetup(
 
   const startInstall = useCallback(
     async (driver: ProviderDriverKind) => {
+      // `?demo=1`: never trigger a real CLI install on the connected machine.
+      if (samplesOnly()) return;
       setInstallJobs((current) => ({
         ...current,
         [driver]: {

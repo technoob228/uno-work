@@ -32,6 +32,7 @@ import { DEV_AGENT_KEY } from "../devSetup";
 import { ConnectedBadge, SetupHeading, SetupNote, SetupShell } from "../SetupShell";
 import { useSetupNavigation } from "../useSetupNavigation";
 import { useSetupProgress, useUpdateSetupProgress } from "../useSetupProgress";
+import { samplesOnly } from "../../../uno2/sampleData";
 
 const AGENT_ROW: Readonly<Record<ProviderAuthDriver, { icon: Icon; plan: string }>> = {
   claudeAgent: { icon: ClaudeAI, plan: "Your Claude Pro or Max plan, or an Anthropic API key." },
@@ -133,13 +134,16 @@ export function DevSignInStep() {
           else if (status === "checking") {
             side = <Loader2Icon className="size-4 animate-spin text-muted-foreground" />;
           } else if (status === "notInstalled") {
+            const inSamples = samplesOnly();
             side = (
               <Button
                 size="xs"
                 variant="outline"
-                disabled={installing}
+                disabled={installing || inSamples}
+                title={inSamples ? "Leave samples to install on your computer." : undefined}
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (inSamples) return;
                   setTouched(true);
                   setPicked(id);
                   void setup.startInstall(ProviderDriverKind.make(id));
