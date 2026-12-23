@@ -151,6 +151,15 @@ export interface BotTelegramBinding {
   readonly legacy_username?: string;
   /** Where that old bot runs (`box-395`). */
   readonly legacy_host?: string;
+  /** Only in an answer of the service: it was connected, and the service has no token for it. */
+  readonly token_missing?: boolean;
+}
+
+/** `POST /v1/bots/{id}/telegram/link`: opens once, for 15 minutes. Never cache or log it. */
+export interface BotTelegramLink {
+  readonly url: string;
+  readonly username: string;
+  readonly expires_at: string;
 }
 
 export type BotRoutingTier = "voice" | "coder" | "deep";

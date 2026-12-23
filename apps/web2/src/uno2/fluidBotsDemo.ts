@@ -648,6 +648,16 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       };
       return rec.profile;
     },
+    async createTelegramLink(botId) {
+      const username = requireBot(botId).profile.telegram?.username?.replace(/^@/, "");
+      if (!username) throw new Error('HTTP 409: {"error":"TELEGRAM_BOT_UNKNOWN"}');
+      const code = crypto.randomUUID().replaceAll("-", "");
+      return {
+        url: `https://t.me/${username}?start=${code}`,
+        username,
+        expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+      };
+    },
     async deleteBot(botId) {
       bots.delete(botId);
       for (const [key, mappedId] of botsByIdempotencyKey.entries()) {

@@ -14,5 +14,5 @@ export function botErrorText(error: unknown): string {
   const said = unsentReason(error);
   if (said) return said;
   const message = error instanceof Error ? error.message : String(error);
-  return /^HTTP 5\d\d/.test(message) ? SERVICE_SILENT : SERVICE_REFUSED;
+  return /^(?:HTTP )?5\d\d\b/.test(message) ? SERVICE_SILENT : SERVICE_REFUSED;
 }

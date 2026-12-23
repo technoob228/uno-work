@@ -25,6 +25,7 @@ import { toastManager } from "../ui/toast";
 import { parseTelegramChatId } from "../helper/telegramPageLogic";
 import { BotMemoryList } from "./BotMemoryDrawer";
 import { NewScheduleDialog, ScheduleRow } from "./BotSchedules";
+import { TelegramLinkControls, useTelegramLinking } from "./BotTelegramLink";
 import { SegmentedTabs } from "./unifiedSettingsLayout";
 import {
   BOTFATHER_URL,
@@ -89,7 +90,16 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
   const [editing, setEditing] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [testing, setTesting] = useState(false);
-  const status = telegramStatusText(bot);
+  const [usernameNeeded, setUsernameNeeded] = useState(false);
+  const linking = useTelegramLinking(bot, () => {
+    setUsernameNeeded(true);
+    setEditing(true);
+  });
+  const closeForm = () => {
+    setUsernameNeeded(false);
+    setEditing(false);
+  };
+  const status = telegramStatusText(bot, linking.step);
   const legacy = telegramLegacyText(telegram);
   const botLink = telegramBotLink(telegram?.username);
   const username = telegram?.username ? normalizeTelegramUsername(telegram.username) : null;
@@ -106,6 +116,7 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
       const result = describeTelegramCheck(
         fresh.find((item) => item.id === bot.id),
         bot.name,
+        linking.step,
       );
       toastManager.add({
         type: result.tone === "ok" ? "success" : result.tone === "attention" ? "warning" : "error",
@@ -127,7 +138,7 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
     try {
       await updateBot.mutateAsync({ botId: bot.id, patch: telegramDisconnectPatch(telegram) });
       setConfirmDisconnect(false);
-      setEditing(false);
+      closeForm();
       toastManager.add({ type: "success", title: `Telegram disconnected from ${bot.name}` });
     } catch (error) {
       toastManager.add({ type: "error", title: "Not disconnected", description: errorText(error) });
@@ -174,7 +185,11 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2 px-5 py-3">
-              {botLink ? (
+              {!telegram?.chat_id ? (
+                <TelegramLinkControls linking={linking} linked={false} quiet={editing} />
+              ) : null}
+              {/* Without a chat it opens a bot that answers nobody: the link above comes first. */}
+              {botLink && (telegram?.chat_id || linking.step === "start") ? (
                 <a
                   href={botLink}
                   target="_blank"
@@ -195,11 +210,14 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
               </QuietButton>
               <QuietButton
                 aria-pressed={editing}
-                onClick={() => setEditing((value) => !value)}
+                onClick={() => (editing ? closeForm() : setEditing(true))}
                 data-testid="bot-telegram-edit"
               >
                 Update token
               </QuietButton>
+              {telegram?.chat_id ? (
+                <TelegramLinkControls linking={linking} linked quiet />
+              ) : null}
               <TextAction
                 onClick={() => setConfirmDisconnect(true)}
                 className="ml-auto"
@@ -211,12 +229,13 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
           )
         ) : null}
       </Uno2Section>
-      {!connected || editing ? (
+      {telegram?.token_missing ? null : !connected || editing ? (
         <TelegramConnectForm
           bot={bot}
+          usernameNeeded={usernameNeeded}
           connected={connected}
-          onDone={() => setEditing(false)}
-          {...(connected ? { onCancel: () => setEditing(false) } : {})}
+          onDone={closeForm}
+          {...(connected ? { onCancel: closeForm } : {})}
         />
       ) : null}
       {connected ? <TelegramGroupsAndAccessSection bot={bot} username={username} /> : null}
@@ -455,6 +474,8 @@ export function BotConnectionsSection(props: { readonly bot: BotProfile }) {
 function TelegramConnectForm(props: {
   readonly bot: BotProfile;
   readonly connected: boolean;
+  /** The service gave no link: it doesn't know the bot's username. */
+  readonly usernameNeeded: boolean;
   readonly onDone: () => void;
   readonly onCancel?: () => void;
 }) {
@@ -481,15 +502,12 @@ function TelegramConnectForm(props: {
         patch: telegramConnectPatch(telegram, check.value),
       });
       setToken("");
-      const savedName = saved.telegram?.username
-        ? normalizeTelegramUsername(saved.telegram.username)
-        : check.value.username;
       toastManager.add({
         type: "success",
         title: connected ? "Telegram updated" : "Telegram connected",
         ...(saved.telegram?.chat_id || check.value.chatId
           ? {}
-          : { description: `Send /start to ${savedName ?? "your bot"} to link your chat.` }),
+          : { description: "Press Link my Telegram to finish." }),
       });
       props.onDone();
     } catch (error) {
@@ -501,10 +519,15 @@ function TelegramConnectForm(props: {
     }
   };
 
+  const shown =
+    problem ??
+    (props.usernameNeeded
+      ? { field: "username", error: "Add the bot’s username, then try again." }
+      : null);
   const fieldError = (field: string) =>
-    problem?.field === field ? (
+    shown?.field === field ? (
       <span className="text-xs font-normal text-destructive" role="alert">
-        {problem.error}
+        {shown.error}
       </span>
     ) : null;
 
@@ -553,7 +576,7 @@ function TelegramConnectForm(props: {
               if (normalized) setUsername(normalized);
             }}
             placeholder="@my_bot"
-            aria-invalid={problem?.field === "username" || undefined}
+            aria-invalid={shown?.field === "username" || undefined}
             data-testid="bot-telegram-username"
           />
           {fieldError("username")}
@@ -563,7 +586,7 @@ function TelegramConnectForm(props: {
             <span>
               Telegram chat ID{" "}
               <span className="font-normal text-muted-foreground">
-                optional · auto-links on first /start
+                optional · Link my Telegram fills it in
               </span>
             </span>
             <Input

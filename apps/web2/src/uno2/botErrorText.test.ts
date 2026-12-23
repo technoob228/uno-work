@@ -10,6 +10,17 @@ describe("botErrorText", () => {
     expect(botErrorText(new Error("HTTP 404"))).toBe(SERVICE_REFUSED);
   });
 
+  it("reads the account's errors the same way: no code before the words", () => {
+    expect(botErrorText(new Error("409: Telegram can't be connected to this bot yet."))).toBe(
+      "Telegram can't be connected to this bot yet.",
+    );
+    expect(botErrorText(new Error('409: {"error":"version_conflict"}'))).toBe(SERVICE_REFUSED);
+    expect(botErrorText(new Error('402: {"error":"Add credit to go on, cut at 200 ch'))).toBe(
+      SERVICE_REFUSED,
+    );
+    expect(botErrorText(new Error("502: bad gateway"))).toBe(SERVICE_SILENT);
+  });
+
   it("keeps what the service or the app said in words", () => {
     expect(botErrorText(new Error('HTTP 402: {"error":"Add credit to go on"}'))).toBe(
       "Add credit to go on",

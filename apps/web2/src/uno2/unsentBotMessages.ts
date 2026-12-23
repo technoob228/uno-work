@@ -68,7 +68,8 @@ export function isWorthResending(error: unknown): boolean {
 /** Why it didn't go out, when the service said it in words; its codes are no help. */
 export function unsentReason(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : String(error);
-  const http = /^HTTP (\d+)(?::\s*([\s\S]*))?$/.exec(message);
+  // `HTTP 409: …` from the bot client, `409: …` from the account's.
+  const http = /^(?:HTTP )?(\d{3})(?::\s*([\s\S]*))?$/.exec(message);
   if (!http) return message.trim() || undefined;
   if (Number(http[1]) >= 500 || !http[2]) return undefined;
   try {
@@ -78,7 +79,8 @@ export function unsentReason(error: unknown): string | undefined {
     );
     return said?.trim();
   } catch {
-    return http[2].trim();
+    // The account's client cuts a long answer short: half a JSON is no words.
+    return /^[[{]/.test(http[2]) ? undefined : http[2].trim();
   }
 }
 

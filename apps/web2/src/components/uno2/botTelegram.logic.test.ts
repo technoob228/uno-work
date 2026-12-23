@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
+import { createDemoFluidBotsStore, FluidBotsConnectingError } from "../../uno2/fluidBotsClient";
 import {
   checkTelegramForm,
   describeTelegramCheck,
   normalizeTelegramUsername,
+  openableTelegramLink,
   telegramBotLink,
   telegramConnectPatch,
   telegramDisconnectPatch,
   telegramLegacyText,
+  telegramLinkRefusal,
   telegramStatusText,
 } from "./botTelegram.logic";
 
@@ -133,8 +135,28 @@ describe("Telegram words", () => {
       description: "Chat 12345 · Messages there and here are one conversation.",
     });
     expect(telegramStatusText({ name: "Cooper", telegram: { connected: true } }).description).toBe(
+      "Press Link my Telegram to finish.",
+    );
+    const waits = { name: "Cooper", telegram: { connected: true } };
+    expect(telegramStatusText(waits, "open").description).toBe(
+      "Open the link and press Start in Telegram.",
+    );
+    // A service without one-time links binds the chat on the first /start.
+    expect(telegramStatusText(waits, "start").description).toBe(
       "Send /start to your bot in Telegram to bind your chat.",
     );
+  });
+
+  it("a bot the service has no token for is not called connected", () => {
+    const bot = { name: "Cooper", telegram: { connected: false, token_missing: true } };
+    expect(telegramStatusText(bot)).toEqual({
+      title: "Not connected",
+      description: "Telegram can’t be connected to this bot yet.",
+    });
+    expect(describeTelegramCheck(bot, "Cooper")).toMatchObject({
+      tone: "error",
+      description: "Telegram can’t be connected to this bot yet.",
+    });
   });
 
   it("guides the switch-over from the old bot", () => {
@@ -143,6 +165,9 @@ describe("Telegram words", () => {
       title: "@cooper_helper_bot running on box-395",
       description: "Keeps answering in parallel while you connect and test a new bot here.",
     });
+    expect(
+      telegramLegacyText({ connected: false, token_missing: true, ...LEGACY })?.description,
+    ).toBe("Keeps answering in Telegram meanwhile.");
     expect(telegramLegacyText({ connected: true, ...LEGACY })?.description).toBe(
       "Running side by side. Once you confirm messages work here, pause the old bot on box-395 to finish switching over.",
     );
@@ -161,7 +186,7 @@ describe("Telegram words", () => {
     ).toEqual({
       tone: "attention",
       title: "Cooper is reachable",
-      description: "Send /start to @cooper_v2_bot in Telegram to finish linking your chat.",
+      description: "Press Link my Telegram to finish.",
     });
     expect(
       describeTelegramCheck(
@@ -176,5 +201,27 @@ describe("Telegram words", () => {
       title: "@cooper_v2_bot is live",
       description: "Chat 42 is linked to Cooper.",
     });
+  });
+});
+
+describe("the one-time link", () => {
+  it("knows an older service and a bot without a name, in every form of the answer", () => {
+    expect(telegramLinkRefusal(new Error("HTTP 404: NOT_FOUND"))).toBe("old_service");
+    expect(telegramLinkRefusal(new FluidBotsConnectingError(404))).toBe("old_service");
+    expect(telegramLinkRefusal(new Error('HTTP 409: {"error":"TELEGRAM_BOT_UNKNOWN"}'))).toBe(
+      "username",
+    );
+    expect(telegramLinkRefusal(new Error('409: {"error":"TELEGRAM_BOT_UNKNOWN"}'))).toBe(
+      "username",
+    );
+    expect(telegramLinkRefusal(new Error("HTTP 502"))).toBeNull();
+    expect(telegramLinkRefusal(new Error("Bot service timed out"))).toBeNull();
+  });
+
+  it("opens Telegram and nothing else", () => {
+    const url = "https://t.me/cooper_v2_bot?start=abc";
+    expect(openableTelegramLink({ url })).toBe(url);
+    expect(() => openableTelegramLink({ url: "javascript:alert(1)" })).toThrow();
+    expect(() => openableTelegramLink({ url: "https://t.me.evil.test/x" })).toThrow();
   });
 });

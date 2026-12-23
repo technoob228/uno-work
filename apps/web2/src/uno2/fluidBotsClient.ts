@@ -647,6 +647,11 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       );
       return unwrap(data, "bot");
     },
+    createTelegramLink(botId) {
+      return requestJson(`${bot(botId)}/telegram/link`, { method: "POST", body: "{}" }, () =>
+        demo.createTelegramLink(botId),
+      );
+    },
     async deleteBot(botId) {
       await requestJson<unknown>(bot(botId), { method: "DELETE" }, () => demo.deleteBot(botId));
     },

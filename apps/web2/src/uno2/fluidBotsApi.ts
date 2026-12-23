@@ -16,6 +16,7 @@ import type {
   BotProfile,
   BotSchedule,
   BotStreamResponse,
+  BotTelegramLink,
   BotTask,
   BotTaskDetailResponse,
   CreateBotDocInput,
@@ -56,6 +57,8 @@ export interface FluidBotsClient {
   readonly listBots: () => Promise<readonly BotProfile[]>;
   readonly createBot: (input: CreateBotInput) => Promise<BotProfile>;
   readonly updateBot: (botId: string, patch: UpdateBotInput) => Promise<BotProfile>;
+  /** A one-time address that links whoever opens it; each call cancels the last one. */
+  readonly createTelegramLink: (botId: string) => Promise<BotTelegramLink>;
   readonly deleteBot: (botId: string) => Promise<void>;
   readonly getStream: (
     botId: string,

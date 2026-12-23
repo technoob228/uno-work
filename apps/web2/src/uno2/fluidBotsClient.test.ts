@@ -446,6 +446,35 @@ describe("fluidBotsClient (live HTTP contract)", () => {
     expect(unconfigured.getMode()).toBe("demo");
   });
 
+  it("asks the service for a one-time Telegram link; demo gives a new one each time", async () => {
+    const answer = {
+      url: "https://t.me/cooper_bot?start=abc",
+      username: "cooper_bot",
+      expires_at: "2026-12-23T06:00:00.000Z",
+    };
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json(answer),
+    );
+    const live = createFluidBotsClient({
+      baseUrl: "https://bots.test",
+      apiKey: "k",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      fallbackToDemo: false,
+    });
+    expect(await live.createTelegramLink("co/oper")).toEqual(answer);
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(String(url)).toBe("https://bots.test/v1/bots/co%2Foper/telegram/link");
+    expect(init).toMatchObject({ method: "POST", body: "{}" });
+
+    const demo = createDemoFluidBotsStore();
+    await demo.updateBot("cooper", { telegram: { connected: true, username: "@cooper_bot" } });
+    const first = await demo.createTelegramLink("cooper");
+    expect(first.url).toMatch(/^https:\/\/t\.me\/cooper_bot\?start=[0-9a-f]{32}$/);
+    expect((await demo.createTelegramLink("cooper")).url).not.toBe(first.url);
+    await demo.updateBot("cooper", { telegram: { connected: true } });
+    await expect(demo.createTelegramLink("cooper")).rejects.toThrow(/409/);
+  });
+
   it("connects Telegram in demo mode from a BotFather token and keeps the binding", async () => {
     const demo = createDemoFluidBotsStore();
     const bot = await demo.updateBot("cooper", {

@@ -7,7 +7,12 @@
  *
  * @module components/uno2/botTelegram.logic
  */
-import type { BotProfile, BotTelegramBinding, UpdateBotInput } from "../../uno2/types";
+import type {
+  BotProfile,
+  BotTelegramBinding,
+  BotTelegramLink,
+  UpdateBotInput,
+} from "../../uno2/types";
 import { checkBotToken } from "../assistant/connectTelegram.logic";
 import { parseTelegramChatId } from "../helper/telegramPageLogic";
 
@@ -119,8 +124,28 @@ export interface TelegramStatusText {
   readonly description: string;
 }
 
-export function telegramStatusText(bot: Pick<BotProfile, "name" | "telegram">): TelegramStatusText {
+/**
+ * How a connected bot gets its person's chat: `link` - press the button,
+ * `open` - the one-time link is there, `start` - a service without such links,
+ * where the first /start does it.
+ */
+export type TelegramLinkStep = "link" | "open" | "start";
+
+const LINK_STEP_TEXT: Record<TelegramLinkStep, string> = {
+  link: "Press Link my Telegram to finish.",
+  open: "Open the link and press Start in Telegram.",
+  start: "Send /start to your bot in Telegram to bind your chat.",
+};
+
+/** The service has no token for the bot and can't take one yet: its own words. */
+const NO_TOKEN_YET = "Telegram can’t be connected to this bot yet.";
+
+export function telegramStatusText(
+  bot: Pick<BotProfile, "name" | "telegram">,
+  step: TelegramLinkStep = "link",
+): TelegramStatusText {
   const telegram = bot.telegram;
+  if (telegram?.token_missing) return { title: "Not connected", description: NO_TOKEN_YET };
   if (!telegram?.connected) {
     return {
       title: "Not connected",
@@ -132,8 +157,25 @@ export function telegramStatusText(bot: Pick<BotProfile, "name" | "telegram">): 
     title: username ? `Connected as ${username}` : "Connected",
     description: telegram.chat_id
       ? `Chat ${telegram.chat_id} · Messages there and here are one conversation.`
-      : "Send /start to your bot in Telegram to bind your chat.",
+      : LINK_STEP_TEXT[step],
   };
+}
+
+/**
+ * Why the service gave no link: it is older than the links (404), or it
+ * doesn't know the bot's name (409). Null: something else went wrong.
+ */
+export function telegramLinkRefusal(error: unknown): "old_service" | "username" | null {
+  const known = (error as { readonly status?: unknown } | null)?.status;
+  const said = /^(?:HTTP )?(\d{3})\b/.exec(error instanceof Error ? error.message : "")?.[1];
+  const status = typeof known === "number" ? known : Number(said);
+  return status === 404 ? "old_service" : status === 409 ? "username" : null;
+}
+
+/** The address of the link, when it really leads to Telegram. */
+export function openableTelegramLink(link: Pick<BotTelegramLink, "url">): string {
+  if (!link.url.startsWith("https://t.me/")) throw new Error("The link didn’t come. Try again.");
+  return link.url;
 }
 
 /** The old bot that keeps answering in parallel (`@cooper_helper_bot` on `box-395`). */
@@ -150,7 +192,9 @@ export function telegramLegacyText(
       ? `Running side by side. Once you confirm messages work here, pause the old bot${
           host ? ` on ${host}` : ""
         } to finish switching over.`
-      : "Keeps answering in parallel while you connect and test a new bot here.",
+      : telegram.token_missing
+        ? "Keeps answering in Telegram meanwhile."
+        : "Keeps answering in parallel while you connect and test a new bot here.",
   };
 }
 
@@ -164,6 +208,7 @@ export interface TelegramCheckResult {
 export function describeTelegramCheck(
   fresh: Pick<BotProfile, "name" | "telegram"> | undefined,
   botName: string,
+  step: TelegramLinkStep = "link",
 ): TelegramCheckResult {
   if (!fresh) {
     return {
@@ -177,7 +222,9 @@ export function describeTelegramCheck(
     return {
       tone: "error",
       title: "Telegram is not connected",
-      description: `The bot service has no Telegram bot for ${fresh.name}. Connect a token again.`,
+      description: telegram?.token_missing
+        ? NO_TOKEN_YET
+        : `The bot service has no Telegram bot for ${fresh.name}. Connect a token again.`,
     };
   }
   const username = telegram.username ? normalizeTelegramUsername(telegram.username) : null;
@@ -185,7 +232,10 @@ export function describeTelegramCheck(
     return {
       tone: "attention",
       title: `${fresh.name} is reachable`,
-      description: `Send /start to ${username ?? "your bot"} in Telegram to finish linking your chat.`,
+      description:
+        step === "start"
+          ? `Send /start to ${username ?? "your bot"} in Telegram to finish linking your chat.`
+          : LINK_STEP_TEXT[step],
     };
   }
   return {
