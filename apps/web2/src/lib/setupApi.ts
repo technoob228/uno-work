@@ -190,7 +190,9 @@ export async function listConnectors(
     if (error instanceof AccountHttpError && error.status === 404) {
       return { available: false, reason: "console_outdated", connectors: [] };
     }
-    return daemonState ?? { available: false, reason: "console_unreachable", connectors: [] };
+    // The computer has no key of its own and the account didn't answer: that is
+    // not "sign in", the person is signed in.
+    return { available: false, reason: "console_unreachable", connectors: [] };
   }
 }
 
