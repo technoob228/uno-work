@@ -140,7 +140,7 @@ export function taskProof(task: BotTask): TaskProof {
 const FAILURE_WORDS: readonly (readonly [RegExp, string])[] = [
   [
     /exited with (?:code|status)|\bSIG(?:KILL|TERM)\b|out of memory/i,
-    "The program it worked in quit.",
+    "The program doing the work closed before the end.",
   ],
   [/step[_ ]budget|лимит шагов/i, "It ran out of steps before it got to the end."],
   [

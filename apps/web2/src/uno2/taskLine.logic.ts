@@ -29,6 +29,23 @@ export function freshFailures(
   );
 }
 
+/** What the panel shows: the whole list, one task's page, or nothing about tasks. */
+export type TasksOnScreen = "list" | { readonly taskId: string } | null;
+
+/** The failures the person is looking at. A page opened on an earlier try shows the newest one. */
+export function failuresOnScreen(
+  failures: readonly TaskAppGroup[],
+  shown: TasksOnScreen,
+): readonly string[] {
+  if (!shown) return [];
+  return failures
+    .filter(
+      ({ task, attempts, parts }) =>
+        shown === "list" || [task, ...attempts, ...parts].some(({ id }) => id === shown.taskId),
+    )
+    .map(({ task }) => task.id);
+}
+
 /** `Needs your answer: Rollout`, `Didn't finish: Deploy`, `Working on 3 tasks`; null = no line. */
 export function describeTaskLine(
   now: readonly TaskAppGroup[],

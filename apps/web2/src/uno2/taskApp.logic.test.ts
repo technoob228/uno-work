@@ -207,7 +207,7 @@ describe("groupTasks", () => {
     const own = groups(task("a", "running", { second_try, summary: "Не вышло с первого раза" }));
     expect(own[0]!.outcome).toMatchObject({ state: "working" });
     expect(groupLabel(own[0]!, false)).toBe("Trying again");
-    expect(tryingAgain(own[0]!)?.reason).toBe("The program it worked in quit.");
+    expect(tryingAgain(own[0]!)?.reason).toBe("The program doing the work closed before the end.");
 
     // The bot has started it anew while the old one is still called running.
     const anew = groups(
@@ -216,7 +216,7 @@ describe("groupTasks", () => {
     );
     expect(anew.map((group) => group.task.id)).toEqual(["b"]);
     expect(groupLabel(anew[0]!, false)).toBe("Trying again");
-    expect(tryingAgain(anew[0]!)?.reason).toBe("The program it worked in quit.");
+    expect(tryingAgain(anew[0]!)?.reason).toBe("The program doing the work closed before the end.");
   });
 
   it("a run that still asks or works is not folded into a newer one", () => {

@@ -13,9 +13,11 @@ import { cn } from "../../lib/utils";
 import type { TaskAppGroup } from "../../uno2/taskApp.logic";
 import {
   describeTaskLine,
+  failuresOnScreen,
   freshFailures,
   readSeenFailures,
   rememberSeenFailures,
+  type TasksOnScreen,
 } from "../../uno2/taskLine.logic";
 import { StatusDot } from "./uno2Layout";
 
@@ -23,18 +25,14 @@ export function BotTaskLine(props: {
   readonly botId: string;
   /** The bot's tasks in Now: the same rows its list shows. */
   readonly now: readonly TaskAppGroup[];
-  /** What the panel shows of them: the whole list, one task's page, or nothing. */
-  readonly shown: "list" | { readonly taskId: string } | null;
+  readonly shown: TasksOnScreen;
   readonly onOpen: () => void;
 }) {
   const { botId, now, shown } = props;
   const [seen, setSeen] = useState(() => ({ botId, ids: readSeenFailures(botId) }));
   const seenIds = seen.botId === botId ? seen.ids : readSeenFailures(botId);
   const failures = freshFailures(now, seenIds, Date.now());
-  const onScreen = failures.flatMap(({ task }) =>
-    shown === "list" || shown?.taskId === task.id ? task.id : [],
-  );
-  const onScreenKey = onScreen.join();
+  const onScreenKey = failuresOnScreen(failures, shown).join();
   useEffect(() => {
     if (!onScreenKey) return;
     setSeen(({ ids }) => ({

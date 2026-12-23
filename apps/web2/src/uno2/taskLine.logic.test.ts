@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   describeTaskLine,
+  failuresOnScreen,
   freshFailures,
   readSeenFailures,
   rememberSeenFailures,
@@ -83,6 +84,19 @@ describe("freshFailures", () => {
       task("done", "done"),
     );
     expect(freshFailures(now, new Set(["seen"]), NOW).map((row) => row.task.id)).toEqual(["new"]);
+  });
+
+  it("a failure is seen once its row or its page is open, also a page opened on an earlier try", () => {
+    const failures = rows(
+      task("third", "failed", { retry_of: "second", created_at: "2026-12-22T09:20:00Z" }),
+      task("second", "failed", { retry_of: "first", created_at: "2026-12-22T09:10:00Z" }),
+      task("first", "failed"),
+      task("other", "failed"),
+    );
+    expect(failuresOnScreen(failures, null)).toEqual([]);
+    expect(failuresOnScreen(failures, "list")).toHaveLength(2);
+    expect(failuresOnScreen(failures, { taskId: "first" })).toEqual(["third"]);
+    expect(failuresOnScreen(failures, { taskId: "other" })).toEqual(["other"]);
   });
 
   it("remembers what was seen, per bot", () => {
