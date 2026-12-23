@@ -198,6 +198,10 @@ const note = (step) => fs.appendFileSync(${JSON.stringify(join(workspace.root, "
 if (process.env.ELECTRON_RUN_AS_NODE === "1") {
   if ((process.argv[1] ?? "").endsWith("bin.mjs")) {
     note("server process started");
+    const flag = (name) => fs.existsSync(${JSON.stringify(workspace.root)} + "/server-" + name);
+    if (flag("broken")) { console.error("e2e: this server cannot start"); process.exit(1); }
+    // A server from before "window first": knows nothing about the shell's channel.
+    if (flag("old")) process.send = undefined;
     let ms = 0;
     try { ms = Number(fs.readFileSync(${JSON.stringify(join(workspace.root, "server-delay"))}, "utf8")) || 0; } catch {}
     if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -309,6 +313,13 @@ export async function launchApp(
       openApps.delete(pid);
     },
   };
+}
+
+/** How the next server process behaves: "broken" exits at once, "old" cannot take sockets. */
+export function setServerKind(workspace, kind, on) {
+  const file = join(workspace.root, `server-${kind}`);
+  if (on) writeFileSync(file, "");
+  else rmSync(file, { force: true });
 }
 
 export function setServerDelay(workspace, ms) {

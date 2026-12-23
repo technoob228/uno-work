@@ -1218,7 +1218,32 @@ export interface DesktopUno2Bridge {
   acknowledgeFirstEnable: () => Promise<void>;
 }
 
+/** This computer's own server, as the shell sees it ("window first"). */
+export interface DesktopHandsState {
+  readonly status: "starting" | "ready" | "restarting" | "down";
+  /** When this wait (or this state) began, ms since the epoch. */
+  readonly since: number;
+  /** Which restart in a row; 0 for the first start. */
+  readonly attempt: number;
+  /** Why it is down or restarting, in words a person can read. */
+  readonly reason: string | null;
+}
+
+/** Present only when the window opens before the server ("window first" is on). */
+export interface DesktopHandsBridge {
+  getState: () => DesktopHandsState | null;
+  onState: (listener: (state: DesktopHandsState) => void) => () => void;
+  /** Start the server again after it went down. */
+  retry: () => Promise<void>;
+  /** Reopen Uno Work in the classic look for this session. */
+  openClassic: () => Promise<void>;
+  /** The page lost the server: see whether it still answers. */
+  check: () => Promise<void>;
+}
+
 export interface DesktopBridge {
+  /** Absent unless "window first" is on: the page then waits for nothing. */
+  hands?: DesktopHandsBridge;
   /** Hidden Uno Work 2.0 feature switch (default false). */
   uno2?: DesktopUno2Bridge;
   /** Global Quick Bar overlay & shortcuts (Work 2.0). */

@@ -17,7 +17,19 @@ export const UNO2_ACK_FIRST_ENABLE_CHANNEL = "desktop:uno2-ack-first-enable";
 export const FLUSH_UNSAVED_DRAFTS_CHANNEL = "uno:flush-unsaved-drafts";
 export const FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL = "uno:flush-unsaved-drafts-ack";
 
+/** "Window first": the state of this computer's server, and what a person can do about it. */
+export const HANDS_GET_STATE_CHANNEL = "desktop:hands-get-state";
+export const HANDS_STATE_CHANNEL = "desktop:hands-state";
+export const HANDS_RETRY_CHANNEL = "desktop:hands-retry";
+export const HANDS_OPEN_CLASSIC_CHANNEL = "desktop:hands-open-classic";
+export const HANDS_CHECK_CHANNEL = "desktop:hands-check";
+/** Passed to the page's preload when "window first" is on. */
+export const WINDOW_FIRST_PAGE_ARG = "--uno-window-first";
+
 export const UNO2_RUNTIME_IPC_HANDLE_CHANNELS = [
+  "desktop:hands-retry",
+  "desktop:hands-open-classic",
+  "desktop:hands-check",
   "desktop:uno-account-stream-start",
   "desktop:summon-get-state",
   "desktop:summon-set-shortcuts",
@@ -47,4 +59,7 @@ export const UNO2_RUNTIME_IPC_HANDLE_CHANNELS = [
   "desktop:summon-report-ready-metric",
 ] as const;
 
-export const UNO2_RUNTIME_IPC_ON_CHANNELS = ["desktop:summon-app-command-result"] as const;
+export const UNO2_RUNTIME_IPC_ON_CHANNELS = [
+  "desktop:hands-get-state",
+  "desktop:summon-app-command-result",
+] as const;

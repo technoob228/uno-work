@@ -14,11 +14,8 @@ import {
   splitOfficeEngineVersion,
   warmOfficeEngineCompression,
 } from "./officeEngineAssets.ts";
-import {
-  compressStaticBody,
-  isHashedStaticAsset,
-  isStaticCompressible,
-} from "./staticCompression.ts";
+import { compressStaticBody, isStaticCompressible } from "./staticCompression.ts";
+import { isHashedStaticAsset } from "@t3tools/shared/appFiles";
 
 describe("splitOfficeEngineVersion", () => {
   it("strips a versioned prefix", () => {

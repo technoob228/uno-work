@@ -79,6 +79,8 @@ export interface ServerConfigShape extends ServerDerivedPaths {
    * index.html; checked per request, so the shell swaps it without a restart.
    */
   readonly uiOverlayDir?: string | undefined;
+  /** The desktop shell owns the port and hands connections over (desktopSockets.ts). */
+  readonly socketsFromDesktop?: boolean | undefined;
   readonly devUrl: URL | undefined;
   readonly noBrowser: boolean;
   readonly startupPresentation: StartupPresentation;

@@ -1,0 +1,156 @@
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+
+import type { DesktopHandsState } from "@t3tools/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  createHands,
+  HANDS_REASON,
+  HANDS_SILENT_CHECKS,
+  HANDS_START_DEADLINE_MS,
+} from "./hands.ts";
+
+class FakeServer extends EventEmitter {
+  connected = true;
+  send = vi.fn(() => true);
+  opensSockets() {
+    this.emit("message", { type: "uno-work:sockets-open" });
+  }
+}
+
+function setup() {
+  const door = { openTo: vi.fn(), hold: vi.fn(), refuse: vi.fn() };
+  const published: DesktopHandsState[] = [];
+  const ask = vi.fn(async () => true);
+  const stopHanging = vi.fn();
+  const hands = createHands({
+    door,
+    publish: (state) => published.push(state),
+    ask,
+    stopHanging,
+    log: () => {},
+  });
+  const start = (options?: { ownsPort?: boolean }) => {
+    const server = new FakeServer();
+    hands.processStarted(server as unknown as ChildProcess, options);
+    return server;
+  };
+  const up = () => {
+    const server = start();
+    server.opensSockets();
+    hands.listening(server);
+    return server;
+  };
+  return { door, published, ask, stopHanging, hands, start, up };
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+describe("the state of this computer's server", () => {
+  it("is ready only when the server takes connections AND says it serves", () => {
+    const { door, hands, start } = setup();
+    const server = start();
+    hands.listening(server);
+    expect(hands.state().status).toBe("starting");
+    expect(door.openTo).not.toHaveBeenCalled();
+    server.opensSockets();
+    expect(hands.state().status).toBe("ready");
+    expect(door.openTo).toHaveBeenCalledWith(server);
+  });
+
+  it("never believes a process that is already gone", () => {
+    const { door, hands, start } = setup();
+    const first = start();
+    hands.restarting(1, "stopped");
+    const second = start();
+    first.opensSockets();
+    hands.listening(first);
+    expect(hands.state().status).toBe("restarting");
+    expect(door.openTo).not.toHaveBeenCalled();
+    second.opensSockets();
+    hands.listening(second);
+    expect(hands.state()).toMatchObject({ status: "ready", attempt: 0, reason: null });
+  });
+
+  it("counts one wait from its beginning, however many restarts it takes", () => {
+    const { hands, up, start } = setup();
+    up();
+    vi.advanceTimersByTime(5_000);
+    hands.restarting(1, "stopped");
+    const { since } = hands.state();
+    vi.advanceTimersByTime(3_000);
+    start();
+    hands.restarting(2, "stopped");
+    expect(hands.state()).toMatchObject({ status: "restarting", attempt: 2, since });
+  });
+
+  it("stops saying 'starting' after a minute, and still welcomes a late server", () => {
+    const { door, hands, start } = setup();
+    const server = start();
+    vi.advanceTimersByTime(HANDS_START_DEADLINE_MS);
+    expect(hands.state()).toMatchObject({ status: "down", reason: HANDS_REASON.slow });
+    expect(door.refuse).toHaveBeenCalledWith(HANDS_REASON.slow);
+    server.opensSockets();
+    hands.listening(server);
+    expect(hands.state().status).toBe("ready");
+    expect(door.openTo).toHaveBeenCalledWith(server);
+  });
+
+  it("goes down for good and comes back only by a new start", () => {
+    const { door, hands, up } = setup();
+    up();
+    hands.down(HANDS_REASON.keepsStopping);
+    expect(hands.state()).toMatchObject({ status: "down", reason: HANDS_REASON.keepsStopping });
+    vi.advanceTimersByTime(HANDS_START_DEADLINE_MS * 2);
+    expect(hands.state().reason).toBe(HANDS_REASON.keepsStopping);
+    up();
+    expect(door.hold).toHaveBeenCalled();
+    expect(hands.state().status).toBe("ready");
+  });
+
+  it("an older server that listens by itself counts as ready when it says so", () => {
+    const { hands, start } = setup();
+    const server = start({ ownsPort: true });
+    hands.listening(server);
+    expect(hands.state().status).toBe("ready");
+  });
+});
+
+describe("after the computer slept", () => {
+  it("one late answer is enough: a busy server is not stopped", async () => {
+    const { ask, hands, stopHanging, up } = setup();
+    up();
+    ask.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const checked = hands.check();
+    await vi.runAllTimersAsync();
+    await checked;
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(stopHanging).not.toHaveBeenCalled();
+  });
+
+  it("a server that never answers is stopped once", async () => {
+    const { ask, hands, stopHanging, up } = setup();
+    up();
+    ask.mockResolvedValue(false);
+    const checks = [hands.check(), hands.check()];
+    await vi.runAllTimersAsync();
+    await Promise.all(checks);
+    expect(stopHanging).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls.length).toBeLessThanOrEqual(HANDS_SILENT_CHECKS + 1);
+  });
+
+  it("a restart meanwhile ends the check", async () => {
+    const { ask, hands, stopHanging, up } = setup();
+    up();
+    ask.mockResolvedValue(false);
+    const checked = hands.check();
+    await vi.advanceTimersByTimeAsync(1_000);
+    hands.restarting(1, "stopped");
+    up();
+    await vi.runAllTimersAsync();
+    await checked;
+    expect(stopHanging).not.toHaveBeenCalled();
+  });
+});

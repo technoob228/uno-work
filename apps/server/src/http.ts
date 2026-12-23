@@ -93,14 +93,13 @@ import {
   splitOfficeEngineVersion,
 } from "./officeEngineAssets.ts";
 import { getOfficeEngineStatus, startOfficeEngineInstall } from "./officeEngineInstall.ts";
+import { compressStaticBody, isStaticCompressible } from "./staticCompression.ts";
 import {
-  compressStaticBody,
   isHashedStaticAsset,
   isMissingStaticAssetPath,
-  isStaticCompressible,
   STATIC_IMMUTABLE_CACHE,
   STATIC_REVALIDATE_CACHE,
-} from "./staticCompression.ts";
+} from "@t3tools/shared/appFiles";
 import { isAllowedCorsOrigin, isLoopbackHostname } from "./corsOrigins.ts";
 import { HealthCheck } from "./health.ts";
 import { decodeOtlpTraceRecords } from "./observability/TraceRecord.ts";

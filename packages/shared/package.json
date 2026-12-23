@@ -4,6 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./appFiles": {
+      "types": "./src/appFiles.ts",
+      "import": "./src/appFiles.ts"
+    },
+    "./desktopSockets": {
+      "types": "./src/desktopSockets.ts",
+      "import": "./src/desktopSockets.ts"
+    },
     "./threadGoal": {
       "types": "./src/threadGoal.ts",
       "import": "./src/threadGoal.ts"

@@ -3,7 +3,7 @@
  * Where the seconds of a launch go: starts the REAL built app a few times and
  * prints when each step happened. Needs a display (`xvfb-run -a` on Linux).
  *
- *   node scripts/window-launch-timing.mjs [--runs=3] [--server-delay=0,8000] [--env=NAME=value]
+ *   node scripts/window-launch-timing.mjs [--runs=3] [--server-delay=0,8000] [--env=NAME=value] [--window-first]
  *
  * `--server-delay` holds the server before its first line: an imitation of a
  * slow start (big database, sleepy laptop), not a measurement of one.
@@ -34,7 +34,9 @@ requireBuild();
 const cloud = await startCloudStub();
 
 async function measure(delay) {
-  const workspace = createWorkspace("timing");
+  const workspace = createWorkspace("timing", {
+    windowFirst: process.argv.includes("--window-first"),
+  });
   const run = await launchApp(workspace, {
     port: await pickFreePort(),
     cloudUrl: cloud.url,

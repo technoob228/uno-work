@@ -90,6 +90,11 @@ const BootstrapEnvelopeSchema = Schema.Struct({
    * air, apps/desktop/src/uiOta). Served while it holds an index.html.
    */
   uiStaticDir: Schema.optional(Schema.String),
+  /**
+   * Desktop only: the shell owns the port and hands this server its
+   * connections (desktopSockets.ts); do not bind it here.
+   */
+  socketsFromDesktop: Schema.optional(Schema.Boolean),
   /** Which bundled interface `resolveStaticDir` falls back to: `dist/client` or `dist/client2`. */
   uiVariant: Schema.optional(Schema.Literals(["classic", "uno2"])),
   autoBootstrapProjectFromCwd: Schema.optional(Schema.Boolean),
@@ -421,6 +426,9 @@ export const resolveServerConfig = (
       host,
       staticDir,
       ...(uiOverlayDir ? { uiOverlayDir } : {}),
+      ...(mode === "desktop" && bootstrap?.socketsFromDesktop === true
+        ? { socketsFromDesktop: true }
+        : {}),
       devUrl,
       noBrowser,
       startupPresentation,

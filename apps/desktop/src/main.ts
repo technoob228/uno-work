@@ -212,12 +212,20 @@ import {
   UNO2_KEPT_STOPPING_REASON,
 } from "./uno2Switch.ts";
 import {
+  HANDS_CHECK_CHANNEL,
+  HANDS_GET_STATE_CHANNEL,
+  HANDS_OPEN_CLASSIC_CHANNEL,
+  HANDS_RETRY_CHANNEL,
+  HANDS_STATE_CHANNEL,
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
   UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_GET_STATE_CHANNEL,
   UNO2_RESTART_CHANNEL,
   UNO2_SET_ENABLED_CHANNEL,
+  WINDOW_FIRST_PAGE_ARG,
 } from "./uno2Channels.ts";
+import { HANDS_REASON } from "./windowFirst/hands.ts";
+import { openWindowFirst, type WindowFirst } from "./windowFirst/index.ts";
 
 syncShellEnvironment();
 
@@ -449,7 +457,7 @@ function watchUiMount(window: BrowserWindow): void {
   const generation = ++uiMountGeneration;
   const timeoutMs = uiLoadsSinceLaunch === 0 ? UI_FIRST_MOUNT_TIMEOUT_MS : UI_MOUNT_TIMEOUT_MS;
   uiLoadsSinceLaunch += 1;
-  const startedAt = performance.now();
+  let startedAt = performance.now();
   const alive = () =>
     !window.isDestroyed() && generation === uiMountGeneration && uiChoice?.serial === choice.serial;
   const poll = () => {
@@ -470,6 +478,10 @@ function watchUiMount(window: BrowserWindow): void {
             });
           }
           return;
+        }
+        // The page says "mounted" only with the server there: a slow server is not a bad interface.
+        if (windowFirst && windowFirst.hands.state().status !== "ready") {
+          startedAt = performance.now();
         }
         if (performance.now() - startedAt < timeoutMs) {
           setTimeout(poll, 500);
@@ -597,6 +609,7 @@ function disableUno2(): void {
   for (const channel of UNO2_RUNTIME_IPC_HANDLE_CHANNELS) ipcMain.removeHandler(channel);
   for (const channel of UNO2_RUNTIME_IPC_ON_CHANNELS) ipcMain.removeAllListeners(channel);
   applyUno2MediaPermissionHandlers(false);
+  windowFirst?.hands.dispose();
   summon?.dispose();
   summon = null;
 }
@@ -632,15 +645,22 @@ function failUno2Launch(reason: string): void {
  * window reconnects); only when it keeps stopping, fall back — for this session
  * if 2.0 had been working (the choice stays on), as before if it never came up.
  */
-const uno2ServerRecovery = createUno2ServerRecovery();
+let uno2ServerRecovery = createUno2ServerRecovery();
 function handleUno2ServerExit(reason: string, child: ChildProcess.ChildProcess): void {
   if (isQuitting || !uno2Lifetime) return;
   const decision = uno2ServerRecovery.unexpectedExit(Date.now());
   if (decision.kind === "fallback") {
     writeDesktopLogHeader(`Uno Work 2.0 server kept stopping; giving up on 2.0 reason=${reason}`);
   }
+  const hands = windowFirst?.hands;
+  if (hands && decision.kind === "fallback") {
+    // The window is open and says so; the person decides (try again, classic).
+    hands.down(HANDS_REASON.keepsStopping);
+    return;
+  }
   recoverUno2ServerExit(reason, decision, uno2Switch.launchPending(), {
     restart: (delayMs, attempt) => {
+      hands?.restarting(attempt, reason);
       writeDesktopLogHeader(
         `Uno Work 2.0 server stopped (${reason}); restart ${attempt}/${UNO2_SERVER_RESTART_LIMIT} in ${delayMs}ms`,
       );
@@ -655,12 +675,122 @@ function handleUno2ServerExit(reason: string, child: ChildProcess.ChildProcess):
       });
     },
     failLaunch: failUno2Launch,
-    fallBackForSession: () => {
-      uno2Switch.fallBackForSession(UNO2_KEPT_STOPPING_REASON);
-      disableUno2();
-      restartForMode(false, true);
-    },
+    fallBackForSession: openClassicForSession,
   });
+}
+
+function openClassicForSession(): void {
+  uno2Switch.fallBackForSession(UNO2_KEPT_STOPPING_REASON);
+  disableUno2();
+  restartForMode(false, true);
+}
+
+/**
+ * "Window first" (src/windowFirst): the shell keeps the port, opens the window
+ * at once and hands connections to the server when it is up. Null (the
+ * default): the window waits for the server, as ever.
+ */
+let windowFirst: WindowFirst | null = null;
+async function startWindowFirst(): Promise<void> {
+  if (isDevelopment || !desktopSettings.windowFirst) return;
+  const builtinDir = resolveDesktopStaticDirs(resolveAppRoot()).uno2;
+  if (!builtinDir) return;
+  windowFirst = await openWindowFirst({
+    port: backendPort,
+    host: backendBindHost,
+    uiStaticDir: chooseUiForBackend(),
+    bundleDir: () => uiChoice?.dir ?? builtinDir,
+    stopHanging: (reason) => {
+      writeDesktopLogHeader(`Uno Work 2.0 server hangs; stopping it reason=${reason}`);
+      // Its exit is reported by sendUno2Bootstrap and handled as any other.
+      if (backendProcess) void stopDesktopChild(backendProcess);
+    },
+    publish: (state) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send(HANDS_STATE_CHANNEL, state);
+      }
+      const win = getNonSummonWindow();
+      if (state.status === "ready") {
+        if (win) confirmUno2Launch(win);
+        return;
+      }
+      if (!uno2LaunchConfirmed) {
+        clearTimeout(launchTimer);
+        launchTimer = undefined;
+      }
+      if (state.status === "down" && win) void showHandsDownIfPageCannot(win);
+    },
+    log: uiLog,
+  });
+}
+
+/** The page has its own screen for this; a dead interface has none. */
+async function showHandsDownIfPageCannot(window: BrowserWindow): Promise<void> {
+  const pageTells = await window.webContents
+    .executeJavaScript(`document.documentElement.dataset.unoInterface === "1"`, true)
+    .catch(() => false);
+  const state = windowFirst?.hands.state();
+  if (pageTells || state?.status !== "down" || window.isDestroyed() || isQuitting) return;
+  const { response } = await dialog.showMessageBox(window, {
+    type: "warning",
+    message: "Uno Work could not start",
+    detail: `${state.reason ?? ""} Your chats and files are safe.`.trim(),
+    buttons: ["Try again", "Open classic"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  if (response === 0) await retryWindowFirstServer();
+  else openClassicForSession();
+}
+
+async function retryWindowFirstServer(): Promise<void> {
+  const hands = windowFirst?.hands;
+  if (!hands || isQuitting || !uno2Lifetime || hands.state().status !== "down") return;
+  uno2ServerRecovery = createUno2ServerRecovery();
+  hands.restarting(0, null);
+  // Still there but silent: end it first, two servers must not share one database.
+  await stopBackendAndWaitForExit();
+  if (!isQuitting && uno2Lifetime) startUno2Backend();
+}
+
+/** 2.0 is really there: the interface is up (and, with "window first", so is the server). */
+let uno2LaunchConfirmed = false;
+function confirmUno2Launch(window: BrowserWindow): void {
+  if (uno2LaunchConfirmed || !uno2Lifetime) return;
+  if (windowFirst) {
+    if (windowFirst.hands.state().status !== "ready") return;
+    // From here on it is the interface that is late, not the server.
+    launchTimer ??= setTimeout(
+      () => failUno2Launch(UNO2_TOO_SLOW_REASON),
+      UNO2_COLD_START_TIMEOUT_MS,
+    );
+  }
+  if (!launchTimer) return;
+  const mounted = windowFirst
+    ? `document.documentElement.dataset.unoMounted === "1"`
+    : `Boolean(document.querySelector("#root")?.childElementCount &&
+            (${isDevelopment} || document.querySelector('script[src*="/assets2/"]')))`;
+  const checkContent = async () => {
+    if (!launchTimer || window.isDestroyed() || isQuitting) return;
+    const ready = await window.webContents.executeJavaScript(mounted).catch(() => false);
+    if (!launchTimer || window.isDestroyed() || isQuitting) return;
+    if (!ready) {
+      setTimeout(() => void checkContent(), 200).unref();
+      return;
+    }
+    uno2LaunchConfirmed = true;
+    uno2Switch.windowReady(() =>
+      failUno2Launch("Could not finish saving Uno Work 2.0 startup state."),
+    );
+    clearTimeout(launchTimer);
+    launchTimer = undefined;
+    try {
+      getSummonController()?.warmUp();
+    } catch {
+      failUno2Launch("The Uno Work 2.0 Quick Bar could not start.");
+    }
+  };
+  void checkContent();
 }
 
 /** Classic opened because 2.0 kept stopping: say so, once, and offer 2.0 again. */
@@ -2387,7 +2517,9 @@ function scheduleBackendRestart(reason: string): void {
 // process needs a guarded bootstrap and a safe restart instead of a retry.
 function startUno2Backend(): void {
   if (isQuitting || backendProcess) return;
-  const uiStaticDir = chooseUiForBackend();
+  // With the window already open its interface must not change under it.
+  const uiStaticDir = windowFirst ? windowFirst.uiStaticDir : chooseUiForBackend();
+  const socketsFromDesktop = windowFirst?.shellHoldsPort() ?? false;
   const payload = JSON.stringify({
     mode: "desktop",
     noBrowser: true,
@@ -2397,6 +2529,7 @@ function startUno2Backend(): void {
     desktopBootstrapToken: backendBootstrapToken,
     uiVariant: "uno2",
     ...(uiStaticDir ? { uiStaticDir } : {}),
+    ...(socketsFromDesktop ? { socketsFromDesktop } : {}),
     tailscaleServeEnabled: desktopSettings.tailscaleServeEnabled,
     tailscaleServePort: desktopSettings.tailscaleServePort,
     ...readPersistedBackendObservabilitySettings(),
@@ -2409,15 +2542,33 @@ function startUno2Backend(): void {
       env: { ...backendChildEnv(), ELECTRON_RUN_AS_NODE: "1" },
       stdio: isDevelopment
         ? ["ignore", "inherit", "inherit", "pipe"]
-        : ["ignore", "pipe", "pipe", "pipe"],
+        : ["ignore", "pipe", "pipe", "pipe", ...(socketsFromDesktop ? (["ipc"] as const) : [])],
     },
   );
   backendProcess = child;
   backendListeningDetector = new ServerListeningDetector();
+  let wantsPort = false;
+  if (windowFirst) {
+    const { hands } = windowFirst;
+    hands.processStarted(child, { ownsPort: !socketsFromDesktop });
+    void backendListeningDetector.promise.then(
+      () => hands.listening(child),
+      () => undefined,
+    );
+    child.stderr?.on("data", (chunk) => (wantsPort ||= String(chunk).includes("EADDRINUSE")));
+    child.stdout?.on("data", (chunk) => (wantsPort ||= String(chunk).includes("EADDRINUSE")));
+  }
   sendUno2Bootstrap(child, payload + "\n", (reason) => {
     writeBackendSessionBoundary("END", `pid=${child.pid ?? "unknown"} ${reason}`);
     if (backendProcess === child) backendProcess = null;
     if (isQuitting || expectedBackendExitChildren.has(child)) return;
+    if (wantsPort && socketsFromDesktop) {
+      // An older server (the app was replaced on disk while it ran) can only
+      // listen by itself: let it, the window reconnects as it does today.
+      writeDesktopLogHeader("the server wants the port itself; handing it over");
+      void windowFirst?.leavePortToServer().then(startUno2Backend);
+      return;
+    }
     handleUno2ServerExit(reason, child);
   });
   writeBackendSessionBoundary("START", `pid=${child.pid ?? "unknown"} port=${backendPort}`);
@@ -3201,6 +3352,14 @@ function registerIpcHandlers(): void {
   });
 
   if (uno2Lifetime) {
+    onTrustedIpc(HANDS_GET_STATE_CHANNEL, (event) => {
+      event.returnValue = windowFirst?.hands.state() ?? null;
+    });
+    handleTrustedIpc(HANDS_RETRY_CHANNEL, () => retryWindowFirstServer());
+    handleTrustedIpc(HANDS_CHECK_CHANNEL, () => windowFirst?.hands.check());
+    handleTrustedIpc(HANDS_OPEN_CLASSIC_CHANNEL, () => {
+      if (windowFirst) openClassicForSession();
+    });
     handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
       const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
       const method = input?.method;
@@ -3815,6 +3974,7 @@ function createWindow(): BrowserWindow {
     ...getWindowTitleBarOptions(),
     webPreferences: {
       ...(uno2Lifetime ? { autoplayPolicy: "no-user-gesture-required" as const } : {}),
+      ...(windowFirst ? { additionalArguments: [WINDOW_FIRST_PAGE_ARG] } : {}),
       preload: Path.join(__dirname, "preload.cjs"),
       // The window boots hidden (show: false until the renderer has content),
       // and Chromium throttles hidden renderers: timers coalesce and rAF
@@ -4131,33 +4291,7 @@ function createWindow(): BrowserWindow {
     window.setTitle(APP_DISPLAY_NAME);
     emitUpdateState();
     console.info("[desktop] main window did-finish-load", { url: window.webContents.getURL() });
-    if (uno2Lifetime && launchTimer) {
-      const checkContent = async () => {
-        if (!launchTimer || window.isDestroyed() || isQuitting) return;
-        const ready = await window.webContents
-          .executeJavaScript(
-            `Boolean(document.querySelector("#root")?.childElementCount &&
-            (${isDevelopment} || document.querySelector('script[src*="/assets2/"]')))`,
-          )
-          .catch(() => false);
-        if (!launchTimer || window.isDestroyed() || isQuitting) return;
-        if (!ready) {
-          setTimeout(() => void checkContent(), 200).unref();
-          return;
-        }
-        uno2Switch.windowReady(() =>
-          failUno2Launch("Could not finish saving Uno Work 2.0 startup state."),
-        );
-        clearTimeout(launchTimer);
-        launchTimer = undefined;
-        try {
-          getSummonController()?.warmUp();
-        } catch {
-          failUno2Launch("The Uno Work 2.0 Quick Bar could not start.");
-        }
-      };
-      void checkContent();
-    }
+    confirmUno2Launch(window);
     logRendererSnapshot("did-finish-load");
     revealWhenRendererHasContent("did-finish-load");
     watchUiMount(window);
@@ -4319,10 +4453,13 @@ async function bootstrap(): Promise<void> {
   writeDesktopLogHeader("bootstrap ipc handlers registered");
   if (uno2Switch.running) {
     uno2Switch.beginLaunch();
-    launchTimer = setTimeout(
-      () => failUno2Launch(UNO2_TOO_SLOW_REASON),
-      UNO2_COLD_START_TIMEOUT_MS,
-    );
+    await startWindowFirst();
+    if (!windowFirst) {
+      launchTimer = setTimeout(
+        () => failUno2Launch(UNO2_TOO_SLOW_REASON),
+        UNO2_COLD_START_TIMEOUT_MS,
+      );
+    }
     void uno2Switch.verify();
     startUno2Backend();
     if (!uno2Lifetime) return;
@@ -4331,7 +4468,8 @@ async function bootstrap(): Promise<void> {
   }
   writeDesktopLogHeader("bootstrap backend start requested");
   void ensureUnoCodeInstalled();
-  ensureInitialBackendWindowOpen();
+  if (windowFirst) mainWindow ??= createWindow();
+  else ensureInitialBackendWindowOpen();
 }
 
 // Network's proxy asks the panel browser for its bridge's login (407): answer
@@ -4481,6 +4619,7 @@ app
     powerMonitor.on("shutdown", finishCleanShutdown);
     powerMonitor.on("resume", () => {
       desktopSshEnvironmentBridge.notifySystemResume();
+      void windowFirst?.hands.check();
     });
     // Closing the lid / system sleep: let the renderer run optional cloud
     // auto-offload for active local chats (off by default in Settings).
@@ -4509,7 +4648,7 @@ app
         revealWindow(existingWindow);
         return;
       }
-      if (uno2Lifetime && !launchTimer) mainWindow = createWindow();
+      if (uno2Lifetime && (windowFirst || !launchTimer)) mainWindow = createWindow();
       else ensureInitialBackendWindowOpen();
     });
   })

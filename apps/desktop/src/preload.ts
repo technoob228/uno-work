@@ -1,14 +1,20 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopHandsBridge, DesktopHandsState } from "@t3tools/contracts";
 import { PAGE_TOOLS_PRELOAD_VERSION } from "@t3tools/contracts/pageTools";
 import {
   FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL,
   FLUSH_UNSAVED_DRAFTS_CHANNEL,
+  HANDS_CHECK_CHANNEL,
+  HANDS_GET_STATE_CHANNEL,
+  HANDS_OPEN_CLASSIC_CHANNEL,
+  HANDS_RETRY_CHANNEL,
+  HANDS_STATE_CHANNEL,
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
   UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_RESTART_CHANNEL,
   UNO2_GET_STATE_CHANNEL,
   UNO2_SET_ENABLED_CHANNEL,
+  WINDOW_FIRST_PAGE_ARG,
 } from "./uno2Channels.ts";
 
 const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
@@ -167,7 +173,21 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
 }
 
+const handsBridge: DesktopHandsBridge = {
+  getState: () => ipcRenderer.sendSync(HANDS_GET_STATE_CHANNEL) as DesktopHandsState | null,
+  onState: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, state: DesktopHandsState) =>
+      listener(state);
+    ipcRenderer.on(HANDS_STATE_CHANNEL, wrapped);
+    return () => void ipcRenderer.removeListener(HANDS_STATE_CHANNEL, wrapped);
+  },
+  retry: () => ipcRenderer.invoke(HANDS_RETRY_CHANNEL),
+  openClassic: () => ipcRenderer.invoke(HANDS_OPEN_CLASSIC_CHANNEL),
+  check: () => ipcRenderer.invoke(HANDS_CHECK_CHANNEL),
+};
+
 contextBridge.exposeInMainWorld("desktopBridge", {
+  ...(process.argv.includes(WINDOW_FIRST_PAGE_ARG) ? { hands: handsBridge } : {}),
   uno2: {
     setEnabled: (enabled) => ipcRenderer.invoke(UNO2_SET_ENABLED_CHANNEL, enabled),
     restart: () => ipcRenderer.invoke(UNO2_RESTART_CHANNEL),

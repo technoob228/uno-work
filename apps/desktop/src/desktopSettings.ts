@@ -10,6 +10,8 @@ export interface DesktopSettings {
   readonly tailscaleServePort: number;
   readonly updateChannel: DesktopUpdateChannel;
   readonly updateChannelConfiguredByUser: boolean;
+  /** Uno Work 2.0 opens its window before this computer's server is up. Off by default. */
+  readonly windowFirst?: boolean;
 }
 
 export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
@@ -90,6 +92,7 @@ export function readDesktopSettings(settingsPath: string, appVersion: string): D
       readonly tailscaleServePort?: unknown;
       readonly updateChannel?: unknown;
       readonly updateChannelConfiguredByUser?: unknown;
+      readonly windowFirst?: unknown;
     };
     const parsedUpdateChannel =
       parsed.updateChannel === "nightly" || parsed.updateChannel === "latest"
@@ -110,6 +113,7 @@ export function readDesktopSettings(settingsPath: string, appVersion: string): D
           ? parsedUpdateChannel
           : defaultSettings.updateChannel,
       updateChannelConfiguredByUser,
+      ...(parsed.windowFirst === true ? { windowFirst: true } : {}),
     };
   } catch {
     return defaultSettings;
