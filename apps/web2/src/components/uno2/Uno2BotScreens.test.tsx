@@ -393,23 +393,23 @@ describe("Memory", () => {
 
   it("puts the notes that wait for the person first, once, each with Confirm", async () => {
     const { demo, queryClient } = await seededClient();
-    const memory = await demo.getMemory("cooper");
+    const memory = await demo.getMemory("scout");
     const [first, ...others] = memory.scopes["bot"]!.facts;
-    queryClient.setQueryData(uno2QueryKeys.botMemory("cooper"), {
+    queryClient.setQueryData(uno2QueryKeys.botMemory("scout"), {
       ...memory,
       scopes: {
         ...memory.scopes,
         bot: { ...memory.scopes["bot"]!, facts: [{ ...first!, awaits_confirmation: true }, ...others] },
       },
     });
-    const list = <BotMemoryList botId="cooper" botName="Cooper" projects={["uno-project"]} />;
+    const list = <BotMemoryList botId="scout" botName="Scout" projects={["bakery"]} />;
     const html = render(queryClient, list);
     expect(html.split(`memory-fact-${first!.id}`)).toHaveLength(2);
     expect(html.split(">Confirm<")).toHaveLength(2);
     expect(html).toContain("Waiting for your OK");
     expect(html.indexOf(`memory-fact-${first!.id}`)).toBeLessThan(html.indexOf(">General<"));
 
-    queryClient.setQueryData(uno2QueryKeys.botMemory("cooper"), memory);
+    queryClient.setQueryData(uno2QueryKeys.botMemory("scout"), memory);
     expect(render(queryClient, list)).not.toMatch(/Waiting for your OK|>Confirm</);
   });
 
