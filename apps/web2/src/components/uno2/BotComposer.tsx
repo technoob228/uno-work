@@ -102,6 +102,7 @@ import {
   type SavedBotImage,
   saveRecordingFrames,
 } from "./botComposerImages";
+import { useBoxFiles } from "./botBoxFiles";
 import { savedAttachments, useBotAttachments } from "./useBotAttachments";
 
 export interface ComposerAttachment {
@@ -316,7 +317,9 @@ export function BotComposer(props: {
   /** The bot's own chat: takes what was dropped on the bot's row in the sidebar. */
   readonly takesSidebarDrops?: boolean;
 }) {
-  const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
+  // A bot's chat keeps its files while another one is open; Home is one box for any bot.
+  const boxKey = props.takesSidebarDrops && props.botId ? `bot:${props.botId}` : "home";
+  const [attachments, setAttachments] = useBoxFiles("texts", boxKey);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [dictationSupported, setDictationSupported] = useState(false);
   const [recordingSupported, setRecordingSupported] = useState(false);
@@ -331,6 +334,7 @@ export function BotComposer(props: {
     addChat,
     remove: removeImage,
   } = useBotAttachments({
+    box: boxKey,
     environmentId: effectiveEnvId,
     projectCwd: props.projectCwd ?? null,
   });

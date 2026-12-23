@@ -20,6 +20,7 @@ export function useSummonFiles(
   ) => Promise<boolean>,
 ) {
   const { items, setItems, add, remove } = useBotAttachments({
+    box: "quick-bar",
     environmentId: useWorkspaceEnvironmentId(),
     projectCwd: null,
   });

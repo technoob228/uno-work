@@ -57,10 +57,7 @@ export function takeUnsentQuickTurn(now: {
 }): UnsentQuickTurn | null {
   const kept = unsent;
   unsent = null;
-  return kept &&
-    kept.typed === now.typed &&
-    kept.botId === now.botId &&
-    kept.cardId === now.cardId
+  return kept && kept.typed === now.typed && kept.botId === now.botId && kept.cardId === now.cardId
     ? kept
     : null;
 }

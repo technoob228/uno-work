@@ -101,7 +101,8 @@ function turn(overrides: Record<string, unknown> = {}) {
       audioPlayerRef: { current: null },
       onFirstTtsAudioRef: { current: null },
       setDraft: (value: unknown) => {
-        draft = typeof value === "function" ? (value as (prev: string) => string)(draft) : String(value);
+        draft =
+          typeof value === "function" ? (value as (prev: string) => string)(draft) : String(value);
       },
       setStatusError: (value: unknown) => {
         statusError = value;

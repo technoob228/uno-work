@@ -11,6 +11,7 @@ import {
   type VoiceRecordingDraft,
 } from "../../mediaCapture/voiceRecordingStore";
 import type { OutgoingBotMessage } from "../../uno2/outgoingBotMessage";
+import { botComposerDropKey, useComposerDropStore } from "../chat/chatDrop";
 import type { SavedBotImage } from "./botComposerImages";
 
 const saves: Array<(image: SavedBotImage) => void> = [];
@@ -21,7 +22,15 @@ vi.mock("./botComposerImages", async (original) => ({
   saveBotImage: () => new Promise<SavedBotImage>((resolve) => saves.push(resolve)),
 }));
 
+const reading: Array<(files: File[]) => void> = [];
+vi.mock("../files2/moveByDrag", async (original) => ({
+  ...(await original<object>()),
+  // A file is read from another computer: that takes a while.
+  filesForChat: () => new Promise<File[]>((resolve) => reading.push(resolve)),
+}));
+
 const { BotComposer } = await import("./BotComposer");
+const { useBotBoxFiles } = await import("./botBoxFiles");
 
 const SAVED: SavedBotImage = {
   name: "shot.png",
@@ -59,6 +68,8 @@ function dragEvent(type: string) {
 
 beforeEach(() => {
   saves.splice(0);
+  reading.splice(0);
+  useBotBoxFiles.setState({ saved: {}, texts: {} });
   resetVoiceRecordingStoreForTests();
 });
 
@@ -143,5 +154,59 @@ describe("Enter pressed twice", () => {
     press();
     await expect.element(input).toHaveValue("");
     expect(onSend.mock.calls).toEqual([["ship it"]]);
+  });
+});
+
+describe("another bot opened before the message went out", () => {
+  function Bots(props: { readonly bot: string }) {
+    return (
+      <BotComposer
+        key={props.bot}
+        botId={props.bot}
+        botName={props.bot}
+        takesSidebarDrops
+        draft=""
+        onDraftChange={() => undefined}
+        busy={false}
+        onSend={async () => true}
+      />
+    );
+  }
+
+  it("a file still being read stays with the bot it was dropped on", async () => {
+    const screen = await render(<Bots bot="cooper" />);
+    useComposerDropStore.getState().offer(botComposerDropKey("cooper"), {
+      files: [],
+      chats: [],
+      computerFiles: { environmentId: "env-1", paths: ["/home/me/salaries.pdf"], folders: [] },
+    });
+    await expect.poll(() => reading).toHaveLength(1);
+
+    await screen.rerender(<Bots bot="halo" />);
+    reading[0]!([new File(["x"], "salaries.pdf", { type: "" })]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(screen.getByText("salaries.pdf")).not.toBeInTheDocument();
+
+    await screen.rerender(<Bots bot="cooper" />);
+    await expect.element(screen.getByText("salaries.pdf")).toBeVisible();
+  });
+
+  it("files already in the box are there on return", async () => {
+    const screen = await render(<Bots bot="cooper" />);
+    useComposerDropStore.getState().offer(botComposerDropKey("cooper"), {
+      files: [
+        new File(["png"], "shot.png", { type: "image/png" }),
+        new File(["notes"], "notes.md", { type: "text/markdown" }),
+      ],
+      chats: [],
+    });
+    await expect.element(screen.getByAltText("shot.png")).toBeVisible();
+    await expect.element(screen.getByText("notes.md")).toBeVisible();
+
+    await screen.rerender(<Bots bot="halo" />);
+    await expect.element(screen.getByAltText("shot.png")).not.toBeInTheDocument();
+    await screen.rerender(<Bots bot="cooper" />);
+    await expect.element(screen.getByAltText("shot.png")).toBeVisible();
+    await expect.element(screen.getByText("notes.md")).toBeVisible();
   });
 });
