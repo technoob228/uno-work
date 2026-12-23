@@ -16,6 +16,7 @@ import {
   familyModels,
   FOLLOWS_ACCOUNT_NOTE,
   modelGroupsForRole,
+  planLimitName,
   type PlanNumbers,
   plansInOrder,
   sameRoleRules,
@@ -934,6 +935,18 @@ describe("Needs you is not there by default", () => {
     });
     expect(chosen.home.map((block) => block.type)).toEqual(["threads", "needs-you"]);
     expect(chosen.sidebar).toHaveLength(1);
+  });
+});
+
+describe("a limit's name next to its meter", () => {
+  it("says which models and which period in a few whole words", () => {
+    expect(planLimitName("Gemini · 5-hour")).toBe("Gemini 5-hour");
+    expect(planLimitName("Gemini Models · Weekly")).toBe("Gemini weekly");
+    expect(planLimitName("Claude and GPT models · Weekly")).toBe("Claude/GPT weekly");
+    // Claude's and ChatGPT's own names are already short, and the other way round.
+    for (const own of ["Session", "Weekly", "Weekly · Opus", "Daily · gemini-2.5-pro"]) {
+      expect(planLimitName(own)).toBe(own);
+    }
   });
 });
 

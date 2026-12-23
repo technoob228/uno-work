@@ -22,6 +22,7 @@ import { planUntilText } from "../../planRoom/planRoom.logic";
 import {
   type AiFamily,
   planAccount,
+  planLimitName,
   type YourAiKey,
   type YourAiPlan,
 } from "../../uno2/aiSetup.logic";
@@ -134,22 +135,27 @@ export function PlansLoadingRow() {
   );
 }
 
-/** The plan's limits, as small meters: `5-hour 46%`, `Weekly 71%`. */
+/**
+ * The plan's limits, as small meters: `Weekly 71%`, `Gemini 5-hour 18%`. The
+ * names take the room they need: a cut one doesn't say which limit it is.
+ */
 function PlanLimits(props: { readonly plan: YourAiPlan }) {
   const windows = props.plan.windows.slice(0, 2);
   if (windows.length === 0) return null;
   return (
-    <span className="flex flex-col gap-1" data-testid={`your-ai-limits-${props.plan.key}`}>
+    <span
+      className="grid grid-cols-[auto_5rem_2rem] items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground tabular-nums"
+      data-testid={`your-ai-limits-${props.plan.key}`}
+    >
       {windows.map((window) => (
         <span
           key={window.label}
-          className="flex w-52 items-center gap-2 text-2xs text-muted-foreground tabular-nums"
+          className="contents"
           title={`${window.label}: ${window.usedPercent}% used`}
         >
-          {/* The meter gets ~80 px: at w-36 it was 4 px and 46% read as a dot (night QA 18.12). */}
-          <span className="w-20 shrink-0 truncate">{window.label}</span>
-          <Meter value={window.usedPercent} className="h-1 flex-1" />
-          <span className="w-8 shrink-0 text-right">{window.usedPercent}%</span>
+          <span className="max-w-40 truncate">{planLimitName(window.label)}</span>
+          <Meter value={window.usedPercent} className="h-1" />
+          <span className="text-right">{window.usedPercent}%</span>
         </span>
       ))}
     </span>

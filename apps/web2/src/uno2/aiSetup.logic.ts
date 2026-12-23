@@ -257,6 +257,19 @@ function harnessWindowGroup(label: string): string {
 }
 
 /**
+ * A limit's name short enough to be read whole next to its meter:
+ * "Gemini Models · Weekly" → "Gemini weekly", "Claude and GPT models ·
+ * 5-hour" → "Claude/GPT 5-hour". Others keep their own words.
+ */
+export function planLimitName(label: string): string {
+  const group = harnessWindowGroup(label);
+  const period = label.slice(label.lastIndexOf(" · ") + 3);
+  if (!group || !/^(\d+-hour|weekly|monthly|daily|quota)$/i.test(period)) return label;
+  const models = group.replace(/\s+models$/i, "").replace(/\s+(?:and|&)\s+/gi, "/");
+  return `${models} ${period.toLowerCase()}`;
+}
+
+/**
  * The Antigravity plan's numbers (`PlanLimits.harnesses`, driver
  * `antigravity`) as Home's plan numbers, one entry per account across the
  * computers (the freshest read wins). Its model groups (Gemini, Claude/GPT)
