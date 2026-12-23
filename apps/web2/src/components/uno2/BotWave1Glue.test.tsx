@@ -211,7 +211,7 @@ describe("Wave 1 UI Glue", () => {
 
     // The line under the message box counts the six parts as one job, in one button.
     const lineHtml = renderToStaticMarkup(
-      <BotTaskLine botId="cooper" now={rows} onOpen={() => undefined} />,
+      <BotTaskLine botId="cooper" now={rows} shown={null} onOpen={() => undefined} />,
     );
     expect(lineHtml).toContain("Working on: Аудит 6 сервисов (4 of 6 parts done)");
     expect(lineHtml.match(/<button/g)?.length).toBe(1);

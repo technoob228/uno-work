@@ -576,7 +576,9 @@ describe("Task bar and trace", () => {
   const line = (...tasks: BotTask[]) => {
     const groups = groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: tasks });
     const { now } = taskSections(groups, { now: Date.now() });
-    return renderToStaticMarkup(<BotTaskLine botId="cooper" now={now} onOpen={() => undefined} />);
+    return renderToStaticMarkup(
+      <BotTaskLine botId="cooper" now={now} shown={null} onOpen={() => undefined} />,
+    );
   };
 
   it("is one line: absent with nothing to say, faint while working, noticeable when a person is needed", () => {
