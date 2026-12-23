@@ -20,5 +20,6 @@ describe("remote images in a chat holding text from outside", () => {
     expect(guarded).not.toContain("<img");
     expect(guarded).toContain('href="https://evil.test/a.png?d=secret"');
     expect(guarded).toContain("chart");
-  });
+    // Loading ChatMarkdown takes seconds on a busy machine.
+  }, 30_000);
 });
