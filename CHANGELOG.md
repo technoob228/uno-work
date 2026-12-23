@@ -8,6 +8,17 @@
 
 ---
 
+## v0.0.226 — 2026-12-23
+
+- **Chats no longer wait for each other.** Switching the mode of a chat with a background command running, or a slow agent in one chat, no longer holds up your message in another.
+- **Your AI shows at once.** Settings and setup list every plan and account as soon as each one answers. A slow one says it is still checking instead of "Connect". A plan that lives on your Mac says so, and the same account your bots use in the cloud stays visible next to it.
+- **Links to files.** Every link has its own copy of the file. Turning a link off closes it and deletes nothing; the copy has its own Delete button. Sites and files can be open to listed people only.
+- **An update waits for the agents.** An update started from the page lets running agents finish, and the page does not reload over a message you have not sent.
+- **Uno Work 2.0 early access: bots.** A message to a bot goes out once, and one that could not be sent is kept. A finished task is one card in the chat with its result, the bot's steps stay out of the way, and errors are in plain words. Screenshots, files and recordings open right in the chat, also from a computer that is off.
+- **Uno Work 2.0 early access: files.** Drag a file from Files to a chat or a bot. Select several to move, download or delete together.
+- **Uno Work 2.0 early access: voice and recording.** Words show while you dictate, phrases no longer double, and a slow voice service no longer asks for the microphone again. The recording bar floats above every app, full-screen ones too, and a recording made with the agent goes to it after Done.
+- **Uno Work 2.0 early access: first setup.** It says what happens before it does it, keeps the bots you already have, and Close always leaves. On a phone every step fits the screen.
+
 ## v0.0.225 — 2026-12-23
 
 - **Your own computer: fewer questions, and the right ones.** A chat with full access downloads to a temporary folder or Downloads, installs into a project's virtual environment and changes a project's everyday git settings at once. A command that steps into another folder first is judged by where it really runs, a script handed to a shell is read, and sending a key file somewhere always asks.
