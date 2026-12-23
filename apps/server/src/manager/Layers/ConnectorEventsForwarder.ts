@@ -32,6 +32,8 @@ import { OrchestrationEngineService } from "../../orchestration/Services/Orchest
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ManagerConnectorPendingReplyRepositoryLive } from "../../persistence/Layers/ManagerConnectorPendingReplies.ts";
 import { ManagerConnectorPendingReplyRepository } from "../../persistence/Services/ManagerConnectorPendingReplies.ts";
+import { PersonAsks } from "../../personAsks/PersonAsks.ts";
+import { telegramHasIt } from "../../personAsks/askWords.ts";
 import {
   admitNotification,
   APPROVAL_FALLBACK_DELAY_MS,
@@ -61,6 +63,8 @@ const makeConnectorEventsForwarder = Effect.gen(function* () {
   // Optional: wirings without Slack (tests) keep the /approve text there.
   const slack = Option.getOrNull(yield* Effect.serviceOption(ManagerSlackService));
   const pendingApprovals = yield* ProjectionPendingApprovalRepository;
+  // Optional: where the console already wrote to the person itself.
+  const asks = Option.getOrNull(yield* Effect.serviceOption(PersonAsks));
 
   const trackerRef = yield* Ref.make<NotifyTrackerState>(INITIAL_NOTIFY_TRACKER_STATE);
 
@@ -156,6 +160,8 @@ const makeConnectorEventsForwarder = Effect.gen(function* () {
       if (requestId === null) return;
       yield* Effect.sleep(APPROVAL_FALLBACK_DELAY_MS);
       if (!(yield* isStillPending(notification.threadId, requestId))) return;
+      // The console's own message with the same buttons is there already.
+      if (asks !== null && telegramHasIt(yield* asks.reach(requestId))) return;
       // Their private Telegram chat; no Telegram — their Slack DM (buttons there too).
       const chats = pickPersonChats(
         yield* notifyService.resolveChats({

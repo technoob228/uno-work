@@ -8,6 +8,7 @@ import {
   systemCommandOrigin,
 } from "../../orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
+import { PERSON_HOLD_MS } from "../../personAsks/holdTime.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProviderSessionDirectory } from "../Services/ProviderSessionDirectory.ts";
 import {
@@ -40,6 +41,8 @@ export interface ProviderSessionReaperLiveOptions {
   /** For the assistant's conversations; never below `inactivityThresholdMs`. */
   readonly assistantInactivityThresholdMs?: number;
   readonly activeTurnThresholdMs?: number;
+  /** For a turn that waits for the person's answer; never below `activeTurnThresholdMs`. */
+  readonly personWaitThresholdMs?: number;
   readonly sweepIntervalMs?: number;
 }
 
@@ -62,6 +65,7 @@ const makeProviderSessionReaper = (options?: ProviderSessionReaperLiveOptions) =
       1,
       options?.activeTurnThresholdMs ?? DEFAULT_ACTIVE_TURN_THRESHOLD_MS,
     );
+    const personWaitThresholdMs = options?.personWaitThresholdMs ?? PERSON_HOLD_MS;
     const sweepIntervalMs = Math.max(1, options?.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS);
 
     const sweep = Effect.gen(function* () {
@@ -109,7 +113,12 @@ const makeProviderSessionReaper = (options?: ProviderSessionReaperLiveOptions) =
           .getThreadShellById(binding.threadId)
           .pipe(Effect.map(Option.getOrUndefined));
         if (thread?.session?.activeTurnId != null) {
-          if (idleDurationMs < activeTurnThresholdMs) {
+          // Silent because it waits for the person: they have a day for it.
+          const waitsForPerson = thread.hasPendingApprovals || thread.hasPendingUserInput;
+          const silenceLimitMs = waitsForPerson
+            ? Math.max(activeTurnThresholdMs, personWaitThresholdMs)
+            : activeTurnThresholdMs;
+          if (idleDurationMs < silenceLimitMs) {
             yield* Effect.logDebug("provider.session.reaper.skipped-active-turn", {
               threadId: binding.threadId,
               activeTurnId: thread.session.activeTurnId,
@@ -184,7 +193,7 @@ const makeProviderSessionReaper = (options?: ProviderSessionReaperLiveOptions) =
             provider: binding.provider,
             activeTurnId,
             idleDurationMs,
-            activeTurnThresholdMs,
+            activeTurnThresholdMs: silenceLimitMs,
           });
           reapedCount += 1;
           continue;

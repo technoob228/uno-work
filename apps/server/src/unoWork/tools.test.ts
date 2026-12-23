@@ -52,6 +52,8 @@ import {
   type UnoWorkTool,
   type UnoWorkToolDeps,
 } from "./tools.ts";
+import type { ApprovalPlace } from "../personAsks/askWords.ts";
+import { allowOnly } from "../personAsks/restore.ts";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -119,6 +121,8 @@ interface Recorded {
   createdBoxInputs: Array<Record<string, unknown>>;
   appPanel: Array<{ url: string; name: string }>;
   told: string[];
+  /** What a restarted daemon would run on a late Allow. */
+  replays: Array<{ tool: string; args: Record<string, unknown> | undefined }>;
   later: Array<(outcome: "approved" | "denied" | "timeout") => Effect.Effect<void>>;
 }
 
@@ -126,6 +130,7 @@ function makeDeps(
   options: {
     runtimeMode?: RuntimeMode;
     approval?: "approved" | "denied" | "timeout" | "queued";
+    place?: ApprovalPlace;
     agentAccess?: "off" | "read" | "manage";
     computePool?: {
       readonly plan: string;
@@ -163,6 +168,7 @@ function makeDeps(
   tempDirs.push(home);
   const recorded: Recorded = {
     approvals: [],
+    replays: [],
     actions: [],
     inbox: [],
     bridge: [],
@@ -206,9 +212,11 @@ function makeDeps(
         recorded.bridge.push(input);
         return { status: 200, body: { ok: true } };
       }),
-    requestApproval: ({ later, ...input }) =>
+    requestApproval: ({ later, args, onQueued, ...input }) =>
       Effect.sync(() => {
         recorded.approvals.push(input);
+        recorded.replays.push({ tool: input.tool, args });
+        if (options.place) onQueued?.(options.place);
         if (later) recorded.later.push(later);
         return options.approval ?? "approved";
       }),
@@ -1066,6 +1074,56 @@ describe("approval gate", () => {
     expect(recorded.actions).toEqual([{ appId: "manifest:notes", action: "publish" }]);
     expect(recorded.told).toHaveLength(1);
     expect(recorded.told[0]).toContain("allowed");
+  });
+
+  it("says where the person can answer, and keeps the call for a restart", async () => {
+    const { deps, recorded } = makeDeps({
+      runtimeMode: "approval-required",
+      approval: "queued",
+      place: {
+        reach: { telegram: "not_linked", consoleUrl: "https://console.example/asks/1" },
+        startedFrom: "Laptop",
+        messaged: false,
+        onlyInApp: false,
+      },
+    });
+    const result = await run("app_show_on_internet", deps, { appId: "notes" });
+    expect(JSON.stringify(result)).toContain("https://console.example/asks/1");
+    expect(JSON.stringify(result)).not.toContain("Inbox");
+    expect(recorded.replays).toEqual([{ tool: "app_show_on_internet", args: { appId: "notes" } }]);
+  });
+
+  it("a replay is allowed exactly what the person read", async () => {
+    const call = {
+      tool: "app_stop",
+      title: "Stop “Notes”",
+      detail: null,
+      sensitive: false,
+      askerName: "Build notes",
+      inboxItemId: null,
+      replay: null,
+      queued: true,
+    };
+    const same = makeDeps({ runtimeMode: "approval-required" });
+    const allowed = allowOnly(call);
+    await run(
+      "app_stop",
+      { ...same.deps, requestApproval: allowed.requestApproval },
+      { appId: "notes" },
+    );
+    expect(same.recorded.actions).toEqual([{ appId: "manifest:notes", action: "stop" }]);
+    expect(allowed.changed()).toBe(false);
+
+    const other = makeDeps({ runtimeMode: "approval-required" });
+    const refused = allowOnly({ ...call, title: "Stop “Shop”" });
+    const result = await run(
+      "app_stop",
+      { ...other.deps, requestApproval: refused.requestApproval },
+      { appId: "notes" },
+    );
+    expect(result._tag).toBe("Failure");
+    expect(other.recorded.actions).toEqual([]);
+    expect(refused.changed()).toBe(true);
   });
 
   it("a late Decline tells the chat and runs nothing", async () => {

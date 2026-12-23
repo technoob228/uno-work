@@ -261,6 +261,9 @@ import {
   managerTokensRevokeRouteLayer,
 } from "./manager/http.ts";
 import { ManagerAssistantBootstrapLive, ManagerLayerLive } from "./manager/runtimeLayer.ts";
+import { HarnessAsksLive } from "./personAsks/harnessAsks.ts";
+import { PersonAsksLive } from "./personAsks/PersonAsks.ts";
+import { PersonAsksRestoreLive } from "./personAsks/restoreLive.ts";
 import { CloneIdentityRotationLive } from "./cloneIdentity.ts";
 import { AiProviderKeysLive } from "./aiProviders/AiProviderKeys.ts";
 import {
@@ -599,6 +602,8 @@ const RuntimeCoreDependenciesLive = ReactorLayerLive.pipe(
       // Automations: pulls this computer's queue of events from the console
       // (machine token, long-poll) and wakes the assistant for each one.
       AutomationEventLoopLive,
+      // What the chats' harnesses ask the person, on their other devices too.
+      HarnessAsksLive,
       // Chat-copy (worktree) cleanup; sits below the reactors so the provider
       // command reactor can bring a removed copy back on the next message.
       WorktreeCleanupLive,
@@ -612,7 +617,11 @@ const RuntimeCoreDependenciesLive = ReactorLayerLive.pipe(
     // post through it) and above orchestration (it listens to the events).
     // Above the manager layer: a chat whose assistant reports its outcome
     // gets no "Finished" item of its own (AssistantPushService).
-    InboxServiceLive.pipe(Layer.provideMerge(ManagerLayerLive)),
+    // Requests to the person across the account (personAsks/) are below the
+    // manager layer: its messenger buttons and theirs must not double.
+    InboxServiceLive.pipe(
+      Layer.provideMerge(ManagerLayerLive.pipe(Layer.provideMerge(PersonAsksLive))),
+    ),
   ),
   // Core Services
   Layer.provideMerge(CheckpointingLayerLive),
@@ -997,6 +1006,8 @@ export const makeServerLayer = Layer.unwrap(
       httpListeningLayer,
       runtimeStateLayer,
       tailscaleServeLayer,
+      // Requests from before a restart: needs the tools the routes use.
+      PersonAsksRestoreLive,
     );
 
     return serverApplicationLayer.pipe(

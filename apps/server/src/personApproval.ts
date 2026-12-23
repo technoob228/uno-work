@@ -17,7 +17,11 @@
  *   ("waiting for your Allow") instead of holding it — so messages to an
  *   assistant don't queue behind it. The request stays open
  *   {@link APPROVAL_HOLD_MS}; the late answer runs the step (`onLate`) and
- *   tells the chat.
+ *   tells the chat;
+ * - with "requests to the person" on for the account ({@link PersonAsks}) the
+ *   request is also in the console, in Uno's Telegram and on the person's
+ *   other devices. Answered in two places, the console's answer counts. A
+ *   restart of the daemon keeps it (personAsks/restore.ts).
  *
  * @module personApproval
  */
@@ -29,7 +33,7 @@ import {
   type BrowserBridgeRequestContext,
 } from "@t3tools/contracts";
 import { UNO_WORK_NOTE_PREFIX } from "@t3tools/shared/secretRequestCopy";
-import { Effect, Option } from "effect";
+import { Deferred, Effect, Option } from "effect";
 
 import {
   BrowserBridge,
@@ -45,6 +49,10 @@ import { toolApprovalButtons } from "./manager/connectorButtons.ts";
 import { detectReplyLanguage } from "./manager/connectorReplyText.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
+import type { AskReplay } from "./personAsks/askStore.ts";
+import { telegramHasIt, whereToAnswer, type ApprovalPlace } from "./personAsks/askWords.ts";
+import { PERSON_HOLD_MS } from "./personAsks/holdTime.ts";
+import { PersonAsks, type PersonAsksShape } from "./personAsks/PersonAsks.ts";
 
 /**
  * How long the call itself waits while a window is open: below the 300 s an
@@ -52,7 +60,19 @@ import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnap
  */
 export const APPROVAL_SYNC_WAIT_MS = 120_000;
 /** How long an unanswered request stays open for the person. */
-export const APPROVAL_HOLD_MS = 30 * 60_000;
+export const APPROVAL_HOLD_MS = PERSON_HOLD_MS;
+/**
+ * The same for a call that has to wait for the answer itself (no `onLate`):
+ * within the 31 minutes a harness gives an MCP call.
+ */
+export const APPROVAL_CALL_HOLD_MS = 30 * 60_000;
+/**
+ * A window is open here: the person may be about to press Allow, so the rest
+ * of the account hears about the request only if it still waits after this.
+ */
+export const ANSWER_HERE_FIRST_MS = 8_000;
+/** The agent's "it waits, answer there" needs the console's word; no longer than this. */
+const PLACE_WAIT_MS = 15_000;
 
 /** Inbox rows of open approvals → the request they answer (Allow / Decline on the row). */
 const requestByInboxItem = new Map<string, string>();
@@ -71,9 +91,28 @@ export interface PersonApprovalInput {
   readonly context?: BrowserBridgeRequestContext | undefined;
   /**
    * What happens when the person answers after the call returned `queued`.
-   * Absent: the call waits up to {@link APPROVAL_HOLD_MS} itself.
+   * Absent: the call waits up to {@link APPROVAL_CALL_HOLD_MS} itself.
    */
   readonly onLate?: (outcome: LateToolApprovalOutcome) => Effect.Effect<void>;
+  /** How to run the call again after a daemon restart. Absent: it can't be. */
+  readonly replay?: AskReplay | null;
+  /** Called before `queued` returns: where the person can answer. */
+  readonly onQueued?: (place: ApprovalPlace) => void;
+  /** A request from before a restart: its id, its Inbox row, the time it has left. */
+  readonly restored?: {
+    readonly requestId: string;
+    readonly inboxItemId: string | null;
+    readonly holdMs: number;
+  };
+}
+
+export interface PersonApprovalServices {
+  readonly inbox: InboxServiceShape | null;
+  readonly notify: ConnectorNotifyServiceShape | null;
+  /** Absent: requests stay on this computer. */
+  readonly asks?: PersonAsksShape | null;
+  /** Tests: {@link ANSWER_HERE_FIRST_MS}. */
+  readonly answerHereFirstMs?: number;
 }
 
 /** "Ada asks: Publish the site — open Uno Work to Allow." */
@@ -88,7 +127,11 @@ export function approvalButtonsText(title: string, detail: string | undefined): 
 }
 
 /** What the model reads when the call returned before the person answered. */
-export function queuedApprovalMessage(title: string): string {
+export function queuedApprovalMessage(title: string, place?: ApprovalPlace | null): string {
+  const where = place ? whereToAnswer(place) : null;
+  if (where !== null) {
+    return `"${title}" waits for the person's Allow. ${where} End your turn now with one or two short lines. The request stays open for 24 hours; when they answer, Uno Work runs it and you get a message with the result — don't retry or work around it.`;
+  }
   return `"${title}" waits for the person's Allow (asked in Uno Work, their Inbox and messenger). End your turn now with one short line, e.g. "Waiting for your Allow". When they answer, Uno Work runs it and you get a message with the result — don't retry or work around it.`;
 }
 
@@ -104,7 +147,7 @@ export function lateApprovalNote(
     case "denied":
       return `${UNO_WORK_NOTE_PREFIX}The person declined "${title}". Don't retry or work around it; ask what they'd like instead, in one short line.`;
     case "timeout":
-      return `${UNO_WORK_NOTE_PREFIX}Nobody allowed "${title}" within ${Math.round(APPROVAL_HOLD_MS / 60_000)} minutes, so it was not done. Tell the person in one short line; ask again only if they want it.`;
+      return `${UNO_WORK_NOTE_PREFIX}Nobody allowed "${title}" within ${Math.round(APPROVAL_HOLD_MS / 3_600_000)} hours, so it was not done. Tell the person in one short line; ask again only if they want it.`;
   }
 }
 
@@ -136,16 +179,22 @@ export const tellChat = (
     });
   }).pipe(Effect.ignoreCause({ log: true }));
 
+const ASK_STATUS_OF = { approved: "allowed", denied: "declined", timeout: "expired" } as const;
+const OUTCOME_OF = {
+  allowed: "approved",
+  declined: "denied",
+  expired: "timeout",
+  withdrawn: "timeout",
+} as const;
+
 /**
- * Ask the person (card + Inbox + messenger when nobody looks). Inbox and
- * messenger are optional services: a wiring without them still asks.
+ * Ask the person (card + Inbox + messenger when nobody looks, and everywhere
+ * else the account reaches them). Inbox, messenger and the account's requests
+ * are optional services: a wiring without them still asks.
  */
 export const askPersonApproval = (
   input: PersonApprovalInput,
-  services?: {
-    readonly inbox: InboxServiceShape | null;
-    readonly notify: ConnectorNotifyServiceShape | null;
-  },
+  services?: PersonApprovalServices,
 ): Effect.Effect<ToolApprovalOutcome, never, BrowserBridge> =>
   Effect.gen(function* () {
     const bridge = yield* BrowserBridge;
@@ -157,63 +206,185 @@ export const askPersonApproval = (
       services !== undefined
         ? services.notify
         : Option.getOrNull(yield* Effect.serviceOption(ConnectorNotifyService));
+    const threadId = input.threadId;
+    const asks =
+      threadId === null
+        ? null
+        : services !== undefined
+          ? (services.asks ?? null)
+          : Option.getOrNull(yield* Effect.serviceOption(PersonAsks));
+    const restored = input.restored;
 
     const item =
-      inbox === null
-        ? null
-        : yield* inbox
-            .post({
-              kind: "agent.approval",
-              source: {
-                kind: input.inboxSource.kind,
-                id: input.inboxSource.id,
-                name: input.askerName,
-                icon: null,
-              },
-              title: input.title,
-              body: input.detail ?? null,
-              open: input.threadId === null ? null : { kind: "thread", threadId: input.threadId },
-              groupKey: null,
-            })
-            .pipe(
-              Effect.map((posted) => posted.id),
-              Effect.orElseSucceed(() => null),
-            );
+      restored !== undefined
+        ? restored.inboxItemId
+        : inbox === null
+          ? null
+          : yield* inbox
+              .post({
+                kind: "agent.approval",
+                source: {
+                  kind: input.inboxSource.kind,
+                  id: input.inboxSource.id,
+                  name: input.askerName,
+                  icon: null,
+                },
+                title: input.title,
+                body: input.detail ?? null,
+                open: threadId === null ? null : { kind: "thread", threadId },
+                groupKey: null,
+              })
+              .pipe(
+                Effect.map((posted) => posted.id),
+                Effect.orElseSucceed(() => null),
+              );
     const settleRow = Effect.suspend(() => {
       if (item === null) return Effect.void;
       requestByInboxItem.delete(item);
-      return inbox!.update({ action: "read", ids: [item] }).pipe(Effect.ignore);
+      return inbox === null
+        ? Effect.void
+        : inbox.update({ action: "read", ids: [item] }).pipe(Effect.ignore);
     });
 
     // Nobody looking: ask where the person is — Allow / Deny buttons in
     // their Telegram or Slack (a plain "open Uno Work" line in Uno's bot).
     // The buttons need the request id, so the message goes once it exists.
-    const askMessenger =
-      !(yield* bridge.hasSubscribers) && notify !== null && input.threadId !== null ? notify : null;
+    const nobodyLooks = !(yield* bridge.hasSubscribers);
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
     let requestIdSeen: string | null = null;
+    /** A message with buttons went (or is going) out / the person really got it. */
+    let messaged = false;
+    let delivered = false;
     const retireButtons = Effect.suspend(() =>
-      askMessenger === null || requestIdSeen === null
+      notify === null || requestIdSeen === null || !messaged
         ? Effect.void
-        : askMessenger.retireButtons(requestIdSeen),
+        : notify.retireButtons(requestIdSeen),
     );
-    const messageThePerson = (requestId: string) => {
-      if (askMessenger === null || input.threadId === null) return;
+    const holdMs =
+      restored?.holdMs ?? (input.onLate === undefined ? APPROVAL_CALL_HOLD_MS : APPROVAL_HOLD_MS);
+    const messageThePerson = (requestId: string, options?: { readonly ownBotOnly: true }) => {
+      if (notify === null || threadId === null) return Effect.succeed(null);
+      messaged = true;
       const language = detectReplyLanguage(`${input.title}\n${input.detail ?? ""}`, null);
-      runFork(
-        askMessenger
-          .sendToPerson({
-            threadId: ThreadId.make(input.threadId),
-            text: approvalButtonsText(input.title, input.detail),
-            textWithoutButtons: approvalMessengerText(input.askerName, input.title),
-            buttons: toolApprovalButtons(requestId, language),
-            buttonsTtlMs: APPROVAL_HOLD_MS,
-            language,
-            approval: true,
-          })
-          .pipe(Effect.ignore),
-      );
+      return notify
+        .sendToPerson({
+          threadId: ThreadId.make(threadId),
+          text: approvalButtonsText(input.title, input.detail),
+          textWithoutButtons: approvalMessengerText(input.askerName, input.title),
+          buttons: toolApprovalButtons(requestId, language),
+          buttonsTtlMs: holdMs,
+          language,
+          approval: true,
+          ...(options?.ownBotOnly ? { ownBotOnly: true } : {}),
+        })
+        .pipe(
+          Effect.tap((sent) =>
+            Effect.sync(() => {
+              delivered ||= sent.delivered > 0;
+            }),
+          ),
+          Effect.orElseSucceed(() => null),
+        );
     };
+
+    /** The app does the step on Allow: an Allow from elsewhere can't. */
+    const onlyInApp = input.clientAction !== undefined;
+    /** On disk (or nowhere, without the service): from then on it can be closed. */
+    const remembered = yield* Deferred.make<void>();
+    const told = yield* Deferred.make<void>();
+    let over = false;
+
+    /** The request goes out: through the console when the account has it there. */
+    const tellThePerson = (requestId: string) =>
+      Effect.gen(function* () {
+        // Known from before the restart: whoever restores it keeps it filed.
+        if (restored !== undefined) return;
+        if (asks === null || threadId === null) {
+          if (nobodyLooks) yield* messageThePerson(requestId);
+          return;
+        }
+        yield* asks.remember({
+          key: requestId,
+          source: "tool",
+          kind: onlyInApp ? "question" : "approval",
+          threadId,
+          title: input.title,
+          detail: input.detail ?? null,
+          holdMs,
+          call: {
+            tool: input.tool,
+            title: input.title,
+            detail: input.detail ?? null,
+            sensitive: input.sensitive,
+            askerName: input.askerName,
+            inboxItemId: item,
+            replay: onlyInApp ? null : (input.replay ?? null),
+            queued: false,
+          },
+        });
+        yield* Deferred.succeed(remembered, undefined);
+        const account = yield* asks.availability;
+        if (account !== "on") {
+          const sent = nobodyLooks && !over ? yield* messageThePerson(requestId) : null;
+          // No network: the console hears about it when it is back.
+          if (account === "unknown") {
+            yield* asks.send(requestId, { sentByOwnBot: sent?.via === "telegram" });
+          }
+          return;
+        }
+        if (!nobodyLooks && (yield* asks.startedFrom(threadId)) === null) {
+          yield* Effect.sleep(services?.answerHereFirstMs ?? ANSWER_HERE_FIRST_MS);
+        }
+        if (over) return;
+        // The person's own bot speaks for itself; Uno's bot leaves it to it then.
+        const own = nobodyLooks ? yield* messageThePerson(requestId, { ownBotOnly: true }) : null;
+        const sentByOwnBot = own?.via === "telegram";
+        messaged = sentByOwnBot;
+        yield* asks.send(requestId, { sentByOwnBot });
+        const reach = yield* asks.reach(requestId);
+        if (nobodyLooks && !over && !sentByOwnBot && !telegramHasIt(reach)) {
+          const sent = yield* messageThePerson(requestId);
+          // The console needn't try Telegram again.
+          if (sent?.via === "telegram") yield* asks.send(requestId, { sentByOwnBot: true });
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("approval: telling the person failed").pipe(
+            Effect.annotateLogs({ tool: input.tool, cause }),
+          ),
+        ),
+        Effect.andThen(Deferred.succeed(remembered, undefined)),
+        Effect.andThen(Deferred.succeed(told, undefined)),
+      );
+
+    const placeNow = (requestId: string) =>
+      Effect.gen(function* () {
+        if (asks === null || threadId === null) return null;
+        const startedFrom = yield* asks.startedFrom(threadId);
+        const account = yield* asks.availability;
+        if (account !== "off" || startedFrom !== null) yield* Deferred.await(told);
+        const reach = account === "off" ? null : yield* asks.reach(requestId);
+        return { reach, startedFrom, messaged: delivered, onlyInApp } satisfies ApprovalPlace;
+      }).pipe(
+        Effect.timeoutOption(PLACE_WAIT_MS),
+        Effect.map(Option.getOrNull),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+
+    /** Closes it everywhere; the console's answer counts when it was first. */
+    const settle = (outcome: LateToolApprovalOutcome, willRun: boolean) =>
+      Effect.gen(function* () {
+        over = true;
+        yield* Effect.andThen(settleRow, retireButtons);
+        if (asks === null || requestIdSeen === null) return outcome;
+        yield* Deferred.await(remembered);
+        if (willRun && outcome === "approved") yield* asks.started(requestIdSeen);
+        const final = OUTCOME_OF[yield* asks.close(requestIdSeen, ASK_STATUS_OF[outcome])];
+        if (willRun && outcome === "approved" && final !== "approved") {
+          yield* asks.finished(requestIdSeen);
+        }
+        return final;
+      });
 
     const onLate = input.onLate;
     const outcome = yield* bridge.requestToolApproval(
@@ -223,25 +394,44 @@ export const askPersonApproval = (
         ...(input.detail ? { detail: input.detail } : {}),
         sensitive: input.sensitive,
         ...(input.clientAction ? { clientAction: input.clientAction } : {}),
+        ...(restored ? { requestId: restored.requestId } : {}),
         onRequestId: (requestId) => {
           if (item !== null) requestByInboxItem.set(item, requestId);
           requestIdSeen = requestId;
-          messageThePerson(requestId);
+          runFork(tellThePerson(requestId));
         },
         ...(onLate === undefined
-          ? { timeoutMs: APPROVAL_HOLD_MS }
+          ? { timeoutMs: holdMs }
           : {
               late: {
-                syncWaitMs: APPROVAL_SYNC_WAIT_MS,
-                holdMs: APPROVAL_HOLD_MS,
+                syncWaitMs: restored ? 0 : APPROVAL_SYNC_WAIT_MS,
+                holdMs,
                 onLateOutcome: (late) =>
-                  settleRow.pipe(Effect.andThen(retireButtons), Effect.andThen(onLate(late))),
+                  settle(late, true).pipe(
+                    Effect.flatMap((final) =>
+                      onLate(final).pipe(
+                        Effect.ensuring(
+                          asks !== null && final === "approved" && requestIdSeen !== null
+                            ? asks.finished(requestIdSeen)
+                            : Effect.void,
+                        ),
+                      ),
+                    ),
+                  ),
               },
             }),
       },
       input.context,
     );
-    if (outcome !== "queued") yield* Effect.andThen(settleRow, retireButtons);
+    if (outcome !== "queued") return yield* settle(outcome, false);
+    if (asks !== null && requestIdSeen !== null) {
+      yield* Deferred.await(remembered);
+      yield* asks.updateCall(requestIdSeen, { queued: true });
+      if (input.onQueued !== undefined) {
+        const place = yield* placeNow(requestIdSeen);
+        if (place !== null) input.onQueued(place);
+      }
+    }
     return outcome;
   });
 

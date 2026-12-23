@@ -243,8 +243,8 @@ describe("hermesPermissionWaitMs", () => {
   it("waits as long as this Hermes does, and ends first", () => {
     assert.strictEqual(hermesPermissionWaitMs("0.19.0"), 55_000);
     assert.strictEqual(hermesPermissionWaitMs(undefined), 55_000);
-    assert.strictEqual(hermesPermissionWaitMs("0.21.5"), 1_795_000);
-    assert.strictEqual(hermesPermissionWaitMs("1.0.0"), 1_795_000);
+    assert.strictEqual(hermesPermissionWaitMs("0.21.5"), 86_395_000);
+    assert.strictEqual(hermesPermissionWaitMs("1.0.0"), 86_395_000);
   });
 });
 

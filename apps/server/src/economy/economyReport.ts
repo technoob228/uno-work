@@ -331,6 +331,29 @@ export function earliestFuture(times: ReadonlyArray<string>, now: number): strin
  * Сколько ходов агента идёт сейчас: диалоги со статусом running в проекции,
  * у которых есть живая сессия адаптера.
  */
+/**
+ * A turn that waits for the person's Allow or answer and has been silent this
+ * long doesn't keep the computer awake: it goes on waiting asleep, and the
+ * answer wakes it.
+ */
+export const PARKED_TURN_MS = 2 * 60 * 60 * 1_000;
+
+export function isParkedTurn(
+  input: {
+    readonly waitsForPerson: boolean;
+    readonly lastEventMs: number | undefined;
+    readonly backgroundTaskCount: number;
+  },
+  nowMs: number,
+): boolean {
+  return (
+    input.waitsForPerson &&
+    input.backgroundTaskCount === 0 &&
+    input.lastEventMs !== undefined &&
+    nowMs - input.lastEventMs >= PARKED_TURN_MS
+  );
+}
+
 export function countRunningTurns(
   liveThreadIds: ReadonlyArray<string>,
   runningThreadIds: ReadonlyArray<string>,
