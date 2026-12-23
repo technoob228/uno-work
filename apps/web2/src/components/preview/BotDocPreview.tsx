@@ -224,8 +224,8 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
   const toggleTitle =
     meta.docKind === "html"
       ? sourceView
-        ? "Edit"
-        : "Preview only"
+        ? "Preview only"
+        : "Source"
       : meta.docKind === "code"
         ? sourceView
           ? "Edit"
@@ -234,7 +234,7 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
           ? "Document"
           : "Source";
 
-  const showEyeIcon = meta.docKind === "html" || meta.docKind === "code" ? !sourceView : sourceView;
+  const showEyeIcon = meta.docKind === "code" ? !sourceView : sourceView;
 
   return (
     <div
@@ -554,7 +554,7 @@ export function BotDocNativeBody({
             file={file}
             docId={bufferKey}
             value={liveContent}
-            previewOnly={sourceView}
+            previewOnly={!sourceView}
             codeFits={codeFits}
             onChange={handleDraftChange}
           />

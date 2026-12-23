@@ -105,6 +105,9 @@ interface Pending {
   readonly quoted: boolean;
 }
 
+/** `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"` (not `1<<2`). */
+const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][\w.-]*))/y;
+
 /**
  * The body of a `$(`…`)` starting at `start` (just past the `(`): its end
  * index (at the closing `)`), or -1 when it never closes.
@@ -112,10 +115,43 @@ interface Pending {
 function matchParen(source: string, start: number): number {
   let depth = 1;
   let i = start;
+  const docs: Array<Pending> = [];
   while (i < source.length) {
     const c = source[i]!;
     if (c === "\\") {
       i += 2;
+      continue;
+    }
+    // A heredoc's text is data: an apostrophe or a bracket in it closes nothing.
+    if (c === "<" && source.startsWith("<<<", i)) {
+      i += 3;
+      continue;
+    }
+    if (c === "<") {
+      HEREDOC.lastIndex = i;
+      const doc = HEREDOC.exec(source);
+      if (doc !== null) {
+        docs.push({
+          delimiter: doc[2] ?? doc[3] ?? doc[4]!,
+          stripTabs: doc[1] === "-",
+          quoted: true,
+        });
+        i += doc[0].length;
+        continue;
+      }
+    }
+    if (c === "\n" && docs.length > 0) {
+      i += 1;
+      for (const doc of docs.splice(0)) {
+        let closed = false;
+        while (!closed) {
+          if (i >= source.length) return -1;
+          const end = source.indexOf("\n", i);
+          const line = source.slice(i, end < 0 ? source.length : end);
+          i = end < 0 ? source.length : end + 1;
+          closed = (doc.stripTabs ? line.replace(/^\t+/, "") : line) === doc.delimiter;
+        }
+      }
       continue;
     }
     if (c === "'") {
