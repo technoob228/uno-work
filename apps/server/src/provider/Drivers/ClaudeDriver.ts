@@ -50,6 +50,7 @@ import {
   migrateUnoCreditsConsent,
 } from "./claudeUnoCreditsMigration.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
+import { makeClaudeSignInTrace } from "../signInTrace.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -380,6 +381,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
         Effect.provideService(Path.Path, path),
       );
 
+      const configDir = claudeConfigDir({
+        homePath: effectiveConfig.homePath,
+        environment: processEnv,
+      });
+      const signInTrace = makeClaudeSignInTrace({
+        credentialsFile: path.join(configDir, ".credentials.json"),
+        // With a config dir of its own Claude Code keeps `.claude.json` in it.
+        stateFile: processEnv.CLAUDE_CONFIG_DIR?.trim()
+          ? path.join(configDir, ".claude.json")
+          : path.join(path.dirname(configDir), ".claude.json"),
+      });
       const snapshot = yield* makeManagedServerProvider<ClaudeSettings>({
         getSettings: Effect.succeed(effectiveConfig),
         streamSettings: Stream.never,
@@ -387,6 +399,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
         initialSnapshot: (settings) => stampIdentity(makePendingClaudeProvider(settings)),
         checkProvider,
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
+        signInWatch: { trace: Effect.promise(signInTrace) },
       }).pipe(
         Effect.mapError(
           (cause) =>
