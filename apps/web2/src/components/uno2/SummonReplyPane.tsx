@@ -32,8 +32,10 @@ import {
 } from "react";
 
 import { cn } from "~/lib/utils";
+import { extractSentFiles } from "../../uno2/botMessageFiles";
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
 import { BotCards } from "./BotCards";
+import { SentBotFiles } from "./SentBotFiles";
 import type { JarvisRichCard } from "./jarvisContract";
 import type { SummonStepView } from "./SummonActions";
 import { plainCompactLine, SummonCompactText } from "./SummonCompactText";
@@ -240,6 +242,7 @@ export function SummonReplyPane(props: {
   const question = reply
     ? (reply.transcript ?? reply.prompt ?? null)
     : (props.exchangeUserMessage?.text ?? null);
+  const asked = extractSentFiles(question ?? "");
   const openTargetBotId = reply?.delegatedBotId ?? props.activeBotId;
   const openWork =
     openTargetBotId && props.summonBridge
@@ -297,15 +300,16 @@ export function SummonReplyPane(props: {
       className="summon-scroll flex flex-col gap-1.5 overflow-y-auto overscroll-contain px-3.5 pt-2 pb-2.5 select-text"
       data-testid="summon-reply-pane"
     >
-      {question ? (
+      {asked.text ? (
         <p
           className="truncate text-xs text-muted-foreground"
-          title={question}
+          title={asked.text}
           data-testid="summon-user-bubble"
         >
-          {question}
+          {asked.text}
         </p>
       ) : null}
+      {asked.files.length > 0 ? <SentBotFiles files={asked.files} small /> : null}
 
       {waitingLine ? (
         <p

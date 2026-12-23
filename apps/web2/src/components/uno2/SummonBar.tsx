@@ -35,6 +35,7 @@ import { isElectron } from "../../env";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { isMicDenied } from "../../hooks/dictationDraft";
 import { useDictation, isDictationSupported } from "../../hooks/useDictation";
+import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
 import {
@@ -118,6 +119,8 @@ import { TextAction } from "./uno2Layout";
 import { useReportSummonProjectRoot } from "./useReportSummonProjectRoot";
 import { takeOpensEyes, turnLooksAtScreen, useSummonEyes } from "./useSummonEyes";
 import type { ScreenPicture } from "./summonScreenSummary";
+import { BotAttachmentChips } from "./BotAttachmentChips";
+import { useSummonFiles } from "./useSummonFiles";
 import { dropQuickBarVoice, keepQuickBarVoice } from "./quickBarVoice";
 import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
@@ -610,6 +613,7 @@ export function SummonBar() {
     [activeBotId, bots, capturedScreen, grabScreenForTurn, runJarvisTurn, summonBridge],
   );
 
+  const files = useSummonFiles(sendToBot);
   const sendToBotRef = useRef(sendToBot);
   sendToBotRef.current = sendToBot;
 
@@ -1292,13 +1296,13 @@ export function SummonBar() {
         dictation.stop();
         return;
       }
-      void sendToBot(draft);
+      void files.sendWithFiles(draft);
     }
   };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    void sendToBot(draft);
+    void files.sendWithFiles(draft);
   };
 
   const handleChooseCardOption = useCallback(
@@ -1339,7 +1343,8 @@ export function SummonBar() {
     }
   };
 
-  const canSend = !sending && dictation.state !== "transcribing" && draft.trim().length > 0;
+  const hasContent = draft.trim().length > 0 || files.items.length > 0;
+  const canSend = !sending && dictation.state !== "transcribing" && hasContent;
 
   // The reply column opens only when there is something to read in it.
   const hasExchange =
@@ -1428,7 +1433,10 @@ export function SummonBar() {
   return (
     <div ref={containerRef} className="w-full p-2 select-none">
       <div
-        className="summon-card drag-region mx-auto flex w-full flex-col overflow-hidden"
+        className={cn(
+          "summon-card drag-region mx-auto flex w-full flex-col overflow-hidden",
+          files.dragging && "ring-2 ring-primary/50",
+        )}
         style={{ maxWidth: pillTargetWidth }}
         data-expanded={isExpanded ? "true" : "false"}
         data-listening={isListening ? "true" : "false"}
@@ -1499,7 +1507,7 @@ export function SummonBar() {
             dictationSupported={dictationSupported}
             isListening={isListening}
             isTranscribing={isTranscribing}
-            hasDraft={draft.trim().length > 0 && !isListening}
+            hasDraft={hasContent && !isListening}
             canSend={canSend}
             sending={sending}
             micMissing={micRefused}
@@ -1517,6 +1525,15 @@ export function SummonBar() {
             onToggleMore={() => setPickerOpen((prev) => !prev)}
           />
         </form>
+
+        {files.items.length > 0 ? (
+          <div
+            className="flex flex-wrap items-end gap-1.5 px-3.5 pb-2"
+            data-testid="summon-attachments"
+          >
+            <BotAttachmentChips items={files.items} onRemove={files.remove} />
+          </div>
+        ) : null}
 
         {statusError ? (
           <div
