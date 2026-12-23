@@ -1,5 +1,10 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Option, Scheduler } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Scheduler } from "effect";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -168,4 +173,56 @@ layer("NodeSqliteClient statement cache", (it) => {
     fail = false;
     assert.equal(cache.get("x", prepare), "x");
   });
+});
+
+it.effect(
+  "a transaction that cannot begin says why, not that there is nothing to roll back",
+  () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uno-sqlite-locked-"));
+    const filename = path.join(dir, "state.sqlite");
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE entries(id INTEGER PRIMARY KEY)`;
+      const write = sql.withTransaction(sql`INSERT INTO entries(id) VALUES (1)`);
+
+      const other = new DatabaseSync(filename);
+      other.exec("BEGIN IMMEDIATE");
+      const locked = yield* Effect.exit(write);
+      other.exec("ROLLBACK");
+      other.close();
+
+      assert.isTrue(Exit.isFailure(locked));
+      if (Exit.isFailure(locked)) assert.match(Cause.pretty(locked.cause), /database is locked/);
+      yield* write;
+      assert.lengthOf(yield* sql`SELECT id FROM entries`, 1);
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename })),
+      Effect.ensuring(Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))),
+    );
+  },
+);
+
+layer("NodeSqliteClient failed commit", (it) => {
+  it.effect("leaves nothing open: what is written next stays", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* sql`CREATE TABLE chats(id INTEGER PRIMARY KEY)`;
+      yield* sql`
+        CREATE TABLE lines(
+          chat INTEGER REFERENCES chats(id) DEFERRABLE INITIALLY DEFERRED
+        )
+      `;
+      // Refused at COMMIT only, as a full disk is.
+      const refused = yield* Effect.exit(
+        sql.withTransaction(sql`INSERT INTO lines(chat) VALUES (404)`),
+      );
+      assert.isTrue(Exit.isFailure(refused));
+
+      yield* sql`INSERT INTO chats(id) VALUES (1)`;
+      yield* sql.withTransaction(sql`INSERT INTO chats(id) VALUES (2)`);
+      assert.deepEqual(yield* sql`SELECT id FROM chats ORDER BY id`, [{ id: 1 }, { id: 2 }]);
+      assert.lengthOf(yield* sql`SELECT chat FROM lines`, 0);
+    }),
+  );
 });

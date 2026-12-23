@@ -4,8 +4,9 @@ import { Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
+import { cannotWriteNow } from "../persistence/whenWritable.ts";
 import { OrchestrationCommandInvariantError } from "./Errors.ts";
-import { cannotWriteNow, patientEngine } from "./patientDispatch.ts";
+import { patientEngine } from "./patientDispatch.ts";
 import type { OrchestrationEngineShape } from "./Services/OrchestrationEngine.ts";
 
 const command: OrchestrationCommand = {

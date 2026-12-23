@@ -8,6 +8,7 @@ import { Cause, Effect, Option, Schedule } from "effect";
 
 import type { ProjectionRepositoryError } from "../persistence/Errors.ts";
 import { TurnStartInbox } from "../persistence/Services/TurnStartInbox.ts";
+import { whenWritable } from "../persistence/whenWritable.ts";
 
 type TurnStart = Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>;
 
@@ -20,7 +21,7 @@ export const makeTurnStartLedger = Effect.gen(function* () {
   const answered = new Map<string, ReadonlyArray<TurnId>>();
 
   const write = (threadId: string, effect: Effect.Effect<void, ProjectionRepositoryError>) =>
-    effect.pipe(
+    whenWritable("what became of a message", effect).pipe(
       Effect.retry({ times: 4, schedule: Schedule.exponential("250 millis") }),
       Effect.catchCause((cause) =>
         Effect.logWarning("couldn't note what became of a message", {

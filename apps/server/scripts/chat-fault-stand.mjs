@@ -747,6 +747,33 @@ const scenarios = {
     }
   },
 
+  /** Another program holds the server's database for longer than a write waits. */
+  async locked(c, check) {
+    for (const agent of NAMES) {
+      const chats = [];
+      for (const n of [1, 2, 3]) {
+        const threadId = await c.create(agent, `locked ${agent} ${n}`);
+        chats.push({
+          threadId,
+          id: await c.say(threadId, `work ${n} DONE-${n}`),
+          answer: `DONE-${n}`,
+        });
+      }
+      await sleep(700);
+      const holder = new DatabaseSync(path.join(c.state, "state.sqlite"));
+      holder.exec("PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE");
+      await sleep(9000);
+      holder.exec("ROLLBACK");
+      holder.close();
+      const entries = await settle(c, chats, 40);
+      check(
+        `${agent}: the database was locked for 9 seconds, every answer is in its chat`,
+        entries.every((entry) => entry.answered && !entry.error && !entry.busy && entry.got === 1),
+        show(entries),
+      );
+    }
+  },
+
   /** The daemon is killed with chats at every point of a turn. */
   async crash(c, check) {
     const POINTS = Number(process.env.POINTS ?? 24);
@@ -1123,6 +1150,7 @@ async function main() {
   );
   const held = results.every(Boolean);
   console.log(`${results.filter(Boolean).length}/${results.length} held`);
+  if (names.includes("disk")) execFileSync("umount", ["-l", path.join(root, "disk/base")]);
   if (held && !process.env.KEEP) fs.rmSync(root, { recursive: true, force: true });
   else console.log(`logs: ${root}`);
   process.exit(held ? 0 : 1);

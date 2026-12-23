@@ -335,6 +335,20 @@ const makeWithDatabase = Effect.fn("makeWithDatabase")(function* (
         }
       });
 
+    /**
+     * A COMMIT that failed leaves the transaction open, and nobody rolls it
+     * back: every write after it joined it, was told "saved", and went with it
+     * at the next BEGIN.
+     */
+    const endFailedCommit = Effect.sync(() => {
+      if (!db.isTransaction) return;
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // The commit's own error is the one to tell.
+      }
+    });
+
     const prepareUncached = (sql: string) =>
       Effect.try({
         try: () => db.prepare(sql),
@@ -400,7 +414,11 @@ const makeWithDatabase = Effect.fn("makeWithDatabase")(function* (
         return runValues(sql, params);
       },
       executeUnprepared(sql, params, rowTransform) {
+        // BEGIN failed, or SQLite rolled back by itself (it does on a full
+        // disk): an error here would hide the one that says what happened.
+        if (sql === "ROLLBACK" && !db.isTransaction) return Effect.succeed([]);
         const effect = runStatement(db.prepare(sql), params ?? [], false);
+        if (sql === "COMMIT") return Effect.tapError(effect, () => endFailedCommit);
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },
       executeStream(_sql, _params) {
