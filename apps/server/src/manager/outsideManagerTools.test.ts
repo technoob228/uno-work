@@ -71,6 +71,8 @@ const call = async (
     }),
     Layer.mock(AssistantSchedules)({ create: note("schedule_create") }),
     Layer.mock(AutomationsService)({
+      client: {} as never,
+      chatTools: () => ({}) as never,
       toolCreate: note("automation_create"),
       toolUpdate: note("automation_update"),
     }),
