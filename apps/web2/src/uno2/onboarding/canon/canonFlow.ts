@@ -118,7 +118,7 @@ export const UNO_AI_STATE_LINE: Readonly<Record<Exclude<UnoAiState, "ready">, st
   checking: "Checking your plan…",
   "signed-out": "You're signed out of Uno. Reload the page to sign in again.",
   unreachable: "Your Uno account didn't answer.",
-  none: "Connect a subscription or an API key below.",
+  none: "Not in your plan. Connect a subscription or an API key below.",
 };
 
 /** Why Continue is closed on the AI step. */

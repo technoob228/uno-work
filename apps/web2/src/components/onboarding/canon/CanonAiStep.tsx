@@ -6,8 +6,10 @@
  *
  * @module components/onboarding/canon/CanonAiStep
  */
-import { CheckCircle2Icon, KeyRoundIcon, LogInIcon, PlusIcon } from "lucide-react";
+import { CheckCircle2Icon, ExternalLinkIcon, KeyRoundIcon, LogInIcon, PlusIcon } from "lucide-react";
 
+import { consoleLinks } from "../../../account/accountOverview";
+import { openInNewTab } from "../../../navigation/useOpenApp";
 import {
   CANON_AI_FAMILIES,
   type CanonAiFamily,
@@ -35,12 +37,17 @@ function UnoAiMark(props: { readonly state: UnoAiState; readonly onRecheck: () =
   if (props.state === "checking") {
     return <Spinner className="size-3.5 text-muted-foreground" aria-label="Checking your plan" />;
   }
+  // Plans live in the console: a new tab, so the setup stays where it is. Coming
+  // back re-asks the account by itself (the queries refetch on window focus).
   if (props.state === "none") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-        <StatusDot tone="off" />
-        Not in your plan
-      </span>
+      <QuietButton
+        onClick={() => openInNewTab(consoleLinks.plans)}
+        data-testid="canon-ai-uno-plans"
+      >
+        See plans
+        <ExternalLinkIcon />
+      </QuietButton>
     );
   }
   return (
