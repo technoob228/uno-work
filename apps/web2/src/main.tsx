@@ -6,6 +6,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { createHashHistory, createBrowserHistory } from "@tanstack/react-router";
 
 import "@xterm/xterm/css/xterm.css";
+import "./assets/fonts/dm-sans.css";
 import "./index.css";
 
 import { isElectron } from "./env";
