@@ -140,3 +140,35 @@ describe("openOwnComputer", () => {
     expect((await press([laptop()], ["~/work"], failing(500))).problem).toBe("failed");
   });
 });
+
+describe("folders a card may open", () => {
+  it.each([
+    "/Users/misha",
+    "/Users",
+    "/home/misha",
+    "/Users/misha/Library/Mail",
+    "/Library/Keychains",
+    "/private/var",
+    "/Volumes",
+  ])("not %s", (folder) => {
+    expect(validFolder(folder)).toBeNull();
+  });
+
+  it.each(["/Users/misha/work", "/Volumes/Disk/work", "~/Library/Mobile Documents/x"])(
+    "%s",
+    (folder) => {
+      expect(validFolder(folder)).toBe(folder);
+    },
+  );
+
+  it("a folder closed in Settings while the card stood is not opened again", async () => {
+    const update = vi.fn(async (_input: unknown): Promise<unknown> => null);
+    const list = async () => [laptop({ botExecEnabled: true, botAllowedFolders: ["~/docs"] })];
+    const before = ["~/docs", "~/closed"];
+    const shown = [...before, "~/work"];
+    expect(await openOwnComputer({ computerId: "7" }, shown, { list, update }, before)).toBe(
+      "changed",
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
+});

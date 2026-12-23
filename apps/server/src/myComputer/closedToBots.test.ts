@@ -111,12 +111,32 @@ describe("closedToBots", () => {
     }
   });
 
+  it("keeps exports of password managers, files of keys and their folders closed", () => {
+    for (const closed of [
+      "~/Documents/KeePassXC.csv",
+      "~/Documents/BitwardenExport.csv",
+      "~/Documents/NordPass.csv",
+      "~/Documents/vault.txt",
+      "~/Documents/доступа.txt",
+      "~/Documents/ключам.txt",
+      "~/projects/a/private_key.py",
+      "~/projects/a/ssh_key.sh",
+      "~/projects/a/secrets_dev.ts",
+      "~/projects/a/export_env.sh",
+      "~/projects/a/env.dev.sh",
+      "~/projects/a/MyPasswords/index.ts",
+      "~/projects/a/keychain/export.sh",
+    ]) {
+      expect(readable("file", closed), closed).toBe(false);
+    }
+  });
+
   // The helper on the computer carries the same file. Changed the list: copy it to
   // the helper's repository too and put the new sum into both tests.
   it("is the list the helper has", () => {
     const file = readFileSync(new URL("./closed-to-bots.json", import.meta.url));
     expect(createHash("sha256").update(file).digest("hex")).toBe(
-      "f317d2365da9741a6868a5c463204715211bcd5a94535c6a0f163ea5cc7f1c19",
+      "3adfa575364f5a647f503c690d3592be650814415cfc51789d73331288fbf026",
     );
   });
 });

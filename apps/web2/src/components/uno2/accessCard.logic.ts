@@ -44,14 +44,13 @@ const oneLine = (value: unknown, max: number): string =>
 
 const CLOSED_ABSOLUTE = [
   "/etc",
-  "/private/etc",
-  "/var/db",
-  "/private/var/db",
-  "/library/keychains",
+  "/var",
+  "/private",
+  "/library",
+  "/system",
+  "/root",
   "/proc",
   "/dev",
-  "/var/run",
-  "/private/var/run",
   "/run",
 ];
 const HOME_LIBRARY_OPEN = ["library/mobile documents", "library/cloudstorage"];
@@ -68,14 +67,16 @@ export function validFolder(value: unknown): string | null {
   if (parts.some((part) => part === "" || part === ".." || part === "." || part.startsWith("."))) {
     return null;
   }
-  if (folded.startsWith("~/")) {
-    const rest = folded.slice(2);
-    if (isUnder(rest, "library") && !HOME_LIBRARY_OPEN.some((open) => isUnder(rest, open))) {
-      return null;
-    }
-  } else if (CLOSED_ABSOLUTE.some((root) => isUnder(folded, root))) {
-    return null;
+  // «/Users/anna/work» is «~/work»; «/Users/anna» and «/Users» are the whole home and more.
+  const home = /^\/(?:users|home)(?:\/[^/]+)?(?:\/(.+))?$/.exec(folded);
+  const rest = folded.startsWith("~/") ? folded.slice(2) : home?.[1];
+  if (home && rest === undefined) return null;
+  if (rest !== undefined) {
+    const closed =
+      isUnder(rest, "library") && !HOME_LIBRARY_OPEN.some((open) => isUnder(rest, open));
+    return closed ? null : folder;
   }
+  if (parts.length < 2 || CLOSED_ABSOLUTE.some((root) => isUnder(folded, root))) return null;
   return folder;
 }
 
@@ -142,12 +143,16 @@ export async function openOwnComputer(
     readonly list: () => Promise<readonly WorkComputerPolicyRecord[]>;
     readonly update: (input: UpdateWorkComputerPolicyInput) => Promise<unknown>;
   },
+  /** What was open when the card was drawn. */
+  before: readonly string[] = [],
 ): Promise<AccessProblem | null> {
   try {
     const now = (await api.list()).find((record) => record.id === ask.computerId);
     if (!now) return "gone";
     if (shown.length === 0) return "folder";
     if (now.botAllowedFolders.some((folder) => !shown.includes(folder))) return "changed";
+    // One was closed in Settings meanwhile: the press must not open it again.
+    if (before.some((folder) => !now.botAllowedFolders.includes(folder))) return "changed";
     if (now.botExecEnabled && shown.every((folder) => now.botAllowedFolders.includes(folder))) {
       return null;
     }

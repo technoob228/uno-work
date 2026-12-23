@@ -10,6 +10,7 @@
  * @module appCommands/brainBridge
  */
 import { getSharedFluidBotsClient } from "../uno2/fluidBotsClient";
+import { PERSONAL_REPLY, repeatsPersonal } from "../uno2/personalMessage";
 import type { BotActivePanelContext } from "../uno2/types";
 
 export interface BrainMessage {
@@ -41,6 +42,9 @@ export async function sendToBrain(botId: string, message: BrainMessage): Promise
     await getSharedFluidBotsClient().sendMessage(botId, {
       text: message.text,
       surface: "chat",
+      ...(repeatsPersonal(message.text)
+        ? { personal: true as const, ui_can: [PERSONAL_REPLY] }
+        : {}),
       ...(message.activePanel ? { active_panel: message.activePanel } : {}),
     });
     return true;

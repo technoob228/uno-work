@@ -35,6 +35,13 @@ describe("repeatsPersonal", () => {
     expect(repeatsPersonal("какой кафель купить до пятницы?")).toBe(false);
   });
 
+  it("a short everyday answer does not make later requests personal, a number does", () => {
+    rememberPersonal("Сегодня чатов нет.");
+    expect(repeatsPersonal("раз сегодня чатов нет, проверь почту")).toBe(false);
+    rememberPersonal("Код 849201");
+    expect(repeatsPersonal("проверь код 849201")).toBe(true);
+  });
+
   it("what is kept on the device has no words in it", () => {
     const set = vi.spyOn(globalThis.localStorage, "setItem");
     rememberPersonal(words);

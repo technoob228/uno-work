@@ -419,7 +419,7 @@ export function MessageItem(props: {
       data-testid={`bot-message-${message.id}`}
       data-message-id={message.id}
     >
-      {displayText ? (
+      {displayText || message.private ? (
         <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }} data-thread-find-text>
           {message.private ? (
             <PersonalText text={message.private.text} />

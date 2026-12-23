@@ -8,6 +8,7 @@
  */
 import { extractSentFiles } from "./botMessageFiles";
 import { parseUserMessageAttachments } from "./botStreamState";
+import { repeatsPersonal } from "./personalMessage";
 import type { BotMessage } from "./types";
 
 export const LATER_DOC_ID = "later";
@@ -199,6 +200,8 @@ export function wishesWithoutTask(
   const ordered = messages.toSorted((a, b) => a.seq - b.seq);
   for (const [index, message] of ordered.entries()) {
     if (message.sender !== "user" || !Number.isFinite(message.seq) || message.seq <= 0) continue;
+    // The list is kept in the cloud: what was read on the person's computer stays out of it.
+    if (message.private || repeatsPersonal(message.text, messages)) continue;
     const at = Date.parse(message.created_at);
     if (!Number.isFinite(at) || at < options.since) continue;
     if (options.now - at > CAPTURE_WINDOW_MS || message.surface === "quick") continue;

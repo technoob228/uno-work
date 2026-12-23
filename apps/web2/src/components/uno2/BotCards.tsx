@@ -22,6 +22,7 @@ import {
   sanitizeScheduleLabel,
   scheduleWhen,
 } from "../../uno2/botSchedules.logic";
+import { undisguised } from "../../uno2/personalMessage";
 import { answerLabel, isAnswer } from "../../uno2/questionNumber";
 import type {
   BotCard,
@@ -463,7 +464,12 @@ function ChoiceCardView(props: {
       ) : (
         <div className="mt-3">
           <ChoiceOptions
-            options={props.card.options}
+            options={
+              props.personal
+                ? // What is sent is what is read on the button.
+                  props.card.options.map((option) => ({ label: undisguised(option.label) }))
+                : props.card.options
+            }
             selected={selected}
             closed={closed}
             busy={busy}
@@ -700,7 +706,8 @@ function ReportCardView(props: {
           })}
         </div>
       ) : null}
-      {actions.length > 0 && props.onSendPrompt ? (
+      {/* A button sends words that are not on it: none beside what was read on the computer. */}
+      {actions.length > 0 && props.onSendPrompt && !personal ? (
         <ReportActions actions={actions} onSendPrompt={props.onSendPrompt} />
       ) : null}
     </section>

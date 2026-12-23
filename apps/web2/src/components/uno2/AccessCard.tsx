@@ -79,10 +79,12 @@ export function AccessCard(props: {
     setProblem(null);
     try {
       if (value === ALLOW_ACCESS && ownComputer) {
-        const failed = await openOwnComputer(ask, folders, {
-          list: listWorkComputersPolicy,
-          update: updateWorkComputerPolicy,
-        });
+        const failed = await openOwnComputer(
+          ask,
+          folders,
+          { list: listWorkComputersPolicy, update: updateWorkComputerPolicy },
+          record?.botAllowedFolders,
+        );
         void queryClient.invalidateQueries({ queryKey: WORK_COMPUTERS_POLICY_KEY });
         if (failed) return setProblem(failed);
       }

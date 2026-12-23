@@ -8,9 +8,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
+import { PERSONAL_REPLY, repeatsPersonal } from "../../uno2/personalMessage";
 import { startResendingUnsent } from "../../uno2/resendUnsentMessages";
 import { samplesOnly } from "../../uno2/sampleData";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
+import { ACCESS_CARD } from "./accessCard.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
 
 export function UnsentMessagesResender() {
@@ -24,7 +26,9 @@ export function UnsentMessagesResender() {
         getSharedFluidBotsClient().sendMessageStream(botId, {
           text,
           sent_id: sentId,
-          ui_can: [CREATE_BOT_CARD],
+          // The same as from the chat itself, or the bot answers less than it can.
+          ui_can: [CREATE_BOT_CARD, ACCESS_CARD, PERSONAL_REPLY],
+          ...(repeatsPersonal(text) ? { personal: true as const } : {}),
         }),
       onLanded: (botId, stream) => queryClient.setQueryData(uno2QueryKeys.botStream(botId), stream),
       onPosted: (botId) =>

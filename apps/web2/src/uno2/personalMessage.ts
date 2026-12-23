@@ -59,7 +59,8 @@ const runs = (words: readonly string[], size: number) =>
 const marksOf = (text: string): readonly string[] => {
   const words = wordsOf(text);
   const whole = words.join("");
-  const short = words.length > 1 ? whole.length >= 12 : whole.length >= 6 && /\d/.test(whole);
+  // A short answer is known only by a number in it: "No chats today" must not make the next request personal.
+  const short = whole.length >= 6 && /\d.*\d.*\d/.test(whole);
   const said = words.length >= RUN ? runs(words, RUN) : short ? runs(words, words.length) : [];
   return [...said, ...rareOf(text).map(hash)];
 };
@@ -120,9 +121,12 @@ export interface PersonalPart {
 const DISGUISE = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 const ADDRESS = /https?:\/\/[^\s<>"'`«»“”]+/gi;
 
+/** The same words without them. */
+export const undisguised = (text: string): string => text.replace(DISGUISE, "");
+
 /** Plain text with web addresses told apart; an address reads the way it opens. */
 export function personalParts(text: string): readonly PersonalPart[] {
-  const clean = text.replace(DISGUISE, "");
+  const clean = undisguised(text);
   const parts: PersonalPart[] = [];
   let from = 0;
   for (const match of clean.matchAll(ADDRESS)) {
