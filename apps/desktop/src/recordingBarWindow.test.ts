@@ -1,8 +1,24 @@
-import { describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 
-vi.mock("electron", () => ({ screen: {} }));
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", async () => {
+  const { EventEmitter } = await import("node:events");
+  const display = { id: 1, workArea: { x: 0, y: 0, width: 1440, height: 900 } };
+  return {
+    screen: Object.assign(new EventEmitter(), {
+      getDisplayMatching: () => display,
+      getDisplayNearestPoint: () => display,
+      getCursorScreenPoint: () => ({ x: 0, y: 0 }),
+    }),
+  };
+});
+
+import type { BrowserWindow } from "electron";
 
 import {
+  createRecordingBarWindows,
   isRecordingBarRequest,
   readRecordingBarSize,
   recordingBarBounds,
@@ -46,5 +62,104 @@ describe("the recording bar's window", () => {
     for (const wrong of [null, "10", {}, { width: 0, height: 46 }, { width: NaN, height: 1 }]) {
       expect(readRecordingBarSize(wrong, 1)).toBeNull();
     }
+  });
+});
+
+/** As much of an Electron window as the bar and its page need. */
+class FakeWindow extends EventEmitter {
+  visible = true;
+  fullScreen = false;
+  destroyed = false;
+  webContents = Object.assign(new EventEmitter(), {
+    setBackgroundThrottling: () => {},
+    setWindowOpenHandler: () => {},
+    getZoomFactor: () => 1,
+  });
+  isDestroyed = () => this.destroyed;
+  isVisible = () => this.visible;
+  isFullScreen = () => this.fullScreen;
+  setFullScreen = (on: boolean) => void (this.fullScreen = on);
+  hide = () => void (this.visible = false);
+  show = () => void (this.visible = true);
+  showInactive = this.show;
+  getBounds = () => ({ x: 0, y: 0, width: 1, height: 1 });
+  setBounds = () => {};
+  setAlwaysOnTop = () => {};
+  setVisibleOnAllWorkspaces = () => {};
+  setContentProtection = () => {};
+  moveTop = () => {};
+  destroy = () => {
+    this.destroyed = true;
+    this.emit("closed");
+  };
+}
+const fake = () => {
+  const window = new FakeWindow();
+  return { window, asWindow: window as unknown as BrowserWindow };
+};
+
+describe("closing the window that records", () => {
+  let cleanUp = () => {};
+  afterEach(() => cleanUp());
+  function record(platform: NodeJS.Platform) {
+    const bars = createRecordingBarWindows(platform);
+    const [page, bar] = [fake(), fake()];
+    bars.adopt(bar.asWindow, page.asWindow);
+    cleanUp = () => bar.window.destroy();
+    return { bars, page, bar };
+  }
+
+  it("while recording puts it out of sight: the recording and its bar stay", () => {
+    const { bars, page, bar } = record("darwin");
+    expect(bars.putAwayInsteadOfClosing(page.asWindow)).toBe(true);
+    expect(page.window.visible).toBe(false);
+    expect(bar.window.destroyed).toBe(false);
+    // On a Mac the Dock brings it back: Done doesn't throw it over the person's app.
+    bar.window.destroy();
+    expect(page.window.visible).toBe(false);
+  });
+
+  it("closes as ever with nothing recorded", () => {
+    const { bars, page, bar } = record("darwin");
+    bar.window.destroy();
+    expect(bars.putAwayInsteadOfClosing(page.asWindow)).toBe(false);
+    expect(page.window.visible).toBe(true);
+  });
+
+  it("after Done stays until the recording is saved and sent", () => {
+    const { bars, page, bar } = record("darwin");
+    bars.keep(page.window.webContents as never, true);
+    bar.window.destroy();
+    expect(bars.putAwayInsteadOfClosing(page.asWindow)).toBe(true);
+    bars.keep(page.window.webContents as never, false);
+    expect(bars.putAwayInsteadOfClosing(page.asWindow)).toBe(false);
+  });
+
+  it("leaves full screen first: a hidden full-screen window is a black one", () => {
+    const { bars, page } = record("darwin");
+    page.window.fullScreen = true;
+    expect(bars.putAwayInsteadOfClosing(page.asWindow)).toBe(true);
+    expect(page.window.visible).toBe(true);
+    page.window.emit("leave-full-screen");
+    expect(page.window.visible).toBe(false);
+  });
+
+  it("without a Dock comes back by itself when the recording ends", () => {
+    const { bars, page, bar } = record("win32");
+    bars.keep(page.window.webContents as never, true);
+    expect(bars.putAwayInsteadOfClosing(page.asWindow)).toBe(true);
+    bar.window.destroy();
+    expect(page.window.visible).toBe(true);
+    expect(bars.putAwayInsteadOfClosing(page.asWindow)).toBe(false);
+  });
+});
+
+describe("the main window", () => {
+  it("asks the recording before it closes, except when the app quits", () => {
+    const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+    const handler = main.slice(main.indexOf('window.on("close", (event) => {'));
+    expect(handler.slice(0, 400)).toMatch(
+      /!uno2Lifetime \|\| isQuitting \|\| modeRestart\.closing\(\)[\s\S]*putAwayInsteadOfClosing\(window\)[\s\S]*preventDefault/,
+    );
   });
 });

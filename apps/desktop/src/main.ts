@@ -251,6 +251,7 @@ const SET_BADGE_COUNT_CHANNEL = "desktop:set-badge-count";
 const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
 const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
 const RECORDING_BAR_FIT_CHANNEL = "desktop:recording-bar-fit";
+const RECORDING_KEEP_WINDOW_CHANNEL = "desktop:recording-keep-window";
 const FOCUS_WINDOW_CHANNEL = "desktop:focus-window";
 const MENU_ACTION_CHANNEL = "desktop:menu-action";
 const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state";
@@ -3217,6 +3218,9 @@ function registerIpcHandlers(): void {
     handleTrustedIpc(RECORDING_BAR_FIT_CHANNEL, async (event, size: unknown) => {
       recordingBars.fit(event.sender, size);
     });
+    handleTrustedIpc(RECORDING_KEEP_WINDOW_CHANNEL, async (event, on: unknown) => {
+      recordingBars.keep(event.sender, on === true);
+    });
 
     handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
       const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
@@ -4253,6 +4257,11 @@ function createWindow(): BrowserWindow {
   } else {
     void window.loadURL(resolveMainWindowTargetUrl());
   }
+
+  window.on("close", (event) => {
+    if (!uno2Lifetime || isQuitting || modeRestart.closing()) return;
+    if (recordingBars.putAwayInsteadOfClosing(window)) event.preventDefault();
+  });
 
   window.on("closed", () => {
     desktopSshEnvironmentBridge.cancelPendingPasswordPrompts(

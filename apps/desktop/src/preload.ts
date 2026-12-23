@@ -19,6 +19,7 @@ const SET_BADGE_COUNT_CHANNEL = "desktop:set-badge-count";
 const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
 const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
 const RECORDING_BAR_FIT_CHANNEL = "desktop:recording-bar-fit";
+const RECORDING_KEEP_WINDOW_CHANNEL = "desktop:recording-keep-window";
 const FOCUS_WINDOW_CHANNEL = "desktop:focus-window";
 const MENU_ACTION_CHANNEL = "desktop:menu-action";
 const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state";
@@ -432,6 +433,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   showContextMenu: (items, position) => ipcRenderer.invoke(CONTEXT_MENU_CHANNEL, items, position),
   openExternal: (url: string) => ipcRenderer.invoke(OPEN_EXTERNAL_CHANNEL, url),
   fitRecordingBar: (size) => ipcRenderer.invoke(RECORDING_BAR_FIT_CHANNEL, size),
+  keepWindowForRecording: (on) => ipcRenderer.invoke(RECORDING_KEEP_WINDOW_CHANNEL, on),
   focusWindow: () => ipcRenderer.invoke(FOCUS_WINDOW_CHANNEL),
   onMenuAction: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, action: unknown) => {

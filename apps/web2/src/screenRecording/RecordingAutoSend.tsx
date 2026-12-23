@@ -69,6 +69,20 @@ async function messageForBot(
   );
 }
 
+/**
+ * The desktop's window with a recording that isn't saved and sent yet: closing it only puts it
+ * out of sight (recordingBarWindow.ts of the desktop).
+ */
+function useWindowKeptForRecording(sending: boolean): void {
+  const going = useScreenRecordingStore(
+    (state) => state.session.phase !== "idle" || Object.keys(state.items).length > 0,
+  );
+  const keep = going || sending;
+  useEffect(() => {
+    void window.desktopBridge?.keepWindowForRecording?.(keep)?.catch(() => undefined);
+  }, [keep]);
+}
+
 /** The link dropped under a send: this recording isn't tried again before then. */
 const notBefore = new Map<string, number>();
 
@@ -94,6 +108,8 @@ export function RecordingAutoSend() {
   const { mutateAsync } = sendMessage;
   const navigate = useNavigate();
   const [look, setLook] = useState(0);
+  const [sending, setSending] = useState(0);
+  useWindowKeptForRecording(sending > 0);
   const waiting = Object.values(items).some((item) => item.sendWhenReady);
   useEffect(() => {
     if (!waiting) return;
@@ -107,6 +123,14 @@ export function RecordingAutoSend() {
   }, [waiting]);
   useEffect(() => {
     const store = useScreenRecordingStore.getState();
+    const holdUntilSent = () => {
+      const release = holdCapturing();
+      setSending((count) => count + 1);
+      return () => {
+        release();
+        setSending((count) => count - 1);
+      };
+    };
 
     const toBot = (key: string, item: RecordingItem) => {
       const botId = key.slice(BOT_KEY.length);
@@ -118,7 +142,7 @@ export function RecordingAutoSend() {
         toastManager.add({ type: "info", title: "Your recording waits in the chat" });
         return;
       }
-      const release = holdCapturing();
+      const release = holdUntilSent();
       void messageForBot(next.text, taken)
         .then((text) => mutateAsync({ botId, input: { text } }))
         .catch((error: unknown) => {
@@ -211,7 +235,7 @@ export function RecordingAutoSend() {
       }
       const taken = store.take(key);
       if (!taken) return;
-      const release = holdCapturing();
+      const release = holdUntilSent();
       void sendRecordingToChat(ref, target.chat, next.text, taken)
         .catch((error: unknown) => {
           const sendAgain = isConnectionShapedSendError(error);

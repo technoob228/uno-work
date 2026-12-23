@@ -1246,6 +1246,11 @@ export interface DesktopBridge {
    * Absent before 0.0.225: such a desktop has no window for the bar.
    */
   fitRecordingBar?: (size: { readonly width: number; readonly height: number }) => Promise<void>;
+  /**
+   * True while this window has a recording that isn't saved and sent yet: closing it only
+   * puts it out of sight. Absent before 0.0.225.
+   */
+  keepWindowForRecording?: (on: boolean) => Promise<void>;
   /** Absent before 0.0.139. */
   unoDrive?: DesktopUnoDriveBridge;
   getAppBranding: () => DesktopAppBranding | null;

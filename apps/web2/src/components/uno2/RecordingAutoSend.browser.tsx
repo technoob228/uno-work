@@ -256,6 +256,30 @@ describe("a recording for a bot, Done pressed on another screen", () => {
   });
 });
 
+describe("the desktop's window while a recording isn't out yet", () => {
+  afterEach(() => void delete window.desktopBridge);
+  it("is kept until the recording is sent, then closes as ever", async () => {
+    const kept: boolean[] = [];
+    window.desktopBridge = {
+      keepWindowForRecording: async (on: boolean) => void kept.push(on),
+    } as never;
+    let saved = () => {};
+    h.saving = new Promise((resolve) => (saved = resolve));
+    await render(<RecordingAutoSend />);
+    expect(kept).toEqual([false]);
+    const { session } = useScreenRecordingStore.getState();
+    useScreenRecordingStore.setState({ session: { ...session, phase: "recording" } });
+    await expect.poll(() => kept).toEqual([false, true]);
+    useScreenRecordingStore.setState({ session, items: { "bot:b1": recording("bot:b1") } });
+    await expect.poll(() => items()).toEqual({});
+    await settled();
+    expect(kept).toEqual([false, true]);
+    saved();
+    await expect.poll(() => kept).toEqual([false, true, false]);
+    expect(h.sent).toHaveLength(1);
+  });
+});
+
 describe("a recording for a work chat, Done pressed on another screen", () => {
   it("starts the chat's turn: the person's words and the key frames as pictures", async () => {
     chat();

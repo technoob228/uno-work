@@ -81,6 +81,13 @@ export interface RecordingBarWindows {
    * goes under 100 px, twice the bar's height, and the see-through rest would eat clicks.
    */
   readonly fit: (page: WebContents, size: unknown) => void;
+  /** The page has a recording that isn't saved and sent yet (it says so itself). */
+  readonly keep: (page: WebContents, on: boolean) => void;
+  /**
+   * The recording lives in the page: closing its window would lose it. The window only goes
+   * out of sight, the recording goes on. False: nothing to lose, let it close.
+   */
+  readonly putAwayInsteadOfClosing: (page: BrowserWindow) => boolean;
 }
 
 /** What the page measured, in the bar window's own pixels; null: not a size. */
@@ -98,6 +105,25 @@ export function readRecordingBarSize(
 export function createRecordingBarWindows(platform: NodeJS.Platform): RecordingBarWindows {
   const bars = new Set<BrowserWindow>();
   const fitters = new Map<WebContents, (size: unknown) => void>();
+  const keeping = new WeakSet<WebContents>();
+  const comeBack = new WeakSet<BrowserWindow>();
+
+  const putAwayInsteadOfClosing = (page: BrowserWindow): boolean => {
+    const recording = fitters.has(page.webContents);
+    // Only the Dock brings back a window out of sight. Elsewhere the bar's end does, so it
+    // is put away only while there is a bar.
+    if (!recording && !(platform === "darwin" && keeping.has(page.webContents))) return false;
+    if (platform !== "darwin") comeBack.add(page);
+    if (page.isFullScreen()) {
+      page.once("leave-full-screen", () => {
+        if (!page.isDestroyed()) page.hide();
+      });
+      page.setFullScreen(false);
+    } else {
+      page.hide();
+    }
+    return true;
+  };
 
   const adopt = (bar: BrowserWindow, page: BrowserWindow) => {
     bars.add(bar);
@@ -189,6 +215,7 @@ export function createRecordingBarWindows(platform: NodeJS.Platform): RecordingB
       page.webContents.off("did-start-navigation", onPageNavigation);
       page.webContents.off("render-process-gone", drop);
       page.webContents.setBackgroundThrottling(true);
+      if (comeBack.delete(page)) page.show();
     });
   };
 
@@ -197,5 +224,7 @@ export function createRecordingBarWindows(platform: NodeJS.Platform): RecordingB
     isOpen: () => bars.size > 0,
     adopt,
     fit: (page, size) => fitters.get(page)?.(size),
+    keep: (page, on) => void (on ? keeping.add(page) : keeping.delete(page)),
+    putAwayInsteadOfClosing,
   };
 }
