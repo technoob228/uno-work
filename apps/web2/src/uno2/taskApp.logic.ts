@@ -218,6 +218,17 @@ export function taskTitle(task: BotTask): string {
   return shortTitle(own && !EMPTY_TITLE_RE.test(own) ? own : task.wish || own) || "Task";
 }
 
+/** `Step 1/8: analyzing next action`, `Dispatched claude (…) on …`, `Read src/app.ts`: for the log. */
+const KITCHEN_STEP_RE =
+  /^step \d+\/\d+: analyzing|^(?:dispatched|resuming) \w+ \(|^(?:read|edit|multiedit|write|grep|glob|webfetch)\s+\S*[/.*]\S*/i;
+
+/** What it is doing right now, when that says something to a person. */
+function workingStep(task: BotTask): string | null {
+  const step = meaningfulText(task.live_snapshot?.current_action);
+  if (!step || KITCHEN_STEP_RE.test(step)) return null;
+  return step.replace(/^applying steering:.*$/is, "Working your last note in.");
+}
+
 export function taskOutcome(task: BotTask): TaskOutcome {
   const proof = taskProof(task);
   const outcome = (state: TaskOutcomeState, text: string | null): TaskOutcome => ({
@@ -230,7 +241,7 @@ export function taskOutcome(task: BotTask): TaskOutcome {
       return outcome("waiting", meaningfulText(task.waiting_question));
     case "queued":
     case "running":
-      return outcome("working", meaningfulText(task.live_snapshot?.current_action));
+      return outcome("working", workingStep(task));
     case "failed":
       return outcome("failed", failureReason(task));
     case "done": {

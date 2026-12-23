@@ -240,10 +240,23 @@ export function useBotStream(botId: string | null, options?: { readonly fastPoll
   });
 }
 
+/** What the lists show of a task: a change here is worth asking for all of them again. */
+const taskStates = (tasks: readonly BotTask[] | undefined) =>
+  (tasks ?? []).map((task) => `${task.id}:${task.status}:${task.closed_at ?? ""}`).join();
+
 export function useBotTasks(botId: string | null) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: uno2QueryKeys.botTasks(botId ?? ""),
-    queryFn: () => getSharedFluidBotsClient().listTasks(botId!),
+    queryFn: async () => {
+      const before = queryClient.getQueryData<readonly BotTask[]>(uno2QueryKeys.botTasks(botId!));
+      const tasks = await getSharedFluidBotsClient().listTasks(botId!);
+      // The panel, the counters and Home read every bot's tasks: they learn of it at once.
+      if (before && taskStates(before) !== taskStates(tasks)) {
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks });
+      }
+      return tasks;
+    },
     enabled: Boolean(botId),
     staleTime: 3_000,
     retry: retryUnlessAuth,

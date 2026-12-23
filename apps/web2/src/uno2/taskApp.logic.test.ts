@@ -80,6 +80,23 @@ describe("taskOutcome: what came out of a task", () => {
   });
 });
 
+describe("a running task", () => {
+  const step = (current_action: string) =>
+    taskOutcome(
+      task("a", "running", {
+        live_snapshot: { phase: "working", step: 1, current_action, updated_at: ago(0) },
+      }),
+    ).text;
+  it.each([
+    "Step 1/8: analyzing next action",
+    "Dispatched claude (opus, high) on computer:395",
+    "Read apps/web2/src/app.ts",
+  ])("«%s» is for the log, not for a person", (words) => expect(step(words)).toBeNull());
+  it("says what it is doing in its own words", () => {
+    expect(step("Checking the page on a phone")).toBe("Checking the page on a phone");
+  });
+});
+
 describe("resultLead", () => {
   it("shows a short result whole", () => {
     expect(resultLead("Two fixes are in.")).toEqual({ lead: "Two fixes are in.", rest: "" });
