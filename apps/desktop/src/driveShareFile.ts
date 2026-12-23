@@ -34,6 +34,8 @@ const MAX_EXPIRES_IN_HOURS = 24 * 365;
 
 export interface DriveShareFileInput {
   readonly path: string;
+  /** This computer's environment id: Share finds the link by it. */
+  readonly computer?: string | undefined;
   readonly expiresInHours?: number | undefined;
   /** The visitor enters it before the file opens; "" / absent = none. */
   readonly password?: string | undefined;
@@ -223,7 +225,7 @@ export async function shareLocalFileViaDrive(
     path: "/api/v1/drive/upload-link",
     // A folder of its own for each link: the console tells files apart by name only
     // while the older copy is still there.
-    body: { folder: newCopyFolder(file.realPath) },
+    body: { folder: newCopyFolder(file.realPath, { computer: input.computer ?? null }) },
   });
   if (link.status !== 200) {
     return {
@@ -341,6 +343,7 @@ export async function handleDriveShareFileIpc(
   try {
     return await shareLocalFileViaDrive(deps, {
       path: input["path"],
+      ...(typeof input["computer"] === "string" ? { computer: input["computer"] } : {}),
       ...(typeof input["expiresInHours"] === "number"
         ? { expiresInHours: input["expiresInHours"] }
         : {}),

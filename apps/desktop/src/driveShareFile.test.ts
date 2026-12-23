@@ -1,6 +1,7 @@
 import * as Path from "node:path";
 
-import { newCopyFolder } from "@t3tools/shared/sharedCopy";
+import type { FilesDriveShare } from "@t3tools/contracts";
+import { driveLinksToFile, newCopyFolder } from "@t3tools/shared/sharedCopy";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -123,6 +124,16 @@ describe("shareLocalFileViaDrive", () => {
         contentType: "application/pdf",
       }),
     ]);
+  });
+
+  it("marks the copy with the file and its computer, so Share finds the link", async () => {
+    const { value, calls } = deps();
+    const path = Path.join(HOME, "Documents", "report.pdf");
+    await handleDriveShareFileIpc(value, { path, computer: "my-mac" });
+    const { folder } = calls[0]!.body as { folder: string };
+    const share = { id: 1, key: `${folder}/report.pdf` } as FilesDriveShare;
+    expect(driveLinksToFile([share], { path, computer: "my-mac" }).sure).toEqual([share]);
+    expect(driveLinksToFile([share], { path, computer: "other" }).maybe).toEqual([share]);
   });
 
   it("puts every copy into a folder of its own, the same file again too", async () => {

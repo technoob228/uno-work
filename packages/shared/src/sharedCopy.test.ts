@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   copiesWithoutLink,
   copyKeyIn,
+  driveLinksToFile,
   deleteLinkCopy,
   linkOpensFor,
   linkTime,
@@ -21,7 +22,7 @@ describe("a copy made to share", () => {
     const folders = new Set(Array.from({ length: 50 }, () => newCopyFolder("/me/report.pdf")));
     expect(folders.size).toBe(50);
     for (const folder of folders) expect(folder).toMatch(/^Shared\/[0-9a-f]{32}$/);
-    expect(newCopyFolder("/me/video.zip", "sent-from-chats")).toMatch(
+    expect(newCopyFolder("/me/video.zip", { parent: "sent-from-chats" })).toMatch(
       /^sent-from-chats\/[0-9a-f]{32}$/,
     );
     expect(copyKeyIn("Shared/x", "/Users/me/site/pricing.md")).toBe("Shared/x/pricing.md");
@@ -62,11 +63,13 @@ describe("uploadSharedCopy", () => {
   it("Update copy writes to the key of its own link, an old one included", async () => {
     const { api, prefixes } = drive();
     const key = await uploadSharedCopy(api, "/home/me/report.pdf");
-    expect(await uploadSharedCopy(api, "/home/me/report.pdf", key)).toBe(key);
+    expect(await uploadSharedCopy(api, "/home/me/report.pdf", { linkKey: key })).toBe(key);
     expect(prefixes[1]).toBe(prefixes[0]);
-    await uploadSharedCopy(api, "/home/me/report.pdf", "Shared/report.pdf");
+    await uploadSharedCopy(api, "/home/me/report.pdf", { linkKey: "Shared/report.pdf" });
     expect(prefixes[2]).toBe("Shared/");
-    await expect(uploadSharedCopy(api, "/home/me/other.pdf", key)).rejects.toThrow(/another file/);
+    await expect(uploadSharedCopy(api, "/home/me/other.pdf", { linkKey: key })).rejects.toThrow(
+      /another file/,
+    );
     expect(prefixes).toHaveLength(3);
   });
 
@@ -146,6 +149,53 @@ describe("olderLinksForOthers", () => {
     expect(linkOpensFor(open)).toBe("Anyone with the link");
     expect(linkOpensFor({ hasPassword: true })).toBe("Anyone with the link and its password");
     expect(linkOpensFor(bob)).toMatch(/^Only .*bob@acme\.test/);
+  });
+});
+
+describe("driveLinksToFile", () => {
+  const file = { path: "/home/me/a/report.pdf", computer: "studio" };
+  const link = (id: number, key: string) => ({ id, key }) as FilesDriveShare;
+  const ids = (keys: ReadonlyArray<string>, of = file) => {
+    const { sure, maybe } = driveLinksToFile(
+      keys.map((key, at) => link(at, key)),
+      of,
+    );
+    return { sure: sure.map(({ id }) => id), maybe: maybe.map(({ id }) => id) };
+  };
+  const copy = (path: string, computer?: string, parent?: string) =>
+    `${newCopyFolder(path, { ...(computer ? { computer } : {}), ...(parent ? { parent } : {}) })}/${path.split("/").pop()}`;
+
+  it("is sure only of a copy marked with this very file", () => {
+    expect(ids([copy(file.path, "studio"), copy(file.path, "studio")])).toEqual({
+      sure: [0, 1],
+      maybe: [],
+    });
+  });
+
+  it("the same name from another folder or computer, unmarked or older is a maybe, never lost", () => {
+    const keys = [
+      copy("/home/me/b/report.pdf", "studio"),
+      copy(file.path, "laptop"),
+      copy(file.path),
+      copy(file.path, undefined, "sent-from-chats"),
+      `Shared/${OWN}/report.pdf`,
+      "Shared/report.pdf",
+      "Shared/report (2).pdf",
+      "Clients/report.pdf",
+    ];
+    expect(ids(keys)).toEqual({ sure: [], maybe: [0, 1, 2, 3, 4, 5, 6, 7] });
+  });
+
+  it("another file isn't shown, nor one put into this file's folder", () => {
+    const folder = newCopyFolder(file.path, { computer: "studio" });
+    const keys = [copy("/home/me/a/plan.pdf", "studio"), `${folder}/signed.pdf`, "report.pdf.zip"];
+    expect(ids(keys)).toEqual({ sure: [], maybe: [] });
+  });
+
+  it("a name with accents is the same name however the disk writes it", () => {
+    const path = "/home/me/résumé.pdf";
+    const key = copy(path.normalize("NFD"), "studio");
+    expect(ids([key], { path: path.normalize("NFC"), computer: "studio" }).sure).toEqual([0]);
   });
 });
 

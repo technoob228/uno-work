@@ -697,6 +697,8 @@ export interface DesktopUnoAccountBridge {
 export interface DesktopUnoDriveShareFileInput {
   /** Absolute path of a file in the home folder. */
   path: string;
+  /** Its computer's environment id: Share finds the link by it (0.0.228+). */
+  computer?: string;
   expiresInHours?: number;
   /** The visitor enters it before the file opens; absent = no password. */
   password?: string;

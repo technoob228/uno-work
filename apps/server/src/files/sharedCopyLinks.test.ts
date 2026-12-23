@@ -110,11 +110,11 @@ describe("each link opens its own copy", () => {
     const first = await uno.share(forAll);
     const second = await uno.share(forAna, ["ana@acme.test"]);
     await writeFile(forAna, "only for Ana, v2");
-    await uploadSharedCopy(uno.api, forAna, second.key);
+    await uploadSharedCopy(uno.api, forAna, { linkKey: second.key });
     expect(uno.openAsStranger(first.id)).toBe("price list");
     expect(new TextDecoder().decode(uno.objects.get(second.key))).toBe("only for Ana, v2");
     await writeFile(forAll, "price list v2");
-    await uploadSharedCopy(uno.api, forAll, first.key);
+    await uploadSharedCopy(uno.api, forAll, { linkKey: first.key });
     expect(uno.openAsStranger(first.id)).toBe("price list v2");
   });
 

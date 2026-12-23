@@ -32,7 +32,7 @@ export async function driveLinkForFile(deps: CloudDeps, file: string): Promise<s
   const state = await driveState(deps);
   if (!state.available || state.bucketId === null) return null;
   // Its own folder: a file sent later under the same name is another link.
-  const folder = newCopyFolder(file, SENT_COPIES_FOLDER);
+  const folder = newCopyFolder(file, { parent: SENT_COPIES_FOLDER });
   const copied = await copyToCloud(deps, {
     paths: [file],
     bucketId: state.bucketId,
