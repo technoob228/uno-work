@@ -29,7 +29,10 @@ vi.mock("../../navigation/useGoHome", () => ({ useGoHome: () => goHome }));
 // only whether the sidebar asks the panel first.
 let filesInPanel = false;
 const openFilesInPanel = vi.fn(() => filesInPanel);
-vi.mock("../files/filesPanelTab", () => ({ useOpenFilesInPanel: () => openFilesInPanel }));
+vi.mock("../files/filesPanelTab", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useOpenFilesInPanel: () => openFilesInPanel,
+}));
 vi.mock("../../inbox/inboxStore", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useInboxUnreadCount: () => unread,
@@ -289,7 +292,10 @@ describe("sidebar D collapsed rail", () => {
 describe("sidebar D account menu", () => {
   it("holds Settings and Help (the old footer)", async () => {
     const screen = await mount(<SidebarDAccountMenu computerName="uno-work" variant="header" />);
-    await expect.element(screen.getByTestId("sidebar-account")).toHaveTextContent("uno-work");
+    // In a browser 2.0 is the person's whole workspace, not one computer: without
+    // an account name the button says so, never the computer's name.
+    await expect.element(screen.getByTestId("sidebar-account")).toHaveTextContent("Uno Work");
+    await expect.element(screen.getByTestId("sidebar-account")).not.toHaveTextContent("uno-work");
     await screen.getByTestId("sidebar-account").click();
     const menu = page.getByTestId("sidebar-account-menu");
     await expect.element(menu).toHaveTextContent("Settings");
