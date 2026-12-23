@@ -207,6 +207,13 @@ export const UNO2_ALLOWED_ACCOUNT_ROUTES: ReadonlyArray<AllowedAccountRouteRule>
     pattern:
       /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)\/)[A-Za-z0-9_-]{1,64}\/report-quota$/,
   },
+  // The account's open requests to the person (Needs you). Read only: the
+  // answer takes the person's own session in the console or their Telegram.
+  {
+    method: "GET",
+    pattern: /^\/api\/v1\/work\/asks$/,
+    query: /^status=(pending|all)$/,
+  },
   // Account-level connectors (Gmail, Drive, Notion, GitHub — including Wave 2 multi-account by-id).
   { method: "GET", pattern: /^\/api\/v1\/work\/connectors$/ },
   { method: "POST", pattern: /^\/api\/v1\/work\/connectors\/[a-z0-9_-]{1,32}\/(start|call)$/ },

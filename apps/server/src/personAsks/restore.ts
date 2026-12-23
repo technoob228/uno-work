@@ -91,7 +91,7 @@ const markRead = (services: PersonApprovalServices, call: AskToolCall) =>
 
 export const restoreToolAsks = (deps: RestoreDeps): Effect.Effect<void, never, BrowserBridge> =>
   Effect.gen(function* () {
-    const { asks, services, tell } = deps;
+    const { asks, tell } = deps;
     for (const call of yield* asks.interrupted) {
       yield* tell(call.threadId, interruptedNote(call.title));
     }

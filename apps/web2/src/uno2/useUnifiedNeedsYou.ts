@@ -13,7 +13,9 @@
  *   (a computer over the plan's size, a call from an agent, a key it asked for);
  * - deploys — deploy-window requests and open windows;
  * - chatRequests — chats from the cloud waiting for Start / Decline;
- * - team — what colleagues sent (From your team).
+ * - team — what colleagues sent (From your team);
+ * - asks — what chats on computers this window isn't connected to wait for
+ *   (the account's requests, personAsks/).
  *
  * @module uno2/useUnifiedNeedsYou
  */
@@ -29,6 +31,8 @@ import { attentionThreads, type HomeThread } from "../components/computer/home/h
 import { useDeployLiveCount } from "../deployApprovals/deployApprovalsStore";
 import { itemsBesideThreads } from "../inbox/inboxNeedsYou.logic";
 import type { InboxEntry } from "../inbox/inboxStore";
+import type { PersonAsk } from "../personAsks/personAsks.logic";
+import { useAsksFromElsewhere } from "../personAsks/personAsksStore";
 import { useSpaceScope } from "../spaces";
 import { useTeamInboxWaitingCount } from "../team/teamStore";
 import { useBotNeedsYouItems } from "../components/uno2/HomeBotSections";
@@ -41,6 +45,7 @@ export interface UnifiedNeedsYouSummary {
   readonly deploys: number;
   readonly chatRequests: number;
   readonly team: number;
+  readonly asks: number;
   readonly total: number;
 }
 
@@ -52,6 +57,8 @@ export interface UnifiedNeedsYou {
   readonly inbox: ReadonlyArray<InboxEntry>;
   /** Every Inbox request that waits, a waiting chat's too (the bell's own list). */
   readonly waitingItems: ReadonlyArray<InboxEntry>;
+  /** Requests from the account's other computers, none of them listed above. */
+  readonly asks: ReadonlyArray<PersonAsk>;
   readonly now: number;
 }
 
@@ -72,6 +79,8 @@ export function useUnifiedNeedsYou(options: { readonly bots?: boolean } = {}): U
   const waitingItems = useWaitingInboxItems(allThreads, now);
   const inbox = useMemo(() => itemsBesideThreads(waitingItems, threads), [threads, waitingItems]);
 
+  const asks = useAsksFromElsewhere({ waitingThreads: threads, waitingItems, now });
+
   const deploys = useDeployLiveCount();
   // The cloud's waiting count already includes the team inbox: split it out.
   const team = useTeamInboxWaitingCount();
@@ -86,15 +95,24 @@ export function useUnifiedNeedsYou(options: { readonly bots?: boolean } = {}): U
         deploys,
         chatRequests,
         team,
-        total: bots.length + threads.length + inbox.length + deploys + chatRequests + team,
+        asks: asks.length,
+        total:
+          bots.length +
+          threads.length +
+          inbox.length +
+          deploys +
+          chatRequests +
+          team +
+          asks.length,
       },
       bots,
       threads,
       inbox,
       waitingItems,
+      asks,
       now,
     }),
-    [bots, threads, inbox, waitingItems, deploys, chatRequests, team, now],
+    [bots, threads, inbox, waitingItems, asks, deploys, chatRequests, team, now],
   );
 }
 
