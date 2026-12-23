@@ -2108,6 +2108,55 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.runtimeMode).toBe("full-access");
   });
 
+  // 23.12: replacing the agent took half an hour, and the chat read as idle.
+  it("while its agent is replaced the chat reads as starting, and as before if that fails", async () => {
+    const harness = await createHarness();
+    const threadId = ThreadId.make("thread-1");
+    const createdAt = new Date().toISOString();
+    const status = async () =>
+      (await harness.readModel()).threads.find((entry) => entry.id === threadId)?.session?.status;
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-replace-first"),
+        threadId,
+        message: {
+          messageId: asMessageId("message-replace-first"),
+          role: "user",
+          text: "first",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt,
+      }),
+    );
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+
+    // The old agent takes its time to leave, and then the new one doesn't start.
+    let refuse = () => {};
+    const leaving = new Promise<void>((resolve) => (refuse = resolve));
+    harness.startSession.mockImplementationOnce(
+      () =>
+        Effect.promise(() => leaving).pipe(
+          Effect.andThen(Effect.fail(new Error("no new agent"))),
+        ) as never,
+    );
+    const before = await status();
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("cmd-replace-mode"),
+        threadId,
+        runtimeMode: "full-access",
+        createdAt,
+      }),
+    );
+    await waitFor(async () => (await status()) === "starting");
+    refuse();
+    await waitFor(async () => (await status()) === before);
+  });
+
   it("moves a chat to the person's other account: fresh session, history in the prompt", async () => {
     const harness = await createHarness({
       threadModelSelection: {
