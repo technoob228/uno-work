@@ -554,38 +554,37 @@ export function resolveConnectedEnvBotHandId(env: OnboardingConnectedEnvRef): st
   return null;
 }
 
-/** The card the main bot greets with. */
+/** The card the main bot greets with. Colors are the page theme's own (`htmlRenderTheme`), light and dark. */
 export function welcomeCardHtml(bots: readonly { readonly name: string }[], goal: string): string {
   const botChipsHtml = bots
     .map(
       (b) =>
-        `<button type="button" onclick="window.uno && window.uno.send('How do I best start working with the ' + this.textContent.trim() + ' bot?')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:var(--uno-card,#ffffff);color:var(--uno-fg,#18181b);font-size:12px;cursor:pointer;"><span>${escapeHtml(b.name)}</span></button>`,
+        `<button type="button" onclick="window.uno && window.uno.send('How do I best start working with the ' + this.textContent.trim() + ' bot?')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--foreground);font-size:12px;cursor:pointer;"><span>${escapeHtml(b.name)}</span></button>`,
     )
     .join("");
 
   return `<!doctype html>
 <html>
-<body style="margin:0;padding:14px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
+<body style="margin:0;padding:14px;background:transparent;color:var(--foreground);">
   <div style="display:flex;flex-direction:column;gap:10px;">
     <div style="font-size:13px;font-weight:600;">Workspace ready · ${bots.length} ${bots.length === 1 ? "bot" : "bots"}</div>
-    <div style="font-size:12px;opacity:0.78;line-height:1.45;">${escapeHtml(goal || "Your weekly plan is open on the right. You can edit it together with the bot.")}</div>
+    <div style="font-size:12px;opacity:0.78;line-height:1.45;">${goal ? `This week: ${escapeHtml(goal)}` : "Your weekly plan is below. You can edit it together with the bot."}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;">${botChipsHtml}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;">
-      <button type="button" onclick="window.uno && window.uno.send('Summarize my projects and suggest 3 next steps')" style="padding:7px 12px;border-radius:8px;border:none;background:var(--uno-primary,#18181b);color:var(--uno-primary-fg,#ffffff);font-size:12px;font-weight:500;cursor:pointer;">Summarize my projects</button>
-      <button type="button" onclick="window.uno && window.uno.send('Show which apps and projects the bots can use now')" style="padding:7px 12px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:transparent;color:inherit;font-size:12px;cursor:pointer;">Check access</button>
+      <button type="button" onclick="window.uno && window.uno.send('Summarize my projects and suggest 3 next steps')" style="padding:7px 12px;border-radius:8px;border:none;background:var(--primary);color:var(--primary-foreground);font-size:12px;font-weight:500;cursor:pointer;">Summarize my projects</button>
+      <button type="button" onclick="window.uno && window.uno.send('Show which apps and projects the bots can use now')" style="padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:transparent;color:inherit;font-size:12px;cursor:pointer;">Check access</button>
     </div>
   </div>
 </body>
 </html>`;
 }
 
-/** The small "This week" widget. */
+/** The small "This week" widget: its card already carries the title. */
 export function weekWidgetHtml(goal: string): string {
   return `<!doctype html>
 <html>
-<body style="margin:0;padding:12px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
-  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">This week</div>
-  <div style="font-size:12px;opacity:0.8;line-height:1.45;">${escapeHtml(goal || "All bots are ready. Start a task or check finished work.")}</div>
+<body style="margin:0;padding:12px;background:transparent;color:var(--foreground);">
+  <div style="font-size:14px;line-height:1.5;">${escapeHtml(goal || "All bots are ready. Start a task or check finished work.")}</div>
 </body>
 </html>`;
 }
@@ -968,7 +967,7 @@ export function buildFallbackOnboardingProposal(
         content: starterDocContent,
       },
       welcome_message: {
-        text: "Your workspace is ready, and your starter plan is open on the right. Pick a quick step below or tell me where to start.",
+        text: "Your workspace is ready, and your starter plan is below. Pick a quick step or tell me where to start.",
         html_block: {
           id: `welcome-card-${runId}`,
           title: "Workspace overview",
