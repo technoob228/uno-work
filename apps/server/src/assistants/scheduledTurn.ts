@@ -497,7 +497,13 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
           input.failurePrefix,
         );
         if (reply === null) {
-          return { status: "timeout" as const, threadId, delivered: 0, reply: null };
+          return {
+            status: "timeout" as const,
+            threadId,
+            delivered: 0,
+            reply: null,
+            failedReason: undefined,
+          };
         }
         const failedReason = reply.kind === "failed" ? reply.reason : undefined;
         if (isNoReply(reply.text)) {
