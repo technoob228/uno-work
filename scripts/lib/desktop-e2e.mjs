@@ -289,6 +289,7 @@ export async function launchApp(
   const pid = child.pid;
   openApps.add(pid);
   const lines = [];
+  let closed = null;
   for (const stream of [child.stdout, child.stderr]) {
     stream?.on("data", (chunk) => {
       const at = Date.now() - startedAt;
@@ -303,8 +304,22 @@ export async function launchApp(
     since: () => Date.now() - startedAt,
     output: () => lines.map((entry) => `${entry.at} ${entry.line}`).join("\n"),
     exited: () => child.exitCode !== null || child.signalCode !== null,
+    closed: () => closed,
+    /** Quits like a person does; `forced` when it had to be killed after all. */
     async close() {
-      await Promise.race([app.close().catch(() => {}), sleep(8_000)]);
+      const askedAt = Date.now();
+      const quit = await Promise.race([
+        app.close().then(
+          () => true,
+          () => true,
+        ),
+        sleep(15_000).then(() => false),
+      ]);
+      lines.push({
+        at: Date.now() - startedAt,
+        line: `[e2e] ${quit ? "quit" : "KILLED: did not quit"} after ${Date.now() - askedAt} ms`,
+      });
+      closed = { ms: Date.now() - askedAt, forced: !quit };
       killTree(pid, "SIGKILL");
       openApps.delete(pid);
     },

@@ -141,6 +141,36 @@ describe("after the computer slept", () => {
     expect(ask.mock.calls.length).toBeLessThanOrEqual(HANDS_SILENT_CHECKS + 1);
   });
 
+  it("a window that keeps asking doesn't start the count over", async () => {
+    const { ask, hands, stopHanging, up } = setup();
+    up();
+    // Every question runs into its time limit, as with a server that hangs.
+    ask.mockImplementation(
+      () => new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 10_000)),
+    );
+    void hands.check({ woke: true });
+    for (let asked = 0; asked < 6; asked += 1) {
+      await vi.advanceTimersByTimeAsync(9_000);
+      void hands.check();
+    }
+    expect(stopHanging).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks anew once the last check has ended", async () => {
+    const { ask, hands, up } = setup();
+    up();
+    await hands.check();
+    await hands.check();
+    expect(ask).toHaveBeenCalledTimes(2);
+    ask.mockImplementation(() => new Promise<boolean>(() => {}));
+    void hands.check();
+    hands.restarting(1, "stopped");
+    up();
+    ask.mockResolvedValue(true);
+    await hands.check();
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
   it("a restart meanwhile ends the check", async () => {
     const { ask, hands, stopHanging, up } = setup();
     up();

@@ -817,6 +817,9 @@ function confirmUno2Launch(window: BrowserWindow): void {
       return;
     }
     uno2LaunchConfirmed = true;
+    // The page has just noted which computer this is, for the next start. The
+    // browser writes that down when it finds the time, a crash may come first.
+    if (windowFirst) window.webContents.session.flushStorageData();
     uno2Switch.windowReady(() =>
       failUno2Launch("Could not finish saving Uno Work 2.0 startup state."),
     );
@@ -4660,7 +4663,7 @@ app
     powerMonitor.on("shutdown", finishCleanShutdown);
     powerMonitor.on("resume", () => {
       desktopSshEnvironmentBridge.notifySystemResume();
-      void windowFirst?.hands.check();
+      void windowFirst?.hands.check({ woke: true });
     });
     // Closing the lid / system sleep: let the renderer run optional cloud
     // auto-offload for active local chats (off by default in Settings).

@@ -165,6 +165,7 @@ const scenarios = {
     const first = await start({ port });
     await mounted(await mainPage(first));
     await first.close();
+    assert(!first.closed().forced, "the app did not quit");
 
     const run = await start({ port, serverDelayMs: 10_000 });
     const page = await mainPage(run);
@@ -191,7 +192,7 @@ const scenarios = {
     assert(typed === "typed before the server", `the text is gone: ${JSON.stringify(typed)}`);
     assert(await signedIn(page), "not signed in");
     await shot(page, "later-start-ready");
-    return { usable };
+    return { usable, quit: first.closed().ms };
   },
 
   async "later start, but it is another computer now"({ start, workspace }) {
@@ -428,6 +429,7 @@ const scenarios = {
 async function play(name, cloud) {
   const workspace = createWorkspace("window-first");
   let run = null;
+  const runs = [];
   const startedAt = Date.now();
   try {
     const details = await scenarios[name]({
@@ -445,6 +447,7 @@ async function play(name, cloud) {
           cloudUrl: cloud.url,
           serverDelayMs,
         });
+        runs.push(run);
         return run;
       },
     });
@@ -455,7 +458,11 @@ async function play(name, cloud) {
       const file = join(logDir, `${name.replace(/[^a-z0-9]+/gi, "-")}.log`);
       writeFileSync(
         file,
-        `${error?.stack ?? error}\n\n${run?.output() ?? ""}\n\n${workspace.log()}`,
+        [
+          error?.stack ?? error,
+          ...runs.map((each, index) => `--- start ${index + 1}\n${each.output()}`),
+          workspace.log(),
+        ].join("\n\n"),
       );
     }
     const tail = run?.output().split("\n").slice(-25).join("\n") ?? "";

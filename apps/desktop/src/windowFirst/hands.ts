@@ -53,8 +53,12 @@ export interface Hands {
   restarting(attempt: number, reason: string | null): void;
   /** It will not be started again by itself. */
   down(reason: string): void;
-  /** The computer woke up, or the window lost the server: is it still answering? */
-  check(): Promise<void>;
+  /**
+   * Is it still answering? The window asks when it lost the server; that joins
+   * a check that is running. After a wake-up (`woke`) the count starts over:
+   * silence from before the sleep says nothing.
+   */
+  check(options?: { readonly woke?: boolean }): Promise<void>;
   dispose(): void;
 }
 
@@ -64,6 +68,7 @@ export function createHands(options: HandsOptions): Hands {
   let current: { child: object; takesSockets: boolean; listening: boolean } | null = null;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let checkRun = 0;
+  let checking: Promise<void> | null = null;
 
   const set = (next: Omit<DesktopHandsState, "since">) => {
     const same =
@@ -88,6 +93,26 @@ export function createHands(options: HandsOptions): Hands {
       set({ status: "down", attempt: state.attempt, reason: HANDS_REASON.slow });
     }, HANDS_START_DEADLINE_MS);
     deadline.unref?.();
+  };
+
+  const endCheck = () => {
+    checkRun += 1;
+    checking = null;
+  };
+
+  const askUntilSure = async (run: number) => {
+    for (let silent = 1; ; silent += 1) {
+      const answered = await options.ask(HANDS_CHECK_TIMEOUT_MS);
+      // Asleep again or restarted meanwhile: that decides.
+      if (run !== checkRun || answered) return;
+      options.log("[hands] no answer", { silent });
+      if (silent >= HANDS_SILENT_CHECKS) {
+        options.stopHanging(HANDS_REASON.silent);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, HANDS_CHECK_PAUSE_MS));
+      if (run !== checkRun) return;
+    }
   };
 
   const settle = () => {
@@ -121,37 +146,31 @@ export function createHands(options: HandsOptions): Hands {
     },
     restarting: (attempt, reason) => {
       current = null;
-      checkRun += 1;
+      endCheck();
       options.door.hold();
       set({ status: "restarting", attempt, reason });
       armDeadline();
     },
     down: (reason) => {
       current = null;
-      checkRun += 1;
+      endCheck();
       clearTimeout(deadline);
       options.door.refuse(reason);
       set({ status: "down", attempt: state.attempt, reason });
     },
-    check: async () => {
-      if (state.status !== "ready") return;
+    check: ({ woke = false } = {}) => {
+      if (state.status !== "ready") return Promise.resolve();
+      if (checking && !woke) return checking;
       const run = (checkRun += 1);
-      for (let silent = 1; ; silent += 1) {
-        const answered = await options.ask(HANDS_CHECK_TIMEOUT_MS);
-        // Asleep again, restarted or asked anew meanwhile: that run decides.
-        if (run !== checkRun || answered) return;
-        options.log("[hands] no answer", { silent });
-        if (silent >= HANDS_SILENT_CHECKS) {
-          options.stopHanging(HANDS_REASON.silent);
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, HANDS_CHECK_PAUSE_MS));
-        if (run !== checkRun) return;
-      }
+      const check = askUntilSure(run).finally(() => {
+        if (checking === check) checking = null;
+      });
+      checking = check;
+      return check;
     },
     dispose: () => {
       current = null;
-      checkRun += 1;
+      endCheck();
       clearTimeout(deadline);
     },
   };

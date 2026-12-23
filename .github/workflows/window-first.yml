@@ -60,10 +60,9 @@ jobs:
       # A network of its own, so that it can really go away without the runner losing its own.
       - name: Network scenarios (Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        env:
-          WINDOW_FIRST_E2E_OWN_NETWORK: "1"
         run: |
-          sudo --preserve-env env "PATH=$PATH" "HOME=$HOME" unshare --net bash -euc '
+          sudo env "PATH=$PATH" "HOME=$HOME" WINDOW_FIRST_E2E_OWN_NETWORK=1 \
+            "WINDOW_FIRST_E2E_LOG_DIR=$WINDOW_FIRST_E2E_LOG_DIR" unshare --net bash -euc '
             ip link set lo up
             ip link add uno-e2e type dummy
             ip addr add 10.99.0.2/24 dev uno-e2e
