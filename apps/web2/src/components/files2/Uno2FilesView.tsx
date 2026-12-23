@@ -154,7 +154,6 @@ import {
   type FinderViewMode,
   cloudFolderIn,
   emptyFolderLine,
-  type FolderRef,
   type PlaceEntry,
 } from "./finderModel";
 import {
