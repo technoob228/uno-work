@@ -36,6 +36,7 @@ import {
   outcomeTone,
   resultLead,
   type TaskAppGroup,
+  type TaskOutcome,
   taskOutcome,
   taskTitle,
   textStart,
@@ -58,9 +59,10 @@ import { useTaskPageActions } from "./useTaskApp";
 const PROOF_REQUEST =
   "Show me the result: a screenshot, a link, or two sentences on what changed and how you checked it.";
 
-/** Next to something to look at the words are a note; alone they are the result. */
+/** Next to something the bot made the words are a note; else they are the result, shown whole. */
 const NOTE_CHARS = 280;
-const ANSWER_CHARS = 1400;
+/** More links than this are folded: they are what the answer rests on, not the answer. */
+const LINKS_SHOWN = 3;
 
 function Quiet(props: { readonly children: ReactNode }) {
   return <p className="text-[0.8125rem] text-muted-foreground">{props.children}</p>;
@@ -164,13 +166,57 @@ function WorkingNote(props: { readonly group: TaskAppGroup }) {
   );
 }
 
+/** Below the words: pages the bot made, or the sources of its answer. */
+function ResultLinks(props: {
+  readonly outcome: TaskOutcome;
+  readonly onOpenItem: (item: TaskResultItem) => void;
+}) {
+  const { links, names, state } = props.outcome;
+  const [open, setOpen] = useState(false);
+  // Pages the person is asked to accept stay in sight, however many.
+  const folds = links.length > LINKS_SHOWN && state !== "ready";
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <>
+      {folds ? (
+        <div>
+          <TextAction
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+            data-testid="task-sources-toggle"
+          >
+            <Chevron />
+            Sources · {links.length}
+          </TextAction>
+        </div>
+      ) : null}
+      {(folds && !open ? [] : links).map((url) => {
+        const name = names[url];
+        return (
+          <ProofRow
+            key={url}
+            icon={<GlobeIcon />}
+            label={name ?? linkLabel(url)}
+            note={name ? linkLabel(url) : undefined}
+            action="Open"
+            testId="task-proof-link"
+            onClick={() =>
+              props.onOpenItem({ kind: "page", url, name: name ?? linkLabel(url), fileName: "" })
+            }
+          />
+        );
+      })}
+    </>
+  );
+}
+
 function OutcomeBlock(props: {
   readonly group: TaskAppGroup;
   readonly onOpenItem: (item: TaskResultItem) => void;
 }) {
   const { group } = props;
   const { outcome, task } = group;
-  const proof = hasProof(outcome);
+  const made = hasProof({ ...outcome, links: [] });
   const { lead, rest } = resultLead(outcome.text ?? "");
   const fallback = outcome.text ? undefined : NO_TEXT[outcome.state];
   return (
@@ -207,22 +253,6 @@ function OutcomeBlock(props: {
       {outcome.videos.map((url) => (
         <ResultVideo key={url} url={url} />
       ))}
-      {outcome.links.map((url) => {
-        const name = outcome.names[url];
-        return (
-          <ProofRow
-            key={url}
-            icon={<GlobeIcon />}
-            label={name ?? linkLabel(url)}
-            note={name ? linkLabel(url) : undefined}
-            action="Open"
-            testId="task-proof-link"
-            onClick={() =>
-              props.onOpenItem({ kind: "page", url, name: name ?? linkLabel(url), fileName: "" })
-            }
-          />
-        );
-      })}
       {outcome.files.map((url) => {
         const fileName = fileLabel(url);
         const name = outcome.names[url];
@@ -244,8 +274,9 @@ function OutcomeBlock(props: {
         );
       })}
       {outcome.state !== "working" && rest ? (
-        <Words text={rest} chars={proof ? NOTE_CHARS : ANSWER_CHARS} />
+        <Words text={rest} chars={made ? NOTE_CHARS : Number.POSITIVE_INFINITY} />
       ) : null}
+      <ResultLinks outcome={outcome} onOpenItem={props.onOpenItem} />
       {outcome.state === "failed" ? (
         <Quiet>There is no result to accept. Try again, or say what to do differently.</Quiet>
       ) : null}
