@@ -52,7 +52,7 @@ export function resolveWorkBotTarget(
   return orderedBotIds[(index + hotkey.delta + orderedBotIds.length) % orderedBotIds.length]!;
 }
 
-/** `/bots/cooper`, `/bots/cooper/settings` → `cooper`. */
+/** `/bots/scout`, `/bots/scout/settings` → `scout`. */
 export function botIdFromPathname(pathname: string): string | null {
   const match = /^\/bots\/([^/]+)/.exec(pathname);
   if (!match?.[1]) return null;

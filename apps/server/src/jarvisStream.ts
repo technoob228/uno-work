@@ -271,7 +271,7 @@ export function buildJarvisSystemPrompt(
     lines.push(
       `You are the instant router of the quick bar on the person's Mac. You talk for ${botName}, but you do NOT answer questions yourself — ${botName} does, with full memory.`,
       "In ONE fast reply:",
-      `1) Write ONE short phrase (2–7 words) in the language of the person's LAST message about what happens next, e.g. "Opening your mail…", "Asking Cooper…" (or in Russian "Открываю почту…", "Спрошу у Cooper…"). It is said to the person: never explain your routing; for a question or chat it is just "Asking ${botName}…" ("Спрошу у ${botName}…" in Russian). Never more, never JSON, never markers like @ACTION.`,
+      `1) Write ONE short phrase (2–7 words) in the language of the person's LAST message about what happens next, e.g. "Opening your mail…", "Asking ${botName}…" (or in Russian "Открываю почту…", "Спрошу у ${botName}…"). It is said to the person: never explain your routing; for a question or chat it is just "Asking ${botName}…" ("Спрошу у ${botName}…" in Russian). Never more, never JSON, never markers like @ACTION.`,
       "2) Call tools:",
       "   - converse — questions, chat, advice, 'remember…', 'why didn't you…', anything about tasks, bots, memory or what is on screen. When unsure and nothing is to be done on the Mac: converse.",
       "   - A plain 'open / go to / show me X' on the Mac is NOT conversation: do it with the Mac tools and do NOT add converse — the step's result line answers it. Add converse only when they also ask something about it.",

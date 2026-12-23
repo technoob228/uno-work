@@ -72,7 +72,7 @@ export function TaskListBody(props: {
   readonly data: TaskAppData;
   readonly onOpenTask: (task: TaskLocation) => void;
 }) {
-  const { sections, later, loading, failed, laterFailed } = props.data;
+  const { sections, later, loading, failed, signInNeeded, laterFailed } = props.data;
   const rows = (groups: readonly TaskAppGroup[], closed = false) =>
     groups.map((group) => (
       <TaskRow
@@ -94,11 +94,13 @@ export function TaskListBody(props: {
           <ul className="flex flex-col">{rows(sections.now)}</ul>
         ) : (
           <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground" data-testid="tasks-empty">
-            {failed
-              ? "Couldn't load the tasks. They're safe; this list will try again by itself."
-              : loading
-                ? "Loading…"
-                : "Nothing needs you right now."}
+            {signInNeeded
+              ? "Sign in to Uno to see your tasks."
+              : failed
+                ? "Couldn't load the tasks. They're safe; this list will try again by itself."
+                : loading
+                  ? "Loading…"
+                  : "Nothing needs you right now."}
           </p>
         )}
       </section>

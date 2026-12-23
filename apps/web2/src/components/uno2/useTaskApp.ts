@@ -40,6 +40,8 @@ export interface TaskAppData {
   readonly later: readonly LaterEntry[];
   readonly loading: boolean;
   readonly failed: boolean;
+  /** Nobody is signed in to Uno here, so there is nobody's tasks to show. */
+  readonly signInNeeded: boolean;
   readonly laterFailed: boolean;
 }
 
@@ -68,12 +70,14 @@ export function useTaskApp(enabled = true): TaskAppData {
         .toSorted((a, b) => b.item.at.localeCompare(a.item.at)),
       loading: tasks.isLoading || botsQuery.isLoading,
       failed: tasks.isError || botsQuery.isError,
+      signInNeeded: botsQuery.signInNeeded && bots.length === 0,
       laterFailed: laterQuery.isError || laterQuery.data?.failed === true,
     };
   }, [
     bots,
     botsQuery.isError,
     botsQuery.isLoading,
+    botsQuery.signInNeeded,
     byBot,
     groups,
     laterQuery.data?.failed,

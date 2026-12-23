@@ -1,7 +1,8 @@
 /**
  * Typed HTTP client for Fluid Bots (`/v1/bots/*`, `/v1/inbox`, `/v1/workspace/ui`; CONTRACTS.md
  * §2.3 and WORK_V2_OVERHAUL.md §2.1). A stateful local demo store stands in
- * only when no service URL is configured, or when `?demo=1` asks for it. A
+ * only when `?demo=1` asks for it (or on the dev server, `sampleData.ts`); with
+ * no service and no samples the answer is "sign in to Uno". A
  * configured service that is down or answers 404/5xx throws — the screen shows
  * a calm error with Retry instead of sample bots that hide the outage.
  *
@@ -31,6 +32,7 @@ import {
   OnboardingJournalVersionConflictError,
 } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
+import { isDemoModeRequested, samplesAllowed } from "./sampleData";
 import type {
   AccountSharedBoard,
   BotBurst,
@@ -353,18 +355,6 @@ export function isFluidBotsApiKeyRemembered(): boolean {
   return normalizeApiKey(readStorage("localStorage", FLUID_BOTS_KEY_STORAGE_KEY)) !== null;
 }
 
-/** `?demo=1` in the address bar: sample bots instead of a failing live service. */
-export function isDemoModeRequested(search?: string): boolean {
-  const rawSearch =
-    search !== undefined ? search : typeof window !== "undefined" ? window.location?.search : "";
-  if (!rawSearch) return false;
-  try {
-    return new URLSearchParams(rawSearch).get("demo") === "1";
-  } catch {
-    return false;
-  }
-}
-
 /**
  * In the hosted web app on `*.uno4.work` the Work server proxies the bot
  * service at `/_bots` with the signed-in session (no key in the browser).
@@ -385,7 +375,7 @@ export function isProxyBotsBaseUrl(baseUrl: string | null | undefined): boolean 
 
 /**
  * Bot service URL: `?botsUrl=` → localStorage override → build-time
- * `VITE_FLUID_BOTS_URL` → `/_bots` on `*.uno4.work` → none (demo).
+ * `VITE_FLUID_BOTS_URL` → `/_bots` on `*.uno4.work` → none (sign in to Uno).
  */
 export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null {
   if (explicit !== undefined) {
@@ -515,9 +505,11 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
   const apiKey = viaProxy ? null : resolveFluidBotsApiKey(options.apiKey);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   // A configured service never hides its outage behind sample bots unless asked.
-  const fallbackToDemo = options.fallbackToDemo ?? (baseUrl ? isDemoModeRequested() : true);
+  const fallbackToDemo =
+    options.fallbackToDemo ?? (baseUrl ? isDemoModeRequested() : samplesAllowed());
   const demo = createDemoFluidBotsStore();
-  let mode: ReturnType<FluidBotsClient["getMode"]> = baseUrl ? "live" : "demo";
+  let mode: ReturnType<FluidBotsClient["getMode"]> =
+    baseUrl || !fallbackToDemo ? "live" : "demo";
 
   const requestJson = async <T>(
     path: string,
@@ -527,6 +519,8 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
     readStream?: (response: Response) => Promise<T>,
   ): Promise<T> => {
     if (!baseUrl) {
+      // This address reaches no Uno account: ask to sign in, never fake bots.
+      if (!fallbackToDemo) throw new FluidBotsConnectingError(401);
       mode = "demo";
       return fallback();
     }

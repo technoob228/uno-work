@@ -106,15 +106,25 @@ export function canonAiReady(input: {
  * What the Uno AI row knows. "Not in your plan" is said only after the account
  * answered: a lost sign-in or a silent account is not a missing plan.
  */
-export type UnoAiState = "ready" | "checking" | "signed-out" | "unreachable" | "none";
+export type UnoAiState =
+  | "ready"
+  | "checking"
+  | "signed-out"
+  | "unreachable"
+  | "none"
+  /** Opened by the computer's own address: the Uno account can't be asked from here. */
+  | "no-account";
 
 export function unoAiState(input: {
+  /** This address can ask the Uno account at all. */
+  readonly reachable: boolean;
   readonly ready: boolean;
   /** The account's plan and balance are still being asked. */
   readonly pending: boolean;
   /** The first error of the two questions, if any. */
   readonly error: unknown;
 }): UnoAiState {
+  if (!input.reachable) return "no-account";
   if (input.ready) return "ready";
   if (input.error instanceof AccountSignInRequiredError) return "signed-out";
   if (input.error) return "unreachable";
@@ -127,6 +137,7 @@ export const UNO_AI_STATE_LINE: Readonly<Record<Exclude<UnoAiState, "ready">, st
   "signed-out": "You're signed out of Uno. Reload the page to sign in again.",
   unreachable: "Your Uno account didn't answer.",
   none: "Not in your plan. Connect a subscription or an API key below.",
+  "no-account": "Sign in to Uno to use the AI in your plan.",
 };
 
 /** Why Continue is closed on the AI step. */

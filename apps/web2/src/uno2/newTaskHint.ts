@@ -1,7 +1,7 @@
 /**
  * "+ Task" on Home's Tasks card asks the Home composer to read as a new task
- * ("New task for Cooper…") instead of only moving the cursor into "Message
- * Cooper" (night QA 18.12, №26). The hint holds until focus leaves the
+ * ("New task for Scout…") instead of only moving the cursor into "Message
+ * Scout" (night QA 18.12, №26). The hint holds until focus leaves the
  * composer or the message is sent.
  *
  * @module uno2/newTaskHint

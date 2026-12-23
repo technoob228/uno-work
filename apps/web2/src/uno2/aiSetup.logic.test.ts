@@ -890,8 +890,8 @@ describe("Usage: only what is stored", () => {
         },
       ],
       tasks: [
-        { createdAt: "2026-12-13T10:00:00Z", bot: "Cooper", project: "uno-work-app" },
-        { createdAt: "2026-12-13T11:00:00Z", bot: "Cooper", project: null },
+        { createdAt: "2026-12-13T10:00:00Z", bot: "Scout", project: "uno-work-app" },
+        { createdAt: "2026-12-13T11:00:00Z", bot: "Scout", project: null },
       ],
     });
     expect(summary.threads).toBe(2);
@@ -900,7 +900,7 @@ describe("Usage: only what is stored", () => {
     ]);
     expect(summary.threadsByProject).toEqual([{ label: "fishcode", count: 2 }]);
     expect(summary.tasks).toBe(2);
-    expect(summary.tasksByBot).toEqual([{ label: "Cooper", count: 2 }]);
+    expect(summary.tasksByBot).toEqual([{ label: "Scout", count: 2 }]);
     expect(summary.tasksByProject.map((row) => row.label).toSorted()).toEqual([
       "No project",
       "uno-work-app",

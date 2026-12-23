@@ -780,7 +780,7 @@ export interface DesktopSummonShortcutsConfig {
   readonly voiceShortcut: string;
   /** Opens the Quick Bar with the current screen attached (e.g. "ctrl+shift+space"). Empty disables. */
   readonly screenShortcut: string;
-  /** Per-bot global shortcuts (`botId` → one or more shortcuts, e.g. `{ cooper: ["alt+c", "alt+m"] }`). */
+  /** Per-bot global shortcuts (`botId` → one or more shortcuts, e.g. `{ scout: ["alt+c", "alt+m"] }`). */
   readonly botShortcuts: Readonly<Record<string, string | readonly string[]>>;
   /** Optional per-shortcut gesture override (`normalizedShortcut` → "smart" | "listen" | "open"). Default is "smart". */
   readonly shortcutGestures?: Readonly<Record<string, DesktopSummonShortcutGesture>>;

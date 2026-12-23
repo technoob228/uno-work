@@ -7,7 +7,7 @@ import {
   type SummonGestureTarget,
 } from "./summonGesture.ts";
 
-const COOPER: SummonGestureTarget = { kind: "bot", botId: "cooper" };
+const SCOUT: SummonGestureTarget = { kind: "bot", botId: "scout" };
 const UNO: SummonGestureTarget = { kind: "bot", botId: "uno" };
 
 function down(
@@ -18,7 +18,7 @@ function down(
   return {
     type: "down",
     shortcut,
-    target: COOPER,
+    target: SCOUT,
     ts,
     destination: "pill",
     ...extra,
@@ -35,7 +35,7 @@ describe("summon gesture", () => {
       down("meta+/", 2_000),
     ]);
     expect(types(commands)).toEqual(["start", "hands-free", "send"]);
-    expect(commands[0]).toMatchObject({ botId: "cooper", reveal: "now", destination: "pill" });
+    expect(commands[0]).toMatchObject({ botId: "scout", reveal: "now", destination: "pill" });
     expect(state.phase).toBe("idle");
   });
 
@@ -106,7 +106,7 @@ describe("summon gesture", () => {
     expect(types(quick.commands)).toEqual(["start", "schedule-reveal", "reveal", "hands-free"]);
   });
 
-  it("Cooper's key then Uno's key mid-utterance switches the target and keeps listening", () => {
+  it("Scout's key then Uno's key mid-utterance switches the target and keeps listening", () => {
     const { state, commands } = runSummonGesture([
       down("meta+/", 0),
       { type: "up", shortcut: "meta+/", ts: 100 },
@@ -169,13 +169,13 @@ describe("summon gesture", () => {
 
   it("goes to the open chat when Uno Work is focused", () => {
     const { commands } = runSummonGesture([down("meta+/", 0, { destination: "work" })]);
-    expect(commands[0]).toMatchObject({ type: "start", destination: "work", botId: "cooper" });
+    expect(commands[0]).toMatchObject({ type: "start", destination: "work", botId: "scout" });
   });
 
   it("keeps the 'open only' shortcut a plain open", () => {
     expect(runSummonGesture([down("alt+c", 0, { gesture: "open" })]).commands[0]).toMatchObject({
       type: "open-type",
-      botId: "cooper",
+      botId: "scout",
     });
   });
 

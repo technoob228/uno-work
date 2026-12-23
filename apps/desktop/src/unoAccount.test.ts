@@ -284,14 +284,14 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/health", uno2)).toBe(true);
     expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots", uno2)).toBe(true);
     expect(
-      isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots/cooper/stream?limit=50", uno2),
+      isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots/scout/stream?limit=50", uno2),
     ).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/bots/v1/bots/cooper/messages", uno2)).toBe(
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/bots/v1/bots/scout/messages", uno2)).toBe(
       true,
     );
-    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/bots/v1/bots/cooper", uno2)).toBe(true);
-    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/bots/v1/bots/cooper", uno2)).toBe(true);
-    expect(isAllowedAccountRequest("PUT", "/api/v1/work/bots/v1/bots/cooper", uno2)).toBe(false);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/bots/v1/bots/scout", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/bots/v1/bots/scout", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("PUT", "/api/v1/work/bots/v1/bots/scout", uno2)).toBe(false);
     expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/%2e%2e/tokens", uno2)).toBe(false);
     expect(isAllowedAccountRequest("DELETE", "/api/v1/account/goal")).toBe(false);
     // Machine class (19.11): read only — the class goes with the launch.

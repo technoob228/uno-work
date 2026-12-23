@@ -48,7 +48,7 @@ const { FluidBotView } = await import("./FluidBotView");
 const open = (client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) =>
   render(
     <QueryClientProvider client={client}>
-      <FluidBotView botId="cooper" />
+      <FluidBotView botId="scout" />
     </QueryClientProvider>,
   );
 
@@ -142,7 +142,7 @@ describe("a sent message", () => {
     const task = (id: string, status: BotTask["status"]) =>
       ({
         id,
-        bot_id: "cooper",
+        bot_id: "scout",
         title: `Job ${id}`,
         mode: "focused",
         status,
@@ -190,7 +190,7 @@ describe("a sent message", () => {
   // 23.12: its files were saved, the screen it is about was still being described.
   it("is written down for a reload while what it is about is still being looked at", async () => {
     let looked = () => {};
-    handOffHomeMessage("cooper", {
+    handOffHomeMessage("scout", {
       preview: "what is this",
       typed: "what is this",
       text: Promise.resolve("what is this ![shot](/files/shot.png)"),
@@ -198,7 +198,7 @@ describe("a sent message", () => {
     });
     const screen = await open();
     await expect.element(screen.getByText("what is this")).toBeVisible();
-    const writtenDown = () => sessionStorage.getItem("uno2:unsent-messages:cooper") ?? "";
+    const writtenDown = () => sessionStorage.getItem("uno2:unsent-messages:scout") ?? "";
     // Whole, so the next page sends it by itself.
     await expect.poll(writtenDown).toMatch(/shot\.png.*"retry":true/);
     expect(sendMessage).not.toHaveBeenCalled();
@@ -210,7 +210,7 @@ describe("a sent message", () => {
   });
 
   it("typed on Home shows in the chat it opened", async () => {
-    handOffHomeMessage("cooper", "from home");
+    handOffHomeMessage("scout", "from home");
     const screen = await open();
     await expect.element(screen.getByText("from home")).toBeVisible();
     expect(sendMessage).toHaveBeenCalledTimes(1);

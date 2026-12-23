@@ -119,7 +119,7 @@ describe("a running task", () => {
     ).text;
   it.each([
     "Step 1/8: analyzing next action",
-    "Dispatched claude (opus, high) on computer:395",
+    "Dispatched claude (opus, high) on computer:142",
     "Read apps/web2/src/app.ts",
   ])("«%s» is for the log, not for a person", (words) => expect(step(words)).toBeNull());
   it("says what it is doing in its own words", () => {

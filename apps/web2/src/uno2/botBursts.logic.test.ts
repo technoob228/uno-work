@@ -11,7 +11,7 @@ import type { BotBurst, BotTask, HumanTaskItem } from "./types";
 
 const makeTask = (id: string, status: BotTask["status"], extra?: Partial<BotTask>): BotTask => ({
   id,
-  bot_id: "cooper",
+  bot_id: "scout",
   title: `Task ${id}`,
   mode: "focused",
   status,
@@ -103,7 +103,7 @@ describe("botBursts.logic", () => {
     ];
     const meta: BotBurst = {
       id: "b1",
-      bot_id: "cooper",
+      bot_id: "scout",
       title: "Проверка 6 сервисов",
       task_ids: ["s1", "s2", "s3", "s4", "s5", "s6"],
       total: 6,

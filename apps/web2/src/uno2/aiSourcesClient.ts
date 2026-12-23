@@ -3,13 +3,17 @@
  * (`/api/v1/ai/sources`, `/api/v1/ai/sources/policy`, CONTRACTS.md §1).
  *
  * Uses `accountRequest` when signed in to Uno (desktop keychain or `/_account`
- * proxy) or an explicit base URL. Sample accounts appear only in a local
- * preview with neither: once a live account is in play, an empty list stays
- * empty and a failure is shown as a failure — never as made-up accounts.
+ * proxy) or an explicit base URL. Sample accounts appear only where samples
+ * were asked for (`sampleData.ts`): with no account to ask it is "sign in", an
+ * empty list stays empty and a failure is shown as a failure.
  *
  * @module uno2/aiSourcesClient
  */
-import { accountRequest, accountTransport } from "../account/unoAccount";
+import {
+  AccountSignInRequiredError,
+  accountRequest,
+  accountTransport,
+} from "../account/unoAccount";
 import type {
   AISource,
   AISourceKind,
@@ -27,6 +31,7 @@ import type {
 } from "./types";
 import { isCloudSessionSource } from "./cloudSession.logic";
 import type { ClientTransportMode } from "./fluidBotsClient";
+import { samplesAllowed } from "./sampleData";
 
 export const AI_SOURCES_ROLES: readonly AISourceRole[] = ["voice", "coder", "deep", "distill"];
 
@@ -814,11 +819,11 @@ export function createAISourcesClient(options: AISourcesClientOptions = {}): AIS
       ? options.baseUrl?.trim().replace(/\/+$/, "") || null
       : envUrl?.replace(/\/+$/, "") || null;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const fallbackToDemo = options.fallbackToDemo ?? true;
+  const fallbackToDemo = options.fallbackToDemo ?? samplesAllowed();
   const useAccount = options.useAccountRequest ?? true;
   const demo = createDemoAISourcesStore();
   const liveAccount = () => useAccount && accountTransport() !== "none";
-  let mode: ClientTransportMode = baseUrl || liveAccount() ? "live" : "demo";
+  let mode: ClientTransportMode = baseUrl || liveAccount() || !fallbackToDemo ? "live" : "demo";
 
   const callApi = async <T>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
@@ -850,7 +855,7 @@ export function createAISourcesClient(options: AISourcesClientOptions = {}): AIS
       mode = "demo";
       return fallback();
     }
-    throw new Error("Sign in to your Uno account to manage AI accounts.");
+    throw new AccountSignInRequiredError("Sign in to your Uno account to manage AI accounts.");
   };
 
   return {

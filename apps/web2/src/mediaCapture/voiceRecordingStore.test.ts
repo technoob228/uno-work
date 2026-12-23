@@ -14,7 +14,7 @@ const flush = async () => {
 
 function makeDeps(overrides: Partial<RawMediaWriterDeps> = {}): RawMediaWriterDeps {
   return {
-    homePath: vi.fn(async () => "/Users/misha"),
+    homePath: vi.fn(async () => "/Users/maya"),
     readFile: vi.fn(async () => ({ content: "# exclude\n", encoding: "utf8" as const })),
     writeFile: vi.fn(async () => ({})),
     driveState: vi.fn(async () => ({
@@ -52,7 +52,7 @@ describe("useVoiceRecordingStore", () => {
     await store.recordClip({
       threadKey: "thread-1",
       environmentId: "env-1",
-      projectCwd: "/Users/misha/uno-project",
+      projectCwd: "/Users/maya/bakery",
       clip: {
         blob: new Blob([new Uint8Array(1024)], { type: "audio/webm" }),
         mimeType: "audio/webm",
@@ -70,7 +70,7 @@ describe("useVoiceRecordingStore", () => {
       inProject: true,
       durationMs: 42_000,
       localPath: expect.stringMatching(
-        /^\/Users\/misha\/uno-project\/\.uno\/media\/2026-12\/voice-.*\.webm$/,
+        /^\/Users\/maya\/bakery\/\.uno\/media\/2026-12\/voice-.*\.webm$/,
       ),
       driveKey: expect.stringMatching(/^Recordings\/2026-12\/voice-.*\.webm$/),
       shareUrl: "https://api.getuno.xyz/d/voice-1",
@@ -95,7 +95,7 @@ describe("useVoiceRecordingStore", () => {
     });
 
     await useVoiceRecordingStore.getState().recordClip({
-      threadKey: "bot:cooper",
+      threadKey: "bot:scout",
       environmentId: "env-1",
       projectCwd: null,
       clip: {
@@ -108,11 +108,11 @@ describe("useVoiceRecordingStore", () => {
     });
 
     // waitForLocalSaves resolves immediately once local write finishes, NOT waiting on Drive!
-    await useVoiceRecordingStore.getState().waitForLocalSaves("bot:cooper");
-    const taken = useVoiceRecordingStore.getState().take("bot:cooper");
+    await useVoiceRecordingStore.getState().waitForLocalSaves("bot:scout");
+    const taken = useVoiceRecordingStore.getState().take("bot:scout");
     expect(taken.forAgent).toHaveLength(1);
     expect(taken.forAgent[0]!.localPath).toMatch(
-      /^\/Users\/misha\/Recordings\/2026-12\/voice-.*\.m4a$/,
+      /^\/Users\/maya\/Recordings\/2026-12\/voice-.*\.m4a$/,
     );
     expect(taken.forAgent[0]!.driveKey).toBeNull();
   });

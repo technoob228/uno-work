@@ -15,15 +15,15 @@ import {
 } from "./botTelegram.logic";
 
 const TOKEN = "123456789:AAEabcdefghijklmnopqrstuvwxyz";
-const LEGACY = { legacy_username: "@cooper_helper_bot", legacy_host: "box-395" } as const;
+const LEGACY = { legacy_username: "@scout_helper_bot", legacy_host: "box-142" } as const;
 
 describe("Telegram form", () => {
   it("normalizes usernames and links", () => {
-    expect(normalizeTelegramUsername("cooper_v2_bot")).toBe("@cooper_v2_bot");
-    expect(normalizeTelegramUsername(" @cooper_v2_bot ")).toBe("@cooper_v2_bot");
-    expect(normalizeTelegramUsername("https://t.me/cooper_v2_bot")).toBe("@cooper_v2_bot");
+    expect(normalizeTelegramUsername("scout_v2_bot")).toBe("@scout_v2_bot");
+    expect(normalizeTelegramUsername(" @scout_v2_bot ")).toBe("@scout_v2_bot");
+    expect(normalizeTelegramUsername("https://t.me/scout_v2_bot")).toBe("@scout_v2_bot");
     expect(normalizeTelegramUsername("no spaces allowed")).toBeNull();
-    expect(telegramBotLink("@cooper_v2_bot")).toBe("https://t.me/cooper_v2_bot");
+    expect(telegramBotLink("@scout_v2_bot")).toBe("https://t.me/scout_v2_bot");
     expect(telegramBotLink(undefined)).toBeNull();
   });
 
@@ -40,12 +40,12 @@ describe("Telegram form", () => {
     expect(bad).toMatchObject({ ok: false, field: "token" });
     expect(
       checkTelegramForm(
-        { token: TOKEN, username: "cooper_v2_bot", chatId: " 42 " },
+        { token: TOKEN, username: "scout_v2_bot", chatId: " 42 " },
         {
           tokenRequired: true,
         },
       ),
-    ).toEqual({ ok: true, value: { token: TOKEN, username: "@cooper_v2_bot", chatId: "42" } });
+    ).toEqual({ ok: true, value: { token: TOKEN, username: "@scout_v2_bot", chatId: "42" } });
   });
 
   it("keeps the token when connected and checks the chat ID", () => {
@@ -66,18 +66,18 @@ describe("Telegram patches", () => {
     expect(
       telegramConnectPatch(
         { connected: false, ...LEGACY },
-        { token: TOKEN, username: "@cooper_v2_bot", chatId: null },
+        { token: TOKEN, username: "@scout_v2_bot", chatId: null },
       ),
     ).toEqual({
       telegram_bot_token: TOKEN,
-      telegram: { connected: true, username: "@cooper_v2_bot", ...LEGACY },
+      telegram: { connected: true, username: "@scout_v2_bot", ...LEGACY },
     });
     expect(
       telegramConnectPatch(
-        { connected: true, username: "@cooper_v2_bot" },
+        { connected: true, username: "@scout_v2_bot" },
         { token: null, username: null, chatId: "42" },
       ),
-    ).toEqual({ telegram: { connected: true, username: "@cooper_v2_bot", chat_id: "42" } });
+    ).toEqual({ telegram: { connected: true, username: "@scout_v2_bot", chat_id: "42" } });
   });
 
   it("disconnects but keeps the old parallel bot", () => {
@@ -89,11 +89,11 @@ describe("Telegram patches", () => {
 
   it("round-trips connect and disconnect through the bot store", async () => {
     const store = createDemoFluidBotsStore();
-    const cooper = (await store.listBots()).find((bot) => bot.id === "cooper")!;
+    const scout = (await store.listBots()).find((bot) => bot.id === "scout")!;
     await expect(
       store.updateBot(
-        "cooper",
-        telegramConnectPatch(cooper.telegram, {
+        "scout",
+        telegramConnectPatch(scout.telegram, {
           token: "nope",
           username: null,
           chatId: null,
@@ -101,43 +101,43 @@ describe("Telegram patches", () => {
       ),
     ).rejects.toThrow(/BotFather/);
     const connected = await store.updateBot(
-      "cooper",
-      telegramConnectPatch(cooper.telegram, {
+      "scout",
+      telegramConnectPatch(scout.telegram, {
         token: TOKEN,
-        username: "@cooper_v2_bot",
+        username: "@scout_v2_bot",
         chatId: "42",
       }),
     );
     expect(connected.telegram).toMatchObject({
       connected: true,
-      username: "@cooper_v2_bot",
+      username: "@scout_v2_bot",
       chat_id: "42",
       ...LEGACY,
     });
-    const off = await store.updateBot("cooper", telegramDisconnectPatch(connected.telegram));
+    const off = await store.updateBot("scout", telegramDisconnectPatch(connected.telegram));
     expect(off.telegram).toMatchObject({ connected: false, ...LEGACY });
   });
 });
 
 describe("Telegram words", () => {
   it("says what is connected and where the chat is", () => {
-    expect(telegramStatusText({ name: "Cooper", telegram: { connected: false } })).toEqual({
+    expect(telegramStatusText({ name: "Scout", telegram: { connected: false } })).toEqual({
       title: "Not connected",
-      description: "Connect a BotFather token to chat with Cooper from Telegram.",
+      description: "Connect a BotFather token to chat with Scout from Telegram.",
     });
     expect(
       telegramStatusText({
-        name: "Cooper",
-        telegram: { connected: true, username: "cooper_v2_bot", chat_id: "12345" },
+        name: "Scout",
+        telegram: { connected: true, username: "scout_v2_bot", chat_id: "12345" },
       }),
     ).toEqual({
-      title: "Connected as @cooper_v2_bot",
+      title: "Connected as @scout_v2_bot",
       description: "Chat 12345 · Messages there and here are one conversation.",
     });
-    expect(telegramStatusText({ name: "Cooper", telegram: { connected: true } }).description).toBe(
+    expect(telegramStatusText({ name: "Scout", telegram: { connected: true } }).description).toBe(
       "Press Link my Telegram to finish.",
     );
-    const waits = { name: "Cooper", telegram: { connected: true } };
+    const waits = { name: "Scout", telegram: { connected: true } };
     expect(telegramStatusText(waits, "open").description).toBe(
       "Open the link and press Start in Telegram.",
     );
@@ -148,12 +148,12 @@ describe("Telegram words", () => {
   });
 
   it("a bot the service has no token for is not called connected", () => {
-    const bot = { name: "Cooper", telegram: { connected: false, token_missing: true } };
+    const bot = { name: "Scout", telegram: { connected: false, token_missing: true } };
     expect(telegramStatusText(bot)).toEqual({
       title: "Not connected",
       description: "Telegram can’t be connected to this bot yet.",
     });
-    expect(describeTelegramCheck(bot, "Cooper")).toMatchObject({
+    expect(describeTelegramCheck(bot, "Scout")).toMatchObject({
       tone: "error",
       description: "Telegram can’t be connected to this bot yet.",
     });
@@ -162,44 +162,44 @@ describe("Telegram words", () => {
   it("guides the switch-over from the old bot", () => {
     expect(telegramLegacyText({ connected: false })).toBeNull();
     expect(telegramLegacyText({ connected: false, ...LEGACY })).toEqual({
-      title: "@cooper_helper_bot running on box-395",
+      title: "@scout_helper_bot running on box-142",
       description: "Keeps answering in parallel while you connect and test a new bot here.",
     });
     expect(
       telegramLegacyText({ connected: false, token_missing: true, ...LEGACY })?.description,
     ).toBe("Keeps answering in Telegram meanwhile.");
     expect(telegramLegacyText({ connected: true, ...LEGACY })?.description).toBe(
-      "Running side by side. Once you confirm messages work here, pause the old bot on box-395 to finish switching over.",
+      "Running side by side. Once you confirm messages work here, pause the old bot on box-142 to finish switching over.",
     );
   });
 
   it("reports the connection test from a fresh read", () => {
-    expect(describeTelegramCheck(undefined, "Cooper").tone).toBe("error");
+    expect(describeTelegramCheck(undefined, "Scout").tone).toBe("error");
     expect(
-      describeTelegramCheck({ name: "Cooper", telegram: { connected: false } }, "Cooper"),
+      describeTelegramCheck({ name: "Scout", telegram: { connected: false } }, "Scout"),
     ).toMatchObject({ tone: "error", title: "Telegram is not connected" });
     expect(
       describeTelegramCheck(
-        { name: "Cooper", telegram: { connected: true, username: "@cooper_v2_bot" } },
-        "Cooper",
+        { name: "Scout", telegram: { connected: true, username: "@scout_v2_bot" } },
+        "Scout",
       ),
     ).toEqual({
       tone: "attention",
-      title: "Cooper is reachable",
+      title: "Scout is reachable",
       description: "Press Link my Telegram to finish.",
     });
     expect(
       describeTelegramCheck(
         {
-          name: "Cooper",
-          telegram: { connected: true, username: "@cooper_v2_bot", chat_id: "42" },
+          name: "Scout",
+          telegram: { connected: true, username: "@scout_v2_bot", chat_id: "42" },
         },
-        "Cooper",
+        "Scout",
       ),
     ).toEqual({
       tone: "ok",
-      title: "@cooper_v2_bot is live",
-      description: "Chat 42 is linked to Cooper.",
+      title: "@scout_v2_bot is live",
+      description: "Chat 42 is linked to Scout.",
     });
   });
 });
@@ -219,7 +219,7 @@ describe("the one-time link", () => {
   });
 
   it("opens Telegram and nothing else", () => {
-    const url = "https://t.me/cooper_v2_bot?start=abc";
+    const url = "https://t.me/scout_v2_bot?start=abc";
     expect(openableTelegramLink({ url })).toBe(url);
     expect(() => openableTelegramLink({ url: "javascript:alert(1)" })).toThrow();
     expect(() => openableTelegramLink({ url: "https://t.me.evil.test/x" })).toThrow();

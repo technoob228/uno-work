@@ -12,12 +12,14 @@
  * @module components/uno2/AISourcesView
  */
 import { useQuery } from "@tanstack/react-query";
-import { KeyRoundIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { aiHoursSummary, unoAiPlanLine } from "../../account/aiHours";
 import { formatUsd } from "../../account/billingModel";
+import { UNO_WORK_URL } from "../../account/unoAccount";
 import { cn } from "../../lib/utils";
+import { openInNewTab } from "../../navigation/useOpenApp";
 import { planUntilText } from "../../planRoom/planRoom.logic";
 import {
   type AiFamily,
@@ -351,7 +353,19 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
             />
           ))}
           {grey ? <PlansLoadingRow /> : null}
-          {yourAi.isError ? (
+          {!accountReachable() ? (
+            <Uno2Row
+              testId="your-ai-sign-in"
+              title="Sign in to Uno to see your saved AI plans"
+              description="Plans on your computers are shown."
+              trailing={
+                <TextAction onClick={() => openInNewTab(UNO_WORK_URL)}>
+                  <ExternalLinkIcon />
+                  Sign in to Uno
+                </TextAction>
+              }
+            />
+          ) : yourAi.isError ? (
             <Uno2Row
               testId="your-ai-load-error"
               title="Couldn't load your saved AI plans"

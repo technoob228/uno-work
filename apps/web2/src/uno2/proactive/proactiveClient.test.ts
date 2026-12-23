@@ -14,8 +14,8 @@ const SAMPLE_ITEMS: readonly DeliverableItem[] = [
   {
     id: "d1",
     kind: "doc",
-    bot_id: "cooper",
-    bot_name: "Cooper",
+    bot_id: "scout",
+    bot_name: "Scout",
     title: "Q1 Product Spec",
     summary: "Detailed roadmap doc",
     doc_id: "doc-1",
@@ -39,8 +39,8 @@ const SAMPLE_ITEMS: readonly DeliverableItem[] = [
   {
     id: "d3",
     kind: "code",
-    bot_id: "cooper",
-    bot_name: "Cooper",
+    bot_id: "scout",
+    bot_name: "Scout",
     title: "Wave 2 PR",
     summary: "Added onboarding tests",
     url: "https://github.com/uno/uno-work-app/pull/42",
@@ -98,7 +98,7 @@ describe("Proactivity contract & client", () => {
           JSON.stringify({
             settings: {
               enabled: true,
-              primary_bot_id: "cooper",
+              primary_bot_id: "scout",
               timezone: "UTC",
               morning_brief_hour: 9,
               morning_brief_minute: 0,
@@ -133,7 +133,7 @@ describe("Proactivity contract & client", () => {
 
     const settings = await client.getSettings();
     expect(settings.source).toBe("live");
-    expect(settings.settings.primary_bot_id).toBe("cooper");
+    expect(settings.settings.primary_bot_id).toBe("scout");
 
     const shelf = await client.listDeliverables();
     expect(shelf.source).toBe("live");

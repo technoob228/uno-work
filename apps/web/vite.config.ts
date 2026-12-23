@@ -1,9 +1,32 @@
+import { rmSync } from "node:fs";
+import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { defineConfig } from "vite";
 import pkg from "./package.json" with { type: "json" };
+
+/** Which mock this build is (`demo-e2e/build-demo.sh`); empty in every real build. */
+const demoBuild = process.env.VITE_DEMO?.trim() ?? "";
+
+/** The mocks' pages and files (`public/demo-*`) ship with the mock builds only. */
+function leaveDemoFilesOut() {
+  let outDir = "";
+  return {
+    name: "uno-leave-demo-files-out",
+    apply: "build" as const,
+    configResolved(config: { readonly root: string; readonly build: { readonly outDir: string } }) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      if (demoBuild || !outDir) return;
+      for (const folder of ["demo-files", "demo-oauth", "demo-site"]) {
+        rmSync(resolve(outDir, folder), { recursive: true, force: true });
+      }
+    },
+  };
+}
 
 const port = Number(process.env.PORT ?? 5733);
 const host = process.env.HOST?.trim() || "localhost";
@@ -56,6 +79,7 @@ export default defineConfig(({ mode }) => {
   const lite = mode === "lite" || process.env.VITE_UNO_WORK_LITE?.trim() === "1";
   return {
     plugins: [
+      leaveDemoFilesOut(),
       tanstackRouter(),
       react(),
       babel({
@@ -82,6 +106,7 @@ export default defineConfig(({ mode }) => {
       // In dev mode, tell the web app where the WebSocket server lives
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
+      "import.meta.env.VITE_DEMO": JSON.stringify(demoBuild),
       "import.meta.env.APP_VERSION": JSON.stringify(pkg.version),
       "import.meta.env.VITE_UNO_WORK_LITE": JSON.stringify(lite ? "1" : ""),
     },

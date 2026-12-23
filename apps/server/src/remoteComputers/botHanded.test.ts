@@ -537,7 +537,7 @@ describe("X5 · Bot 2.0 handler in decider.ts & contracts", () => {
 
   it("supports human_resumed in BotThreadEventType and canonical daemonComputerId priority", () => {
     expect(Schema.decodeUnknownSync(BotThreadEventType)("human_resumed")).toBe("human_resumed");
-    expect(daemonComputerId(395, { UNO_COMPUTER_ID: "ignored" }, "env_mac_1")).toBe("computer:395");
+    expect(daemonComputerId(142, { UNO_COMPUTER_ID: "ignored" }, "env_mac_1")).toBe("computer:142");
     expect(daemonComputerId(null, { UNO_COMPUTER_ID: "  connect:42  " }, "env_mac_1")).toBe(
       "connect:42",
     );
@@ -956,7 +956,7 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
           const slackLayer = Layer.succeed(ManagerSlackService, {} as never);
           const settingsLayer = Layer.succeed(ServerSettingsService, {
             getSettings: Effect.succeed({
-              uno: { apiKey: "uno_usr_test", boxToken: "uno_agt_box", boxId: 395 },
+              uno: { apiKey: "uno_usr_test", boxToken: "uno_agt_box", boxId: 142 },
             }),
           } as never);
 
@@ -1038,7 +1038,7 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
             `http://console.test/api/v1/work/bots/${BOT_ID}/thread-events`,
           );
           expect(postedEvents[0]?.event.event_type).toBe("turn_completed");
-          expect(postedEvents[0]?.event.box_id).toBe(395);
+          expect(postedEvents[0]?.event.box_id).toBe(142);
           expect(postedEvents[0]?.event.last_assistant_text).not.toContain("sk-ant-");
 
           // 2. Thread asks a text question (waiting_user_input, no approval)
@@ -1274,7 +1274,7 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
             Layer.succeed(ManagerSlackService, {} as never),
             Layer.succeed(ServerSettingsService, {
               getSettings: Effect.succeed({
-                uno: { apiKey: "uno_usr_test", boxToken: "uno_agt_box", boxId: 395 },
+                uno: { apiKey: "uno_usr_test", boxToken: "uno_agt_box", boxId: 142 },
               }),
             } as never),
           );

@@ -58,7 +58,7 @@ async function openPage(route, { sees = null, refuseMic = false, today = null } 
     // One sample request loses its task: words from the day before that nobody started.
     await context.route("**/*.js", async (route) => {
       const response = await route.fetch();
-      const body = (await response.text()).replace(/task_ids:\[[`"']task_seer_vault[`"']\]/g, "task_ids:[]");
+      const body = (await response.text()).replace(/task_ids:\[[`"']task_juniper_menu[`"']\]/g, "task_ids:[]");
       await route.fulfill({ response, body });
     });
   }
@@ -178,11 +178,11 @@ await check("3. camera goes off when the key is pressed again before the microph
 
 await check("5. Later: nothing from the day before the update, new words are kept", async () => {
   // The sample request is from 10 December: a day later it is within "the last 3 days".
-  const page = await openPage("/bots/seersite", { today: "2026-12-11T09:00:00Z" });
+  const page = await openPage("/bots/juniper", { today: "2026-12-11T09:00:00Z" });
   // The demo opens the first setup over everything once.
   await page.getByText(setupClose).click();
   await page.waitForTimeout(500);
-  await page.evaluate(() => (location.hash = "#/bots/seersite"));
+  await page.evaluate(() => (location.hash = "#/bots/juniper"));
   const composer = page.getByTestId("bot-composer").locator("textarea");
   await composer.waitFor();
   const openTasks = async () => {
@@ -209,7 +209,7 @@ await check("5. words the Quick Bar dealt with don't wait in Later", async () =>
   const page = await openPage("/summon");
   await bar(page).waitFor();
   await bar(page).click();
-  await page.keyboard.press("Tab"); // the next bot: Cooper's last words were a question of its own
+  await page.keyboard.press("Tab"); // the next bot: Scout's last words were a question of its own
   await page.waitForTimeout(300);
   await say(page, "Please archive every newsletter from this month");
   await page.evaluate(() => (location.hash = "#/bots/uno"));

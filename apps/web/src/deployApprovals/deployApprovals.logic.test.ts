@@ -19,8 +19,8 @@ function raw(requests: unknown[], extra: Record<string, unknown> = {}) {
 
 const waiting = {
   id: 7,
-  machine: "box-395",
-  summary: "выкатить fishcode 1.42",
+  machine: "box-142",
+  summary: "выкатить shop-site 1.42",
   minutes: 20,
   status: "requested",
   created_at: "2026-11-13T11:58:00Z",
@@ -30,17 +30,17 @@ const waiting = {
 };
 const open = {
   id: 6,
-  machine: "box-395",
+  machine: "box-142",
   summary: "миграция",
   minutes: 15,
   status: "approved",
-  decided_by: "Миша",
+  decided_by: "Майя",
   expires_at: "2026-11-13T12:09:30Z",
   status_line: "✅ открыто",
 };
 const denied = {
   id: 5,
-  machine: "box-395",
+  machine: "box-142",
   summary: "x",
   minutes: 10,
   status: "denied",
@@ -83,8 +83,8 @@ describe("deployCardView", () => {
   it("a waiting request: what, who, how long — Open (Touch ID page) and Deny", () => {
     const view = deployCardView(w!, NOW, gate);
     expect(view.tone).toBe("waiting");
-    expect(view.title).toBe("box-395 просит окно в прод");
-    expect(view.summary).toBe("выкатить fishcode 1.42");
+    expect(view.title).toBe("box-142 просит окно в прод");
+    expect(view.summary).toBe("выкатить shop-site 1.42");
     expect(view.openLabel).toBe("Открыть на 20 мин");
     expect(view.actions).toEqual(["open", "deny"]);
   });
@@ -117,7 +117,7 @@ describe("deployCardView", () => {
   it("a critical request says so and asks to Allow, as in Telegram", () => {
     const g = parseDeployApprovals(raw([{ ...waiting, kind: "critical", session: "t51" }]));
     const view = deployCardView(g.requests[0]!, NOW, g);
-    expect(view.title).toBe("Критичное: box-395 просит окно в прод");
+    expect(view.title).toBe("Критичное: box-142 просит окно в прод");
     expect(view.openLabel).toBe("Разрешить на 20 мин");
     expect(view.meta).toContain("t51");
     expect(g.requests[0]!.kind).toBe("critical");
@@ -128,7 +128,7 @@ describe("deployCardView", () => {
     const view = deployCardView(o!, NOW, gate);
     expect(view.tone).toBe("open");
     expect(view.meta).toContain("осталось 10 мин");
-    expect(view.meta).toContain("Миша");
+    expect(view.meta).toContain("Майя");
     expect(view.actions).toEqual(["close"]);
     // Past its end it is just history.
     expect(deployCardView(o!, Date.parse("2026-11-13T12:10:00Z"), gate).actions).toEqual([]);

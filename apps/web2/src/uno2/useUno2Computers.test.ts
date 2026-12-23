@@ -93,7 +93,7 @@ describe("deduplicating the same Mac between Work daemon and My computers helper
             detail: "4 vCPU · 8 GB",
             capabilities: ["exec", "files"],
             environmentId: "env-box-1",
-            boxId: 395,
+            boxId: 142,
             source: "daemon",
           },
           os: "linux",
@@ -162,7 +162,7 @@ describe("deduplicating the same Mac between Work daemon and My computers helper
   });
 
   it("classifies cloud boxes and connected personal Macs as selectable, while keeping raw local UUIDs hidden from bots", () => {
-    const cloudBox = { id: "env-box", boxId: 395, source: "daemon" as const };
+    const cloudBox = { id: "env-box", boxId: 142, source: "daemon" as const };
     const helperOnly = {
       id: "10",
       boxId: null,
@@ -191,7 +191,7 @@ describe("deduplicating the same Mac between Work daemon and My computers helper
     };
 
     expect(classifyComputerForBot(cloudBox)).toBe("cloud");
-    expect(botHandIdForComputer(cloudBox)).toBe("computer:395");
+    expect(botHandIdForComputer(cloudBox)).toBe("computer:142");
 
     expect(classifyComputerForBot(helperOnly)).toBe("personal_mac");
     expect(botHandIdForComputer(helperOnly)).toBe("computer:10");

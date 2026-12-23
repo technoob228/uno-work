@@ -287,7 +287,7 @@ describe("projectsInPrompt — a session that comes back has the system prompt i
     expect(projectsInPrompt({ current: null, resumed: false, resumedStamp: undefined })).toBeNull();
   });
 
-  it("a session from before the list (Cooper's, 10.11) gets it with the first message", () => {
+  it("a session from before the list (Scout's, 10.11) gets it with the first message", () => {
     const seen = projectsInPrompt({ current: list, resumed: true, resumedStamp: undefined });
     expect(projectsChangedNote(seen, list)).toContain(`<Your projects>\n${list}\n</Your projects>`);
     // No projects then and none now: nothing to say.
@@ -324,7 +324,7 @@ describe("the block in the assistant's system prompt", () => {
   it("goes in next to its files, and alone is enough for a hint", () => {
     const block = assistantProjectsBlock({ projects: [project()], scope: "all" });
     const hint = buildAssistantContextHint({
-      soul: "# Who I am\nТы Купер, помощник Миши.",
+      soul: "# Who I am\nТы Скаут, помощник Майи.",
       user: "",
       notes: "",
       routing: "",

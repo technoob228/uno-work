@@ -305,13 +305,13 @@ describe("bots in Who goes out where (honest: the bot's AI pick isn't used yet)"
   it("a bot on a computer goes out the way that computer does; in Uno cloud, through Uno", () => {
     const html = renderToStaticMarkup(
       <BotExitRows
-        bots={[bot("cooper", "computer:office"), bot("uno", undefined)]}
+        bots={[bot("scout", "computer:office"), bot("uno", undefined)]}
         computers={[office]}
       />,
     );
-    const cooper = html.slice(html.indexOf('data-testid="network-bot-cooper"'));
-    expect(cooper).toContain("Works on office");
-    expect(cooper).toContain("Same as office");
+    const scout = html.slice(html.indexOf('data-testid="network-bot-scout"'));
+    expect(scout).toContain("Works on office");
+    expect(scout).toContain("Same as office");
     const uno = html.slice(html.indexOf('data-testid="network-bot-uno"'));
     expect(uno).toContain("Works in Uno cloud");
     expect(uno).toContain("Through Uno");

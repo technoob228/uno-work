@@ -47,8 +47,8 @@ function Chat(props: { readonly onSend: (message: OutgoingBotMessage) => void })
     <div>
       <div data-testid="empty-chat" style={{ height: 300 }} />
       <BotComposer
-        botId="cooper"
-        botName="Cooper"
+        botId="scout"
+        botName="Scout"
         draft={draft}
         onDraftChange={setDraft}
         busy={false}
@@ -146,14 +146,14 @@ describe("a voice message that couldn't be saved", () => {
       shareUrl: null,
       error: "No computer",
     } as unknown as VoiceRecordingDraft;
-    useVoiceRecordingStore.setState({ items: { "bot:cooper": [clip] } });
+    useVoiceRecordingStore.setState({ items: { "bot:scout": [clip] } });
     const onSend = vi.fn<(message: OutgoingBotMessage) => void>();
     const screen = await render(<Chat onSend={onSend} />);
     await userEvent.type(screen.getByTestId("bot-message-input"), "{Enter}");
     const message = onSend.mock.calls[0]![0];
     if (typeof message === "string") throw new Error("expected a message waiting for its clip");
     expect(await message.text).toBeNull();
-    expect(useVoiceRecordingStore.getState().items["bot:cooper"]).toEqual([clip]);
+    expect(useVoiceRecordingStore.getState().items["bot:scout"]).toEqual([clip]);
   });
 });
 
@@ -193,8 +193,8 @@ describe("another bot opened before the message went out", () => {
   }
 
   it("a file still being read stays with the bot it was dropped on", async () => {
-    const screen = await render(<Bots bot="cooper" />);
-    useComposerDropStore.getState().offer(botComposerDropKey("cooper"), {
+    const screen = await render(<Bots bot="scout" />);
+    useComposerDropStore.getState().offer(botComposerDropKey("scout"), {
       files: [],
       chats: [],
       computerFiles: { environmentId: "env-1", paths: ["/home/me/salaries.pdf"], folders: [] },
@@ -206,13 +206,13 @@ describe("another bot opened before the message went out", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await expect.element(screen.getByText("salaries.pdf")).not.toBeInTheDocument();
 
-    await screen.rerender(<Bots bot="cooper" />);
+    await screen.rerender(<Bots bot="scout" />);
     await expect.element(screen.getByText("salaries.pdf")).toBeVisible();
   });
 
   it("files already in the box are there on return", async () => {
-    const screen = await render(<Bots bot="cooper" />);
-    useComposerDropStore.getState().offer(botComposerDropKey("cooper"), {
+    const screen = await render(<Bots bot="scout" />);
+    useComposerDropStore.getState().offer(botComposerDropKey("scout"), {
       files: [
         new File(["png"], "shot.png", { type: "image/png" }),
         new File(["notes"], "notes.md", { type: "text/markdown" }),
@@ -224,7 +224,7 @@ describe("another bot opened before the message went out", () => {
 
     await screen.rerender(<Bots bot="halo" />);
     await expect.element(screen.getByAltText("shot.png")).not.toBeInTheDocument();
-    await screen.rerender(<Bots bot="cooper" />);
+    await screen.rerender(<Bots bot="scout" />);
     await expect.element(screen.getByAltText("shot.png")).toBeVisible();
     await expect.element(screen.getByText("notes.md")).toBeVisible();
   });

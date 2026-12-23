@@ -192,7 +192,7 @@ describe("AssistantProjectsLive — the projects an assistant manages, from this
     await upsert(row("uno", "uno-project", uno, 1));
     await upsert(row("site", "site", site, 2));
     // Not the person's projects: an assistant's own workspace, a removed one.
-    await upsert(row(CHIEF, "Cooper", folder("chief"), 3));
+    await upsert(row(CHIEF, "Scout", folder("chief"), 3));
     await upsert(row("assistant-home", "Uno", folder("home"), 4));
     await upsert(
       row("gone", "old-thing", folder("old-thing"), 5, {
@@ -212,7 +212,7 @@ describe("AssistantProjectsLive — the projects an assistant manages, from this
     );
     expect(block).toContain(`- site · ${site} — The shop's landing page.`);
     expect(block).toContain("- notes · /Users/ana/notes on the person's computer Ana's MacBook");
-    expect(block).not.toContain("Cooper");
+    expect(block).not.toContain("Scout");
     expect(block).not.toContain("old-thing");
     expect(block.indexOf("- uno-project")).toBeLessThan(block.indexOf("- site"));
   });

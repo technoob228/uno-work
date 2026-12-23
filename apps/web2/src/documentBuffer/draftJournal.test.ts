@@ -69,7 +69,7 @@ describe("draftJournal", () => {
 
   it("formats canonical docIds for files and BotDocs", () => {
     expect(fsDocId("env-1", "/Users/m/notes.md")).toBe("env-1::/Users/m/notes.md");
-    expect(botDocId("cooper", "doc_1")).toBe("botDoc::cooper::doc_1");
+    expect(botDocId("scout", "doc_1")).toBe("botDoc::scout::doc_1");
   });
 
   it("synchronously mirrors and restores drafts under 100 KB", async () => {

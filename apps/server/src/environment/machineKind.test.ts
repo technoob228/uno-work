@@ -16,9 +16,9 @@ const base: MachineKindSignals = {
 
 describe("resolveMachineKind", () => {
   it("is an Uno box whenever the daemon knows its box id, regardless of platform", () => {
-    expect(resolveMachineKind({ ...base, unoBoxId: 395 })).toEqual({
+    expect(resolveMachineKind({ ...base, unoBoxId: 142 })).toEqual({
       machineKind: "uno_box",
-      unoBoxId: 395,
+      unoBoxId: 142,
     });
     expect(
       resolveMachineKind({ ...base, unoBoxId: 7, mode: "desktop", platform: "darwin" }),
@@ -26,7 +26,7 @@ describe("resolveMachineKind", () => {
   });
 
   it("falls back to box hostnames when the id is unknown, without inventing an id", () => {
-    expect(resolveMachineKind({ ...base, hostname: "box-395.uno4.dev" })).toEqual({
+    expect(resolveMachineKind({ ...base, hostname: "box-142.uno4.dev" })).toEqual({
       machineKind: "uno_box",
     });
     expect(resolveMachineKind({ ...base, hostname: "unowork-golden-build" })).toEqual({
@@ -58,7 +58,7 @@ describe("looksLikeUnoBoxHostname", () => {
 
 describe("parseUnoBoxIdFromEnvironment", () => {
   it("accepts a positive integer and nothing else", () => {
-    expect(parseUnoBoxIdFromEnvironment("395")).toBe(395);
+    expect(parseUnoBoxIdFromEnvironment("142")).toBe(142);
     expect(parseUnoBoxIdFromEnvironment(" 12 ")).toBe(12);
     expect(parseUnoBoxIdFromEnvironment("0")).toBeNull();
     expect(parseUnoBoxIdFromEnvironment("-3")).toBeNull();

@@ -559,7 +559,7 @@ describe("coming back to setup after a reload", () => {
 
 describe("what the Uno AI row claims", () => {
   const ask = (over: Partial<Parameters<typeof unoAiState>[0]>) =>
-    unoAiState({ ready: false, pending: false, error: null, ...over });
+    unoAiState({ reachable: true, ready: false, pending: false, error: null, ...over });
 
   it("says the plan has no Uno AI only after the account answered so", () => {
     expect(ask({})).toBe("none");
@@ -567,6 +567,8 @@ describe("what the Uno AI row claims", () => {
     expect(ask({ error: new Error("502") })).toBe("unreachable");
     expect(ask({ error: new AccountSignInRequiredError(), pending: true })).toBe("signed-out");
     expect(ask({ ready: true, error: new Error("502") })).toBe("ready");
+    // The computer's own address: no account to have a plan in.
+    expect(ask({ reachable: false, ready: true })).toBe("no-account");
   });
 
   it("doesn't ask for another AI while the plan is still being checked", () => {

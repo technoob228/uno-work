@@ -19,8 +19,8 @@ const at = (minute) => new Date(Date.UTC(2026, 11, 22, 9, minute)).toISOString()
 const PARAGRAPH =
   "The release is built and checked on both systems. Two things are left: the notes for the site and a last look at the update screen. I start with the notes.";
 const bot = {
-  id: "cooper",
-  name: "Cooper",
+  id: "scout",
+  name: "Scout",
   emoji: "🛠️",
   role: "Release helper",
   projects: ["shop"],
@@ -33,7 +33,7 @@ const bot = {
 };
 const task = (id, status, title) => ({
   id,
-  bot_id: "cooper",
+  bot_id: "scout",
   title,
   wish: title,
   mode: "focused",
@@ -152,7 +152,7 @@ const bots = `&botsUrl=${encodeURIComponent(botsUrl)}&botsKey=demo`;
 async function botChat() {
   const page = await open({ query: bots });
   await wait(1_500); // the setup opens once by itself; leave it for the chat
-  await page.evaluate(() => (location.hash = "#/bots/cooper"));
+  await page.evaluate(() => (location.hash = "#/bots/scout"));
   const input = page.getByTestId("bot-message-input");
   await input.waitFor().catch(async (error) => {
     await shot(page, "fail-bot-chat");

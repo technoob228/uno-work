@@ -43,8 +43,8 @@ function ChatRow() {
 
 function BotRow() {
   return (
-    <div {...useBotChatDrop("cooper", () => {})} data-testid="bot-row" className="h-8 w-56 bg-card">
-      Cooper
+    <div {...useBotChatDrop("scout", () => {})} data-testid="bot-row" className="h-8 w-56 bg-card">
+      Scout
     </div>
   );
 }
@@ -95,8 +95,8 @@ function Screen(props: {
       </DndContext>
       <div className="w-96">
         <BotComposer
-          botId="cooper"
-          botName="Cooper"
+          botId="scout"
+          botName="Scout"
           environmentId="env-1"
           takesSidebarDrops
           draft={draft}

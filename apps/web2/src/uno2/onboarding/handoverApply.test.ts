@@ -73,12 +73,12 @@ function makeMemoryJournalStore(initial?: {
 function makePlan(): HandoverPlan {
   const deals: HandoverDeal[] = [
     {
-      deal_id: "thread:env-395:t-takeover",
+      deal_id: "thread:env-142:t-takeover",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
-      box_id: 395,
+      box_id: 142,
       thread_id: "t-takeover",
       project_canonical_id: "fishcode",
       project_name: "fishcode",
@@ -94,12 +94,12 @@ function makePlan(): HandoverPlan {
       assigned_bot_key: "proj:fishcode",
     },
     {
-      deal_id: "thread:env-395:t-drain",
+      deal_id: "thread:env-142:t-drain",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
-      box_id: 395,
+      box_id: 142,
       thread_id: "t-drain",
       project_canonical_id: "fishcode",
       project_name: "fishcode",
@@ -135,12 +135,12 @@ function makePlan(): HandoverPlan {
       assigned_bot_key: "main",
     },
     {
-      deal_id: "thread:env-395:t-ignore",
+      deal_id: "thread:env-142:t-ignore",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
-      box_id: 395,
+      box_id: 142,
       thread_id: "t-ignore",
       project_canonical_id: "fishcode",
       project_name: "fishcode",
@@ -156,12 +156,12 @@ function makePlan(): HandoverPlan {
       assigned_bot_key: "proj:fishcode",
     },
     {
-      deal_id: "thread:env-395:t-closed",
+      deal_id: "thread:env-142:t-closed",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
-      box_id: 395,
+      box_id: 142,
       thread_id: "t-closed",
       project_canonical_id: "fishcode",
       project_name: "fishcode",
@@ -199,8 +199,8 @@ function makePlan(): HandoverPlan {
         name: "fishcode",
         locations: [
           {
-            computer_id: "computer:395",
-            environment_id: "env-395",
+            computer_id: "computer:142",
+            environment_id: "env-142",
             computer_name: "uno-work",
             path: "/home/unowork/projects/fishcode",
           },
@@ -219,9 +219,9 @@ function makePlan(): HandoverPlan {
         role_summary: "Главный координатор",
         projects: ["uno-site"],
         workspace_paths: {},
-        allowed_computers: ["computer:395"],
-        default_hand: "computer:395",
-        deal_ids: ["thread:env-mac:t-restart", "thread:env-395:t-closed"],
+        allowed_computers: ["computer:142"],
+        default_hand: "computer:142",
+        deal_ids: ["thread:env-mac:t-restart", "thread:env-142:t-closed"],
         active_count: 0,
         waiting_count: 1,
         recent_memory_count: 2,
@@ -237,12 +237,12 @@ function makePlan(): HandoverPlan {
         role_summary: "Ведёт fishcode",
         projects: ["fishcode", "*"],
         workspace_paths: { fishcode: "/home/unowork/projects/fishcode" },
-        allowed_computers: ["*", "computer:395"],
-        default_hand: "computer:395",
+        allowed_computers: ["*", "computer:142"],
+        default_hand: "computer:142",
         deal_ids: [
-          "thread:env-395:t-takeover",
-          "thread:env-395:t-drain",
-          "thread:env-395:t-ignore",
+          "thread:env-142:t-takeover",
+          "thread:env-142:t-drain",
+          "thread:env-142:t-ignore",
         ],
         active_count: 2,
         waiting_count: 0,
@@ -258,9 +258,9 @@ function makeInventoryWithAssistant(): HandoverInventoryResponse {
     schema_version: 1,
     collected_at: "2026-12-19T20:00:00Z",
     computer: {
-      environment_id: "env-395",
-      computer_id: "computer:395",
-      box_id: 395,
+      environment_id: "env-142",
+      computer_id: "computer:142",
+      box_id: 142,
       name: "uno-work",
       platform: "linux",
     },
@@ -313,7 +313,7 @@ describe("applyHandoverPlan (X4)", () => {
       },
       deals: {
         ...selections.deals,
-        "thread:env-395:t-closed": {
+        "thread:env-142:t-closed": {
           included: true,
           mode: "takeover" as const,
           botKey: "main",
@@ -322,7 +322,7 @@ describe("applyHandoverPlan (X4)", () => {
     };
 
     expect(
-      resolveEffectiveDealMode(plan.deals[4]!, maliciousSelections.deals["thread:env-395:t-closed"]),
+      resolveEffectiveDealMode(plan.deals[4]!, maliciousSelections.deals["thread:env-142:t-closed"]),
     ).toBe("ignore");
 
     const existingMainBot = makeBotProfile({
@@ -429,7 +429,7 @@ describe("applyHandoverPlan (X4)", () => {
       idempotency_key: handoverBotIdempotencyKey("proj:fishcode"),
       name: "Payments & Backend",
       projects: ["fishcode"],
-      allowed_computers: ["computer:395"],
+      allowed_computers: ["computer:142"],
       allowed_secrets: {},
     });
 
@@ -445,8 +445,8 @@ describe("applyHandoverPlan (X4)", () => {
         goal: "Add idempotent retries for Stripe webhooks",
         project: "fishcode",
         attached_thread: {
-          computer_id: "computer:395",
-          box_id: 395,
+          computer_id: "computer:142",
+          box_id: 142,
           thread_id: "t-takeover",
           mode: "takeover",
           title: "Fix Stripe webhook retries",
@@ -462,8 +462,8 @@ describe("applyHandoverPlan (X4)", () => {
         title: "Long refactor thread",
         goal: "Finish final CI run",
         attached_thread: {
-          computer_id: "computer:395",
-          box_id: 395,
+          computer_id: "computer:142",
+          box_id: 142,
           thread_id: "t-drain",
           mode: "drain_and_close",
         },
@@ -493,7 +493,7 @@ describe("applyHandoverPlan (X4)", () => {
     // thread.handler.set called ONLY for takeover and drain_and_close — NEVER for restart_fresh, ignore, or agents_closed!
     expect(handlerCalls).toHaveLength(2);
     expect(handlerCalls[0]).toEqual({
-      environmentId: "env-395",
+      environmentId: "env-142",
       threadId: "t-takeover",
       handler: {
         kind: "bot",
@@ -505,7 +505,7 @@ describe("applyHandoverPlan (X4)", () => {
       },
     });
     expect(handlerCalls[1]).toEqual({
-      environmentId: "env-395",
+      environmentId: "env-142",
       threadId: "t-drain",
       handler: {
         kind: "bot",
@@ -869,8 +869,8 @@ describe("applyHandoverPlan (X4)", () => {
           role_summary: "Ведёт сайт",
           projects: ["uno-site"],
           workspace_paths: {},
-          allowed_computers: ["computer:395"],
-          default_hand: "computer:395",
+          allowed_computers: ["computer:142"],
+          default_hand: "computer:142",
           deal_ids: ["thread:env-mac:t-restart"],
           active_count: 1,
           waiting_count: 0,

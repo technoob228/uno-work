@@ -21,7 +21,7 @@ export const BOTFATHER_URL = "https://t.me/BotFather";
 const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
 
 /**
- * `cooper_v2_bot`, `@cooper_v2_bot`, `t.me/cooper_v2_bot` → `@cooper_v2_bot`.
+ * `my_helper_bot`, `@my_helper_bot`, `t.me/my_helper_bot` → `@my_helper_bot`.
  * Null when it isn't a Telegram username.
  */
 export function normalizeTelegramUsername(raw: string): string | null {
@@ -33,7 +33,7 @@ export function normalizeTelegramUsername(raw: string): string | null {
   return USERNAME_PATTERN.test(bare) ? `@${bare}` : null;
 }
 
-/** `https://t.me/cooper_v2_bot` for `@cooper_v2_bot`; null for a non-username. */
+/** `https://t.me/my_helper_bot` for `@my_helper_bot`; null for a non-username. */
 export function telegramBotLink(username: string | undefined): string | null {
   const normalized = username ? normalizeTelegramUsername(username) : null;
   return normalized ? `https://t.me/${normalized.slice(1)}` : null;
@@ -80,7 +80,7 @@ export function checkTelegramForm(
       return {
         ok: false,
         field: "username",
-        error: "A bot username looks like @cooper_v2_bot.",
+        error: "A bot username looks like @my_helper_bot.",
       };
     }
   }
@@ -178,7 +178,7 @@ export function openableTelegramLink(link: Pick<BotTelegramLink, "url">): string
   return link.url;
 }
 
-/** The old bot that keeps answering in parallel (`@cooper_helper_bot` on `box-395`). */
+/** The old bot that keeps answering in parallel (`@old_helper_bot` on another computer). */
 export function telegramLegacyText(
   telegram: BotTelegramBinding | undefined,
 ): TelegramStatusText | null {

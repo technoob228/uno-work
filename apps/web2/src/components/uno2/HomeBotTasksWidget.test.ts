@@ -138,11 +138,11 @@ describe("Home's Tasks", () => {
 
   it("rolls burst children into one HumanTaskItem and carries queue_position for queued tasks", () => {
     const now = Date.parse("2026-12-16T12:00:00Z");
-    const cooper = bot("cooper");
+    const scout = bot("scout");
     const res = synthesizeHumanTasks({
-      bots: [cooper],
+      bots: [scout],
       tasksByBot: {
-        cooper: [
+        scout: [
           task("b1", "done", "2026-12-16T11:50:00Z", {
             burst_id: "burst_audit",
             burst_title: "Аудит 4 сервисов",

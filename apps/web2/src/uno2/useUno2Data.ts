@@ -148,7 +148,11 @@ export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
     queryFn: listBotsCountingRefusals,
     staleTime: 15_000,
     retry: retryUnlessAuth,
-    refetchInterval: (q) => (isFluidBotsConnectingError(q.state.error) ? 5_000 : false),
+    // An address with no way to the account won't grow one: nothing to ask again.
+    refetchInterval: (q) =>
+      isFluidBotsConnectingError(q.state.error) && getSharedFluidBotsClient().getBaseUrl() !== null
+        ? 5_000
+        : false,
     enabled: options.enabled ?? true,
   });
   const client = getSharedFluidBotsClient();
@@ -157,11 +161,12 @@ export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
   const connecting = isFluidBotsConnectingError(query.error);
   // The console keeps answering 401: nobody is signed in to Uno here (never
   // signed in, or the sign-in ran out). Not "connecting" — that would spin
-  // forever (night QA 18.12). Two refusals in a row, so a start-up blip isn't it.
+  // forever (night QA 18.12). Two refusals in a row, so a start-up blip isn't it;
+  // an address with no way to the account needs no second try.
   const signInNeeded =
     isFluidBotsConnectingError(query.error) &&
     query.error.status === 401 &&
-    signInRefusalsInARow >= 2;
+    (baseUrl === null || signInRefusalsInARow >= 2);
   const authError =
     !desktopAccountProxy && isFluidBotsAuthRequiredError(query.error) ? query.error : null;
   return {

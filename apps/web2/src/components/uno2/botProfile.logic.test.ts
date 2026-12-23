@@ -25,7 +25,7 @@ import {
   togglePersonalMacAccess,
 } from "./botProfile.logic";
 
-const COOPER_ROLE = "Main Uno orchestrator and dev/ops partner for the whole uno-project.";
+const SCOUT_ROLE = "Main shop keeper and web/ops partner for the whole bakery.";
 
 describe("roles", () => {
   it("reads a template only from its exact text; anything else is Custom", () => {
@@ -33,7 +33,7 @@ describe("roles", () => {
       expect(botRoleOf({ role: template.role })).toBe(template.id);
       expect(botRoleOf({ role: `  ${template.role}\n` })).toBe(template.id);
     }
-    expect(botRoleOf({ role: COOPER_ROLE })).toBe("custom");
+    expect(botRoleOf({ role: SCOUT_ROLE })).toBe("custom");
     expect(botRoleOf({ role: "" })).toBe("custom");
   });
 
@@ -47,14 +47,14 @@ describe("roles", () => {
   it("shows one short line: the template's name or the first few words of a custom role", () => {
     expect(botRoleLine({ role: botRolePatch("accounts").role })).toBe("Accounts manager");
     // At most five words, never ending on "and"/"for".
-    expect(botRoleLine({ role: COOPER_ROLE })).toBe("Main Uno orchestrator and dev/ops");
-    expect(botRoleLine({ role: "Seersite project lead: UX reviews, the design system" })).toBe(
-      "Seersite project lead",
+    expect(botRoleLine({ role: SCOUT_ROLE })).toBe("Main shop keeper and web/ops");
+    expect(botRoleLine({ role: "Juniper project lead: UX reviews, the design system" })).toBe(
+      "Juniper project lead",
     );
     // A path in brackets or on its own never shows.
     expect(
-      botRoleLine({ role: "Seersite project lead (~/seersite) — owns UX, design and releases" }),
-    ).toBe("Seersite project lead");
+      botRoleLine({ role: "Juniper project lead (~/juniper) — owns UX, design and releases" }),
+    ).toBe("Juniper project lead");
     expect(botRoleLine({ role: "Works in ~/projects/uno and /srv/app daily" })).toBe("Works");
     expect(botRoleLine({ role: "Short role" })).toBe("Short role");
     expect(botRoleLine({ role: "One two three four five six seven" })).toBe(
@@ -64,7 +64,7 @@ describe("roles", () => {
   });
 
   it("suggests a free name", () => {
-    expect(suggestBotName("developer", ["Cooper"])).toBe("Dev");
+    expect(suggestBotName("developer", ["Scout"])).toBe("Dev");
     expect(suggestBotName("developer", ["dev", "Dev 2"])).toBe("Dev 3");
     expect(suggestBotName("helper", [])).toBe("Helper");
   });
@@ -87,27 +87,27 @@ describe("face", () => {
     face.kind === "avatar" ? face.avatar : null;
 
   it("keeps a picked emoji or avatar; a bot without one gets the same drawn avatar every time", () => {
-    expect(emojiOf(botFace({ id: "cooper", emoji: "🧭" }))).toBe("🧭");
-    expect(avatarOf(botFace({ id: "cooper", emoji: storedAvatar("moon") }))).toBe("moon");
+    expect(emojiOf(botFace({ id: "scout", emoji: "🧭" }))).toBe("🧭");
+    expect(avatarOf(botFace({ id: "scout", emoji: storedAvatar("moon") }))).toBe("moon");
     const drawn = avatarOf(botFace({ id: "new-bot", emoji: DEFAULT_BOT_EMOJI }));
     expect(BOT_AVATARS).toContain(drawn);
     expect(avatarOf(botFace({ id: "new-bot", emoji: DEFAULT_BOT_EMOJI }))).toBe(drawn);
     expect(avatarOf(botFace({ id: "new-bot", emoji: "" }))).toBe(drawn);
-    // A bare glyph that only stood in for a face (Uno's ✦, Seersite's ◈) is no face.
+    // A bare glyph that only stood in for a face (Uno's ✦, Juniper's ◈) is no face.
     expect(avatarOf(botFace({ id: "new-bot", emoji: "✦" }))).toBe(drawn);
     expect(avatarOf(botFace({ id: "new-bot", emoji: "avatar:nope" }))).toBe(drawn);
   });
 
   it("gives the bots of one list different drawn avatars", () => {
-    const bots = ["cooper", "uno", "seersite", "a", "b", "c", "d", "e"].map((id) => ({
+    const bots = ["scout", "uno", "juniper", "a", "b", "c", "d", "e"].map((id) => ({
       id,
       emoji: DEFAULT_BOT_EMOJI,
     }));
     const faces = new Set(bots.map((bot) => avatarOf(botFace(bot, bots))));
     expect(faces.size).toBe(bots.length);
     // An avatar picked by another bot is not drawn for this one.
-    const picked = { id: "x", emoji: storedAvatar(drawnAvatar("cooper")) };
-    expect(avatarOf(botFace(bots[0]!, [picked, ...bots]))).not.toBe(drawnAvatar("cooper"));
+    const picked = { id: "x", emoji: storedAvatar(drawnAvatar("scout")) };
+    expect(avatarOf(botFace(bots[0]!, [picked, ...bots]))).not.toBe(drawnAvatar("scout"));
   });
 
   it("stores a robot picked on purpose apart from the default, and shows text faces only for emoji", () => {
@@ -130,18 +130,18 @@ describe("face", () => {
 });
 
 describe("computer access", () => {
-  const ALL = ["computer:395", "computer:10"];
+  const ALL = ["computer:142", "computer:10"];
 
   it("reads * and the ways a computer can be named", () => {
-    expect(computerAllowed(["*"], "computer:395")).toBe(true);
-    expect(computerAllowed(["computer:395"], "computer:395")).toBe(true);
-    expect(computerAllowed(["box:395"], "computer:395")).toBe(true);
-    expect(computerAllowed(["395"], "computer:395")).toBe(true);
-    expect(computerAllowed(["ephemeral", "spark"], "computer:395")).toBe(false);
+    expect(computerAllowed(["*"], "computer:142")).toBe(true);
+    expect(computerAllowed(["computer:142"], "computer:142")).toBe(true);
+    expect(computerAllowed(["box:142"], "computer:142")).toBe(true);
+    expect(computerAllowed(["142"], "computer:142")).toBe(true);
+    expect(computerAllowed(["ephemeral", "spark"], "computer:142")).toBe(false);
   });
 
   it("opens * into a list without the computer switched off, Uno cloud kept", () => {
-    expect(toggleComputerAccess(["*"], ALL, "computer:395", false)).toEqual([
+    expect(toggleComputerAccess(["*"], ALL, "computer:142", false)).toEqual([
       "ephemeral",
       "spark",
       "computer:10",
@@ -150,7 +150,7 @@ describe("computer access", () => {
 
   it("goes back to * when every computer is on again", () => {
     expect(
-      toggleComputerAccess(["ephemeral", "spark", "computer:10"], ALL, "computer:395", true),
+      toggleComputerAccess(["ephemeral", "spark", "computer:10"], ALL, "computer:142", true),
     ).toEqual(["*"]);
   });
 
@@ -158,7 +158,7 @@ describe("computer access", () => {
     expect(toggleComputerAccess(["computer:77", "computer:10"], ALL, "computer:10", false)).toEqual(
       ["ephemeral", "spark", "computer:77"],
     );
-    expect(toggleComputerAccess(["box:395"], ALL, "computer:395", false)).toEqual([
+    expect(toggleComputerAccess(["box:142"], ALL, "computer:142", false)).toEqual([
       "ephemeral",
       "spark",
     ]);
@@ -179,12 +179,12 @@ describe("computer access", () => {
     ]);
 
     // Toggling cloud box OFF and back ON preserves explicit personal Mac opt-in
-    const cloudBoxes = ["computer:395"];
+    const cloudBoxes = ["computer:142"];
     const personalMacs = ["computer:10"];
     const cloudOff = toggleComputerAccess(
       ["*", "computer:10"],
       cloudBoxes,
-      "computer:395",
+      "computer:142",
       false,
       personalMacs,
     );
@@ -192,7 +192,7 @@ describe("computer access", () => {
     const cloudBackOn = toggleComputerAccess(
       cloudOff,
       cloudBoxes,
-      "computer:395",
+      "computer:142",
       true,
       personalMacs,
     );

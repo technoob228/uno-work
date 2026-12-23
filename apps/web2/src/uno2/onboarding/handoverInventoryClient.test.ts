@@ -112,10 +112,10 @@ function makeSamplePlan(overrides: Partial<HandoverPlan> = {}): HandoverPlan {
       {
         deal_id: "thread:env-cloud:t-2",
         source_kind: "uno_thread",
-        computer_id: "computer:395",
+        computer_id: "computer:142",
         environment_id: "env-cloud",
         computer_name: "uno-work",
-        box_id: 395,
+        box_id: 142,
         thread_id: "t-2",
         project_canonical_id: "app",
         project_name: "app",
@@ -140,7 +140,7 @@ function makeSamplePlan(overrides: Partial<HandoverPlan> = {}): HandoverPlan {
         role_summary: "Main coordinator",
         projects: ["*", "app", "app"],
         workspace_paths: { app: "/Users/dev/projects/app" },
-        allowed_computers: ["*", "computer:395", "ephemeral"],
+        allowed_computers: ["*", "computer:142", "ephemeral"],
         default_hand: "ephemeral",
         deal_ids: ["thread:env-cloud:t-2"],
         active_count: 0,
@@ -157,8 +157,8 @@ function makeSamplePlan(overrides: Partial<HandoverPlan> = {}): HandoverPlan {
         role_summary: "Owns org/app",
         projects: ["app", "*"],
         workspace_paths: { app: "/home/unowork/projects/app" },
-        allowed_computers: ["computer:395"],
-        default_hand: "computer:395",
+        allowed_computers: ["computer:142"],
+        default_hand: "computer:142",
         deal_ids: ["thread:env-mac:t-1"],
         active_count: 1,
         waiting_count: 0,
@@ -245,9 +245,9 @@ describe("normalizeGitRemote & mergeProjectsAcrossInventories", () => {
     });
     const cloudInv = makeInventory({
       computer: {
-        environment_id: "env-395",
-        computer_id: "computer:395",
-        box_id: 395,
+        environment_id: "env-142",
+        computer_id: "computer:142",
+        box_id: 142,
         name: "uno-work",
         platform: "linux",
       },
@@ -275,8 +275,8 @@ describe("normalizeGitRemote & mergeProjectsAcrossInventories", () => {
         path: "/Users/dev/code/app",
       },
       {
-        computer_id: "computer:395",
-        environment_id: "env-395",
+        computer_id: "computer:142",
+        environment_id: "env-142",
         computer_name: "uno-work",
         path: "/home/unowork/projects/app",
       },
@@ -342,8 +342,8 @@ describe("collectHandoverInventories", () => {
         return makeInventory({
           computer: {
             environment_id: "env-cloud",
-            computer_id: "computer:395",
-            box_id: 395,
+            computer_id: "computer:142",
+            box_id: 142,
             name: "uno-work",
             platform: "linux",
           },
@@ -400,8 +400,8 @@ describe("collectHandoverInventories", () => {
         },
         {
           environmentId: "env-cloud" as EnvironmentId,
-          computerId: "computer:395",
-          boxId: 395,
+          computerId: "computer:142",
+          boxId: 142,
           name: "uno-work",
           isLocalMachine: false,
         },
@@ -587,14 +587,14 @@ describe("collectHandoverInventories", () => {
       expect(
         isLocalTargetForCliHistory({
           environmentId: "env-box" as EnvironmentId,
-          boxId: 395,
+          boxId: 142,
           name: "Cloud Box",
         }),
       ).toBe(false);
       expect(
         isLocalTargetForCliHistory({
           environmentId: "env-comp" as EnvironmentId,
-          computerId: "computer:395",
+          computerId: "computer:142",
           name: "Cloud Box",
         }),
       ).toBe(false);
@@ -812,8 +812,8 @@ describe("requestHandoverPlan & sanitizeHandoverPlan", () => {
           role_summary: "Owns org/app",
           projects: ["app"],
           workspace_paths: { app: "/Users/dev/projects/app" },
-          allowed_computers: ["computer:395"],
-          default_hand: "computer:395",
+          allowed_computers: ["computer:142"],
+          default_hand: "computer:142",
           deal_ids: ["d-active", "d-finishing", "d-bloated", "d-terminal", "d-waiting", "d-done", "d-closed"],
           active_count: 99,
           waiting_count: 99,

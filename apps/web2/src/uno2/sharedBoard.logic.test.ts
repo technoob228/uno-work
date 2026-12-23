@@ -47,35 +47,35 @@ describe("sharedBoard.logic", () => {
 
   it("synthesizes AccountSharedBoard across bots as fallback when /v1/board is unavailable", () => {
     const nowMs = Date.parse("2026-12-16T12:00:00Z");
-    const cooper = makeBot("cooper", "Cooper", "🧭");
-    const seersite = makeBot("seersite", "Seersite", "🔭");
+    const scout = makeBot("scout", "Scout", "🧭");
+    const juniper = makeBot("juniper", "Juniper", "🔭");
 
     const board = synthesizeAccountSharedBoard({
-      bots: [cooper, seersite],
+      bots: [scout, juniper],
       tasksByBot: {
-        cooper: [
-          makeTask("cooper", "t_wait", "waiting_user", "2026-12-16T11:55:00Z", {
+        scout: [
+          makeTask("scout", "t_wait", "waiting_user", "2026-12-16T11:55:00Z", {
             wish: "Подтвердить деплой",
-            waiting_question: "Выкатывать на прод?",
+            waiting_question: "Открываем предзаказ?",
           }),
-          makeTask("cooper", "t_done", "done", "2026-12-16T11:40:00Z", {
+          makeTask("scout", "t_done", "done", "2026-12-16T11:40:00Z", {
             wish: "Аудит биллинга",
             result: "Всё ровно, отчёт готов",
             artifact_urls: [
-              "/v1/artifacts/bots%2Fcooper%2Ftraces%2Ft_done.json",
+              "/v1/artifacts/bots%2Fscout%2Ftraces%2Ft_done.json",
               "https://report.uno4.me/billing",
             ],
           }),
-          makeTask("cooper", "t_closed", "done", "2026-12-16T11:30:00Z", {
+          makeTask("scout", "t_closed", "done", "2026-12-16T11:30:00Z", {
             closed_at: "2026-12-16T11:35:00Z",
           }),
-          makeTask("cooper", "t_silent", "done", "2026-12-16T11:30:00Z", {
+          makeTask("scout", "t_silent", "done", "2026-12-16T11:30:00Z", {
             schedule_id: "sch_1",
             silent: true,
           }),
         ],
-        seersite: [
-          makeTask("seersite", "t_queue", "queued", "2026-12-16T11:58:00Z", {
+        juniper: [
+          makeTask("juniper", "t_queue", "queued", "2026-12-16T11:58:00Z", {
             wish: "Прогнать SEO-чеклист",
             live_snapshot: {
               phase: "queued",
@@ -85,19 +85,19 @@ describe("sharedBoard.logic", () => {
               updated_at: "2026-12-16T11:58:00Z",
             },
           }),
-          makeTask("seersite", "b_1", "done", "2026-12-16T11:50:00Z", {
+          makeTask("juniper", "b_1", "done", "2026-12-16T11:50:00Z", {
             burst_id: "burst_seo",
             burst_title: "Аудит 3 лендингов",
             burst_index: 1,
             burst_total: 3,
           }),
-          makeTask("seersite", "b_2", "done", "2026-12-16T11:51:00Z", {
+          makeTask("juniper", "b_2", "done", "2026-12-16T11:51:00Z", {
             burst_id: "burst_seo",
             burst_title: "Аудит 3 лендингов",
             burst_index: 2,
             burst_total: 3,
           }),
-          makeTask("seersite", "b_3", "running", "2026-12-16T11:59:00Z", {
+          makeTask("juniper", "b_3", "running", "2026-12-16T11:59:00Z", {
             burst_id: "burst_seo",
             burst_title: "Аудит 3 лендингов",
             burst_index: 3,
@@ -120,7 +120,7 @@ describe("sharedBoard.logic", () => {
     // Burst rolled up cleanly into bursts[].
     expect(board.bursts).toHaveLength(1);
     expect(board.bursts[0]).toMatchObject({
-      bot_id: "seersite",
+      bot_id: "juniper",
       burst_id: "burst_seo",
       title: "Аудит 3 лендингов",
       total: 3,

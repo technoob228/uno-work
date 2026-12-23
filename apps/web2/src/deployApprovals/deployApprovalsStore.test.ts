@@ -24,7 +24,7 @@ const ANSWER = {
   frozen: false,
   web: false,
   passkeys: 0,
-  requests: [{ id: 3, machine: "box-395", summary: "x", minutes: 10, status: "requested" }],
+  requests: [{ id: 3, machine: "box-142", summary: "x", minutes: 10, status: "requested" }],
 };
 
 describe("deploy approvals behind the Labs flag (Misha 13.11)", () => {

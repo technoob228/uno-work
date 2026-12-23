@@ -95,8 +95,8 @@ function makeFiveDealsPlan(): HandoverPlan {
     {
       deal_id: "thread:c1:t1",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
       thread_id: "t1",
       project_canonical_id: "billing",
@@ -116,8 +116,8 @@ function makeFiveDealsPlan(): HandoverPlan {
     {
       deal_id: "thread:c1:t2",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
       thread_id: "t2",
       project_canonical_id: "billing",
@@ -136,8 +136,8 @@ function makeFiveDealsPlan(): HandoverPlan {
     {
       deal_id: "thread:c1:t3",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
       thread_id: "t3",
       project_canonical_id: "billing",
@@ -156,8 +156,8 @@ function makeFiveDealsPlan(): HandoverPlan {
     {
       deal_id: "thread:c1:t4",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
       thread_id: "t4",
       project_canonical_id: "ops",
@@ -176,8 +176,8 @@ function makeFiveDealsPlan(): HandoverPlan {
     {
       deal_id: "thread:c1:t5",
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
       thread_id: "t5",
       project_canonical_id: "ops",
@@ -205,8 +205,8 @@ function makeFiveDealsPlan(): HandoverPlan {
       role_summary: "Главный координатор",
       projects: ["ops"],
       workspace_paths: {},
-      allowed_computers: ["computer:395"],
-      default_hand: "computer:395",
+      allowed_computers: ["computer:142"],
+      default_hand: "computer:142",
       deal_ids: ["thread:c1:t4", "thread:c1:t5"],
       active_count: 1,
       waiting_count: 0,
@@ -222,8 +222,8 @@ function makeFiveDealsPlan(): HandoverPlan {
       role_summary: "Отвечает за платежи и биллинг",
       projects: ["billing"],
       workspace_paths: { billing: "~/projects/billing" },
-      allowed_computers: ["computer:395"],
-      default_hand: "computer:395",
+      allowed_computers: ["computer:142"],
+      default_hand: "computer:142",
       deal_ids: ["thread:c1:t1", "thread:c1:t2", "thread:c1:t3"],
       active_count: 2,
       waiting_count: 1,
@@ -262,12 +262,12 @@ function makeThreeHundredDealsPlan(): HandoverPlan {
     const isClosed = i === 7;
     const botKey = i % 2 === 0 ? "proj:uno-project" : "proj:infra";
     return {
-      deal_id: `thread:c395:t-${i}`,
+      deal_id: `thread:c142:t-${i}`,
       source_kind: "uno_thread",
-      computer_id: "computer:395",
-      environment_id: "env-395",
+      computer_id: "computer:142",
+      environment_id: "env-142",
       computer_name: "uno-work",
-      box_id: 395,
+      box_id: 142,
       thread_id: `t-${i}`,
       project_canonical_id: i % 2 === 0 ? "uno-project" : "infra",
       project_name: i % 2 === 0 ? "uno-project" : "infra",
@@ -316,8 +316,8 @@ function makeThreeHundredDealsPlan(): HandoverPlan {
         role_summary: "Координация всех проектов",
         projects: [],
         workspace_paths: {},
-        allowed_computers: ["computer:395"],
-        default_hand: "computer:395",
+        allowed_computers: ["computer:142"],
+        default_hand: "computer:142",
         deal_ids: [],
         active_count: 2,
         waiting_count: 1,
@@ -332,8 +332,8 @@ function makeThreeHundredDealsPlan(): HandoverPlan {
         role_summary: "Продукт и интерфейс",
         projects: ["uno-project"],
         workspace_paths: {},
-        allowed_computers: ["computer:395"],
-        default_hand: "computer:395",
+        allowed_computers: ["computer:142"],
+        default_hand: "computer:142",
         deal_ids: deals.filter((d) => d.assigned_bot_key === "proj:uno-project").map((d) => d.deal_id),
         active_count: 7,
         waiting_count: 3,
@@ -349,8 +349,8 @@ function makeThreeHundredDealsPlan(): HandoverPlan {
         role_summary: "Серверы и деплой",
         projects: ["infra"],
         workspace_paths: {},
-        allowed_computers: ["computer:395"],
-        default_hand: "computer:395",
+        allowed_computers: ["computer:142"],
+        default_hand: "computer:142",
         deal_ids: deals.filter((d) => d.assigned_bot_key === "proj:infra").map((d) => d.deal_id),
         active_count: 4,
         waiting_count: 1,
@@ -459,7 +459,7 @@ describe("HandoverScreen (X4)", () => {
     expect(collapsedHtml).toContain("Review all 300 chats");
     expect(collapsedHtml).toContain(formatOfflineComputerLine({ name: "Mac" }));
     expect(collapsedHtml).not.toContain('data-testid="handover-expanded-deals-panel"');
-    expect(collapsedHtml).not.toContain('data-testid="handover-deal-row-thread:c395:t-0"');
+    expect(collapsedHtml).not.toContain('data-testid="handover-deal-row-thread:c142:t-0"');
     expect(collapsedHtml).not.toMatch(SIDE_STRIPE_RE);
 
     // Expanded view with filter "waiting_human": shows filter tabs and only waiting_human deals
@@ -484,9 +484,9 @@ describe("HandoverScreen (X4)", () => {
     expect(expandedHtml).toContain("All (300)");
     expect(expandedHtml).toContain("Need you (30)");
     expect(expandedHtml).toContain("Active (90)");
-    expect(expandedHtml).toContain('data-testid="handover-deal-row-thread:c395:t-0"');
+    expect(expandedHtml).toContain('data-testid="handover-deal-row-thread:c142:t-0"');
     // Deal #1 is `done`, so filtered out under `waiting_human`
-    expect(expandedHtml).not.toContain('data-testid="handover-deal-row-thread:c395:t-1"');
+    expect(expandedHtml).not.toContain('data-testid="handover-deal-row-thread:c142:t-1"');
     // Active selected mode label present
     expect(expandedHtml).toContain("Bot continues");
     expect(expandedHtml).not.toMatch(SIDE_STRIPE_RE);
@@ -495,7 +495,7 @@ describe("HandoverScreen (X4)", () => {
   it("renders BotHandlerHeaderControls with «Вернуть себе» and conditional «Вернуть боту» when pausedByHuman", () => {
     const activeHtml = renderWithQuery(
       <BotHandlerHeaderControls
-        environmentId={"env-395" as EnvironmentId}
+        environmentId={"env-142" as EnvironmentId}
         threadId={"t-1" as ThreadId}
         handler={{
           kind: "bot",
@@ -514,7 +514,7 @@ describe("HandoverScreen (X4)", () => {
 
     const pausedHtml = renderWithQuery(
       <BotHandlerHeaderControls
-        environmentId={"env-395" as EnvironmentId}
+        environmentId={"env-142" as EnvironmentId}
         threadId={"t-1" as ThreadId}
         handler={{
           kind: "bot",
@@ -568,14 +568,14 @@ describe("HandoverScreen (X4)", () => {
 
     await disable({
       automationId: "7",
-      environmentId: "env-395" as EnvironmentId,
+      environmentId: "env-142" as EnvironmentId,
       title: "Morning digest",
       computerName: "uno-work",
     });
 
     expect(updateFn).toHaveBeenCalledTimes(1);
     expect(updateFn).toHaveBeenCalledWith({
-      environmentId: "env-395",
+      environmentId: "env-142",
       id: 7,
       patch: { enabled: false },
     });
@@ -615,8 +615,8 @@ describe("HandoverScreen (X4)", () => {
         serverVersion: null,
         detail: "",
         capabilities: [],
-        environmentId: "env-395",
-        boxId: 395,
+        environmentId: "env-142",
+        boxId: 142,
         connectedViaHelper: false,
         source: "daemon" as const,
       },

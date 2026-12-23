@@ -596,8 +596,8 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
 
         const result = yield* collectHandoverInventory({
           environmentId: "env-local-1",
-          computerName: "Cloud 395",
-          boxId: 395,
+          computerName: "Cloud 142",
+          boxId: 142,
           platform: "linux",
           homeDir: fakeHome,
           stateDir,
@@ -619,9 +619,9 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
         expect(result.collected_at).toBe(NOW_ISO);
         expect(result.computer).toMatchObject({
           environment_id: "env-local-1",
-          computer_id: "computer:395",
-          box_id: 395,
-          name: "Cloud 395",
+          computer_id: "computer:142",
+          box_id: 142,
+          name: "Cloud 142",
           platform: "linux",
           is_local_mac: false,
         });

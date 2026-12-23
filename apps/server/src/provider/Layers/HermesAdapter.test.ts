@@ -172,7 +172,7 @@ it.layer(
           extraMcpServers: ({ threadId, sandboxed }) => {
             serversAskedFor.push({ threadId, sandboxed: sandboxed === true });
             // The assistant's own server stays in a sandboxed chat (customMcpServers.ts).
-            return [httpServer("uno-work"), httpServer("cooper-crm")];
+            return [httpServer("uno-work"), httpServer("scout-crm")];
           },
         },
       );
@@ -200,14 +200,14 @@ it.layer(
     const cwd = await mkdtemp(path.join(os.tmpdir(), "hermes-assistant-"));
     await writeFile(
       path.join(cwd, ASSISTANT_WORKSPACE_MARKER),
-      JSON.stringify({ projectId: "assistant-cooper" }),
+      JSON.stringify({ projectId: "assistant-scout" }),
     );
     await writeFile(
       path.join(cwd, ".mcp.json"),
       JSON.stringify({
         mcpServers: {
           "uno-manager": { type: "http", url: "http://127.0.0.1:9/manager" },
-          "cooper-files": { type: "http", url: "http://127.0.0.1:9/files" },
+          "scout-files": { type: "http", url: "http://127.0.0.1:9/files" },
         },
       }),
     );
@@ -218,8 +218,8 @@ it.layer(
     Effect.gen(function* () {
       const adapter = yield* HermesAdapter;
       const cwd = yield* assistantFolder;
-      const members = ThreadId.make("cooper-members");
-      const owners = ThreadId.make("cooper-owner");
+      const members = ThreadId.make("scout-members");
+      const owners = ThreadId.make("scout-owner");
       outsideChats.set(members, "text");
 
       yield* start(adapter, members, cwd);
@@ -230,15 +230,15 @@ it.layer(
       assert.include(config, "people your owner let in");
       assert.include(config, "uno-manager");
       assert.include(config, "uno-work");
-      assert.notInclude(config, "cooper-files");
-      assert.notInclude(config, "cooper-crm");
+      assert.notInclude(config, "scout-files");
+      assert.notInclude(config, "scout-crm");
       assert.isTrue(yield* adapter.hasSession(members));
 
       yield* start(adapter, owners, cwd);
       const ownersConfig = yield* configOf(owners);
       assert.notInclude(ownersConfig, "disabled_toolsets");
-      assert.include(ownersConfig, "cooper-files");
-      assert.include(ownersConfig, "cooper-crm");
+      assert.include(ownersConfig, "scout-files");
+      assert.include(ownersConfig, "scout-crm");
       assert.deepStrictEqual(serversAskedFor, [
         { threadId: members, sandboxed: true },
         { threadId: owners, sandboxed: false },
@@ -252,7 +252,7 @@ it.layer(
   it.effect("a session built for the owner is not used once someone else writes there", () =>
     Effect.gen(function* () {
       const adapter = yield* HermesAdapter;
-      const threadId = ThreadId.make("cooper-trusted-then-not");
+      const threadId = ThreadId.make("scout-trusted-then-not");
       const cwd = yield* assistantFolder;
       yield* start(adapter, threadId, cwd);
       assert.isTrue(yield* adapter.hasSession(threadId));
@@ -278,7 +278,7 @@ it.layer(
       yield* start(adapter, threadId, process.cwd());
       const config = yield* configOf(threadId);
       assert.include(config, "disabled_toolsets");
-      assert.notInclude(config, "cooper-crm");
+      assert.notInclude(config, "scout-crm");
       yield* adapter.stopSession(threadId);
     }),
   );
@@ -737,7 +737,7 @@ async function makeAssistantWorkspace(): Promise<string> {
     JSON.stringify({ projectId: "assistant-chief" }),
     "utf8",
   );
-  await writeFile(path.join(dir, "SOUL.md"), "# Who I am\nТы Купер, помощник Миши.\n", "utf8");
+  await writeFile(path.join(dir, "SOUL.md"), "# Who I am\nТы Скаут, помощник Майи.\n", "utf8");
   return dir;
 }
 
@@ -770,7 +770,7 @@ assistantProjectsLayer("an assistant's projects reach its session", (it) => {
         // the Uno Work brief and gets its own files and projects after it.
         const hint = yield* Effect.promise(() => environmentHintOf(threadId));
         assert.isTrue(hint.startsWith(UNO_WORK_BRIEF));
-        assert.include(hint, "Ты Купер, помощник Миши.");
+        assert.include(hint, "Ты Скаут, помощник Майи.");
         assert.include(hint, "- uno-project · ~/projects/uno-project — UNO");
         const cursor = session.resumeCursor as { projectsStamp?: string; promptStamp?: string };
         assert.isString(cursor.projectsStamp);
@@ -796,7 +796,7 @@ assistantProjectsLayer("an assistant's projects reach its session", (it) => {
   );
 
   it.effect(
-    "a session from before its files reached the prompt (Cooper's, 10.11) starts fresh, with them",
+    "a session from before its files reached the prompt (Scout's, 10.11) starts fresh, with them",
     () =>
       Effect.gen(function* () {
         const adapter = yield* HermesAdapter;

@@ -175,10 +175,10 @@ describe("Resources on Home", () => {
       ephemeralRunningCount: 1,
       nowMs,
       tasksByBot: {
-        cooper: [
+        scout: [
           {
             id: "t1",
-            bot_id: "cooper",
+            bot_id: "scout",
             title: "Cloud check",
             mode: "micro",
             status: "done",
@@ -191,7 +191,7 @@ describe("Resources on Home", () => {
           },
           {
             id: "t2",
-            bot_id: "cooper",
+            bot_id: "scout",
             title: "Running cloud task",
             mode: "micro",
             status: "running",
@@ -204,12 +204,12 @@ describe("Resources on Home", () => {
           },
           {
             id: "t3",
-            bot_id: "cooper",
+            bot_id: "scout",
             title: "Persistent computer task",
             mode: "micro",
             status: "done",
             role_tier: "coder",
-            target_hand: "computer:395",
+            target_hand: "computer:142",
             rules: [],
             summary: "",
             created_at: "2026-12-16T12:00:00Z",

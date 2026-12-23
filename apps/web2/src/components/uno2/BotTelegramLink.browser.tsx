@@ -37,7 +37,7 @@ const { useFluidBots } = await import("../../uno2/useUno2Data");
 
 function Page() {
   const bot = (useFluidBots().data as readonly BotProfile[] | undefined)?.find(
-    (item) => item.id === "cooper",
+    (item) => item.id === "scout",
   );
   return bot ? <BotTelegramSection bot={bot} /> : null;
 }
@@ -54,7 +54,7 @@ const open = async (telegram: BotTelegramBinding | undefined) => {
   await expect.element(page.getByTestId("bot-telegram-status")).toBeVisible();
 };
 
-const WAITS: BotTelegramBinding = { connected: true, username: "@cooper_v2_bot" };
+const WAITS: BotTelegramBinding = { connected: true, username: "@scout_v2_bot" };
 const press = () => userEvent.click(page.getByTestId("bot-telegram-link"));
 const address = () => page.getByTestId("bot-telegram-link-open").element().getAttribute("href");
 
@@ -66,8 +66,8 @@ beforeEach(() => {
   createTelegramLink.mockImplementation(async () => {
     codes += 1;
     return {
-      url: `https://t.me/cooper_v2_bot?start=code${codes}`,
-      username: "cooper_v2_bot",
+      url: `https://t.me/scout_v2_bot?start=code${codes}`,
+      username: "scout_v2_bot",
       expires_at: new Date(Date.now() + 900_000).toISOString(),
     };
   });
@@ -82,13 +82,13 @@ describe("no chat yet", () => {
 
     await press();
     await expect.element(page.getByText("Works once, for 15 minutes")).toBeVisible();
-    expect(address()).toBe("https://t.me/cooper_v2_bot?start=code1");
+    expect(address()).toBe("https://t.me/scout_v2_bot?start=code1");
     expect(page.getByTestId("bot-telegram-link-open").element().getAttribute("target")).toBe(
       "_blank",
     );
 
     await userEvent.click(page.getByTestId("bot-telegram-link-new"));
-    await vi.waitFor(() => expect(address()).toBe("https://t.me/cooper_v2_bot?start=code2"));
+    await vi.waitFor(() => expect(address()).toBe("https://t.me/scout_v2_bot?start=code2"));
     const kept = [
       ...queries.getQueryCache().getAll(),
       ...queries.getMutationCache().getAll(),
@@ -115,7 +115,7 @@ describe("no chat yet", () => {
       .element(page.getByText("Send /start to your bot in Telegram to bind your chat."))
       .toBeVisible();
     expect(page.getByTestId("bot-telegram-open").element().getAttribute("href")).toBe(
-      "https://t.me/cooper_v2_bot",
+      "https://t.me/scout_v2_bot",
     );
     await expect.element(page.getByTestId("bot-telegram-link")).not.toBeInTheDocument();
   });
@@ -124,18 +124,18 @@ describe("no chat yet", () => {
     createTelegramLink.mockRejectedValue(new Error('HTTP 409: {"error":"TELEGRAM_BOT_UNKNOWN"}'));
     updateBot.mockImplementation(async (_id, patch) => {
       service.telegram = patch.telegram as BotTelegramBinding;
-      return { id: "cooper", name: "Cooper", telegram: service.telegram } as BotProfile;
+      return { id: "scout", name: "Scout", telegram: service.telegram } as BotProfile;
     });
     await open({ connected: true });
     await press();
     await expect
       .element(page.getByText("Add the bot’s username, then try again."))
       .toBeVisible();
-    await userEvent.type(page.getByTestId("bot-telegram-username"), "cooper_v2_bot");
+    await userEvent.type(page.getByTestId("bot-telegram-username"), "scout_v2_bot");
     await userEvent.click(page.getByTestId("bot-telegram-connect"));
-    await expect.element(page.getByText("Connected as @cooper_v2_bot")).toBeVisible();
-    expect(updateBot).toHaveBeenCalledWith("cooper", {
-      telegram: { connected: true, username: "@cooper_v2_bot" },
+    await expect.element(page.getByText("Connected as @scout_v2_bot")).toBeVisible();
+    expect(updateBot).toHaveBeenCalledWith("scout", {
+      telegram: { connected: true, username: "@scout_v2_bot" },
     });
     await expect.element(page.getByTestId("bot-telegram-form")).not.toBeInTheDocument();
     await expect.element(page.getByTestId("bot-telegram-link")).toBeVisible();
@@ -148,14 +148,14 @@ describe("a chat is linked", () => {
     await expect.element(page.getByTestId("bot-telegram-open")).toBeVisible();
     await expect.element(page.getByText("Link another Telegram")).toBeVisible();
     await press();
-    await vi.waitFor(() => expect(address()).toBe("https://t.me/cooper_v2_bot?start=code1"));
+    await vi.waitFor(() => expect(address()).toBe("https://t.me/scout_v2_bot?start=code1"));
     await expect.element(page.getByText(/^Chat 42/)).toBeVisible();
   });
 });
 
 describe("the service has no token for the bot", () => {
   it("says so, and offers neither the form nor a link", async () => {
-    await open({ connected: false, username: "@cooper_v2_bot", token_missing: true });
+    await open({ connected: false, username: "@scout_v2_bot", token_missing: true });
     await expect
       .element(page.getByText("Telegram can’t be connected to this bot yet."))
       .toBeVisible();

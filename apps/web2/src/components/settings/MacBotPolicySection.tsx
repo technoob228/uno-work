@@ -130,7 +130,7 @@ export function MacBotPolicySection(props: {
             <Input
               size="sm"
               value={folderDraft}
-              placeholder="~/uno-project"
+              placeholder="~/projects/my-site"
               aria-label="Add allowed folder for bots"
               className="font-mono text-xs"
               data-testid={`mac-bot-folder-input-${record.id}`}

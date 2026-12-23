@@ -278,6 +278,16 @@ describe("normalizeAISourcesSnapshot", () => {
     expect(normalizeAISourcesSnapshot(null).sources).toEqual([]);
   });
 
+  it("with no account to ask says sign in, never shows made-up accounts", async () => {
+    const client = createAISourcesClient({
+      baseUrl: null,
+      useAccountRequest: false,
+      fallbackToDemo: false,
+    });
+    await expect(client.getSnapshot()).rejects.toThrow("Sign in to your Uno account");
+    expect(client.getMode()).toBe("live");
+  });
+
   it("does not fall back to sample accounts when a live base URL fails", async () => {
     const client = createAISourcesClient({
       baseUrl: "https://console.example",

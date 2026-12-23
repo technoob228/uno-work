@@ -22,10 +22,10 @@ import { useTaskApp } from "./useTaskApp";
 
 const title = "after the sign-in the plan does not show in the limits or anywhere else in the app";
 const NOW = new Date().toISOString();
-const bots = [{ id: "cooper", name: "Cooper", emoji: "🤖" } as BotProfile];
+const bots = [{ id: "scout", name: "Scout", emoji: "🤖" } as BotProfile];
 const failed = {
   id: "t1",
-  bot_id: "cooper",
+  bot_id: "scout",
   title,
   status: "failed",
   summary: "",
@@ -38,10 +38,10 @@ const daily: HumanTaskItem = {
   kind: "schedule",
   group: "recurring",
   wish: title,
-  bot: { id: "cooper", name: "Cooper", emoji: "🤖" },
+  bot: { id: "scout", name: "Scout", emoji: "🤖" },
   status: "active",
   status_text: "Every day",
-  how_it_worked: { bot_id: "cooper", task_id: "s1" },
+  how_it_worked: { bot_id: "scout", task_id: "s1" },
   schedule: { id: "s1", cron: "0 9 * * *", label: "Every day at 9:00", enabled: true },
   actions: ["close"],
   created_at: NOW,
@@ -54,16 +54,17 @@ it("long titles stay inside a narrow panel, one line each", async () => {
     data: { groups: { needs_you: [], in_progress: [], recurring: [daily], done_week: [] } },
     bots,
   } as never);
-  const groups = groupTasks(bots, { cooper: [failed] });
+  const groups = groupTasks(bots, { scout: [failed] });
   vi.mocked(useTaskApp).mockReturnValue({
     bots,
     groups,
-    tasksByBot: { cooper: [failed] },
+    tasksByBot: { scout: [failed] },
     sections: taskSections(groups, { now: Date.now() }),
     parked: new Set(),
     later: [],
     loading: false,
     failed: false,
+    signInNeeded: false,
     laterFailed: false,
   } as never);
   render(
@@ -84,4 +85,35 @@ it("long titles stay inside a narrow panel, one line each", async () => {
       box.getBoundingClientRect().right,
     );
   }
+});
+
+it("without an account the list asks to sign in instead of calling it a failure", async () => {
+  const navigate = vi.fn();
+  vi.mocked(useNavigate).mockReturnValue(navigate as never);
+  vi.mocked(useHumanTasks).mockReturnValue({
+    data: { groups: { needs_you: [], in_progress: [], recurring: [], done_week: [] } },
+    bots: [],
+  } as never);
+  vi.mocked(useTaskApp).mockReturnValue({
+    bots: [],
+    groups: [],
+    tasksByBot: undefined,
+    sections: taskSections([], { now: Date.now() }),
+    parked: new Set(),
+    later: [],
+    loading: false,
+    failed: true,
+    signInNeeded: true,
+    laterFailed: false,
+  } as never);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <HumanTasksList />
+    </QueryClientProvider>,
+  );
+  const signIn = page.getByRole("button", { name: "Sign in to Uno to see your tasks" });
+  await expect.element(signIn).toBeVisible();
+  expect(document.body.textContent).not.toContain("Couldn't load the tasks");
+  await signIn.click();
+  expect(navigate).toHaveBeenCalledWith({ to: "/settings/account" });
 });

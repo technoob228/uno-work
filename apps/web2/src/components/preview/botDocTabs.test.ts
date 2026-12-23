@@ -10,7 +10,7 @@ import { canEditFile } from "./previewFileUtils";
 
 const doc = (patch: Partial<BotDoc> = {}): BotDoc => ({
   id: "doc_launch_plan",
-  bot_id: "cooper",
+  bot_id: "scout",
   title: "Launch Plan.md",
   kind: "markdown",
   content: "# Launch",
@@ -21,15 +21,15 @@ const doc = (patch: Partial<BotDoc> = {}): BotDoc => ({
   ...patch,
 });
 
-const bot = { projectKey: "bot:cooper", threadId: "bot:cooper" };
+const bot = { projectKey: "bot:scout", threadId: "bot:scout" };
 
 describe("bot doc tabs", () => {
   it("make one tab per doc with the kind the panel knows", () => {
     const tab = makeBotDocFile(doc());
-    expect(tab.id).toBe(botDocTabId("cooper", "doc_launch_plan"));
+    expect(tab.id).toBe(botDocTabId("scout", "doc_launch_plan"));
     expect(tab.kind).toBe("md");
     expect(isBotDocTab(tab)).toBe(true);
-    expect(tab.botDoc).toMatchObject({ botId: "cooper", docId: "doc_launch_plan", version: 2 });
+    expect(tab.botDoc).toMatchObject({ botId: "scout", docId: "doc_launch_plan", version: 2 });
     expect(makeBotDocFile(doc({ kind: "html" })).kind).toBe("html");
     expect(makeBotDocFile(doc({ kind: "csv" })).kind).toBe("csv");
     const code = makeBotDocFile(doc({ kind: "code", language: "sql" }));
@@ -56,7 +56,7 @@ describe("bot doc tabs", () => {
     const first = openTab({}, bot, "chat", makeBotDocFile(doc()), "person");
     const newer = makeBotDocFile(doc({ version: 3, content: "# Launch v3" }));
     const refreshed = openTab(first, bot, "chat", newer, "agent");
-    const files = getPreviewBucketState(refreshed, chatScopeKey("bot:cooper")).files;
+    const files = getPreviewBucketState(refreshed, chatScopeKey("bot:scout")).files;
     expect(files).toHaveLength(1);
     expect(files[0]).toMatchObject({ content: "# Launch v3", botDoc: { version: 3 } });
 
@@ -65,7 +65,7 @@ describe("bot doc tabs", () => {
       editingFileId: newer.id,
     }));
     const kept = openTab(editing, bot, "chat", newer, "agent");
-    expect(getPreviewBucketState(kept, chatScopeKey("bot:cooper")).files[0]).toMatchObject({
+    expect(getPreviewBucketState(kept, chatScopeKey("bot:scout")).files[0]).toMatchObject({
       content: "# Launch",
       botDoc: { version: 2 },
     });
@@ -76,7 +76,7 @@ describe("bot doc tabs", () => {
     const states = openTab({}, bot, "chat", tab, "person");
     const saved = doc({ version: 3, content: "# Edited", updated_by: "user" });
     const next = updateTab(states, bot, tab.id, (prev) => applySavedBotDoc(prev, saved));
-    expect(getPreviewBucketState(next, chatScopeKey("bot:cooper")).files[0]).toMatchObject({
+    expect(getPreviewBucketState(next, chatScopeKey("bot:scout")).files[0]).toMatchObject({
       id: tab.id,
       content: "# Edited",
       botDoc: { version: 3, updatedBy: "user" },
@@ -85,7 +85,7 @@ describe("bot doc tabs", () => {
 
   it("download with a sensible file name", () => {
     expect(botDocDownloadName("Launch Plan.md", { docKind: "markdown" })).toBe("Launch Plan.md");
-    expect(botDocDownloadName("Rollout metrics", { docKind: "csv" })).toBe("Rollout metrics.csv");
+    expect(botDocDownloadName("Order numbers", { docKind: "csv" })).toBe("Order numbers.csv");
     expect(botDocDownloadName("Query", { docKind: "code", language: "typescript" })).toBe(
       "Query.ts",
     );

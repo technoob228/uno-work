@@ -33,8 +33,8 @@ const source = (
   extra: Partial<Pick<AISource, "enabled" | "status">> = {},
 ) => ({ provider, kind, enabled: true, status: "ready" as const, ...extra });
 
-// Cooper's rules before the new screen (fluidBotsDemoSeed / migrate-misha-bots).
-const COOPER_RULES: BotRoutingRule[] = [
+// Scout's rules before the new screen.
+const SCOUT_RULES: BotRoutingRule[] = [
   { task_type: "UI work", tier: "deep", note: "Careful, high effort" },
   { task_type: "Small fixes", tier: "coder", model: "gpt-6-luna" },
   { task_type: "Reading code, summaries", tier: "voice", model: "claude-sonnet-4.5" },
@@ -80,7 +80,7 @@ describe("parseBotRouting", () => {
   });
 
   it("keeps a bot's old rules for Advanced, in order, and still shows the three defaults", () => {
-    const parsed = parseBotRouting(COOPER_RULES);
+    const parsed = parseBotRouting(SCOUT_RULES);
     expect(parsed.choice).toEqual(DEFAULT_ROUTING);
     expect(parsed.extras.map((rule) => rule.task_type)).toEqual([
       "UI work",
@@ -88,13 +88,13 @@ describe("parseBotRouting", () => {
       "Reading code, summaries",
     ]);
     // Notes and other models survive untouched.
-    expect(parsed.extras[0]).toEqual(COOPER_RULES[0]);
-    expect(parsed.extras[1]).toEqual(COOPER_RULES[1]);
+    expect(parsed.extras[0]).toEqual(SCOUT_RULES[0]);
+    expect(parsed.extras[1]).toEqual(SCOUT_RULES[1]);
   });
 
   it("raises Sonnet to Opus in kept rules and in the rows", () => {
     const parsed = parseBotRouting([
-      ...COOPER_RULES,
+      ...SCOUT_RULES,
       { task_type: "work", tier: "coder", model: "claude-sonnet-4.5" },
     ]);
     expect(parsed.extras[2]?.model).toBe(OPUS_MODEL_ID);
@@ -128,7 +128,7 @@ describe("parseBotRouting", () => {
 
 describe("buildRoutingRules", () => {
   it("writes the three rows first, then every kept rule unchanged", () => {
-    const parsed = parseBotRouting(COOPER_RULES);
+    const parsed = parseBotRouting(SCOUT_RULES);
     const rules = buildRoutingRules(
       { ...parsed.choice, work: "fable" },
       parsed.extras,
@@ -149,13 +149,13 @@ describe("buildRoutingRules", () => {
       harness: "claude",
       executor: "native_harness",
     });
-    expect(rules[3]).toEqual(COOPER_RULES[0]);
-    expect(rules[4]).toEqual(COOPER_RULES[1]);
+    expect(rules[3]).toEqual(SCOUT_RULES[0]);
+    expect(rules[4]).toEqual(SCOUT_RULES[1]);
     expect(rules[5]?.model).toBe(OPUS_MODEL_ID);
   });
 
   it("round-trips: what is saved reads back as the same rows and kept rules", () => {
-    const first = parseBotRouting(COOPER_RULES);
+    const first = parseBotRouting(SCOUT_RULES);
     const saved = buildRoutingRules(
       { chat: "opus", work: "opus", hard: "opus" },
       first.extras,
@@ -265,7 +265,7 @@ describe("extra rules in Advanced", () => {
 
 describe("a bot's own AI connection (one per bot, all three rows)", () => {
   it("is put on every rule of its harness, and back to the default drops it", () => {
-    const rules = buildRoutingRules({ ...DEFAULT_ROUTING, work: "neon" }, COOPER_RULES, BOTH_PLANS);
+    const rules = buildRoutingRules({ ...DEFAULT_ROUTING, work: "neon" }, SCOUT_RULES, BOTH_PLANS);
     const own = withBotConnection(rules, "claude", "claude_work", BOTH_PLANS);
     expect(own.map((rule) => [rule.task_type, rule.connection ?? null])).toEqual([
       ["chat", "claude_work"],

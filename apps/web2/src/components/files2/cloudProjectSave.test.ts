@@ -167,8 +167,8 @@ describe("a save that fails", () => {
 
 describe("what the person reads", () => {
   it("names who acted, a machine only when nothing else is known", () => {
-    expect(conflictLine({ kind: "bot", name: "Cooper", computer: null })).toBe(
-      "Cooper just changed this part.",
+    expect(conflictLine({ kind: "bot", name: "Scout", computer: null })).toBe(
+      "Scout just changed this part.",
     );
     expect(
       conflictLine({ kind: "screen", name: "Edited in the browser (iPhone)", computer: null }),

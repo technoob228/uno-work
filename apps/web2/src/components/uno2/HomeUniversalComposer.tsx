@@ -15,7 +15,7 @@
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
+import { ChevronDownIcon, LogInIcon, SquareTerminalIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -41,7 +41,7 @@ import { BotComposer } from "./BotComposer";
 import { BotModelLine } from "./AiModelPicker";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { formatSummonShortcutLabel } from "./summonBar.logic";
-import { BotMonogram } from "./uno2Layout";
+import { BotMonogram, TextAction } from "./uno2Layout";
 import { newTaskPlaceholder, useNewTaskHint } from "../../uno2/newTaskHint";
 
 /** The menu's value for the v1 composer. */
@@ -86,6 +86,7 @@ function BotTargetStrip(props: {
   readonly onSelectBot: (botId: string) => void;
   readonly onOpenBot: (botId: string) => void;
   readonly onDirect: (direct: boolean) => void;
+  readonly onSignIn: () => void;
 }) {
   const clickBot = (botId: string) => {
     if (botChipClickAction(props.value, botId) === "open-chat") props.onOpenBot(botId);
@@ -206,7 +207,10 @@ function BotTargetStrip(props: {
         <span className="sm:hidden">Direct</span>
       </button>
       {props.botsSignInNeeded ? (
-        <span className="text-xs text-muted-foreground">Sign in to Uno to see your bots</span>
+        <TextAction onClick={props.onSignIn} data-testid="home-bots-sign-in">
+          <LogInIcon />
+          Sign in to Uno to see your bots
+        </TextAction>
       ) : props.botsConnecting ? (
         <span className="text-xs text-muted-foreground">Connecting your bots…</span>
       ) : props.botsUnavailable ? (
@@ -301,6 +305,7 @@ export function HomeUniversalComposer(props: {
       onSelectBot={selectBot}
       onOpenBot={openBotChat}
       onDirect={setDirect}
+      onSignIn={() => void navigate({ to: "/settings/account" })}
     />
   );
 

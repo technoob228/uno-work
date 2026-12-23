@@ -9,7 +9,7 @@ const CONFIG: DesktopSummonShortcutsConfig = {
   toggleShortcut: "right-option",
   voiceShortcut: "",
   screenShortcut: "",
-  botShortcuts: { cooper: ["meta+/"], uno: ["right-cmd"] },
+  botShortcuts: { scout: ["meta+/"], uno: ["right-cmd"] },
   shortcutGestures: {},
 };
 
@@ -141,7 +141,7 @@ describe("summon hotkey driver", () => {
     expect(t.executed.every((entry) => entry.targetKind === "toggle")).toBe(true);
   });
 
-  it("Uno Work focused + Cooper's hotkey → dictation in Cooper's chat, no Quick Bar", () => {
+  it("Uno Work focused + Scout's hotkey → dictation in Scout's chat, no Quick Bar", () => {
     const t = setup({ destination: "work" });
     t.driver.apply(CONFIG, { monitorActive: false });
     t.electronPress("Command+/");
@@ -149,7 +149,7 @@ describe("summon hotkey driver", () => {
     expect(t.executed[0]?.command).toMatchObject({
       type: "start",
       destination: "work",
-      botId: "cooper",
+      botId: "scout",
       reveal: "now",
     });
     // Focus moving mid-gesture does not split it: the second press ends it in Work.
@@ -159,7 +159,7 @@ describe("summon hotkey driver", () => {
     expect(t.executed[1]?.command).toMatchObject({ type: "send", destination: "work" });
   });
 
-  it("Cooper then Uno while listening: target switches, nothing is sent", () => {
+  it("Scout then Uno while listening: target switches, nothing is sent", () => {
     const t = setup();
     t.driver.apply(CONFIG, { monitorActive: true });
     t.driver.onMonitorEvent({ type: "down", shortcut: "meta+/", ts: t.now() });
