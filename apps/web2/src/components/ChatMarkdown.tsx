@@ -69,6 +69,8 @@ interface ChatMarkdownProps {
   renderImage?: ((props: { readonly src: string; readonly alt: string }) => ReactNode) | undefined;
   /** Extra inline element after links (e.g. "Open in panel" button for Uno apps). */
   renderLinkExtra?: ((href: string) => ReactNode) | undefined;
+  /** A bot's answer: file names open from the cloud copy of these projects. */
+  cloudProjects?: ReadonlyArray<string> | undefined;
   /** Optional `data-testid` on scrollable table wrappers. */
   tableTestId?: string | undefined;
 }
@@ -303,6 +305,7 @@ function ChatMarkdown({
   allowRelativeArtifactImages = false,
   renderImage,
   renderLinkExtra,
+  cloudProjects,
   tableTestId,
 }: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
@@ -312,7 +315,7 @@ function ChatMarkdown({
   // Links the agent wrote itself to a file: `[report](reports/q3.md)`, `file://…`.
   const fileLinkByHref = useMemo(() => {
     const byHref = new Map<string, FileMentionValue>();
-    if (!cwd && !environmentId) return byHref;
+    if (!cwd && !environmentId && !cloudProjects) return byHref;
     for (const href of extractMarkdownLinkHrefs(text)) {
       const normalizedHref = normalizeMarkdownLinkHrefKey(href);
       if (byHref.has(normalizedHref)) continue;
@@ -322,14 +325,14 @@ function ChatMarkdown({
       if (mention) byHref.set(normalizedHref, mention);
     }
     return byHref;
-  }, [cwd, environmentId, text]);
+  }, [cloudProjects, cwd, environmentId, text]);
   const fileLinkParentSuffixByPath = useMemo(
     () => fileLinkParentSuffixes([...fileLinkByHref.values()].map((mention) => mention.path)),
     [fileLinkByHref],
   );
   const fileMentionContext = useMemo(
-    () => ({ environmentId, cwd, isStreaming, theme: resolvedTheme }),
-    [cwd, environmentId, isStreaming, resolvedTheme],
+    () => ({ environmentId, cwd, isStreaming, theme: resolvedTheme, cloudProjects }),
+    [cloudProjects, cwd, environmentId, isStreaming, resolvedTheme],
   );
   const markdownUrlTransform = useCallback(
     (href: string) => {

@@ -139,6 +139,7 @@ import {
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent } from "./BotMessageContent";
+import { BotProjectsContext } from "./botProjectsContext";
 import { BotReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
 import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
 import { formatTime, type UnsentActions, UserMessageBubble } from "./BotUserMessage";
@@ -1696,7 +1697,7 @@ export function FluidBotView(props: {
                   <StarterPrompts bot={activeBot} onPick={pickStarter} />
                 )
               ) : (
-                <>
+                <BotProjectsContext.Provider value={activeBot.projects}>
                   {hasMoreEarlier && serverMessages.length >= STREAM_PAGE_SIZE ? (
                     <div className="flex justify-center">
                       <QuietButton
@@ -1743,7 +1744,7 @@ export function FluidBotView(props: {
                     />
                   ) : null}
                   {liveSlot}
-                </>
+                </BotProjectsContext.Provider>
               )}
             </div>
           </div>

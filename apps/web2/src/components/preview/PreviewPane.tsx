@@ -98,6 +98,9 @@ import { useCurrentProjectName } from "./usePanelChats";
 const LazyPanelFilesTab = lazy(() =>
   import("../files/PanelFilesTab").then((mod) => ({ default: mod.PanelFilesTab })),
 );
+const LazyCloudFileViewer = lazy(() =>
+  import("../files2/CloudFileViewer").then((mod) => ({ default: mod.CloudFileViewer })),
+);
 const LazyCsvNativeTableEditor = lazy(() =>
   import("./TableEditor").then((mod) => ({ default: mod.CsvNativeTableEditor })),
 );
@@ -242,6 +245,20 @@ function Body({ file, isActive }: { readonly file: PreviewFile; readonly isActiv
   if (isBotDocTab(file)) {
     return (
       <BotDocNativeBody key={file.id} file={file} sourceView={sourceView} isActive={isActive} />
+    );
+  }
+
+  // A project's file from the cloud: no computer is asked.
+  if (file.cloudFile) {
+    return (
+      <Suspense fallback={<PanelTabLoading />}>
+        <LazyCloudFileViewer
+          key={file.id}
+          cloudRef={file.cloudFile.ref}
+          path={file.cloudFile.path}
+          version={null}
+        />
+      </Suspense>
     );
   }
 
@@ -1018,7 +1035,8 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       !isAppTab(active) &&
       !isLiveBrowserTab(active) &&
       !isTasksTab(active) &&
-      !isFilesTab(active) ? (
+      !isFilesTab(active) &&
+      !active.cloudFile ? (
         isBotDocTab(active) ? (
           <BotDocPathBar file={active} />
         ) : (

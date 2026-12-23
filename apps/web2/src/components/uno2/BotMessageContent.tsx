@@ -10,7 +10,7 @@
  * @module components/uno2/BotMessageContent
  */
 import { PanelRightIcon } from "lucide-react";
-import { Fragment, memo, type ReactNode, useCallback } from "react";
+import { Fragment, memo, type ReactNode, useCallback, useContext } from "react";
 
 import { cn } from "../../lib/utils";
 import {
@@ -21,6 +21,7 @@ import {
 } from "../../uno2/botMarkdown";
 import ChatMarkdown from "../ChatMarkdown";
 import { BotImagePreview, BotInlineArtifactImage } from "./BotArtifactImage";
+import { BotProjectsContext } from "./botProjectsContext";
 import { usePanelOpener } from "./usePanelOpener";
 
 export { BotImagePreview };
@@ -156,6 +157,7 @@ export const BotMessageContent = memo(function BotMessageContent(props: {
   readonly className?: string;
 }) {
   const openInPanel = usePanelOpener();
+  const botProjects = useContext(BotProjectsContext);
 
   const renderImage = useCallback(
     ({ src, alt }: { readonly src: string; readonly alt: string }) => (
@@ -190,6 +192,7 @@ export const BotMessageContent = memo(function BotMessageContent(props: {
       allowRelativeArtifactImages
       renderImage={renderImage}
       renderLinkExtra={renderLinkExtra}
+      cloudProjects={botProjects}
       tableTestId="bot-markdown-table"
       className={cn(
         "text-[15px] leading-7 text-foreground [&_h1]:text-[17px] [&_h1]:font-semibold [&_h1]:tracking-[-0.01em] [&_h2]:text-[15.5px] [&_h2]:font-semibold [&_h3]:text-[15px] [&_h3]:font-medium",
