@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { plainHumanTaskLine } from "./humanTasksApi";
+import { plainHumanTaskLine, sanitizeHumanTaskText } from "./humanTasksApi";
 
 describe("plainHumanTaskLine", () => {
   it("drops the bot's markdown markers from a one-line result", () => {
@@ -18,5 +18,13 @@ describe("plainHumanTaskLine", () => {
     expect(plainHumanTaskLine("Fixed __init__ in my_mod.py")).toBe("Fixed __init__ in my_mod.py");
     expect(plainHumanTaskLine("__Done today__, merged")).toBe("Done today, merged");
     expect(plainHumanTaskLine("")).toBeUndefined();
+  });
+});
+
+describe("sanitizeHumanTaskText", () => {
+  it("says a stopped task in the language of its request", () => {
+    const raw = "Reached step budget (12); closing task cleanly without compaction.";
+    expect(sanitizeHumanTaskText(raw, "Собрать отчёт")).toBe("Не успел закончить");
+    expect(sanitizeHumanTaskText(raw, "Build the report")).toBe("Stopped before finishing");
   });
 });

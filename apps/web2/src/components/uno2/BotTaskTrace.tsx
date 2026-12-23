@@ -313,7 +313,7 @@ function TaskRow(props: {
   const toggle = (next: Exclude<Panel, null>) => setPanel((prev) => (prev === next ? null : next));
   const active = isActiveBotTask(task);
   const steeringQueue = withContentKeys(task.steering_queue ?? [], (item) => item);
-  const cleanSummary = sanitizeHumanTaskText(task.summary);
+  const cleanSummary = sanitizeHumanTaskText(task.summary, task.title);
   const queueLabel = formatQueuePositionLabel(taskQueuePosition(task));
   const statusLabel = queueLabel ?? TASK_STATUS_LABEL[task.status];
   const meta = [statusLabel, formatRelativeTime(task.updated_at)].filter(Boolean).join(" · ");
