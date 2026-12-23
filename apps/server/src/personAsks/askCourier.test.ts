@@ -26,11 +26,18 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 });
 
-/** Long pauses (backoff, a minute for Telegram) take a few milliseconds here. */
+/** How long these tests let the courier wait for the console. */
+const WAIT_MS = 1_999;
+
+/**
+ * Pauses between tries (backoff, a minute for Telegram) take a few
+ * milliseconds here. Waiting for an answer is as long as asked: cut short it
+ * would lose to a slow disk.
+ */
 const quickSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
     if (signal.aborted) return resolve();
-    const timer = setTimeout(resolve, Math.min(ms, 20));
+    const timer = setTimeout(resolve, ms === WAIT_MS ? ms : Math.min(ms, 20));
     signal.addEventListener("abort", () => {
       clearTimeout(timer);
       resolve();
@@ -85,7 +92,7 @@ describe("askCourier", () => {
   it("files a request and says where the person can see it", async () => {
     const { courier } = start();
     await open(courier, ask());
-    expect(await courier.reach("bridge-1", 1_000)).toEqual({
+    expect(await courier.reach("bridge-1", WAIT_MS)).toEqual({
       telegram: "sent",
       consoleUrl: "https://console.example/asks/ask-1",
     });
@@ -107,11 +114,11 @@ describe("askCourier", () => {
   it("an answer given elsewhere comes back, and closing agrees with it", async () => {
     const { courier, decisions } = start();
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     console_.decide("ask-1", "declined");
     await until(() => decisions.length > 0);
     expect(decisions).toEqual([{ key: "bridge-1", status: "declined" }]);
-    expect(await courier.close("bridge-1", "allowed")).toBe("declined");
+    expect(await courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("declined");
     expect(courier.list()).toEqual([]);
     expect(console_.calls.some((call) => call.endsWith("/settle"))).toBe(false);
   });
@@ -119,8 +126,8 @@ describe("askCourier", () => {
   it("an answer given here closes the request at the console", async () => {
     const { courier } = start();
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
-    expect(await courier.close("bridge-1", "allowed")).toBe("allowed");
+    await courier.reach("bridge-1", WAIT_MS);
+    expect(await courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("allowed");
     expect(console_.asks[0]!.status).toBe("allowed");
     expect(courier.list()).toEqual([]);
   });
@@ -128,17 +135,17 @@ describe("askCourier", () => {
   it("declined here after an Allow elsewhere: the refusal wins", async () => {
     const { courier } = start();
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     const entry = console_.asks[0]!;
     entry.status = "allowed"; // the long-poll hasn't said so yet
     entry.decidedBy = "console";
-    expect(await courier.close("bridge-1", "declined")).toBe("declined");
+    expect(await courier.close("bridge-1", "declined", { waitMs: WAIT_MS })).toBe("declined");
 
     await open(courier, ask({ key: "bridge-2", title: "Second" }));
-    await courier.reach("bridge-2", 1_000);
+    await courier.reach("bridge-2", WAIT_MS);
     console_.decide("ask-2", "allowed");
     await until(() => courier.get("bridge-2")?.decision === "allowed");
-    expect(await courier.close("bridge-2", "declined")).toBe("declined");
+    expect(await courier.close("bridge-2", "declined", { waitMs: WAIT_MS })).toBe("declined");
   });
 
   it("signed out while a request waits: no spinning, and it goes on after the sign-in", async () => {
@@ -152,7 +159,7 @@ describe("askCourier", () => {
       },
     });
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     caller = null;
     looks = 0;
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -165,7 +172,7 @@ describe("askCourier", () => {
   it("signed out over a restart: the request is looked up after the sign-in", async () => {
     const before = start();
     await open(before.courier, ask());
-    await before.courier.reach("bridge-1", 1_000);
+    await before.courier.reach("bridge-1", WAIT_MS);
     before.courier.stop();
     console_.decide("ask-1", "allowed", "console");
     caller = null;
@@ -182,26 +189,124 @@ describe("askCourier", () => {
   it("time is up and the console has an Allow by nobody known: it doesn't count", async () => {
     const { courier } = start();
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     console_.asks[0]!.status = "allowed";
     console_.asks[0]!.decidedBy = "computer";
-    expect(await courier.close("bridge-1", "expired")).toBe("expired");
+    expect(await courier.close("bridge-1", "expired", { waitMs: WAIT_MS })).toBe("expired");
 
     await open(courier, ask({ key: "bridge-2", title: "Second" }));
-    await courier.reach("bridge-2", 1_000);
+    await courier.reach("bridge-2", WAIT_MS);
     console_.asks[1]!.status = "allowed";
     console_.asks[1]!.decidedBy = "telegram";
-    expect(await courier.close("bridge-2", "expired")).toBe("allowed");
+    expect(await courier.close("bridge-2", "expired", { waitMs: WAIT_MS })).toBe("allowed");
+  });
+
+  const takes = () => console_.calls.filter((call) => call.endsWith("/take"));
+
+  it("time is up here, allowed elsewhere just before: taken first, then it counts", async () => {
+    const { courier, decisions } = start();
+    await open(courier, ask());
+    await courier.reach("bridge-1", WAIT_MS);
+    console_.asks[0]!.status = "allowed"; // the long-poll hasn't brought it yet
+    console_.asks[0]!.decidedBy = "telegram";
+    expect(await courier.close("bridge-1", "expired", { waitMs: WAIT_MS })).toBe("allowed");
+    expect(takes()).toHaveLength(1);
+    expect(console_.asks[0]!.takenBy).not.toBeNull();
+    expect(decisions).toEqual([]);
+    expect(courier.list()).toEqual([]);
+  });
+
+  it("time is up here, and that Allow was used before: it doesn't count", async () => {
+    const { courier } = start();
+    await open(courier, ask());
+    await courier.reach("bridge-1", WAIT_MS);
+    console_.asks[0]!.status = "allowed";
+    console_.asks[0]!.decidedBy = "telegram";
+    console_.asks[0]!.takenBy = "somebody else";
+    expect(await courier.close("bridge-1", "expired", { waitMs: WAIT_MS })).toBe("expired");
+    expect(courier.alreadyRan("bridge-1")).toBe(true);
+  });
+
+  /** Every `take` waits at the door until `open`; the console hears it only then. */
+  const heldTakes = () => {
+    const real = console_.fetch;
+    let open = () => {};
+    let seen = false;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    console_ = {
+      ...console_,
+      fetch: async (input, init) => {
+        if (!String(input).endsWith("/take")) return real(input, init);
+        seen = true;
+        await gate;
+        return real(input, init);
+      },
+    };
+    return { open, asked: () => seen };
+  };
+
+  it("declined here while the Allow is being taken: the refusal wins", async () => {
+    const door = heldTakes();
+    const fake = console_;
+    const { courier, decisions } = start();
+    await open(courier, ask());
+    await courier.reach("bridge-1", WAIT_MS);
+    fake.decide("ask-1", "allowed");
+    await until(door.asked);
+    expect(await courier.close("bridge-1", "declined", { waitMs: WAIT_MS })).toBe("declined");
+    door.open();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(decisions).toEqual([]);
+    expect(courier.list()).toEqual([]);
+    // Used up: a machine restored from before this moment can't run it.
+    expect(console_.asks[0]!.takenBy).not.toBeNull();
+  });
+
+  it("time is up while the Allow is being taken: waits for it", async () => {
+    const door = heldTakes();
+    const { courier, decisions } = start();
+    await open(courier, ask());
+    await courier.reach("bridge-1", WAIT_MS);
+    console_.decide("ask-1", "allowed");
+    await until(door.asked);
+    const closing = courier.close("bridge-1", "expired", { waitMs: WAIT_MS });
+    door.open();
+    expect(await closing).toBe("allowed");
+    expect(decisions).toEqual([]);
+  });
+
+  it("used up, and the daemon restarts before the chat heard of it: still known as used", async () => {
+    const first = start();
+    await open(first.courier, ask());
+    await first.courier.reach("bridge-1", WAIT_MS);
+    const asked = console_.asks[0]!;
+    asked.status = "allowed";
+    asked.decidedBy = "telegram";
+    asked.takenBy = "somebody else";
+    first.courier.stop();
+    const file = path.join(dir, PERSON_ASKS_FILE);
+    const state = JSON.parse(await fs.readFile(file, "utf8")) as { asks: Array<object> };
+    state.asks = state.asks.map((one) => ({ ...one, decision: "expired" }));
+    await fs.writeFile(file, JSON.stringify(state));
+
+    const second = start();
+    expect(await second.courier.leftovers()).toHaveLength(1);
+    await second.courier.adopt("bridge-1");
+    await until(() => second.decisions.length > 0);
+    expect(second.decisions).toEqual([{ key: "bridge-1", status: "expired" }]);
+    expect(second.courier.alreadyRan("bridge-1")).toBe(true);
   });
 
   it("409 on closing: the console's answer counts", async () => {
     // Never polls in time: the decision is only met by the settle call.
     const { courier, decisions } = start();
     await open(courier, ask({ kind: "approval" }));
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     const entry = console_.asks[0]!;
     entry.status = "declined"; // decided, the long-poll hasn't said so yet
-    expect(await courier.close("bridge-1", "allowed")).toBe("declined");
+    expect(await courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("declined");
     expect(decisions).toEqual([]);
   });
 
@@ -210,7 +315,7 @@ describe("askCourier", () => {
     console_.loseAnswers = true;
     await open(courier, ask());
     await until(() => console_.asks.length === 1);
-    const closing = courier.close("bridge-1", "declined", { waitMs: 1_000 });
+    const closing = courier.close("bridge-1", "declined", { waitMs: WAIT_MS });
     console_.loseAnswers = false;
     expect(await closing).toBe("declined");
     await until(() => console_.asks[0]!.status === "declined");
@@ -224,8 +329,8 @@ describe("askCourier", () => {
     expect(await courier.availability()).toBe("off");
     expect(console_.calls).toEqual(["GET /api/v1/work/asks"]);
     await open(courier, ask());
-    expect(await courier.reach("bridge-1", 1_000)).toBeNull();
-    expect(await courier.close("bridge-1", "allowed")).toBe("allowed");
+    expect(await courier.reach("bridge-1", WAIT_MS)).toBeNull();
+    expect(await courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("allowed");
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(console_.calls).toHaveLength(2);
     expect(log.join("\n")).not.toContain("Publish");
@@ -236,8 +341,8 @@ describe("askCourier", () => {
     const { courier } = start();
     expect(await courier.availability()).toBe("off");
     await open(courier, ask());
-    expect(await courier.reach("bridge-1", 1_000)).toBeNull();
-    expect(await courier.close("bridge-1", "allowed")).toBe("allowed");
+    expect(await courier.reach("bridge-1", WAIT_MS)).toBeNull();
+    expect(await courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("allowed");
     expect(console_.calls).toEqual([]);
   });
 
@@ -246,7 +351,7 @@ describe("askCourier", () => {
     const { courier, decisions } = start();
     expect(await courier.availability()).toBe("unknown");
     await open(courier, ask());
-    expect(await courier.reach("bridge-1", 1_000)).toBeNull();
+    expect(await courier.reach("bridge-1", WAIT_MS)).toBeNull();
     console_.online = true;
     await until(() => console_.asks.length === 1);
     await until(() => courier.get("bridge-1")?.remote != null);
@@ -262,7 +367,7 @@ describe("askCourier", () => {
   it("closed while offline: the local answer counts and the console hears it later", async () => {
     const { courier } = start();
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     console_.online = false;
     expect(await courier.close("bridge-1", "allowed", { waitMs: 10 })).toBe("allowed");
     expect(console_.asks[0]!.status).toBe("pending");
@@ -275,7 +380,7 @@ describe("askCourier", () => {
     console_.tooMany = true;
     const { courier } = start();
     await open(courier, ask());
-    expect(await courier.reach("bridge-1", 1_000)).toBeNull();
+    expect(await courier.reach("bridge-1", WAIT_MS)).toBeNull();
     console_.tooMany = false;
     await until(() => console_.asks.length === 1);
   });
@@ -283,7 +388,7 @@ describe("askCourier", () => {
   it("another text under the same id gets an id of its own", async () => {
     const { courier } = start();
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     const first = courier.get("bridge-1")!.requestId;
     // The console already keeps this id for something else.
     console_.asks[0] = {
@@ -300,7 +405,7 @@ describe("askCourier", () => {
     console_.telegram = "failed";
     const { courier } = start();
     await open(courier, ask());
-    expect((await courier.reach("bridge-1", 1_000))?.telegram).toBe("failed");
+    expect((await courier.reach("bridge-1", WAIT_MS))?.telegram).toBe("failed");
     console_.telegram = "sent";
     await until(() => courier.get("bridge-1")?.remote?.telegram === "sent");
     expect(console_.asks).toHaveLength(1);
@@ -309,15 +414,15 @@ describe("askCourier", () => {
   it("a question answered in the chat is withdrawn at the console", async () => {
     const { courier } = start();
     await open(courier, ask({ kind: "question", title: "Which plan?" }));
-    await courier.reach("bridge-1", 1_000);
-    expect(await courier.close("bridge-1", "allowed")).toBe("allowed");
+    await courier.reach("bridge-1", WAIT_MS);
+    expect(await courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("allowed");
     await until(() => console_.asks[0]!.status === "withdrawn");
   });
 
   it("the daemon restarts: the same request goes on, and an answer given meanwhile arrives", async () => {
     const before = start();
     await open(before.courier, ask());
-    await before.courier.reach("bridge-1", 1_000);
+    await before.courier.reach("bridge-1", WAIT_MS);
     before.courier.stop();
     console_.decide("ask-1", "allowed");
 
@@ -327,14 +432,14 @@ describe("askCourier", () => {
     await until(() => after.decisions.length === 1);
     expect(after.decisions).toEqual([{ key: "bridge-1", status: "allowed" }]);
     expect(console_.asks).toHaveLength(1);
-    expect(await after.courier.close("bridge-1", "allowed")).toBe("allowed");
+    expect(await after.courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("allowed");
     expect(await after.courier.leftovers()).toEqual([]);
   });
 
   it("answered here right before a restart: the console still hears it", async () => {
     const before = start();
     await open(before.courier, ask());
-    await before.courier.reach("bridge-1", 1_000);
+    await before.courier.reach("bridge-1", WAIT_MS);
     console_.online = false;
     await before.courier.close("bridge-1", "declined", { waitMs: 1 });
     before.courier.stop();
@@ -347,7 +452,7 @@ describe("askCourier", () => {
   it("a restart in the middle of an allowed call: told once, never run again", async () => {
     const before = start();
     await open(before.courier, ask());
-    await before.courier.reach("bridge-1", 1_000);
+    await before.courier.reach("bridge-1", WAIT_MS);
     await before.courier.started("bridge-1");
     before.courier.stop();
 
@@ -364,7 +469,7 @@ describe("askCourier", () => {
   it("signed in again (a new computer for the console): filed anew", async () => {
     const { courier, decisions } = start();
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     caller = { token: "another-token", computerId: null };
     await until(() => console_.asks.length === 2);
     console_.decide("ask-2", "allowed");
@@ -374,22 +479,22 @@ describe("askCourier", () => {
   it("the console withdrew it: it still waits here", async () => {
     const { courier, decisions } = start();
     await open(courier, ask());
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     console_.decide("ask-1", "withdrawn");
     await until(() => courier.get("bridge-1")?.remote === null);
     expect(decisions).toEqual([]);
-    expect(await courier.close("bridge-1", "allowed")).toBe("allowed");
+    expect(await courier.close("bridge-1", "allowed", { waitMs: WAIT_MS })).toBe("allowed");
   });
 
   it("a cut text says so: the person must not take the visible part for all of it", async () => {
     const { courier } = start();
     await open(courier, ask({ detail: `echo ${"y".repeat(3_000)} && rm -rf /` }));
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     const { detail } = console_.asks[0]!.body;
     expect(detail.length).toBeLessThanOrEqual(1_500);
     expect(detail).toMatch(/…\n\[Cut: the full text is in the chat\.\]$/);
     await open(courier, ask({ key: "bridge-2", title: `Run ${"x".repeat(400)}`, lang: "ru" }));
-    await courier.reach("bridge-2", 1_000);
+    await courier.reach("bridge-2", WAIT_MS);
     expect(console_.asks[1]!.body.detail).toMatch(/^landing\.example\n\[Обрезано: /);
   });
 
@@ -402,7 +507,7 @@ describe("askCourier", () => {
         detail: `curl -H "authorization: Bearer sk-ant-api03-${"a".repeat(60)}" ${"y".repeat(3_000)}`,
       }),
     );
-    await courier.reach("bridge-1", 1_000);
+    await courier.reach("bridge-1", WAIT_MS);
     const { title, detail } = console_.asks[0]!.body;
     expect(title).toHaveLength(200);
     expect(title).not.toContain("\n");

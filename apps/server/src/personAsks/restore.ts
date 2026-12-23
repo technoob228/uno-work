@@ -117,8 +117,6 @@ const restoreOne = (deps: RestoreDeps, ask: AskRecord): Effect.Effect<void, neve
     }
     const onLate = (outcome: LateApprovalResult) =>
       Effect.gen(function* () {
-        // Allowed and started here once already: the state file is an old copy.
-        if (asks.alreadyRan(ask.key)) return yield* tell(threadId, interruptedNote(call.title));
         if (outcome !== "approved") {
           return yield* tell(threadId, lateApprovalNote(call.title, outcome, null));
         }

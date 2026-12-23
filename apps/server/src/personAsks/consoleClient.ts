@@ -63,6 +63,8 @@ export interface FiledAsk {
   readonly id: string;
   readonly status: AskStatus;
   readonly decidedBy: AskDecider | null;
+  /** The person allowed it, and that Allow was used already. */
+  readonly received: boolean;
   readonly telegram: AskTelegram;
   readonly consoleUrl: string | null;
 }
@@ -99,7 +101,18 @@ export type SettleAskResult =
       readonly kind: "decided";
       readonly status: AskFinalStatus;
       readonly decidedBy: AskDecider | null;
+      /** The person allowed it, and that Allow was used already. */
+      readonly received: boolean;
     }
+  | { readonly kind: "not_found" }
+  | AskCallProblem;
+
+export type TakeAskResult =
+  /** The person's Allow is this taker's: run it. */
+  | { readonly kind: "ok" }
+  /** Somebody took it before: this computer from before a restore, or its copy. */
+  | { readonly kind: "taken" }
+  /** Nothing to take under this id for this computer. */
   | { readonly kind: "not_found" }
   | AskCallProblem;
 
@@ -118,6 +131,11 @@ export interface PersonAsksClient {
     id: string,
     status: AskFinalStatus,
   ) => Promise<SettleAskResult>;
+  /**
+   * Take the person's Allow before running what it is for: the console gives
+   * it to one `taker` only, and to the same one again if the answer got lost.
+   */
+  readonly take: (caller: AskCaller, id: string, taker: string) => Promise<TakeAskResult>;
   readonly decisions: (caller: AskCaller, after: number) => Promise<DecisionsResult>;
   /** Is the feature there for this computer? */
   readonly probe: (caller: AskCaller) => Promise<"on" | "off" | "unknown">;
@@ -177,6 +195,7 @@ export function parseFiledAsk(body: unknown): FiledAsk | null {
     id: String(id),
     status,
     decidedBy: deciderOf(raw),
+    received: raw["received"] === true,
     telegram: TELEGRAM.has(raw["telegram"]) ? (raw["telegram"] as AskTelegram) : "failed",
     consoleUrl: httpsUrl(raw["console_url"]),
   };
@@ -290,12 +309,34 @@ export function makePersonAsksClient(options?: {
         const decided = asRecord(answer.body);
         const final = decided["status"];
         return isFinal(final)
-          ? { kind: "decided", status: final, decidedBy: deciderOf(decided) }
+          ? {
+              kind: "decided",
+              status: final,
+              decidedBy: deciderOf(decided),
+              received: decided["received"] === true,
+            }
           : { kind: "not_found" };
       }
       if (answer.status === 404 && asRecord(answer.body)["error"] === "ASK_NOT_FOUND") {
         return { kind: "not_found" };
       }
+      return problemOf(answer);
+    },
+    take: async (caller, id, taker) => {
+      const answer = await call(
+        caller,
+        "POST",
+        `/api/v1/work/asks/${encodeURIComponent(id)}/take`,
+        { taker },
+        AbortSignal.timeout(CALL_TIMEOUT_MS),
+      );
+      if (answer === null) return { kind: "unreachable" };
+      if (answer.status === 200) return { kind: "ok" };
+      const { error } = asRecord(answer.body);
+      if (answer.status === 409) {
+        return { kind: error === "ASK_ALREADY_TAKEN" ? "taken" : "not_found" };
+      }
+      if (answer.status === 404 && error === "ASK_NOT_FOUND") return { kind: "not_found" };
       return problemOf(answer);
     },
     decisions: async (caller, after) => {

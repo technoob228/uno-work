@@ -65,7 +65,7 @@ export interface PersonAsksShape {
   readonly started: (key: string) => Effect.Effect<boolean>;
   readonly finished: (key: string) => Effect.Effect<void>;
   readonly interrupted: Effect.Effect<ReadonlyArray<AskRun>>;
-  /** The console knows this Allow as already used by this computer. */
+  /** The console knows this Allow as already used, here or by a copy of this computer. */
   readonly alreadyRan: (key: string) => boolean;
   readonly get: (key: string) => AskRecord | null;
   readonly list: () => ReadonlyArray<AskRecord>;

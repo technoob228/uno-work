@@ -11,10 +11,13 @@
  * - **Answered here.** {@link AskCourier.close} tells the console and returns
  *   what counts: the console's answer when the person was faster there, but a
  *   refusal from either side always wins.
- * - **One consent, one run.** An Allow found on filing a request again (after
- *   a restart) counts only when the console names the person as its author and
- *   the call never started here ({@link AskRuns}). This computer's own earlier
- *   Allow was used already; an Allow by nobody in particular is asked again.
+ * - **One consent, one run.** Before an Allow from elsewhere runs anything it
+ *   is written down here and then taken at the console, which gives it out
+ *   once: a computer restored from a snapshot, or its copy, finds it used. An
+ *   Allow found on filing a request again (after a restart) also has to name
+ *   the person as its author, and the call must never have started here
+ *   ({@link AskRuns}). This computer's own earlier Allow was used already; an
+ *   Allow by nobody in particular is asked again.
  * - **No feature, no network, too many requests.** The request simply stays
  *   on this computer, as before; nothing fails and nothing is logged. The
  *   network coming back files it.
@@ -32,15 +35,16 @@ import {
   isPerson,
   type AskCallProblem,
   type AskCaller,
-  type AskDecider,
   type AskFinalStatus,
   type AskKind,
   type AskParent,
   type AskStatus,
   type AskTelegram,
   type CreateAskBody,
+  type FiledAsk,
   type PersonAsksClient,
   type SettleAskResult,
+  type TakeAskResult,
 } from "./consoleClient.ts";
 
 export type AsksAvailability = "on" | "off" | "unknown";
@@ -104,7 +108,7 @@ export interface AskCourier {
   readonly finished: (key: string) => Promise<void>;
   /** Calls the previous run of the daemon started and never finished (once). */
   readonly interrupted: () => Promise<ReadonlyArray<AskRun>>;
-  /** The request ended because this computer had used its Allow before. */
+  /** The request ended because its Allow had been used before (here, or by a copy). */
   readonly alreadyRan: (key: string) => boolean;
   /** Who gets the decisions of a kind of requests. */
   readonly onDecision: (source: AskRecord["source"], handler: AskDecisionHandler) => void;
@@ -130,6 +134,12 @@ export interface AskCourierDeps {
   readonly log?: (message: string, fields: Record<string, string>) => void;
 }
 
+/** What the console says became of a request. */
+interface Decided {
+  readonly status: AskFinalStatus;
+  readonly received?: boolean;
+}
+
 const KNOWN_FOR_MS: Readonly<Record<AsksAvailability, number>> = {
   on: 10 * 60_000,
   off: 10 * 60_000,
@@ -150,6 +160,12 @@ const TELEGRAM_TRIES = 5;
 const REUSED_TRIES = 3;
 /** How long a local answer waits for the console before it counts as is. */
 export const CLOSE_WAIT_MS = 4_000;
+/**
+ * The same when the time is up and nobody holds for the call. A laptop that
+ * slept past the deadline needs a moment to get online, and the person may
+ * have allowed it in time.
+ */
+const LATE_EXPIRY_WAIT_MS = 60_000;
 
 const MAX_TITLE = 200;
 const MAX_THREAD_TITLE = 120;
@@ -263,6 +279,8 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
   const usedAllows = new Set<string>();
   let interrupted: ReadonlyArray<AskRun> = [];
   const ranBefore = new Set<string>();
+  /** Requests whose decision went to their owner (an Allow — once it was taken). */
+  const handed = new Set<string>();
   /** From before a restart: the console has to say again how they stand. */
   const unconfirmed = new Set<string>();
 
@@ -307,6 +325,7 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
     asks.delete(key);
     live.delete(key);
     unconfirmed.delete(key);
+    handed.delete(key);
     triedOnce.delete(key);
     for (const wake of reachWaiters.get(key) ?? []) wake();
     reachWaiters.delete(key);
@@ -336,42 +355,91 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
   /** The console's request is no use any more; it still waits here, under an id of its own. */
   const startOver = (key: string) => {
     unconfirmed.delete(key);
-    patch(key, { remote: null, tried: false, requestId: randomUUID() });
+    patch(key, { remote: null, tried: false, decision: null, requestId: randomUUID() });
     void persist();
+  };
+
+  /** The Allow was used already, by this computer or its copy: it runs nothing here. */
+  const usedUp = (key: string) => {
+    ranBefore.add(key);
+    handOver(key, "expired");
   };
 
   const decided = (
     key: string,
-    status: AskFinalStatus,
-    by: AskDecider | null,
+    { status, decidedBy: by, received }: Pick<FiledAsk, "decidedBy"> & Decided,
     from: "filing" | "decisions",
-  ) => {
+  ): void => {
     const ask = asks.get(key);
     // Answered here meanwhile: the settle call brings the console's word.
     if (ask === undefined || ask.decision !== null || ask.settle !== null) return;
+    if (received === true) return usedUp(key);
     // The console dropped it (a laptop signed in again).
     if (status === "withdrawn") return startOver(key);
     // Nobody can press Allow for a question remotely; it ends in the chat.
     if (ask.kind === "question") return;
     if (status === "allowed") {
-      if (by === "computer" || usedAllows.has(ask.requestId)) {
-        ranBefore.add(key);
-        return handOver(key, "expired");
-      }
+      if (by === "computer" || usedAllows.has(ask.requestId)) return usedUp(key);
       const sure = isPerson(by) || (by === null && from === "decisions" && !unconfirmed.has(key));
       if (!sure) {
         if (ask.expiresAtMs <= now()) return handOver(key, "expired");
         startOver(key);
         return file(key);
       }
+      patch(key, { decision: "allowed" });
+      void take(key).catch(() => undefined);
+      return;
     }
     handOver(key, status);
   };
 
+  /** The person's Allow is given out once: run only what was taken here. */
+  const take = async (key: string): Promise<void> => {
+    // On disk first: a daemon that dies now finds the Allow still waiting for it.
+    await persist();
+    // New every time, never on disk: a copy of this computer must not pass for it.
+    const taker = randomUUID();
+    let failures = 0;
+    for (;;) {
+      const caller = await whoAmI();
+      const ask = asks.get(key);
+      if (ask?.decision !== "allowed" || ask.remote === null || stopController.signal.aborted) {
+        return;
+      }
+      const signedInAnew = caller !== null && ask.remote.callerKey !== callerKeyOf(caller);
+      const result: TakeAskResult =
+        caller === null
+          ? { kind: "unreachable" }
+          : signedInAnew
+            ? { kind: "not_found" }
+            : await client.take(caller, ask.remote.id, taker);
+      // Answered here meanwhile: that answer counts, and it used the Allow up.
+      if (asks.get(key)?.decision !== "allowed") return;
+      if (result.kind === "ok") return handOver(key, "allowed");
+      if (result.kind === "taken") return usedUp(key);
+      if (result.kind === "not_found") {
+        // Not this sign-in's request any more: ask the person again.
+        if (closeWaiters.has(key)) return finishClose(key, "expired");
+        startOver(key);
+        return file(key);
+      }
+      failures += 1;
+      await pause(
+        key,
+        result.kind === "busy"
+          ? POLL_BACKOFF_MAX_MS
+          : backoff(failures, POLL_BACKOFF_START_MS, POLL_BACKOFF_MAX_MS),
+      );
+    }
+  };
+
   const handOver = (key: string, status: "allowed" | "declined" | "expired") => {
     const next = patch(key, { decision: status })!;
+    handed.add(key);
     void persist();
     deps.log?.("person asks: answered elsewhere", { ask: next.requestId, status });
+    // The time was up here, and this is what the last look at the console brought.
+    if (closeWaiters.has(key)) return void finishClose(key, status);
     if (live.has(key)) handlers.get(next.source)?.(next, status);
   };
 
@@ -385,13 +453,19 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
   const settledAs = (ask: AskRecord, result: SettleAskResult): AskFinalStatus => {
     const here = ask.settle!;
     if (result.kind !== "decided") return here;
-    // Nobody pressed Allow here: only the person's own unused one runs the call.
-    const consent =
-      here === "allowed" ||
-      result.status !== "allowed" ||
-      (isPerson(result.decidedBy) && !usedAllows.has(ask.requestId));
-    return consent ? whatCounts(here, result.status) : here;
+    if (result.received && here === "expired") ranBefore.add(ask.key);
+    // An Allow from elsewhere has to be taken before it counts; not by closing.
+    return result.status === "allowed" ? here : whatCounts(here, result.status);
   };
+
+  /** The time was up here, but the person had allowed it elsewhere just before. */
+  const allowedInTime = (ask: AskRecord, result: SettleAskResult): boolean =>
+    ask.settle === "expired" &&
+    result.kind === "decided" &&
+    result.status === "allowed" &&
+    isPerson(result.decidedBy) &&
+    !usedAllows.has(ask.requestId) &&
+    closeWaiters.has(ask.key);
 
   const problemPause = (problem: AskCallProblem, failures: number): number =>
     problem.kind === "busy"
@@ -422,6 +496,10 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
             failures += 1;
             await pause(key, problemPause(result, failures));
             continue;
+          }
+          if (allowedInTime(ask, result)) {
+            patch(key, { settle: null, decision: "allowed" });
+            return take(key);
           }
           return finishClose(key, settledAs(ask, result));
         }
@@ -476,7 +554,7 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
           });
           await persist();
           if (result.ask.status !== "pending") {
-            decided(key, result.ask.status, result.ask.decidedBy, "filing");
+            decided(key, { ...result.ask, status: result.ask.status }, "filing");
           }
           firstTryOver(key);
           startPolling();
@@ -566,7 +644,7 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
             (one) => one.requestId === decision.requestId || one.remote?.id === decision.id,
           );
           if (ask !== undefined) {
-            decided(ask.key, decision.status, decision.decidedBy, "decisions");
+            decided(ask.key, decision, "decisions");
           }
         }
         const nothingNew = result.rev === rev;
@@ -683,11 +761,13 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
     close: async (key, status, options) => {
       const ask = asks.get(key);
       if (ask === undefined) return status;
-      if (ask.decision !== null) {
+      if (ask.decision !== null && handed.has(key)) {
         await drop(key);
         return whatCounts(status, ask.decision);
       }
       if (ask.settle !== null) return ask.settle;
+      // Allowed elsewhere and being taken right now: the time being up waits for it.
+      const beingTaken = ask.decision === "allowed" && status === "expired";
       live.delete(key);
       if (ask.remote === null && !ask.tried) {
         await drop(key);
@@ -697,18 +777,26 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
       const said: AskFinalStatus =
         ask.kind === "question" && status !== "expired" ? "withdrawn" : status;
       const heard = new Promise<AskFinalStatus>((resolve) => closeWaiters.set(key, resolve));
-      patch(key, { settle: said });
-      await persist();
-      alarms.get(key)?.abort();
-      file(key);
+      if (!beingTaken) {
+        patch(key, { settle: said, decision: null });
+        await persist();
+        alarms.get(key)?.abort();
+        file(key);
+      }
       if (ask.kind === "question") return status;
       const stopWaiting = new AbortController();
+      const waitMs =
+        status === "expired" && ask.call?.queued === true ? LATE_EXPIRY_WAIT_MS : CLOSE_WAIT_MS;
       const verdict = await Promise.race([
         heard,
-        sleep(options?.waitMs ?? CLOSE_WAIT_MS, stopWaiting.signal).then(() => null),
+        sleep(options?.waitMs ?? waitMs, stopWaiting.signal).then(() => null),
       ]);
       stopWaiting.abort();
-      return verdict ?? status;
+      if (verdict !== null) return verdict;
+      closeWaiters.delete(key);
+      // Nobody is left to run what was being taken.
+      if (asks.get(key)?.settle === null) await drop(key);
+      return status;
     },
     get: (key) => asks.get(key) ?? null,
     list: () => [...asks.values()],
@@ -759,14 +847,15 @@ export function makeAskCourier(deps: AskCourierDeps): AskCourier {
       const ask = asks.get(key);
       if (ask === undefined) return;
       live.add(key);
-      const { decision } = ask;
-      if (decision === "declined" || decision === "expired") {
-        handlers.get(ask.source)?.(ask, decision);
+      if (ask.decision === "declined") {
+        handed.add(key);
+        handlers.get(ask.source)?.(ask, "declined");
         return;
       }
       // Filing it again brings its present state: it may be answered already.
-      // An "allowed" that only this file knows of is no consent by itself.
-      if (decision !== null) patch(key, { decision: null });
+      // An "allowed" that only this file knows of is no consent by itself, and
+      // an "expired" may stand for an Allow that was used before.
+      if (ask.decision !== null) patch(key, { decision: null });
       unconfirmed.add(key);
       file(key);
     },

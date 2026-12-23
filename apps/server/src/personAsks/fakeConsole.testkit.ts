@@ -2,7 +2,8 @@
  * The console's `/api/v1/work/asks` in memory, answering as the contract
  * says: a repeated `request_id` is the same request, another text under it is
  * 409, only a pending request changes, decisions come by revision and a
- * computer's own `settle` doesn't come back.
+ * computer's own `settle` doesn't come back. The person's Allow is taken once:
+ * after that no answer to the computer says "allowed" any more.
  */
 import type { FetchLike } from "../manager/workConsole.ts";
 import type { AskFinalStatus, AskStatus, AskTelegram, CreateAskBody } from "./consoleClient.ts";
@@ -16,6 +17,8 @@ export interface FakeAsk {
   decidedRev: number | null;
   /** "computer" — its own `settle`. */
   decidedBy: AskDecider | null;
+  /** Who took the person's Allow (`received_by`). */
+  takenBy: string | null;
 }
 
 export type AskDecider = "console" | "telegram" | "computer" | "system";
@@ -30,6 +33,8 @@ export interface FakeConsole {
   tooMany: boolean;
   /** Files the request but the answer never arrives. */
   loseAnswers: boolean;
+  /** So many answers to `take` get lost on the way back. */
+  loseTakes: number;
   /** Answers say who decided (an older console doesn't). */
   saysWho: boolean;
   telegram: AskTelegram;
@@ -60,6 +65,7 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
     online: true,
     tooMany: false,
     loseAnswers: false,
+    loseTakes: 0,
     saysWho: true,
     telegram: "sent",
     pending: () => fake.asks.filter((ask) => ask.status === "pending"),
@@ -103,6 +109,7 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
           telegram: body.sent_by_own_bot ? "own_bot" : fake.telegram,
           decidedRev: null,
           decidedBy: null,
+          takenBy: null,
         };
         fake.asks.push(ask);
         if (fake.loseAnswers) throw new TypeError("socket closed");
@@ -115,22 +122,45 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
         if (ask === undefined) return json(404, { error: "ASK_NOT_FOUND" });
         const { status } = JSON.parse(String(init?.body)) as { readonly status: AskFinalStatus };
         if (ask.status !== "pending") {
-          return json(409, {
-            error: "ASK_ALREADY_DECIDED",
-            status: ask.status,
-            ...who(ask),
-          });
+          if (ask.status === "allowed" && ask.decidedBy !== "computer" && status !== "expired") {
+            ask.takenBy ??= "settled";
+          }
+          return ask.status === status
+            ? json(200, { id: ask.id, status })
+            : json(409, { error: "ASK_ALREADY_DECIDED", ...outcome(ask), ...who(ask) });
         }
         ask.status = status;
         ask.decidedBy = "computer";
         return json(200, { id: ask.id, status });
       }
 
+      const take = /^\/api\/v1\/work\/asks\/([^/]+)\/take$/.exec(url.pathname);
+      if (method === "POST" && take !== null) {
+        const ask = fake.asks.find((one) => one.id === take[1] && one.token === token);
+        if (ask === undefined) return json(404, { error: "ASK_NOT_FOUND" });
+        const { taker } = JSON.parse(String(init?.body)) as { readonly taker: string };
+        if (ask.status !== "allowed" || ask.decidedBy === "computer") {
+          return json(409, { error: "ASK_NOT_ALLOWED" });
+        }
+        ask.takenBy ??= taker;
+        if (fake.loseTakes > 0) {
+          fake.loseTakes -= 1;
+          throw new TypeError("socket closed");
+        }
+        return ask.takenBy === taker
+          ? json(200, { id: ask.id, status: ask.status })
+          : json(409, { error: "ASK_ALREADY_TAKEN" });
+      }
+
       if (method === "GET" && url.pathname === "/api/v1/work/asks/decisions") {
         const after = Number(url.searchParams.get("after"));
         const news = () =>
           fake.asks.filter(
-            (ask) => ask.token === token && ask.decidedRev !== null && ask.decidedRev > after,
+            (ask) =>
+              ask.token === token &&
+              ask.takenBy === null &&
+              ask.decidedRev !== null &&
+              ask.decidedRev > after,
           );
         if (news().length === 0) {
           await new Promise<void>((resolve) => {
@@ -168,9 +198,15 @@ export function makeFakeConsole(options?: { readonly pollMs?: number }): FakeCon
   return fake;
 }
 
+/** What a computer hears: a taken Allow is over for it. */
+const outcome = (ask: FakeAsk) =>
+  ask.takenBy === null
+    ? { status: ask.status, received: false }
+    : { status: "withdrawn", received: true };
+
 const view = (ask: FakeAsk) => ({
   id: ask.id,
-  status: ask.status,
+  ...outcome(ask),
   telegram: ask.telegram,
   expires_at: "2030-01-01T00:00:00Z",
   console_url: `https://console.example/asks/${ask.id}`,

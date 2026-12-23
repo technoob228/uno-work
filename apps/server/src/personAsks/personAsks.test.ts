@@ -352,6 +352,149 @@ describe("the daemon restarts while a request waits", () => {
     expect(after.openRequestId()).toBe("");
   });
 
+  /** The whole state folder as it is now; put back, it is the machine from a snapshot. */
+  const snapshot = async () => {
+    const copy = await fs.mkdtemp(path.join(os.tmpdir(), "person-asks-snapshot-"));
+    await fs.cp(stateDir, copy, { recursive: true });
+    return async (into = stateDir) => {
+      await fs.rm(into, { recursive: true, force: true });
+      await fs.cp(copy, into, { recursive: true });
+      await fs.rm(copy, { recursive: true, force: true });
+    };
+  };
+  const takes = () => fake.calls.filter((call) => call.endsWith("/take"));
+
+  it("restored from a snapshot made before the answer: the person's Allow runs nothing again", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    const before = await daemon();
+    const { late } = await before.ask();
+    const restore = await snapshot();
+    fake.decide("ask-1", "allowed");
+    await until(() => late.length > 0);
+    expect(late).toEqual(["approved"]);
+    await before.stop();
+    await restore();
+
+    const after = await daemon();
+    await after.restore();
+    await until(() => after.told.length > 0);
+    expect(after.replayed).toEqual([]);
+    expect(after.told[0]!.text).toContain("may be done or not");
+    expect(after.openRequestId()).toBe("");
+    expect(await after.unread()).toHaveLength(0);
+    // The request is over: nobody is asked about it once more.
+    expect(fake.asks).toHaveLength(1);
+  });
+
+  it("allowed elsewhere but declined here, then restored: the refusal still holds", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    const before = await daemon();
+    const { late } = await before.ask();
+    const restore = await snapshot();
+    fake.asks[0]!.status = "allowed"; // the long-poll hasn't brought it yet
+    fake.asks[0]!.decidedBy = "telegram";
+    await before.decline(before.openRequestId());
+    await until(() => late.length > 0);
+    expect(late).toEqual(["denied"]);
+    await before.stop();
+    await restore();
+
+    const after = await daemon();
+    await after.restore();
+    await until(() => after.told.length > 0);
+    expect(after.replayed).toEqual([]);
+  });
+
+  it("a copy of the machine next to it, with its own token: asks for itself, gets no answer", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    const work = await daemon();
+    const { late } = await work.ask();
+    const beside = `${stateDir}-copy`;
+    await (
+      await snapshot()
+    )(beside);
+    const copy = await daemon({
+      stateDir: beside,
+      uno: { boxToken: "copy-token", boxId: 8 },
+    });
+    await copy.restore();
+    await until(() => fake.asks.length === 2);
+    await until(() => copy.asks.list()[0]?.remote?.id === "ask-2");
+    fake.decide("ask-1", "allowed");
+    await until(() => late.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(copy.replayed).toEqual([]);
+    expect(copy.openRequestId()).not.toBe("");
+    expect(fake.asks[1]!.status).toBe("pending");
+    await copy.stop();
+    await fs.rm(beside, { recursive: true, force: true });
+  });
+
+  it("a copy that still has the first machine's token: one of the two runs it", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    const work = await daemon();
+    const { late } = await work.ask();
+    const beside = `${stateDir}-copy`;
+    await (
+      await snapshot()
+    )(beside);
+    const copy = await daemon({ stateDir: beside });
+    await copy.restore();
+    await until(() => copy.asks.list()[0]?.remote?.id === "ask-1");
+    fake.decide("ask-1", "allowed");
+    await until(() => late.length > 0 && copy.told.length > 0);
+    const ran = late.filter((outcome) => outcome === "approved").length + copy.replayed.length;
+    expect(ran).toBe(1);
+    expect(fake.asks).toHaveLength(1);
+    await copy.stop();
+    await fs.rm(beside, { recursive: true, force: true });
+  });
+
+  it("the console's answer to the take is lost: asked again, and it runs once", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    fake.loseTakes = 1;
+    const work = await daemon();
+    const { late } = await work.ask();
+    fake.decide("ask-1", "allowed");
+    await until(() => late.length > 0, 4_000);
+    expect(late).toEqual(["approved"]);
+    expect(takes()).toHaveLength(2);
+  });
+
+  it("the daemon dies between the answer and its use: the answer is not lost", async () => {
+    fake = makeFakeConsole({ pollMs: 1_200 });
+    const before = await daemon();
+    await before.ask();
+    let onDisk: unknown = null;
+    const real = fake.fetch;
+    // Dead right at the take: it never reaches the console.
+    const dying: FakeConsole = {
+      ...fake,
+      fetch: async (input, init) => {
+        if (String(input).endsWith("/take")) {
+          onDisk = JSON.parse(await fs.readFile(asksFile(), "utf8"));
+          return new Promise(() => undefined);
+        }
+        return real(input, init);
+      },
+    };
+    await before.stop();
+    const between = await daemon({ console: dying });
+    await between.restore();
+    fake.decide("ask-1", "allowed");
+    await until(() => onDisk !== null);
+    // Written down before the console is told that it got here.
+    expect(onDisk).toMatchObject({ asks: [{ decision: "allowed" }] });
+    expect(between.replayed).toEqual([]);
+    await between.stop();
+
+    const after = await daemon();
+    await after.restore();
+    await until(() => after.told.length > 0);
+    expect(after.replayed).toHaveLength(1);
+    expect(after.told[0]!.text).toContain("and it ran");
+  });
+
   it("this computer's own earlier Allow is no consent: not run, the chat is told to check", async () => {
     const before = await daemon();
     const { late } = await before.ask();
