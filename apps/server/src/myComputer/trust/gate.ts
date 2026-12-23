@@ -123,6 +123,7 @@ export function computerTrustGate(
       const decision = decideTrust({
         tier: judged.tier,
         reason: judged.reason,
+        askable: judged.askable,
         kind: opKind(input.operation),
         runtimeMode: deps.caller.runtimeMode,
         cautious: input.context.cautious,

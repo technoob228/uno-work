@@ -40,6 +40,15 @@ describe("decideTrust", () => {
     expect(decision).toMatchObject({ verdict: "ask", grant: false, sensitive: true });
   });
 
+  it("a git push or an install: full access runs it, the other modes ask", () => {
+    const push = { tier: "always", askable: true, kind: "run" } as const;
+    expect(verdict({ ...push, runtimeMode: "full-access" })).toBe("run");
+    expect(verdict({ ...push, runtimeMode: "auto-accept-edits" })).toBe("ask");
+    expect(verdict({ ...push, runtimeMode: "approval-required" })).toBe("ask");
+    expect(verdict({ ...push, runtimeMode: "full-access", cautious: true })).toBe("ask");
+    expect(verdict({ ...push, runtimeMode: "full-access", outsideText: true })).toBe("ask");
+  });
+
   it.each(modes)("blocked is refused in %s, with the reason", (runtimeMode) => {
     expect(
       decideTrust(input({ tier: "blocked", reason: "run it in the cloud", runtimeMode })),

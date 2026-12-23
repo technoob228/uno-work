@@ -8,7 +8,9 @@
  *   `grantHours`); without one it asks, and that Allow becomes the chat's.
  *   Full access runs it; "edits run freely" runs file writes;
  * - `ask` asks every time; full access runs it;
- * - `always` asks every time, full access too;
+ * - `always` asks every time, full access too — except a git push or a package
+ *   install (`askable`), everyday work a full-access chat does without a
+ *   question (22.12);
  * - `blocked` is refused (containers, full runs): the agent hears where to
  *   run it instead.
  *
@@ -28,6 +30,8 @@ export type TrustOpKind = "read" | "write" | "run";
 export interface TrustDecisionInput {
   readonly tier: MyComputerTier;
   readonly reason: string;
+  /** An `always` that is only a git push or a package install (`TierResult`). */
+  readonly askable?: boolean | undefined;
   readonly kind: TrustOpKind;
   readonly runtimeMode: RuntimeMode;
   /** The chat's assistant is Cautious. */
@@ -93,6 +97,9 @@ export function decideTrust(input: TrustDecisionInput): TrustDecision {
       if (input.runtimeMode === "full-access" && !resume) return { verdict: "run" };
       return ask(false, `Asks every time: ${input.reason}.`);
     case "always":
+      if (input.askable === true && input.runtimeMode === "full-access" && !resume) {
+        return { verdict: "run" };
+      }
       return ask(false, `Always asks, whatever the chat's mode: ${input.reason}.`);
   }
 }
