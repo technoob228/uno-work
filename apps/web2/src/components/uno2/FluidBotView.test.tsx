@@ -342,7 +342,19 @@ describe("FluidBotView", () => {
         status: "done",
         role_tier: "coder",
         rules: [],
-        summary: "All good",
+        summary: "All good: docs/backups.md",
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: "task_words",
+        bot_id: "cooper",
+        title: "Today's chats",
+        mode: "focused",
+        status: "done",
+        role_tier: "coder",
+        rules: [],
+        summary: "Two talks today.\n\n- Prices\n- Letters",
         created_at: now,
         updated_at: now,
       },
@@ -354,8 +366,16 @@ describe("FluidBotView", () => {
           id: "sys_task_done",
           seq: 100,
           sender: "system",
-          text: "Finished **Verify backups**.",
+          text: "**Verify backups**\nAll good: docs/backups.md, says the engine",
           task_ids: ["task_finished_1"],
+          created_at: now,
+        },
+        {
+          id: "sys_task_words",
+          seq: 100,
+          sender: "system",
+          text: "**Today's chats**\nTwo talks today.\n\n- Prices\n- Letters",
+          task_ids: ["task_words"],
           created_at: now,
         },
         {
@@ -385,7 +405,11 @@ describe("FluidBotView", () => {
     expect(html).toContain('data-testid="bot-message-sys_task_done"');
     expect(html).toContain('data-testid="task-report-task_finished_1"');
     expect(html).toContain("All good");
-    expect(html).not.toContain("Finished <strong>");
+    expect(html).not.toContain("says the engine");
+    // An answer in words is read whole, with its lists and without a heading of its own.
+    expect(html).toMatch(/<p>Two talks today\.<\/p>\s*<ul>\s*<li>Prices/);
+    expect(html).toContain('data-testid="task-link-task_words"');
+    expect(html).not.toContain("<strong>Today");
     // Duplicate question is rendered ONCE (inside the card), and terminal task locks card as Closed.
     expect(html.match(/Proceed with cleanup\?/g)?.length).toBe(1);
     expect(html).toContain('data-testid="bot-choice-closed"');

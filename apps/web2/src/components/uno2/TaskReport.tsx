@@ -10,7 +10,13 @@ import { ListChecksIcon } from "lucide-react";
 
 import { useBotArtifactImageSrc } from "../../uno2/botArtifactImage";
 import { plainHumanTaskLine } from "../../uno2/humanTasksApi";
-import { groupKey, groupLabel, outcomeTone, type TaskAppGroup } from "../../uno2/taskApp.logic";
+import {
+  groupKey,
+  groupLabel,
+  outcomeTone,
+  type TaskAppGroup,
+  taskOutcome,
+} from "../../uno2/taskApp.logic";
 import type { BotMessage } from "../../uno2/types";
 import { StatusDot } from "./uno2Layout";
 
@@ -37,6 +43,30 @@ export function messageTasks(
   return [...rows.values()];
 }
 
+/** The try this message is about, not the newest one of the row. */
+const tryOf = (group: TaskAppGroup | null, id: string) =>
+  group ? [group.task, ...group.attempts].find((task) => task.id === id) : undefined;
+
+/**
+ * The person asked, and this message is the answer itself: words, nothing to open. It is read
+ * in the chat whole. A task whose words the bot tells comes with no text, and stays a card.
+ */
+export function isAnswerInWords(
+  message: Pick<BotMessage, "sender" | "task_ids" | "text">,
+  groupOf: ChatTasks["groupOf"],
+): boolean {
+  const ids = message.task_ids ?? [];
+  return (
+    message.sender === "system" &&
+    message.text.trim() !== "" &&
+    ids.length > 0 &&
+    ids.every((id) => {
+      const own = tryOf(groupOf(id), id);
+      return own !== undefined && taskOutcome(own).state === "answered";
+    })
+  );
+}
+
 /**
  * The end of a task, told by the engine and not by the bot: shown as cards. A
  * scheduled run (its words are what the person asked to read), a parallel job
@@ -53,7 +83,7 @@ export function isTaskReport(
     ids.every((id) => {
       const group = groupOf(id);
       if (!group || group.parts.length > 0 || group.task.schedule_id) return false;
-      const own = [group.task, ...group.attempts].find((task) => task.id === id);
+      const own = tryOf(group, id);
       return own !== undefined && ["done", "failed", "cancelled"].includes(own.status);
     })
   );
