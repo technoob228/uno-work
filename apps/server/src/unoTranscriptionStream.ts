@@ -27,6 +27,7 @@ import {
   type UnoTranscribeStreamStopInput,
   UnoTranscriptionError,
 } from "@t3tools/contracts";
+import { joinHeardPhrases } from "@t3tools/shared/heardPhrases";
 import { Effect, Queue, Stream } from "effect";
 
 import { ServerSettingsService, type ServerSettingsShape } from "./serverSettings.ts";
@@ -35,7 +36,8 @@ import { stripTranscriptionHallucinations } from "./unoTranscription.ts";
 
 const CONNECT_TIMEOUT_MS = 8_000;
 const COMMIT_TIMEOUT_MS = 3_500;
-const MAX_PENDING_AUDIO_CHUNKS = 32;
+/** 9 s of speech: longer than the wait for the connection. */
+const MAX_PENDING_AUDIO_CHUNKS = 45;
 const WS_OPEN = 1;
 const DEFAULT_VAD_SILENCE_SECS = "1.00";
 
@@ -138,19 +140,10 @@ export function assembleStreamTranscript(
   committedSegments: readonly string[],
   trailingPartial: string,
 ): string {
-  const parts: string[] = [];
-  for (const seg of committedSegments) {
-    const cleaned = stripTranscriptionHallucinations(seg);
-    if (cleaned.length > 0) parts.push(cleaned);
-  }
-  const partialCleaned = stripTranscriptionHallucinations(trailingPartial);
-  if (partialCleaned.length > 0) {
-    const last = parts[parts.length - 1];
-    if (last === undefined || !last.endsWith(partialCleaned)) {
-      parts.push(partialCleaned);
-    }
-  }
-  return parts.join(" ").trim();
+  return joinHeardPhrases(
+    committedSegments.map(stripTranscriptionHallucinations),
+    stripTranscriptionHallucinations(trailingPartial),
+  );
 }
 
 interface UpstreamStreamFrame {
@@ -238,6 +231,7 @@ export const runUnoTranscriptionStream = (options: {
         let cancelled = false;
         let finished = false;
         let lastPartial = "";
+        let lastCommit = { type: "", text: "" };
         const committedSegments: string[] = [];
         const pendingAudio: Uint8Array[] = [];
 
@@ -470,7 +464,10 @@ export const runUnoTranscriptionStream = (options: {
                 const raw = typeof msg.text === "string" ? msg.text : "";
                 const cleaned = stripTranscriptionHallucinations(raw);
                 lastPartial = "";
-                if (cleaned.length > 0) {
+                // The same phrase comes as two messages, plain and with timestamps.
+                const twin = lastCommit.text === cleaned && lastCommit.type !== msgType;
+                lastCommit = twin ? { type: "", text: "" } : { type: msgType, text: cleaned };
+                if (cleaned.length > 0 && !twin) {
                   committedSegments.push(cleaned);
                   Queue.offerUnsafe(queue, { type: "committed", text: cleaned });
                 }

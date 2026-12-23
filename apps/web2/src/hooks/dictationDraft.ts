@@ -116,26 +116,6 @@ export function tidyDictationText(text: string): string {
     .trim();
 }
 
-/** Combine committed live segments with the current in-progress partial text. */
-export function joinDictationSegments(
-  committedSegments: readonly string[],
-  partial: string,
-): string {
-  const parts: string[] = [];
-  for (const seg of committedSegments) {
-    const trimmed = seg.trim();
-    if (trimmed.length > 0) parts.push(trimmed);
-  }
-  const trimmedPartial = partial.trim();
-  if (trimmedPartial.length > 0) {
-    const last = parts[parts.length - 1];
-    if (last === undefined || !last.endsWith(trimmedPartial)) {
-      parts.push(trimmedPartial);
-    }
-  }
-  return parts.join(" ");
-}
-
 /**
  * Where the provisional words are in the box now. The person may have typed
  * before or after them; null when they changed the words themselves.

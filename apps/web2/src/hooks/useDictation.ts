@@ -19,6 +19,7 @@ import {
   UNO_TRANSCRIBE_STREAM_SAMPLE_RATE,
   type UnoTranscribeStreamEvent,
 } from "@t3tools/contracts";
+import { joinHeardPhrases } from "@t3tools/shared/heardPhrases";
 
 import { readLocalApi } from "../localApi";
 import { rememberDictationLanguage, resolveDictationLanguageHint } from "./dictationLanguage";
@@ -28,7 +29,6 @@ import {
   type DictationDraft,
   dictationErrorMessage,
   isNothingHeard,
-  joinDictationSegments,
   tidyDictationText,
 } from "./dictationDraft";
 import {
@@ -52,7 +52,7 @@ const RECORDER_MIME_CANDIDATES = [
 ];
 /** Clean voice quality (~960 KB/min) suitable for both STT and editing/voiceover takes. */
 const RAW_VOICE_AUDIO_BPS = 128_000;
-const MAX_PENDING_CHUNKS = 32;
+const MAX_PENDING_CHUNKS = 45;
 const STOP_STREAM_SAFETY_TIMEOUT_MS = 6_000;
 
 const pickRecorderMimeType = (): string | undefined =>
@@ -343,7 +343,7 @@ export function useDictation(callbacks: {
 
       if (take.cancelled || take.settled) return;
 
-      const accumulated = joinDictationSegments(take.committed, take.partial);
+      const accumulated = joinHeardPhrases(take.committed, take.partial);
       if (accumulated.length > 0) {
         notifyRecordedClipFromPcm(capture, take.startedAtIso);
         finishLiveTake(take, accumulated);
@@ -567,7 +567,7 @@ export function useDictation(callbacks: {
             const partial = tidyDictationText(event.text);
             take.partial = take.committed.length === 0 ? stripPhantomLines(partial) : partial;
             callbacksRef.current.onLiveUpdate?.(
-              joinDictationSegments(take.committed, take.partial),
+              joinHeardPhrases(take.committed, take.partial),
             );
             callbacksRef.current.onSegments?.(take.committed, take.partial);
             break;
@@ -579,7 +579,7 @@ export function useDictation(callbacks: {
               take.committed.push(segment);
             }
             take.partial = "";
-            callbacksRef.current.onLiveUpdate?.(joinDictationSegments(take.committed, ""));
+            callbacksRef.current.onLiveUpdate?.(joinHeardPhrases(take.committed, ""));
             callbacksRef.current.onSegments?.(take.committed, "");
             break;
           }

@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./heardPhrases": {
+      "types": "./src/heardPhrases.ts",
+      "import": "./src/heardPhrases.ts"
+    },
     "./threadGoal": {
       "types": "./src/threadGoal.ts",
       "import": "./src/threadGoal.ts"
