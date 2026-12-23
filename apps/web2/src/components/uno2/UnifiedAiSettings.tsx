@@ -1,7 +1,7 @@
 /**
  * Work 2.0 Settings → AI, redone from scratch (Misha 14.12: "Половину из
  * этого нахер… роутинг — настройка, которую человек, если не хочет, не
- * должен настраивать"). One screen, three parts, nothing else:
+ * должен настраивать"). One screen, four parts, nothing else:
  *
  * A. **Your AI** — Uno AI and every plan the person has, with its account,
  *    limits and state; one "Add AI plan" (`AISourcesView`).
@@ -9,7 +9,8 @@
  *    picked by Uno from those plans, each changed right there by one click
  *    (Misha 15.12: no "Change" anywhere). With two plans or more, one
  *    question: how to juggle them. A bot's settings use the same rows.
- * C. **Usage**, folded — threads and bot tasks by model, plan, bot and
+ * C. **Permissions** — what agents ask about first; nothing by default.
+ * D. **Usage**, folded — threads and bot tasks by model, plan, bot and
  *    project, from what is really stored.
  *
  * What used to sit here moved or went away: sign-ins per computer (one way
@@ -48,6 +49,7 @@ import {
   selectThreadShellsAcrossEnvironments,
   useStore,
 } from "../../store";
+import { AskBeforeSection } from "../settings/AskBeforeRow";
 import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
@@ -74,6 +76,7 @@ export function UnifiedAiSettings(props: { readonly initialUsageOpen?: boolean }
       />
       <YourAISection onAdd={add.open} />
       <HowUnoUsesThem />
+      <AskBeforeSection />
       <SettingsFold
         title="Usage"
         testId="settings-ai-usage"
@@ -193,7 +196,7 @@ export function HowUnoUsesThem() {
   );
 }
 
-// ── C. Usage ─────────────────────────────────────────────────────────────────
+// ── D. Usage ─────────────────────────────────────────────────────────────────
 
 type UsagePeriod = "7" | "30";
 

@@ -2,7 +2,8 @@
  * Unified Google Docs-style native editor & viewer for computer files inside PreviewPane.
  *
  * - Opens Markdown, plain text, code, JSON, YAML, HTML, Mermaid, SVG, CSV, and
- *   UTF-8 extensionless files directly editable with zero Edit/Save gate.
+ *   UTF-8 extensionless files directly editable with zero Edit/Save gate
+ *   (HTML, Mermaid and SVG show the page first; the path bar opens their source).
  * - Backed by `DocumentBufferStore` (800ms autosave, 4s maxWait, crash-proof
  *   draftJournal, external conflict protection, scroll memory, ⌘S immediate flush).
  * - Never unmounts a live editor on background refetch errors.
@@ -270,11 +271,12 @@ function NativeTextAreaEditor({
   );
 }
 
-/** Live vertical split for HTML, Mermaid, and SVG: rendered preview on top + live editable source below. */
+/** HTML, Mermaid, and SVG: the rendered page alone, or (source view) with its live editable source below. */
 function LiveVisualSplitEditor({
   file,
   docId,
   value,
+  unsaved,
   previewOnly,
   codeFits,
   onChange,
@@ -282,6 +284,8 @@ function LiveVisualSplitEditor({
   readonly file: PreviewFile;
   readonly docId: string;
   readonly value: string;
+  /** `value` has edits the file on disk doesn't have yet. */
+  readonly unsaved: boolean;
   readonly previewOnly: boolean;
   /** The source edits in the code editor (else the plain textarea). */
   readonly codeFits: boolean;
@@ -299,7 +303,8 @@ function LiveVisualSplitEditor({
     );
 
   if (previewOnly) {
-    if (file.kind === "html") {
+    // The folder-served page is the file on disk: until edits are saved, draw their text.
+    if (file.kind === "html" && !unsaved) {
       return (
         <HtmlFileFrame
           name={file.name}
@@ -595,7 +600,8 @@ function NativeUtf8DocumentBody({
             file={file}
             docId={docId}
             value={liveContent}
-            previewOnly={sourceView}
+            unsaved={buffer?.dirty ?? false}
+            previewOnly={!sourceView}
             codeFits={codeFits}
             onChange={handleDraftChange}
           />
