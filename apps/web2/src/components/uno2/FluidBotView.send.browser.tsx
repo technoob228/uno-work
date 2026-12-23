@@ -148,7 +148,9 @@ describe("a sent message", () => {
         status,
         role_tier: "coder",
         rules: [],
-        summary: status === "done" ? "The prices of five neighbours are in one table" : "",
+        // One made a file: a card. The other answered in words: they stand in the talk as they are.
+        summary:
+          status === "done" ? `Five neighbours, 34 on average${id === "b" ? ": prices.md" : ""}` : "",
         created_at: at,
         updated_at: at,
       }) as BotTask;
