@@ -11,6 +11,7 @@ import {
   invalidateFileMutation,
   readFileBytes,
 } from "../files/filesApi";
+import { markCopied } from "../chat/chatBoxFiles";
 import { toastManager } from "../ui/toast";
 import type { FinderItem } from "./useFinderData";
 
@@ -138,7 +139,7 @@ export async function filesForChat(dragged: DraggedFiles): Promise<File[]> {
         try {
           const bytes = await readFileBytes(dragged.environmentId as EnvironmentId, path);
           const type = PICTURE_TYPES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "";
-          return [new File([bytes], name, { type })];
+          return [markCopied(new File([bytes], name, { type }))];
         } catch (error) {
           toastManager.add({
             type: "error",

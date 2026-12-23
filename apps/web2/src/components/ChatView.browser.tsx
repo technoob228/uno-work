@@ -62,6 +62,7 @@ import { deriveLogicalProjectKeyFromSettings } from "../logicalProject";
 import { selectBootstrapCompleteForActiveEnvironment, useStore } from "../store";
 import { useTerminalStateStore } from "../terminalStateStore";
 import { useUiStateStore } from "../uiStateStore";
+import { useChatBoxFiles } from "./chat/chatBoxFiles";
 import { useComposerDropStore } from "./chat/chatDrop";
 import { useSidebarDStore } from "./sidebar/sidebarDState";
 import { createAuthenticatedSessionHandlers } from "../../test/authHttpHandlers";
@@ -1865,6 +1866,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
 
   afterEach(() => {
     customWsRpcResolver = null;
+    useChatBoxFiles.setState({ boxes: {}, gone: {} });
     document.body.innerHTML = "";
   });
 
@@ -1913,6 +1915,143 @@ describe("ChatView timeline estimator parity (full app)", () => {
     } finally {
       await mounted.cleanup();
     }
+  });
+
+  describe("what waits in a chat's box when another chat is opened", () => {
+    const OTHER_CHAT = "thread-other-chat" as ThreadId;
+    const NOTES = "plan-for-march.pdf";
+    const CLIP = "walkthrough.mp4";
+
+    const mountTwoChats = async (resolveRpc?: (body: NormalizedWsRpcRequestBody) => unknown) => {
+      const mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: addThreadToSnapshot(
+          createSnapshotForTargetUser({
+            targetMessageId: "msg-box-files" as MessageId,
+            targetText: "the chat the files are for",
+          }),
+          OTHER_CHAT,
+        ),
+        ...(resolveRpc ? { resolveRpc } : {}),
+      });
+      const openChat = async (threadId: ThreadId) => {
+        await mounted.router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: LOCAL_ENVIRONMENT_ID, threadId },
+        });
+        await waitForLayout();
+      };
+      return { mounted, openChat };
+    };
+    const attach = (files: File[]) =>
+      useComposerDropStore
+        .getState()
+        .offer(scopedThreadKey(scopeThreadRef(LOCAL_ENVIRONMENT_ID, THREAD_ID)), {
+          files,
+          chats: [],
+        });
+    const removeButton = (name: string) =>
+      document.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${name}"]`);
+    const waitForFile = (name: string) =>
+      vi.waitFor(() => expect(removeButton(name)).not.toBeNull(), { timeout: 8_000 });
+
+    it("a file and a video are still there on the way back", async () => {
+      const { mounted, openChat } = await mountTwoChats();
+      try {
+        attach([
+          new File(["%PDF"], NOTES, { type: "application/pdf" }),
+          new File(["mp4"], CLIP, { type: "video/mp4" }),
+        ]);
+        await waitForFile(NOTES);
+        await waitForFile(CLIP);
+
+        await openChat(OTHER_CHAT);
+        await vi.waitFor(() => expect(removeButton(NOTES)).toBeNull(), { timeout: 8_000 });
+        expect(removeButton(CLIP)).toBeNull();
+        // Out of sight, still only in this page.
+        expect(reloadLosesWork()).toBe(true);
+
+        await openChat(THREAD_ID);
+        await waitForFile(NOTES);
+        await waitForFile(CLIP);
+
+        removeButton(NOTES)!.click();
+        removeButton(CLIP)!.click();
+        await vi.waitFor(() => expect(reloadLosesWork()).toBe(false), { timeout: 8_000 });
+      } finally {
+        await mounted.cleanup();
+      }
+    });
+
+    it("after a reload the chat says which files to attach again, until it's read", async () => {
+      useChatBoxFiles.setState({ gone: { [THREAD_ID]: [NOTES, CLIP] } });
+      const { mounted, openChat } = await mountTwoChats();
+      const note = () => document.querySelector('[data-testid="composer-gone-files"]');
+      try {
+        await vi.waitFor(
+          () =>
+            expect(note()?.textContent).toBe(
+              `${NOTES} and ${CLIP} are no longer attached. Attach them again to send them.`,
+            ),
+          { timeout: 8_000 },
+        );
+        await openChat(OTHER_CHAT);
+        await vi.waitFor(() => expect(note()).toBeNull(), { timeout: 8_000 });
+        await openChat(THREAD_ID);
+        await vi.waitFor(() => expect(note()).not.toBeNull(), { timeout: 8_000 });
+
+        attach([new File(["%PDF"], NOTES, { type: "application/pdf" })]);
+        await vi.waitFor(
+          () =>
+            expect(note()?.textContent).toBe(
+              `${CLIP} is no longer attached. Attach it again to send it.`,
+            ),
+          { timeout: 8_000 },
+        );
+        note()!.querySelector("button")!.click();
+        await vi.waitFor(() => expect(note()).toBeNull(), { timeout: 8_000 });
+        await waitForFile(NOTES);
+      } finally {
+        await mounted.cleanup();
+      }
+    });
+
+    it("a file that didn't go returns to its own chat, not to the one open by then", async () => {
+      // The upload tries again by itself: every try waits, then none gets through.
+      const uploads: Array<() => void> = [];
+      let diskBroken = false;
+      const { mounted, openChat } = await mountTwoChats((body) => {
+        if (body._tag === WS_METHODS.projectsWriteFile) {
+          return new Promise((_resolve, reject) => {
+            const fail = () => reject(new Error("The disk is broken."));
+            if (diskBroken) fail();
+            else uploads.push(fail);
+          });
+        }
+        return body._tag === ORCHESTRATION_WS_METHODS.dispatchCommand
+          ? { sequence: fixture.snapshot.snapshotSequence + 1 }
+          : undefined;
+      });
+      try {
+        attach([new File(["%PDF"], NOTES, { type: "application/pdf" })]);
+        await waitForFile(NOTES);
+        (await waitForSendButton()).click();
+        await vi.waitFor(() => expect(uploads.length).toBeGreaterThan(0), { timeout: 8_000 });
+        await vi.waitFor(() => expect(removeButton(NOTES)).toBeNull(), { timeout: 8_000 });
+
+        await openChat(OTHER_CHAT);
+        diskBroken = true;
+        for (const fail of uploads) fail();
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        expect(removeButton(NOTES)).toBeNull();
+
+        await openChat(THREAD_ID);
+        await waitForFile(NOTES);
+        removeButton(NOTES)!.click();
+      } finally {
+        await mounted.cleanup();
+      }
+    });
   });
 
   it("renders locked single-environment mobile run context as a static workspace label", async () => {
