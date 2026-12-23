@@ -54,7 +54,7 @@ const gate = (requests: unknown[], extra: Record<string, unknown> = {}) => ({
 });
 const waiting = {
   id: 132,
-  machine: "box-395",
+  machine: "box-142",
   summary: "T51 1/4 общий чат. env: WORK_TEAM",
   minutes: 25,
   status: "requested",
@@ -105,7 +105,7 @@ describe("DeployRequestDialog (T68)", () => {
 
   it("a click shows the card with Allow and Deny at once, the console still answering", async () => {
     const notification = await notificationFor([gate([]), gate([waiting])]);
-    expect(notification.title).toBe("Критичное: box-395 просит окно в прод");
+    expect(notification.title).toBe("Критичное: box-142 просит окно в прод");
 
     // The console is slow now (3 s): the card must not wait for it.
     fakeConsole.delayMs = 3_000;

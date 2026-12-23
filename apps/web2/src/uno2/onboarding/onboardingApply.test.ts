@@ -258,7 +258,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       toggleShortcut: "right-option",
       voiceShortcut: "",
       screenShortcut: "ctrl+shift+space",
-      botShortcuts: { cooper: ["alt+c"] } as Record<string, string | readonly string[]>,
+      botShortcuts: { scout: ["alt+c"] } as Record<string, string | readonly string[]>,
       shortcutGestures: {},
     };
     const getState = vi.fn(async () => ({
@@ -309,7 +309,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       const savedConfig = setShortcuts.mock.calls[0]?.[0];
       expect(savedConfig?.toggleShortcut).toBe("right-option");
       expect(savedConfig?.screenShortcut).toBe("ctrl+shift+space");
-      expect(savedConfig?.botShortcuts["cooper"]).toEqual(["alt+c"]);
+      expect(savedConfig?.botShortcuts["scout"]).toEqual(["alt+c"]);
       const engineerBot = proposal.bots.find((b) => !b.is_main);
       expect(engineerBot).toBeDefined();
       const engineerId = res.botIdByTempId[engineerBot!.temp_id];
@@ -390,7 +390,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
       connected_environments: [
-        { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+        { id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 },
       ],
       connected_connectors: ["gmail"],
       existing_bot_ids: ["uno"],
@@ -460,7 +460,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
       connected_environments: [
-        { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+        { id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 },
         { id: "env-box-900", label: "prod-box", kind: "cloud_vm", box_id: 900 },
       ],
       connected_connectors: ["gmail"],
@@ -605,7 +605,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
         existing_bot_ids: [],
       });
     const setUp = (over: Partial<Parameters<typeof applyOnboardingProposal>[0]>) => {
-      const proposal = propose([395]);
+      const proposal = propose([142]);
       return applyOnboardingProposal({
         proposal,
         selections: buildInitialReviewSelections(proposal),
@@ -807,7 +807,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     });
     const proposal = {
       ...base,
-      bots: base.bots.map((b) => ({ ...b, default_hand: "computer:395" })),
+      bots: base.bots.map((b) => ({ ...b, default_hand: "computer:142" })),
     };
     const initial = buildInitialReviewSelections(proposal);
     const main = proposal.bots.find((b) => b.is_main)!.temp_id;
@@ -898,7 +898,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_environments: [{ id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 }],
       connected_connectors: [],
       existing_bot_ids: [],
     });
@@ -1030,7 +1030,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
         quiz: { ...quiz, team_split: "lean" },
         connected_ai_sources: [],
         connected_environments: [
-          { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+          { id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 },
         ],
         connected_connectors: [],
         existing_bot_ids: ["uno"],
@@ -1063,8 +1063,8 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
 
       // Existing bot "uno" keeps the project and computer it had
       const unoAfter = (await botsClient.listBots()).find((b) => b.id === "uno");
-      expect(unoAfter?.projects).toContain("uno-project");
-      expect(unoAfter?.allowed_computers).toContain("computer:395");
+      expect(unoAfter?.projects).toContain("bakery");
+      expect(unoAfter?.allowed_computers).toContain("computer:142");
 
       // Newly created specialist bot in the same rerun STILL got its memory & shortcut
       const engineerTemp = proposal.bots.find((b) => !b.is_main)!;
@@ -1084,7 +1084,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     const demo = createDemoFluidBotsStore();
     await demo.patchWorkspaceUI({
       preset: "minimal",
-      bot_order: ["cooper", "uno"],
+      bot_order: ["scout", "uno"],
     });
     const uiBefore = await demo.getWorkspaceUI();
 
@@ -1101,9 +1101,9 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_environments: [{ id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 }],
       connected_connectors: [],
-      existing_bot_ids: ["cooper", "uno"],
+      existing_bot_ids: ["scout", "uno"],
     });
     const selections = buildInitialReviewSelections(proposal);
 
@@ -1131,7 +1131,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     const uiAfter = await botsClient.getWorkspaceUI();
     expect(uiAfter.preset).toBe("minimal");
     expect(uiAfter.home).toEqual(uiBefore.home);
-    expect(uiAfter.bot_order?.slice(0, 2)).toEqual(["cooper", "uno"]);
+    expect(uiAfter.bot_order?.slice(0, 2)).toEqual(["scout", "uno"]);
     for (const call of patchUiSpy.mock.calls) {
       expect(call[0]).not.toHaveProperty("preset");
       expect(call[0]).not.toHaveProperty("home");

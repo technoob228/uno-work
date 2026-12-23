@@ -31,6 +31,7 @@ import { getRouter } from "../router";
 import { useStore } from "../store";
 import { createAuthenticatedSessionHandlers } from "../../test/authHttpHandlers";
 import { BrowserWsRpcHarness } from "../../test/wsRpcHarness";
+import { work2SetupSeenPatch } from "./onboarding/work2SetupOnce";
 
 vi.mock("../lib/gitStatusState", () => ({
   useGitStatus: () => ({ data: null, error: null, cause: null, isPending: false }),
@@ -438,7 +439,12 @@ async function mountApp(options?: {
 }): Promise<{ cleanup: () => Promise<void> }> {
   // This suite tests the chat screen of someone who already set Uno Work up:
   // without this a fresh browser goes to the setup wizard, then Home.
-  writeBrowserClientSettings({ ...DEFAULT_CLIENT_SETTINGS, onboardingCompleted: true });
+  // Someone who has seen the 2.0 setup: it opens by itself once, over the chat.
+  writeBrowserClientSettings({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompleted: true,
+    ...work2SetupSeenPatch(undefined),
+  });
   const host = document.createElement("div");
   host.style.position = "fixed";
   host.style.inset = "0";

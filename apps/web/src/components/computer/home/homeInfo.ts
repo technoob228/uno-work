@@ -66,7 +66,7 @@ function capitalize(word: string): string {
   return word.charAt(0).toLocaleUpperCase() + word.slice(1);
 }
 
-/** "mikhail", "mikhail.t", "Mikhail_T" → "Mikhail"; "shubaduba4th", "admin" → null. */
+/** "maya", "maya.t", "Maya_T" → "Maya"; "sunnydaze4th", "admin" → null. */
 export function nameFromHandle(handle: string | null | undefined): string | null {
   const first = (handle ?? "").trim().split(/[._\-+\s]+/)[0] ?? "";
   if (!NAME_WORD.test(first)) return null;
@@ -75,14 +75,14 @@ export function nameFromHandle(handle: string | null | undefined): string | null
   return capitalize(lower);
 }
 
-/** "Mikhail Torgashin" → "Mikhail" (as the person wrote it). */
+/** "Maya Baker" → "Maya" (as the person wrote it). */
 function firstWordOfName(name: string | null | undefined): string | null {
   const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
   if (!NAME_WORD.test(first) || NOT_A_NAME.has(first.toLocaleLowerCase())) return null;
   return first === first.toLocaleLowerCase() ? capitalize(first) : first;
 }
 
-/** The last folder of a home path: `/Users/mikhail` → `mikhail`. */
+/** The last folder of a home path: `/Users/maya` → `maya`. */
 export function homeFolderUser(homePath: string | null | undefined): string | null {
   const parts = (homePath ?? "").replace(/[\\/]+$/, "").split(/[\\/]/);
   return parts.length > 1 ? (parts.at(-1) ?? null) : null;

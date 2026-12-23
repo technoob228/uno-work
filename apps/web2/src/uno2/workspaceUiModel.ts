@@ -28,6 +28,7 @@ import type {
   WorkspaceUIPatch,
   WorkspaceUISettings,
 } from "./types";
+import { ownStorage } from "./ownStorage";
 
 export const MAX_WORKSPACE_BLOCKS = 60;
 export const MAX_WORKSPACE_UI_HISTORY = 10;
@@ -314,10 +315,10 @@ export function isUiSafeMode(): boolean {
   if (typeof window === "undefined") return false;
   try {
     if (new URLSearchParams(window.location.search).get("uiSafe") === "1") {
-      window.sessionStorage.setItem(UI_SAFE_MODE_KEY, "1");
+      ownStorage("sessionStorage")?.setItem(UI_SAFE_MODE_KEY, "1");
       return true;
     }
-    return window.sessionStorage.getItem(UI_SAFE_MODE_KEY) === "1";
+    return ownStorage("sessionStorage")?.getItem(UI_SAFE_MODE_KEY) === "1";
   } catch {
     return false;
   }

@@ -18,6 +18,7 @@ import type { FluidBotsClient } from "../../fluidBotsApi";
 import type { HandoverInventoryResponse, HandoverPlan } from "../handoverTypes";
 import type { InterviewAnswers } from "./interview";
 import type { OnboardingProfileV1, SetupAgentId, SetupScanV1 } from "./setupScanTypes";
+import { ownStorage } from "../../ownStorage";
 
 export type ImportRowId = "rules" | "skills" | "connections" | "memory" | "routines" | "work";
 
@@ -325,7 +326,7 @@ export interface UndoStorage {
   readonly save: (journal: MagicUndoJournal | null) => void;
 }
 
-export function localUndoStorage(storage: Storage | undefined = globalThis.localStorage): UndoStorage {
+export function localUndoStorage(storage: Storage | null = ownStorage()): UndoStorage {
   return {
     load: () => {
       try {

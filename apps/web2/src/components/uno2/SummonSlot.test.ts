@@ -41,9 +41,9 @@ describe("deriveSummonSlotState", () => {
   });
 
   it("says who the task went to while waiting", () => {
-    expect(deriveSummonSlotState({ ...idle, waiting: true, passingTo: "Cooper" })).toEqual({
+    expect(deriveSummonSlotState({ ...idle, waiting: true, passingTo: "Scout" })).toEqual({
       kind: "working",
-      label: "Passing to Cooper…",
+      label: "Passing to Scout…",
       stoppable: false,
     });
   });

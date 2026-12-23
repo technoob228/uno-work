@@ -295,6 +295,25 @@ body {
   padding-top: max(env(safe-area-inset-top), 0px);
 }
 
+/* `?demo=1`: a line under every screen says that the bots are samples
+   (SampleTabLine). Screens that take the window's height give it the room;
+   `transform` keeps what is `fixed` in a screen above the line too. */
+@layer utilities {
+  html[data-sample-tab] {
+    --sample-line: calc(1.75rem + env(safe-area-inset-bottom, 0px));
+  }
+  html[data-sample-tab] #root {
+    height: calc(100dvh - var(--sample-line)) !important;
+    transform: translate(0);
+  }
+  html[data-sample-tab] #root :is(.h-dvh, .h-dvh\!, .h-svh) {
+    height: calc(100dvh - var(--sample-line)) !important;
+  }
+  html[data-sample-tab] #root :is(.min-h-dvh, .min-h-svh) {
+    min-height: calc(100dvh - var(--sample-line)) !important;
+  }
+}
+
 body::after {
   content: "";
   position: fixed;

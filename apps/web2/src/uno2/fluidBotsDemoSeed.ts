@@ -1,8 +1,11 @@
 /**
- * Demo seed for the local Fluid Bots store: Misha's three real assistants as
- * they move to Uno Work 2.0 (WORK_V2_OVERHAUL.md §1) — Cooper, Uno and
- * Seersite — with one waiting choice card, two schedules on Uno, task traces
- * and memory notes, so local dev and screenshot tests show the real thing.
+ * Sample data for the local Fluid Bots store: three assistants of an invented
+ * neighbourhood bakery (Scout, Uno and Juniper) with one waiting choice card,
+ * two schedules on Uno, task traces and memory notes, so local dev and
+ * screenshot tests show a full screen.
+ *
+ * Everything here is made up, and stays that way: this repository is public,
+ * so no real person, project, address or conversation belongs in it.
  *
  * @module uno2/fluidBotsDemoSeed
  */
@@ -37,41 +40,41 @@ export const DEMO_VOICE_ROUTE: BotMessageRoute = {
   role: "voice",
 };
 
-const LAUNCH_PLAN_MD = `# Launch Plan — Uno Work 2.0
+const LAUNCH_PLAN_MD = `# Launch Plan: holiday pre-orders
 
-The new Work for your account first, everyone else after a calm week.
+Regulars first, everyone else after a calm weekend.
 
 ## Checklist
 
-- [x] Bots answer right away, long work goes to tasks
-- [x] Settings in five pages
-- [x] Checks green: lint, types, 42 tests
-- [ ] Roll out to your account
-- [ ] Changelog and docs in the same release
-- [ ] Stage channel
+- [x] Order form works on a phone
+- [x] Menu has photos and prices
+- [x] Test order: paid, confirmed, printed
+- [ ] Open pre-orders
+- [ ] Post in the shop window and online
+- [ ] Pickup list for the counter
 
 ## Phases
 
 | Phase | Who | When |
 | --- | --- | --- |
-| Your account | Misha | Today |
-| Stage channel | Early clients | After 3 quiet days |
-| Everyone | All clients | Next week |
+| Regulars | Newsletter readers | Friday morning |
+| Neighbours | Shop visitors | After the weekend |
+| Everyone | The whole site | Next week |
 
 ## Sign-off
 
-Misha approves each phase. Roll back with one switch in the console.
+Maya approves each phase. Pre-orders close with one switch in the shop.
 `;
 
-const ROLLOUT_METRICS_CSV = `Day,Active bots,Replies,Tasks done,Errors
-Mon,3,128,14,0
-Tue,3,142,17,1
-Wed,3,156,19,0
-Thu,3,171,22,0
-Fri,3,164,20,0
+const ORDER_NUMBERS_CSV = `Day,Visitors,Orders,Loaves,Refunds
+Mon,128,14,31,0
+Tue,142,17,38,1
+Wed,156,19,42,0
+Thu,171,22,47,0
+Fri,164,20,45,0
 `;
 
-const RELEASE_READINESS_HTML = `<!doctype html>
+const OPENING_CHECKLIST_HTML = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -91,12 +94,12 @@ const RELEASE_READINESS_HTML = `<!doctype html>
 </style>
 </head>
 <body>
-  <h1>Release readiness</h1>
-  <p>Work 2.0 · your account first</p>
+  <h1>Opening checklist</h1>
+  <p>Holiday pre-orders</p>
   <ul>
-    <li><span>Checks</span><span class="done">Green</span></li>
-    <li><span>Docs</span><span class="done">Drafted</span></li>
-    <li><span>Rollout</span><span>Waits for your pick</span></li>
+    <li><span>Order form</span><span class="done">Works</span></li>
+    <li><span>Menu</span><span class="done">Ready</span></li>
+    <li><span>Opening day</span><span>Waits for your pick</span></li>
   </ul>
 </body>
 </html>
@@ -109,22 +112,22 @@ const fact = (
   updated_at = DEMO_NOW,
 ): MemoryFact => ({ id, kind, text, updated_at });
 
-function seedCooper(): DemoBotRecord {
+function seedScout(): DemoBotRecord {
   return {
     profile: {
-      id: "cooper",
-      name: "Cooper",
+      id: "scout",
+      name: "Scout",
       emoji: "🧭",
-      role: "Main Uno orchestrator and dev/ops partner for the whole uno-project.",
-      character: "Direct · Brief · Nerdy",
+      role: "Runs the bakery's online side: orders, the website and what needs an answer.",
+      character: "Direct · Brief · Curious",
       duties: [
-        "Coordinate releases across fishcode, uno-console and Uno Work",
-        "Watch production through the ops gate",
-        "Keep Misha's product decisions in memory",
+        "Keep the website and the order form working",
+        "Check payments and order emails every night",
+        "Remember what the bakery decided and why",
       ],
-      projects: ["uno-project", "fishcode", "uno-work-app"],
-      allowed_computers: ["ephemeral", "spark", "computer:395", "computer:10"],
-      default_hand: "computer:395",
+      projects: ["bakery", "orders", "shop-site"],
+      allowed_computers: ["ephemeral", "spark", "computer:142", "computer:10"],
+      default_hand: "computer:142",
       connectors: ["gmail", "google-drive", "notion"],
       routing_rules: [
         { task_type: "UI work", tier: "deep", note: "Careful, high effort" },
@@ -132,12 +135,12 @@ function seedCooper(): DemoBotRecord {
         { task_type: "Quick answers", tier: "voice" },
       ],
       workspace_paths: {
-        "uno-project": "~/projects/uno-project",
-        fishcode: "~/projects/uno-project/fishcode",
-        "uno-work-app": "~/projects/uno-project/uno-work-app",
+        bakery: "~/projects/bakery",
+        orders: "~/projects/bakery/orders",
+        "shop-site": "~/projects/bakery/shop-site",
       },
       model_roles: { voice: "voice", worker: "coder", distill: "distill" },
-      telegram: { connected: false, legacy_username: "@cooper_helper_bot", legacy_host: "box-395" },
+      telegram: { connected: false, legacy_username: "@scout_helper_bot", legacy_host: "box-142" },
       engine: "fluid",
       created_at: "2026-12-10T09:00:00Z",
       updated_at: DEMO_NOW,
@@ -145,24 +148,24 @@ function seedCooper(): DemoBotRecord {
     messages: [
       {
         seq: 1,
-        id: "msg_cooper_1",
+        id: "msg_scout_1",
         sender: "bot",
-        text: "Ночная сводка по проду. Всё спокойно — подробности ниже.",
+        text: "Last night at the shop: all quiet. Details below.",
         route: DEMO_VOICE_ROUTE,
         cards: [
           {
             kind: "report",
-            id: "card_cooper_overnight",
-            title: "Production overnight",
-            summary: "No errors, two deploys went out, all three backups verified.",
+            id: "card_scout_overnight",
+            title: "The shop overnight",
+            summary: "No failed payments, 6 orders came in, all three backups verified.",
             metrics: [
-              { label: "Server errors", value: "0", tone: "good" },
-              { label: "Deploys", value: "2" },
-              { label: "API p95", value: "184 ms" },
+              { label: "Failed payments", value: "0", tone: "good" },
+              { label: "Orders", value: "6" },
+              { label: "Page loads in", value: "0.8 s" },
             ],
             links: [
-              { label: "Open Пульт", url: "https://pult.uno4.me/", open_in: "panel" },
-              { label: "Changelog", url: "https://uno.place/changelog/", open_in: "external" },
+              { label: "Open the report", url: "https://shop.example/report", open_in: "panel" },
+              { label: "Shop site", url: "https://shop.example/", open_in: "external" },
             ],
             sections: [
               {
@@ -170,15 +173,15 @@ function seedCooper(): DemoBotRecord {
                 table: {
                   columns: ["Backup", "Taken", "Size"],
                   rows: [
-                    ["Database", "03:00", "2.4 GB"],
-                    ["Files", "03:10", "18 GB"],
-                    ["Config", "03:12", "4 MB"],
+                    ["Orders", "03:00", "2.4 GB"],
+                    ["Photos", "03:10", "18 GB"],
+                    ["Settings", "03:12", "4 MB"],
                   ],
                 },
               },
             ],
             actions: [
-              { label: "Restore drill", prompt: "Run a restore drill on the database backup." },
+              { label: "Restore drill", prompt: "Run a restore drill on the orders backup." },
             ],
           },
         ],
@@ -186,70 +189,70 @@ function seedCooper(): DemoBotRecord {
       },
       {
         seq: 2,
-        id: "msg_cooper_2",
+        id: "msg_scout_2",
         sender: "user",
-        text: "Проверь, что Resend подписывает письма ключом DKIM 2048 после ротации.",
+        text: "Check that order emails reach people and don't land in spam.",
         created_at: "2026-12-10T13:40:00Z",
       },
       {
         seq: 3,
-        id: "msg_cooper_3",
+        id: "msg_scout_3",
         sender: "bot",
-        text: "Запустил проверку на **uno-work**: читаю DNS-записи `uno4.me` и отправляю тестовое письмо. Отпишусь с результатом.",
-        task_ids: ["task_cooper_dkim"],
+        text: "Started a check on **studio**: reading the mail settings of shop.example and sending a test letter. I'll write when it's done.",
+        task_ids: ["task_scout_email"],
         route: DEMO_VOICE_ROUTE,
         created_at: "2026-12-10T13:40:03Z",
       },
       {
         seq: 4,
-        id: "msg_cooper_4",
+        id: "msg_scout_4",
         sender: "user",
-        text: "И подготовь выкатку Work 2.0 на мой аккаунт.",
+        text: "And get the holiday pre-orders ready.",
         created_at: "2026-12-10T13:52:00Z",
       },
       {
         seq: 5,
-        id: "msg_cooper_5",
+        id: "msg_scout_5",
         sender: "bot",
-        text: "Сборка готова, проверки зелёные:\n\n- `bun lint` — 0 предупреждений\n- `bun typecheck` — чисто\n- 42 теста Work 2.0 прошли\n\nОдин вопрос перед выкаткой.",
-        task_ids: ["task_cooper_rollout"],
+        text: "The order page is ready:\n\n- The form works on a phone\n- The test order was paid and confirmed\n- All 12 breads have a photo and a price\n\nOne question before we open.",
+        task_ids: ["task_scout_preorders"],
         route: DEMO_VOICE_ROUTE,
         blocks: [
           {
             kind: "board",
-            id: "block_cooper_launch_board",
-            title: "Work 2.0 launch",
+            id: "block_scout_launch_board",
+            title: "Holiday pre-orders",
             columns: [
               {
                 id: "ready",
                 title: "Ready",
                 items: [
-                  { id: "b1", title: "Bots with live replies" },
-                  { id: "b2", title: "Unified Settings", note: "5 pages instead of 12" },
+                  { id: "b1", title: "Order form" },
+                  { id: "b2", title: "Menu with photos", note: "12 breads" },
                 ],
               },
               {
                 id: "in_progress",
                 title: "In progress",
-                items: [{ id: "b3", title: "Rollout to your account", tag: "Waits for you" }],
+                items: [{ id: "b3", title: "Opening day", tag: "Waits for you" }],
               },
               {
                 id: "next",
                 title: "Next",
                 items: [
-                  { id: "b4", title: "Changelog and docs" },
-                  { id: "b5", title: "Stage channel" },
+                  { id: "b4", title: "Shop window poster" },
+                  { id: "b5", title: "Pickup list" },
                 ],
               },
             ],
           },
           {
             kind: "artifact",
-            id: "block_cooper_launch_plan",
+            id: "block_scout_launch_plan",
             doc_id: "doc_launch_plan",
             title: "Launch Plan.md",
             doc_kind: "markdown",
-            excerpt: "Checklist, rollout phases and who signs off.",
+            excerpt: "Checklist, phases and who signs off.",
             version: 2,
             action: "updated",
           },
@@ -257,17 +260,17 @@ function seedCooper(): DemoBotRecord {
         cards: [
           {
             kind: "choice",
-            id: "card_cooper_rollout",
-            question: "Как выкатываем Work 2.0?",
-            task_id: "task_cooper_rollout",
+            id: "card_scout_preorders",
+            question: "When do we open pre-orders?",
+            task_id: "task_scout_preorders",
             options: [
               {
-                label: "Только мой аккаунт",
-                description: "Остальные клиенты ничего не заметят",
+                label: "Regulars first, on Friday",
+                description: "Newsletter readers get the link a day early",
                 recommended: true,
               },
-              { label: "Сначала stage", description: "Весь stage-канал, потом твой аккаунт" },
-              { label: "Отложить до понедельника" },
+              { label: "Everyone at once", description: "The link goes on the main page today" },
+              { label: "Wait until Monday" },
             ],
           },
         ],
@@ -276,50 +279,50 @@ function seedCooper(): DemoBotRecord {
     ],
     tasks: [
       {
-        id: "task_cooper_dkim",
-        bot_id: "cooper",
-        title: "Check Resend DKIM",
-        project: "uno-project",
+        id: "task_scout_email",
+        bot_id: "scout",
+        title: "Check the order emails",
+        project: "bakery",
         mode: "focused",
         status: "running",
         role_tier: "coder",
-        target_hand: "computer:395",
-        rules: ["Read-only: don't touch DNS", "Report the key length and signature result"],
-        summary: "Sending a test email · 2 of 4 steps",
+        target_hand: "computer:142",
+        rules: ["Read-only: don't change the mail settings", "Say where the test letter landed"],
+        summary: "Sending a test letter · 2 of 4 steps",
         steering_queue: [],
         created_at: "2026-12-10T13:40:03Z",
         updated_at: "2026-12-10T13:58:30Z",
       },
       {
-        id: "task_cooper_rollout",
-        bot_id: "cooper",
-        title: "Choose rollout",
-        project: "uno-work-app",
+        id: "task_scout_preorders",
+        bot_id: "scout",
+        title: "Choose the opening day",
+        project: "shop-site",
         mode: "focused",
         status: "waiting_user",
         role_tier: "deep",
-        target_hand: "computer:395",
-        rules: ["Production only through the ops gate", "Docs ship in the same release"],
-        summary: "Waiting for you: how should Work 2.0 roll out?",
-        waiting_question: "Как выкатываем Work 2.0?",
+        target_hand: "computer:142",
+        rules: ["Nothing goes live without a yes", "Prices come from the price list"],
+        summary: "Waiting for you: when do pre-orders open?",
+        waiting_question: "When do we open pre-orders?",
         waiting_options: [
           {
-            label: "Только мой аккаунт",
-            description: "Остальные клиенты ничего не заметят",
+            label: "Regulars first, on Friday",
+            description: "Newsletter readers get the link a day early",
             recommended: true,
           },
-          { label: "Сначала stage", description: "Весь stage-канал, потом твой аккаунт" },
-          { label: "Отложить до понедельника" },
+          { label: "Everyone at once", description: "The link goes on the main page today" },
+          { label: "Wait until Monday" },
         ],
         steering_queue: [],
         created_at: "2026-12-10T13:52:02Z",
         updated_at: "2026-12-10T13:58:00Z",
       },
       {
-        id: "task_cooper_backups",
-        bot_id: "cooper",
+        id: "task_scout_backups",
+        bot_id: "scout",
         title: "Nightly backup check",
-        project: "fishcode",
+        project: "orders",
         mode: "micro",
         status: "done",
         role_tier: "voice",
@@ -335,30 +338,30 @@ function seedCooper(): DemoBotRecord {
       bot: {
         updated_at: DEMO_NOW,
         facts: [
+          fact("mem_scout_1", "preference", "Short reports: the result first, details below."),
+          fact("mem_scout_2", "convention", "Prices are always shown with tax."),
           fact(
-            "mem_cooper_1",
-            "preference",
-            "Отчёты — коротко: итог первым абзацем, без простыней.",
+            "mem_scout_3",
+            "decision",
+            "Questions come with options, the recommended one first.",
           ),
-          fact("mem_cooper_2", "convention", "Никаких цветных полос сбоку у карточек и плашек."),
-          fact("mem_cooper_3", "decision", "Решения — квизом: 1–4 вопроса, рекомендуемый первым."),
         ],
       },
-      "project:uno-project": {
+      "project:bakery": {
         updated_at: DEMO_NOW,
         facts: [
-          fact("mem_cooper_p1", "decision", "Прод с облака — только через ворота ops-gate."),
-          fact("mem_cooper_p2", "fact", "Основное место работы — облако uno-work (box-395)."),
+          fact("mem_scout_p1", "decision", "The site changes only before 7:00 or after closing."),
+          fact("mem_scout_p2", "fact", "The shop site is built on the studio computer."),
         ],
       },
-      "project:fishcode": {
+      "project:orders": {
         updated_at: DEMO_NOW,
-        facts: [fact("mem_cooper_f1", "convention", "Баланс меняется только через transactions.")],
+        facts: [fact("mem_scout_f1", "convention", "A refund always gets a note with the reason.")],
       },
     },
     schedules: [],
     traces: {
-      task_cooper_dkim: [
+      task_scout_email: [
         {
           step: 1,
           kind: "think",
@@ -371,49 +374,49 @@ function seedCooper(): DemoBotRecord {
         {
           step: 2,
           kind: "exec",
-          label: "Read the DKIM record",
-          hand: "computer:395",
-          hand_label: "uno-work",
-          command: "dig +short TXT resend._domainkey.uno4.me",
+          label: "Read the mail settings",
+          hand: "computer:142",
+          hand_label: "studio",
+          command: "dig +short TXT shop.example",
           exit_code: 0,
           duration_ms: 420,
-          output: "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA… (2048-bit key)",
+          output: "v=spf1 include:mail.example ~all",
           at: "2026-12-10T13:40:06Z",
         },
         {
           step: 3,
           kind: "exec",
-          label: "Send a test email",
+          label: "Send a test letter",
           hand: "ephemeral",
-          command: "node send-test.mjs --to dkim-check@uno4.me",
+          command: "node send-test.mjs --to hello@shop.example",
           exit_code: 0,
           duration_ms: 1_830,
           output: "Sent · message 4f2c9a",
           at: "2026-12-10T13:58:30Z",
         },
       ],
-      task_cooper_rollout: [
+      task_scout_preorders: [
         {
           step: 1,
           kind: "exec",
           label: "Run the checks",
-          hand: "computer:395",
-          hand_label: "uno-work",
-          command: "bun lint && bun typecheck && bun run test",
+          hand: "computer:142",
+          hand_label: "studio",
+          command: "npm run check-orders",
           exit_code: 0,
           duration_ms: 214_000,
-          output: "0 warnings · types hold · 42 passed",
+          output: "form ok · payment ok · 12 breads ok",
           at: "2026-12-10T13:56:00Z",
         },
         {
           step: 2,
           kind: "ask",
-          label: "Ask how to roll out",
+          label: "Ask about the opening day",
           provider: "gemini",
           at: "2026-12-10T13:58:00Z",
         },
       ],
-      task_cooper_backups: [
+      task_scout_backups: [
         {
           step: 1,
           kind: "exec",
@@ -422,7 +425,7 @@ function seedCooper(): DemoBotRecord {
           command: "uno backups list --since 24h",
           exit_code: 0,
           duration_ms: 640,
-          output: "db 03:00 · files 03:10 · config 03:12",
+          output: "orders 03:00 · photos 03:10 · settings 03:12",
           at: "2026-12-10T06:56:00Z",
         },
         {
@@ -436,7 +439,7 @@ function seedCooper(): DemoBotRecord {
     docs: [
       {
         id: "doc_launch_plan",
-        bot_id: "cooper",
+        bot_id: "scout",
         title: "Launch Plan.md",
         kind: "markdown",
         content: LAUNCH_PLAN_MD,
@@ -446,11 +449,11 @@ function seedCooper(): DemoBotRecord {
         updated_at: "2026-12-10T13:58:00Z",
       },
       {
-        id: "doc_rollout_metrics",
-        bot_id: "cooper",
-        title: "Rollout Metrics.csv",
+        id: "doc_order_numbers",
+        bot_id: "scout",
+        title: "Order Numbers.csv",
         kind: "csv",
-        content: ROLLOUT_METRICS_CSV,
+        content: ORDER_NUMBERS_CSV,
         version: 1,
         updated_by: "bot",
         created_at: "2026-12-10T13:45:00Z",
@@ -458,10 +461,10 @@ function seedCooper(): DemoBotRecord {
       },
       {
         id: "doc_status_widget",
-        bot_id: "cooper",
-        title: "Release Readiness.html",
+        bot_id: "scout",
+        title: "Opening Checklist.html",
         kind: "html",
-        content: RELEASE_READINESS_HTML,
+        content: OPENING_CHECKLIST_HTML,
         version: 1,
         updated_by: "bot",
         created_at: "2026-12-10T13:50:00Z",
@@ -477,20 +480,24 @@ function seedUno(): DemoBotRecord {
       id: "uno",
       name: "Uno",
       emoji: "🟣",
-      role: "Personal assistant: daily reminders, the weekly digest and everyday tasks.",
+      role: "Personal assistant: daily reminders, the weekly newsletter and small errands.",
       character: "Warm · Brief",
-      duties: ["Morning reminders", "Weekly “What's new in Uno” draft", "Small errands"],
-      projects: ["uno-project"],
-      allowed_computers: ["ephemeral", "spark", "computer:395", "computer:10"],
+      duties: ["Morning reminders", "Weekly “Fresh this week” draft", "Small errands"],
+      projects: ["bakery"],
+      allowed_computers: ["ephemeral", "spark", "computer:142", "computer:10"],
       default_hand: "spark",
       connectors: ["gmail", "google-drive", "notion"],
       routing_rules: [
         { task_type: "Writing", tier: "deep" },
         { task_type: "Reminders", tier: "voice" },
       ],
-      workspace_paths: { "uno-project": "~/projects/uno-project" },
+      workspace_paths: { bakery: "~/projects/bakery" },
       model_roles: { voice: "voice", worker: "coder", distill: "distill" },
-      telegram: { connected: false, legacy_username: "@get_uno_bot", legacy_host: "box-395" },
+      telegram: {
+        connected: false,
+        legacy_username: "@everyday_helper_bot",
+        legacy_host: "box-142",
+      },
       engine: "fluid",
       created_at: "2026-12-10T09:00:00Z",
       updated_at: DEMO_NOW,
@@ -500,23 +507,23 @@ function seedUno(): DemoBotRecord {
         seq: 1,
         id: "msg_uno_1",
         sender: "bot",
-        text: "Черновик «Что нового в Uno» за неделю готов — посмотри, когда будет минута.",
+        text: "The draft of “Fresh this week” is ready. Have a look when you have a minute.",
         task_ids: ["task_uno_digest"],
         route: DEMO_VOICE_ROUTE,
         cards: [
           {
             kind: "report",
             id: "card_uno_digest",
-            title: "Weekly digest draft",
-            summary: "Seven notable changes this week, two of them visible to clients.",
+            title: "Weekly newsletter draft",
+            summary: "Seven bits of news this week, two of them new breads.",
             metrics: [
-              { label: "Changes", value: "7" },
-              { label: "For clients", value: "2", tone: "good" },
+              { label: "News", value: "7" },
+              { label: "New breads", value: "2", tone: "good" },
             ],
             links: [
               {
                 label: "Open draft",
-                url: "https://digest.uno4.me/2026-w50",
+                url: "https://shop.example/news/2026-w50",
                 open_in: "panel",
               },
             ],
@@ -529,14 +536,14 @@ function seedUno(): DemoBotRecord {
       {
         id: "task_uno_digest",
         bot_id: "uno",
-        title: "Weekly digest draft",
-        project: "uno-project",
+        title: "Weekly newsletter draft",
+        project: "bakery",
         mode: "focused",
         status: "done",
         role_tier: "deep",
         target_hand: "spark",
-        rules: ["Plain words, no jargon", "Two client-facing items first"],
-        summary: "Draft ready: 7 changes, 2 for clients.",
+        rules: ["Plain words, no jargon", "New breads first"],
+        summary: "Draft ready: 7 bits of news, 2 new breads.",
         steering_queue: [],
         created_at: "2026-12-05T12:00:00Z",
         updated_at: "2026-12-05T12:04:00Z",
@@ -546,8 +553,12 @@ function seedUno(): DemoBotRecord {
       bot: {
         updated_at: DEMO_NOW,
         facts: [
-          fact("mem_uno_1", "preference", "Напоминания — утром по Москве, не позже 10:00."),
-          fact("mem_uno_2", "convention", "Дайджест — черновик на ревью, сам не публикует."),
+          fact("mem_uno_1", "preference", "Reminders come in the morning, 10:00 at the latest."),
+          fact(
+            "mem_uno_2",
+            "convention",
+            "The newsletter is a draft: it goes out only after a yes.",
+          ),
         ],
       },
     },
@@ -555,13 +566,13 @@ function seedUno(): DemoBotRecord {
       {
         id: "sch_uno_digest",
         bot_id: "uno",
-        name: "Weekly “What's new in Uno” draft",
+        name: "Weekly “Fresh this week” draft",
         cron: "0 12 * * 5",
-        timezone: "Europe/Moscow",
-        label: "Fridays at 15:00 MSK",
+        timezone: "Europe/Lisbon",
+        label: "Fridays at 12:00",
         prompt:
-          "Собери черновик «Что нового в Uno» за неделю: changelog, заметные коммиты, фичи для клиентов. Пришли мне на ревью.",
-        project: "uno-project",
+          "Draft the “Fresh this week” letter: new breads, opening hours and one photo. Send it to me first.",
+        project: "bakery",
         target_hand: "spark",
         enabled: true,
         last_run_at: "2026-12-05T12:00:00Z",
@@ -570,14 +581,14 @@ function seedUno(): DemoBotRecord {
         updated_at: "2026-12-05T12:04:00Z",
       },
       {
-        id: "sch_uno_dkim",
+        id: "sch_uno_flour",
         bot_id: "uno",
-        name: "Resend DKIM 2048 check",
+        name: "Holiday flour order",
         cron: "0 12 17 12 *",
-        timezone: "America/Argentina/Buenos_Aires",
-        label: "Dec 17 at 09:00 ART",
-        prompt: "Проверь, что Resend подписывает uno4.me ключом DKIM 2048, и напиши результат.",
-        project: "uno-project",
+        timezone: "Europe/Lisbon",
+        label: "Dec 17 at 12:00",
+        prompt: "Count the pre-orders and tell me how much flour to order for the holidays.",
+        project: "bakery",
         target_hand: "ephemeral",
         enabled: true,
         created_at: "2026-12-09T18:00:00Z",
@@ -589,12 +600,12 @@ function seedUno(): DemoBotRecord {
         {
           step: 1,
           kind: "exec",
-          label: "Read this week's changelog",
+          label: "Read this week's notes",
           hand: "spark",
-          command: "git log --since=7.days --oneline",
+          command: "ls notes/2026-w50",
           exit_code: 0,
           duration_ms: 900,
-          output: "38 commits across 4 repositories",
+          output: "7 notes, 4 photos",
           at: "2026-12-05T12:01:00Z",
         },
         {
@@ -617,24 +628,24 @@ function seedUno(): DemoBotRecord {
   };
 }
 
-function seedSeersite(): DemoBotRecord {
+function seedJuniper(): DemoBotRecord {
   return {
     profile: {
-      id: "seersite",
-      name: "Seersite",
-      emoji: "🔭",
-      role: "Seersite project lead: UX reviews, the design system, the Vault tree and release plans for Lars's team.",
+      id: "juniper",
+      name: "Juniper",
+      emoji: "🌿",
+      role: "Looks after the menu: page design, photos and the price list.",
       character: "Calm · Precise",
-      duties: ["UX reviews", "Design system ratchet", "Release plans"],
-      projects: ["seersite"],
+      duties: ["Design reviews", "Menu photos", "Price list"],
+      projects: ["menu"],
       allowed_computers: ["ephemeral", "spark", "computer:10"],
       default_hand: "computer:10",
       connectors: ["google-drive", "notion"],
       routing_rules: [
-        { task_type: "UX review", tier: "deep" },
+        { task_type: "Design review", tier: "deep" },
         { task_type: "Copy fixes", tier: "coder" },
       ],
-      workspace_paths: { seersite: "~/seersite" },
+      workspace_paths: { menu: "~/projects/menu" },
       model_roles: { voice: "voice", worker: "deep", distill: "distill" },
       engine: "fluid",
       created_at: "2026-12-10T09:00:00Z",
@@ -643,42 +654,42 @@ function seedSeersite(): DemoBotRecord {
     messages: [
       {
         seq: 1,
-        id: "msg_seer_1",
+        id: "msg_juniper_1",
         sender: "user",
-        text: "Review the new Vault tree against the design system.",
+        text: "Review the new menu page before it goes to print.",
         created_at: "2026-12-10T12:30:00Z",
       },
       {
         seq: 2,
-        id: "msg_seer_2",
+        id: "msg_juniper_2",
         sender: "bot",
-        text: "Started a UX review on your Mac. I'll compare spacing, type and empty states with the design system and send a short list of fixes.",
-        task_ids: ["task_seer_vault"],
+        text: "Started a design review on your Mac. I'll check spacing, type and photos and send a short list of fixes.",
+        task_ids: ["task_juniper_menu"],
         route: DEMO_VOICE_ROUTE,
         created_at: "2026-12-10T12:30:04Z",
       },
     ],
     tasks: [
       {
-        id: "task_seer_vault",
-        bot_id: "seersite",
-        title: "Vault tree UX review",
-        project: "seersite",
+        id: "task_juniper_menu",
+        bot_id: "juniper",
+        title: "Menu page design review",
+        project: "menu",
         mode: "focused",
         status: "running",
         role_tier: "deep",
         target_hand: "computer:10",
         rules: ["Read-only", "Max five fixes, most visible first"],
-        summary: "Comparing empty states · 3 of 5 screens",
+        summary: "Checking the photos · 3 of 5 pages",
         steering_queue: [],
         created_at: "2026-12-10T12:30:04Z",
         updated_at: "2026-12-10T13:50:00Z",
       },
       {
-        id: "task_seer_release",
-        bot_id: "seersite",
-        title: "Export release plan to Notion",
-        project: "seersite",
+        id: "task_juniper_prices",
+        bot_id: "juniper",
+        title: "Export the price list to Notion",
+        project: "menu",
         mode: "micro",
         status: "failed",
         role_tier: "coder",
@@ -694,46 +705,46 @@ function seedSeersite(): DemoBotRecord {
       bot: {
         updated_at: DEMO_NOW,
         facts: [
-          fact("mem_seer_1", "convention", "Lars's team reviews releases on Tuesdays."),
-          fact("mem_seer_2", "preference", "Fix lists: five items at most, most visible first."),
+          fact("mem_juniper_1", "convention", "The menu changes on Tuesdays."),
+          fact("mem_juniper_2", "preference", "Fix lists: five items at most, most visible first."),
         ],
       },
-      "project:seersite": {
+      "project:menu": {
         updated_at: DEMO_NOW,
-        facts: [fact("mem_seer_p1", "decision", "Experts stay anonymous everywhere in the UI.")],
+        facts: [fact("mem_juniper_p1", "decision", "Every bread lists what is in it.")],
       },
     },
     schedules: [],
     traces: {
-      task_seer_vault: [
+      task_juniper_menu: [
         {
           step: 1,
           kind: "exec",
-          label: "Open the Vault tree",
+          label: "Open the menu page",
           hand: "computer:10",
           hand_label: "Mac",
-          command: "bun run storybook --smoke vault-tree",
+          command: "npm run preview -- menu",
           exit_code: 0,
           duration_ms: 12_400,
-          output: "5 stories rendered",
+          output: "5 pages rendered",
           at: "2026-12-10T12:31:00Z",
         },
         {
           step: 2,
           kind: "think",
-          label: "Compare with the design system",
+          label: "Compare with the old menu",
           provider: "anthropic",
           duration_ms: 38_000,
           at: "2026-12-10T13:50:00Z",
         },
       ],
-      task_seer_release: [
+      task_juniper_prices: [
         {
           step: 1,
           kind: "error",
           label: "Export to Notion",
           hand: "spark",
-          command: "notion export release-plan",
+          command: "notion export price-list",
           exit_code: 1,
           duration_ms: 120_000,
           output: "Timed out after 120 s",
@@ -746,6 +757,6 @@ function seedSeersite(): DemoBotRecord {
 }
 
 export function seedDemoBots(): Map<string, DemoBotRecord> {
-  const records = [seedCooper(), seedUno(), seedSeersite()];
+  const records = [seedScout(), seedUno(), seedJuniper()];
   return new Map(records.map((record) => [record.profile.id, record]));
 }

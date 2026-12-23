@@ -56,7 +56,7 @@ const { useTaskApp } = await import("./useTaskApp");
 const { uno2QueryKeys } = await import("../../uno2/useUno2Data");
 
 const AT = "2026-12-23T09:00:00Z";
-const BOT = { id: "cooper", name: "Cooper", emoji: "", role: "", projects: [], engine: "fluid" };
+const BOT = { id: "scout", name: "Scout", emoji: "", role: "", projects: [], engine: "fluid" };
 const CLOSED = "Этот вопрос уже закрыт.";
 const CHANGED = "Пока ты отвечал, задача задала новый вопрос. Ответь на него в чате.";
 
@@ -95,10 +95,10 @@ const inbox = (): readonly BotInboxItem[] =>
   task.status === "waiting_user"
     ? [
         {
-          id: `task:cooper:${task.id}`,
+          id: `task:scout:${task.id}`,
           kind: "needs_input",
-          bot_id: "cooper",
-          bot_name: "Cooper",
+          bot_id: "scout",
+          bot_name: "Scout",
           task_id: task.id,
           title: task.title,
           summary: task.waiting_question ?? "",
@@ -114,7 +114,7 @@ let toasts: string[];
 beforeEach(() => {
   task = {
     id: "t1",
-    bot_id: "cooper",
+    bot_id: "scout",
     title: "Letter to the clients",
     mode: "focused",
     role_tier: "coder",
@@ -236,14 +236,14 @@ describe("a button", () => {
 
   it("in the chat goes with the number of its card", async () => {
     messages = [cardMessage(1, {})];
-    const screen = await show(<FluidBotView botId="cooper" />);
+    const screen = await show(<FluidBotView botId="scout" />);
     await screen.getByRole("button", { name: "Yes, send" }).click();
     await expect.poll(() => answers).toEqual([{ text: "send@card_1", question_id: "card_1" }]);
   });
 
   it("of a question shown again goes with the number the question had", async () => {
     messages = [cardMessage(1, { id: "card_9", question_id: "card_1" })];
-    const screen = await show(<FluidBotView botId="cooper" />);
+    const screen = await show(<FluidBotView botId="scout" />);
     await screen.getByRole("button", { name: "Yes, send" }).click();
     await expect.poll(() => answers).toEqual([{ text: "send@card_1", question_id: "card_1" }]);
   });
@@ -255,7 +255,7 @@ describe("a button", () => {
       messages = [cardMessage(1, { closed: true }), next];
       return "QUESTION_CLOSED";
     };
-    const screen = await show(<FluidBotView botId="cooper" />);
+    const screen = await show(<FluidBotView botId="scout" />);
     await screen.getByRole("button", { name: "Yes, send" }).click();
     await expect.poll(() => toasts).toEqual([`Answer not sent: ${CLOSED}`]);
     // At once, not with the look the window takes at the chat every five seconds.
@@ -431,7 +431,7 @@ it("a task open beside the chat asks what the chat asks", async () => {
   messages = [cardMessage(1, {})];
   const screen = await show(
     <>
-      <FluidBotView botId="cooper" />
+      <FluidBotView botId="scout" />
       <OpenTask />
     </>,
   );
@@ -439,7 +439,7 @@ it("a task open beside the chat asks what the chat asks", async () => {
   await expect.poll(() => queries.isFetching()).toBe(0);
   // Waiting before, waiting now: only the question is another one.
   task = { ...task, ...asks("And to the partners?", "card_2") };
-  await queries.invalidateQueries({ queryKey: uno2QueryKeys.botStream("cooper") });
+  await queries.invalidateQueries({ queryKey: uno2QueryKeys.botStream("scout") });
   await expect
     .element(screen.getByTestId("task-outcome"), { timeout: 2500 })
     .toHaveTextContent("And to the partners?");
@@ -456,7 +456,7 @@ describe("the number of a question is never shown", () => {
       cardMessage(3, { id: "card_3", question: "Earlier?", selected: "send@card_3" }),
       { ...cardMessage(4, {}), sender: "user", cards: [], text: "Resumed: later@card_7" },
     ];
-    const screen = await show(<FluidBotView botId="cooper" />);
+    const screen = await show(<FluidBotView botId="scout" />);
     await expect.element(screen.getByText("Resumed: later")).toBeVisible();
     expect(screen.getByText("Yes, send", { exact: true }).elements()).toHaveLength(3);
     expect(seen()).not.toContain("card_");

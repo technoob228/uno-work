@@ -53,7 +53,7 @@ describe("where Files opens", () => {
       { place: "projects" },
       { place: "projects", projectKey: "k1", environmentId: "env-work", path: "/home/uno/p/src" },
       { place: "drive", prefix: "a/b/" },
-      { place: "docs", botId: "cooper" },
+      { place: "docs", botId: "scout" },
       { place: "recents" },
       { place: "shared" },
       { place: "computer", environmentId: "env-mac", path: "/Users/m/Documents" },

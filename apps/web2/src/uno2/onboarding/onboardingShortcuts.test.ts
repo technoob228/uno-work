@@ -226,7 +226,7 @@ describe("onboarding desktop shortcut conflict protection (Finding 3)", () => {
         toggleShortcut: "right-option",
         voiceShortcut: "",
         screenShortcut: "",
-        botShortcuts: { cooper: ["alt+c"] },
+        botShortcuts: { scout: ["alt+c"] },
         shortcutGestures: {},
       },
       { refusedShortcuts: new Set(["alt+3"]) },
@@ -241,7 +241,7 @@ describe("onboarding desktop shortcut conflict protection (Finding 3)", () => {
     );
 
     const finalConfig = fake.getConfig();
-    expect(finalConfig.botShortcuts["cooper"]).toEqual(["alt+c"]);
+    expect(finalConfig.botShortcuts["scout"]).toEqual(["alt+c"]);
     expect(finalConfig.botShortcuts["new-accepted"]).toEqual(["alt+4"]);
     // Refused shortcut must NOT remain assigned to the new bot
     expect(finalConfig.botShortcuts["new-refused"]).toBeUndefined();
@@ -310,14 +310,14 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
         toggleShortcut: "right-option",
         voiceShortcut: "",
         screenShortcut: "",
-        botShortcuts: { cooper: ["alt+c"] },
+        botShortcuts: { scout: ["alt+c"] },
         shortcutGestures: {},
       },
       { refusedShortcuts: new Set(["alt+3"]) },
     );
 
     // Intercept the first setShortcuts call: right after it finishes (returning the os-conflict
-    // snapshot), Settings concurrently changes toggleShortcut, voiceShortcut, and cooper's key.
+    // snapshot), Settings concurrently changes toggleShortcut, voiceShortcut, and scout's key.
     let setCalls = 0;
     const origSet = fake.bridge.setShortcuts;
     const racingBridge: Pick<DesktopSummonBridge, "getState" | "setShortcuts"> = {
@@ -330,7 +330,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
             ...cfg,
             toggleShortcut: "right-cmd",
             voiceShortcut: "alt+v",
-            botShortcuts: { ...cfg.botShortcuts, cooper: ["alt+9"] },
+            botShortcuts: { ...cfg.botShortcuts, scout: ["alt+9"] },
           }));
         }
         return result;
@@ -351,7 +351,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
     // Concurrent Settings changes MUST survive rollback
     expect(finalConfig.toggleShortcut).toBe("right-cmd");
     expect(finalConfig.voiceShortcut).toBe("alt+v");
-    expect(finalConfig.botShortcuts["cooper"]).toEqual(["alt+9"]);
+    expect(finalConfig.botShortcuts["scout"]).toEqual(["alt+9"]);
     // Accepted new bot shortcut stays; refused new bot shortcut is removed
     expect(finalConfig.botShortcuts["new-ok"]).toEqual(["alt+4"]);
     expect(finalConfig.botShortcuts["new-refused"]).toBeUndefined();
@@ -364,7 +364,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
       toggleShortcut: "right-option",
       voiceShortcut: "",
       screenShortcut: "",
-      botShortcuts: { cooper: ["alt+c"] },
+      botShortcuts: { scout: ["alt+c"] },
       shortcutGestures: {},
     });
 
@@ -377,7 +377,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
           ...cfg,
           toggleShortcut: "right-cmd",
           screenShortcut: "ctrl+shift+s",
-          botShortcuts: { ...cfg.botShortcuts, cooper: ["alt+2"] },
+          botShortcuts: { ...cfg.botShortcuts, scout: ["alt+2"] },
         }));
         return origCreateBot(input);
       }),
@@ -407,10 +407,10 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
       const finalConfig = fake.getConfig();
       expect(finalConfig.toggleShortcut).toBe("right-cmd");
       expect(finalConfig.screenShortcut).toBe("ctrl+shift+s");
-      expect(finalConfig.botShortcuts["cooper"]).toEqual(["alt+2"]);
-      // New specialist bot whose proposed shortcut was Alt+2 did NOT steal cooper's new alt+2
+      expect(finalConfig.botShortcuts["scout"]).toEqual(["alt+2"]);
+      // New specialist bot whose proposed shortcut was Alt+2 did NOT steal scout's new alt+2
       for (const [botId, binding] of Object.entries(finalConfig.botShortcuts)) {
-        if (botId === "cooper") continue;
+        if (botId === "scout") continue;
         const list = typeof binding === "string" ? [binding] : binding;
         expect(list).not.toContain("alt+2");
       }
@@ -430,7 +430,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
       toggleShortcut: "right-option",
       voiceShortcut: "",
       screenShortcut: "",
-      botShortcuts: { cooper: ["alt+c"] },
+      botShortcuts: { scout: ["alt+c"] },
       shortcutGestures: {},
     });
 
@@ -462,7 +462,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
     const finalConfig = fake.getConfig();
     expect(finalConfig.toggleShortcut).toBe("left-cmd");
     expect(finalConfig.voiceShortcut).toBe("fn");
-    expect(finalConfig.botShortcuts["cooper"]).toEqual(["alt+c"]);
+    expect(finalConfig.botShortcuts["scout"]).toEqual(["alt+c"]);
     expect(finalConfig.botShortcuts["new-bot"]).toEqual(["alt+5"]);
   });
 
@@ -480,20 +480,20 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
       toggleShortcut: "right-option",
       voiceShortcut: "",
       screenShortcut: "ctrl+shift+space",
-      botShortcuts: { cooper: ["alt+c"] },
+      botShortcuts: { scout: ["alt+c"] },
       shortcutGestures: {},
     });
 
     await Promise.all([
       registerDesktopBotShortcutsViaBridge([{ botId: "analyst", shortcut: "Alt+5" }], fakeA.bridge),
       saveSummonSettingsPatch(fakeA.bridge, { toggleShortcut: "right-cmd" }),
-      saveBotShortcutAddition(fakeA.bridge, "cooper", "alt+9"),
+      saveBotShortcutAddition(fakeA.bridge, "scout", "alt+9"),
     ]);
 
     const cfgA = fakeA.getConfig();
     expect(cfgA.toggleShortcut).toBe("right-cmd");
     expect(cfgA.botShortcuts["analyst"]).toEqual(["alt+5"]);
-    expect(cfgA.botShortcuts["cooper"]).toEqual(["alt+c", "alt+9"]);
+    expect(cfgA.botShortcuts["scout"]).toEqual(["alt+c", "alt+9"]);
 
     // Order B: Real Settings writes toggleShortcut & removes a shortcut, then Onboarding writes a new bot shortcut
     const fakeB = createFakeDesktopSummonBridge({
@@ -501,7 +501,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
       toggleShortcut: "right-option",
       voiceShortcut: "",
       screenShortcut: "ctrl+shift+space",
-      botShortcuts: { cooper: ["alt+c", "alt+9"] },
+      botShortcuts: { scout: ["alt+c", "alt+9"] },
       shortcutGestures: {},
     });
 
@@ -521,7 +521,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
     };
 
     const pSettings1 = saveSummonSettingsPatch(slowFirstGetBridge, { voiceShortcut: "fn" });
-    const pSettings2 = saveBotShortcutRemoval(slowFirstGetBridge, "cooper", "alt+9");
+    const pSettings2 = saveBotShortcutRemoval(slowFirstGetBridge, "scout", "alt+9");
     const pOnboarding = registerDesktopBotShortcutsViaBridge(
       [{ botId: "engineer", shortcut: "Alt+6" }],
       slowFirstGetBridge,
@@ -532,7 +532,7 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
 
     const cfgB = fakeB.getConfig();
     expect(cfgB.voiceShortcut).toBe("fn");
-    expect(cfgB.botShortcuts["cooper"]).toEqual(["alt+c"]);
+    expect(cfgB.botShortcuts["scout"]).toEqual(["alt+c"]);
     expect(cfgB.botShortcuts["engineer"]).toEqual(["alt+6"]);
   }, 15_000);
 

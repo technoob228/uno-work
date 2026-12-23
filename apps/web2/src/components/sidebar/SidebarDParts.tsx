@@ -48,6 +48,7 @@ import { useDeployWaitingCount } from "../../deployApprovals/deployApprovalsStor
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useStore } from "../../store";
 import { cn, isMacPlatform } from "../../lib/utils";
+import { samplesOnly } from "../../uno2/sampleData";
 import { useGoHome } from "../../navigation/useGoHome";
 import { toggleDevMode, useDevMode } from "../../devMode";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
@@ -211,7 +212,7 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
             <SettingsIcon />
             Settings
           </MenuItem>
-          {lines.signInElsewhere ? (
+          {lines.signInElsewhere && !samplesOnly() ? (
             // This address can't reach the Uno account: say where it works.
             <MenuItem
               onClick={() => openExternal(UNO_WORK_URL)}

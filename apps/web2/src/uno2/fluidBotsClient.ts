@@ -1,9 +1,11 @@
 /**
  * Typed HTTP client for Fluid Bots (`/v1/bots/*`, `/v1/inbox`, `/v1/workspace/ui`; CONTRACTS.md
  * §2.3 and WORK_V2_OVERHAUL.md §2.1). A stateful local demo store stands in
- * only when no service URL is configured, or when `?demo=1` asks for it. A
+ * only when `?demo=1` asks for it (or on the dev server, `sampleData.ts`); with
+ * no service and no samples the answer is "sign in to Uno". A
  * configured service that is down or answers 404/5xx throws — the screen shows
- * a calm error with Retry instead of sample bots that hide the outage.
+ * a calm error with Retry instead of sample bots that hide the outage. With
+ * `?demo=1` a configured service is never called, for reading or for writing.
  *
  * Two ways to reach the live service:
  * - **Seamless proxy** — a same-origin base like `/_bots`: the Work server
@@ -31,6 +33,8 @@ import {
   OnboardingJournalVersionConflictError,
 } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
+import { type OwnStorageKind, ownStorage } from "./ownStorage";
+import { samplesAllowed, samplesOnly } from "./sampleData";
 import { answersInWords } from "./questionNumber";
 import type {
   AccountSharedBoard,
@@ -238,6 +242,7 @@ export interface FluidBotsClientOptions {
   readonly baseUrl?: string | null | undefined;
   readonly apiKey?: string | null | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  /** Sample bots where no service is set up; a service that fails shows its failure. */
   readonly fallbackToDemo?: boolean | undefined;
   readonly authToken?: string | null | undefined;
 }
@@ -283,10 +288,10 @@ export function syncFluidBotsParamsFromUrl(search?: string): FluidBotsUrlParams 
   if (typeof window !== "undefined") {
     try {
       if (botsUrl) {
-        window.localStorage.setItem(FLUID_BOTS_URL_STORAGE_KEY, botsUrl);
+        ownStorage()?.setItem(FLUID_BOTS_URL_STORAGE_KEY, botsUrl);
       }
       if (botsKey) {
-        window.sessionStorage.setItem(FLUID_BOTS_KEY_STORAGE_KEY, botsKey);
+        ownStorage("sessionStorage")?.setItem(FLUID_BOTS_KEY_STORAGE_KEY, botsKey);
       }
     } catch {
       // ignore storage errors
@@ -310,10 +315,10 @@ function stripBotsKeyFromAddressBar(): void {
   }
 }
 
-function readStorage(kind: "localStorage" | "sessionStorage", key: string): string | null {
+function readStorage(kind: OwnStorageKind, key: string): string | null {
   if (typeof window === "undefined") return null;
   try {
-    return window[kind]?.getItem(key) ?? null;
+    return ownStorage(kind)?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -327,11 +332,11 @@ export function saveFluidBotsApiKey(key: string, options: { readonly remember: b
   const normalized = normalizeApiKey(key);
   if (typeof window === "undefined" || !normalized) return;
   try {
-    window.sessionStorage.setItem(FLUID_BOTS_KEY_STORAGE_KEY, normalized);
+    ownStorage("sessionStorage")?.setItem(FLUID_BOTS_KEY_STORAGE_KEY, normalized);
     if (options.remember) {
-      window.localStorage.setItem(FLUID_BOTS_KEY_STORAGE_KEY, normalized);
+      ownStorage()?.setItem(FLUID_BOTS_KEY_STORAGE_KEY, normalized);
     } else {
-      window.localStorage.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
+      ownStorage()?.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
     }
   } catch {
     // ignore storage errors
@@ -342,8 +347,8 @@ export function saveFluidBotsApiKey(key: string, options: { readonly remember: b
 export function clearFluidBotsApiKey(): void {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
-    window.localStorage.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
+    ownStorage("sessionStorage")?.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
+    ownStorage()?.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
   } catch {
     // ignore storage errors
   }
@@ -352,18 +357,6 @@ export function clearFluidBotsApiKey(): void {
 /** True when the key is kept across browser restarts (localStorage). */
 export function isFluidBotsApiKeyRemembered(): boolean {
   return normalizeApiKey(readStorage("localStorage", FLUID_BOTS_KEY_STORAGE_KEY)) !== null;
-}
-
-/** `?demo=1` in the address bar: sample bots instead of a failing live service. */
-export function isDemoModeRequested(search?: string): boolean {
-  const rawSearch =
-    search !== undefined ? search : typeof window !== "undefined" ? window.location?.search : "";
-  if (!rawSearch) return false;
-  try {
-    return new URLSearchParams(rawSearch).get("demo") === "1";
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -386,9 +379,11 @@ export function isProxyBotsBaseUrl(baseUrl: string | null | undefined): boolean 
 
 /**
  * Bot service URL: `?botsUrl=` → localStorage override → build-time
- * `VITE_FLUID_BOTS_URL` → `/_bots` on `*.uno4.work` → none (demo).
+ * `VITE_FLUID_BOTS_URL` → `/_bots` on `*.uno4.work` → none (sign in to Uno).
+ * None with `?demo=1`, whatever is set up.
  */
 export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null {
+  if (samplesOnly()) return null;
   if (explicit !== undefined) {
     return normalizeBaseUrl(explicit);
   }
@@ -409,7 +404,7 @@ export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null
   });
   if (proxyBase) return proxyBase;
 
-  if (accountTransport() === "desktop" && !isDemoModeRequested()) {
+  if (accountTransport() === "desktop") {
     return DESKTOP_ACCOUNT_BOTS_BASE_URL;
   }
 
@@ -515,10 +510,12 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
   // Behind the proxy the server holds the key; never send a browser one there.
   const apiKey = viaProxy ? null : resolveFluidBotsApiKey(options.apiKey);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  // A configured service never hides its outage behind sample bots unless asked.
-  const fallbackToDemo = options.fallbackToDemo ?? (baseUrl ? isDemoModeRequested() : true);
+  // Only where no service is set up: one that fails never hides behind sample bots.
+  const showsSamples =
+    !baseUrl && (samplesOnly() || (options.fallbackToDemo ?? samplesAllowed()));
   const demo = createDemoFluidBotsStore();
-  let mode: ReturnType<FluidBotsClient["getMode"]> = baseUrl ? "live" : "demo";
+  let mode: ReturnType<FluidBotsClient["getMode"]> =
+    showsSamples ? "demo" : "live";
 
   const requestRaw = async <T>(
     path: string,
@@ -528,7 +525,8 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
     readStream?: (response: Response) => Promise<T>,
   ): Promise<T> => {
     if (!baseUrl) {
-      mode = "demo";
+      // This address reaches no Uno account: ask to sign in, never fake bots.
+      if (!showsSamples) throw new FluidBotsConnectingError(401);
       return fallback();
     }
     if (isDesktopAccountBotsBaseUrl(baseUrl)) {
@@ -595,10 +593,6 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         throw new Error("Bot service timed out", { cause: error });
       }
       // Offline / unreachable (a CORS refusal looks the same to the page).
-      if (fallbackToDemo) {
-        mode = "demo";
-        return fallback();
-      }
       mode = "live";
       throw new Error("Can't reach bot service", { cause: error });
     }
@@ -609,10 +603,6 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       throw new FluidBotsAuthRequiredError(response.status, Boolean(apiKey));
     }
     if (!response.ok) {
-      if (fallbackToDemo && (response.status === 404 || response.status >= 500)) {
-        mode = "demo";
-        return fallback();
-      }
       mode = "live";
       const rawDetail = await response.text().catch(() => "");
       const detail = refusalWords(response.headers.get("content-type"), rawDetail);
@@ -723,6 +713,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       const payload = { ...input, stream: true };
       const path = `${bot(botId)}/messages`;
       if (!baseUrl) {
+        if (!showsSamples) throw new FluidBotsConnectingError(401);
         return demo.sendMessageStream(botId, payload, callbacks);
       }
 
@@ -860,7 +851,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       if (!response.ok) {
         // A gateway error can come after the bot took the message: posting it
         // again would send it twice.
-        if (response.status >= 500 && !fallbackToDemo) {
+        if (response.status >= 500) {
           mode = "live";
           throw new Error(`HTTP ${response.status}`);
         }

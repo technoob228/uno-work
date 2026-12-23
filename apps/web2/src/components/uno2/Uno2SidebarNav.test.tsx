@@ -141,12 +141,12 @@ async function seededClient(): Promise<QueryClient> {
     [...uno2QueryKeys.allBotTasks, bots.map((b) => b.id).join(",")],
     Object.fromEntries(tasksEntries),
   );
-  const cooperDocs = await demo.listDocs("cooper");
-  queryClient.setQueryData(uno2QueryKeys.botDocs("cooper"), cooperDocs);
-  for (const summary of cooperDocs) {
+  const scoutDocs = await demo.listDocs("scout");
+  queryClient.setQueryData(uno2QueryKeys.botDocs("scout"), scoutDocs);
+  for (const summary of scoutDocs) {
     queryClient.setQueryData(
-      uno2QueryKeys.botDoc("cooper", summary.id),
-      await demo.getDoc("cooper", summary.id),
+      uno2QueryKeys.botDoc("scout", summary.id),
+      await demo.getDoc("scout", summary.id),
     );
   }
   return queryClient;
@@ -182,7 +182,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(html).toContain('data-testid="uno2-nav-home"');
     expect(html).toContain('data-testid="uno2-nav-apps"');
     expect(html).toContain('data-testid="uno2-nav-files"');
-    expect(html).toContain('data-testid="uno2-bot-row-cooper"');
+    expect(html).toContain('data-testid="uno2-bot-row-scout"');
     expect(html).not.toContain('data-testid="uno2-workbench-section"');
     expect(html).toContain('data-testid="uno2-sidebar-settings"');
     expect(html).toContain('data-testid="uno2-sidebar-customize"');
@@ -293,8 +293,8 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     const botsIdx = html.indexOf('data-testid="uno2-nav-bots"');
     expect(needsIdx).toBeGreaterThan(-1);
     expect(botsIdx).toBeGreaterThan(needsIdx);
-    // Cooper's waiting rollout question shows right inside the sidebar's Needs you block.
-    expect(html).toContain('data-testid="sidebar-needs-you-bot-task_cooper_rollout"');
+    // Scout's waiting rollout question shows right inside the sidebar's Needs you block.
+    expect(html).toContain('data-testid="sidebar-needs-you-bot-task_scout_preorders"');
     expect(html).not.toContain('data-testid="uno2-workbench-section"');
     expect(html).not.toMatch(SIDE_STRIPE);
   });
@@ -353,14 +353,14 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(html).not.toContain('data-testid="threads-controls-marker"');
   });
 
-  it("shows the instant 'Updated by Cooper · Undo' banner when a bot changed the workspace", async () => {
+  it("shows the instant 'Updated by Scout · Undo' banner when a bot changed the workspace", async () => {
     setWorkspaceState((state) => ({
       ui: {
         ...state.ui,
         can_undo: true,
         changed_by: {
           kind: "bot",
-          label: "Cooper",
+          label: "Scout",
           summary: "Applied founder preset",
           at: "2026-12-13T18:00:00Z",
         },
@@ -368,7 +368,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     }));
     const html = renderSidebar(await seededClient());
     expect(html).toContain('data-testid="sidebar-layout-undo"');
-    expect(html).toContain("Updated by Cooper");
+    expect(html).toContain("Updated by Scout");
     expect(html).toContain('data-testid="sidebar-layout-undo-btn"');
     expect(html).not.toMatch(SIDE_STRIPE);
   });
@@ -382,15 +382,15 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
           {
             id: "doc:doc_status_widget",
             type: "bot-doc",
-            bot_id: "cooper",
+            bot_id: "scout",
             doc_id: "doc_status_widget",
-            label: "Release Readiness.html",
+            label: "Opening Checklist.html",
             size: "m",
           },
           {
             id: "doc:doc_launch_plan",
             type: "bot-doc",
-            bot_id: "cooper",
+            bot_id: "scout",
             doc_id: "doc_launch_plan",
             label: "Launch Plan.md",
             size: "m",
@@ -400,7 +400,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     }));
     const html = renderSidebar(await seededClient());
     expect(html).toContain('data-testid="block-bot-doc-doc_status_widget"');
-    expect(html).toContain("Release Readiness.html");
+    expect(html).toContain("Opening Checklist.html");
     expect(html).toContain('data-testid="block-bot-doc-doc_launch_plan"');
     expect(html).toContain("Launch Plan.md");
     expect(html).not.toMatch(SIDE_STRIPE);
@@ -417,9 +417,9 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
           {
             id: "doc:doc_status_widget",
             type: "bot-doc",
-            bot_id: "cooper",
+            bot_id: "scout",
             doc_id: "doc_status_widget",
-            label: "Release Readiness.html",
+            label: "Opening Checklist.html",
             size: "m",
           },
           { id: "threads", type: "threads", label: "Threads", hidden: true },
@@ -466,7 +466,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
             id: "b1",
             kind: "doc",
             label: "Launch Plan.md",
-            bot_id: "cooper",
+            bot_id: "scout",
             doc_id: "doc_launch_plan",
             created_at: "x",
           },
@@ -546,7 +546,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
             id: "b1",
             kind: "doc",
             label: "Launch Plan.md",
-            bot_id: "cooper",
+            bot_id: "scout",
             doc_id: "doc_launch_plan",
             created_at: "x",
           },
@@ -562,7 +562,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     const pick = render("pick");
     expect(pick).toContain('data-testid="quick-pin-panel"');
     expect(pick).not.toContain('data-testid="quick-pin-tab-link"');
-    expect(pick).toContain('data-testid="quick-pin-row-doc:cooper:doc_launch_plan"');
+    expect(pick).toContain('data-testid="quick-pin-row-doc:scout:doc_launch_plan"');
     expect(pick).toContain('aria-pressed="true"');
     expect(pick).toContain('aria-label="Pinned"');
     expect(pick).not.toContain('data-testid="quick-pin-empty"');
@@ -701,17 +701,17 @@ describe("the sidebar's apps", () => {
     setWorkspaceState((state) => ({
       ui: {
         ...state.ui,
-        bot_order: ["seersite", "uno", "cooper"],
+        bot_order: ["juniper", "uno", "scout"],
       },
     }));
     const html = renderSidebar(await seededClient());
-    const seersiteIdx = html.indexOf('data-testid="uno2-bot-row-seersite"');
+    const juniperIdx = html.indexOf('data-testid="uno2-bot-row-juniper"');
     const unoIdx = html.indexOf('data-testid="uno2-bot-row-uno"');
-    const cooperIdx = html.indexOf('data-testid="uno2-bot-row-cooper"');
-    expect(seersiteIdx).toBeGreaterThan(-1);
-    expect(unoIdx).toBeGreaterThan(seersiteIdx);
-    expect(cooperIdx).toBeGreaterThan(unoIdx);
-    expect(html).toContain('data-testid="uno2-bot-menu-cooper"');
+    const scoutIdx = html.indexOf('data-testid="uno2-bot-row-scout"');
+    expect(juniperIdx).toBeGreaterThan(-1);
+    expect(unoIdx).toBeGreaterThan(juniperIdx);
+    expect(scoutIdx).toBeGreaterThan(unoIdx);
+    expect(html).toContain('data-testid="uno2-bot-menu-scout"');
     expect(html).toContain('data-testid="uno2-section-menu-bots"');
     expect(html).toContain('data-testid="uno2-section-menu-threads"');
     expect(html).not.toMatch(SIDE_STRIPE);
@@ -721,7 +721,7 @@ describe("the sidebar's apps", () => {
     setWorkspaceState((state) => ({
       ui: {
         ...state.ui,
-        bot_order: ["seersite", "cooper", "uno"],
+        bot_order: ["juniper", "scout", "uno"],
         pinned_items: [
           { id: "f1", kind: "file", label: "REPORT.md", path: "/srv/REPORT.md", created_at: "x" },
         ],
@@ -740,13 +740,13 @@ describe("the sidebar's apps", () => {
     expect(webHtml).toContain('data-testid="uno2-rail-search"');
     expect(webHtml).toContain('data-testid="uno2-rail-files"');
     expect(webHtml).toContain('data-testid="inbox-bell"');
-    expect(webHtml).toContain('data-testid="uno2-rail-bot-seersite"');
-    expect(webHtml).toContain('data-testid="uno2-rail-bot-cooper"');
+    expect(webHtml).toContain('data-testid="uno2-rail-bot-juniper"');
+    expect(webHtml).toContain('data-testid="uno2-rail-bot-scout"');
     expect(webHtml).toContain('data-testid="uno2-rail-pin-f1"');
     expect(webHtml).not.toContain('data-testid="uno2-rail-workbench"');
     expect(webHtml).not.toContain("pt-[60px]");
-    expect(webHtml.indexOf('data-testid="uno2-rail-bot-seersite"')).toBeLessThan(
-      webHtml.indexOf('data-testid="uno2-rail-bot-cooper"'),
+    expect(webHtml.indexOf('data-testid="uno2-rail-bot-juniper"')).toBeLessThan(
+      webHtml.indexOf('data-testid="uno2-rail-bot-scout"'),
     );
     expect(webHtml).not.toMatch(SIDE_STRIPE);
 

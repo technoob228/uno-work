@@ -102,7 +102,7 @@ describe("ConnectionNetworkExitSelect helpers", () => {
       protocols: ["wireguard"],
     };
     const cloudBox: NetworkExit = {
-      id: "box-395",
+      id: "box-142",
       kind: "computer",
       label: "uno-work",
       country: "NL",
@@ -121,7 +121,7 @@ describe("ConnectionNetworkExitSelect helpers", () => {
     };
 
     const grouped = partitionNetworkExits([US_PROXY, DE_TUNNEL, unoDe, cloudBox, extraProxy]);
-    expect(grouped.accountAddresses.map((e) => e.id)).toEqual(["uno-de", "box-395"]);
+    expect(grouped.accountAddresses.map((e) => e.id)).toEqual(["uno-de", "box-142"]);
     expect(grouped.tunnels.map((e) => e.id)).toEqual(["config:wg-de"]);
     expect(grouped.proxies.map((e) => e.id)).toEqual(["proxy", "proxy-abcd1234"]);
 

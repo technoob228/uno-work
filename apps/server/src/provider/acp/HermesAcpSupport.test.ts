@@ -513,7 +513,7 @@ describe("dispatcher session stamp", () => {
     expect(assistantPromptStamp(v1)).not.toBe(assistantPromptStamp(v2));
     expect(assistantPromptStamp(v2)).toBe(assistantPromptStamp(`${v2}\n\nmore`));
     expect(assistantPromptStamp(v2)).not.toBe(dispatcherPromptStamp(v2));
-    // Cooper's cursor of 10.11 has no stamp.
+    // Scout's cursor of 10.11 has no stamp.
     expect(resumableSessionId({ sessionId: "s1" }, assistantPromptStamp(v2))).toBeUndefined();
   });
 });

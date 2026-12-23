@@ -31,36 +31,34 @@ beforeEach(() => {
 
 describe("unsent bot messages", () => {
   it("wait in their own bot's chat until sent or removed", () => {
-    keepUnsentMessage("cooper", unsent("a", "first"));
-    keepUnsentMessage("cooper", unsent("b", "second"));
-    expect(readUnsentMessages("cooper").map((item) => item.text)).toEqual(["first", "second"]);
+    keepUnsentMessage("scout", unsent("a", "first"));
+    keepUnsentMessage("scout", unsent("b", "second"));
+    expect(readUnsentMessages("scout").map((item) => item.text)).toEqual(["first", "second"]);
     expect(readUnsentMessages("uno")).toEqual([]);
-    dropUnsentMessage("cooper", "a");
-    expect(readUnsentMessages("cooper").map((item) => item.text)).toEqual(["second"]);
+    dropUnsentMessage("scout", "a");
+    expect(readUnsentMessages("scout").map((item) => item.text)).toEqual(["second"]);
   });
 
   it("reach the chat on screen, also when another view of it sent them", () => {
     const seen: string[] = [];
-    const stop = watchUnsentMessages("cooper", (message) => seen.push(message.text));
-    expect(keepUnsentMessage("cooper", unsent("a", "first"))).toBe(true);
+    const stop = watchUnsentMessages("scout", (message) => seen.push(message.text));
+    expect(keepUnsentMessage("scout", unsent("a", "first"))).toBe(true);
     // Another bot's chat isn't on screen: the caller has to say it.
     expect(keepUnsentMessage("uno", unsent("b", "second"))).toBe(false);
     stop();
-    expect(keepUnsentMessage("cooper", unsent("c", "third"))).toBe(false);
+    expect(keepUnsentMessage("scout", unsent("c", "third"))).toBe(false);
     expect(seen).toEqual(["first"]);
   });
 
   it("words whose picture is still being saved survive a reload, and only a reload", async () => {
-    keepWhileSending("cooper", unsent("a", "look at this"));
+    keepWhileSending("scout", unsent("a", "look at this"));
     // Still going out in this tab: not "Not sent", so nobody sends it twice.
-    expect(readUnsentMessages("cooper")).toEqual([]);
+    expect(readUnsentMessages("scout")).toEqual([]);
     vi.resetModules();
     const reloaded = await import("./unsentBotMessages");
-    expect(reloaded.readUnsentMessages("cooper").map((item) => item.text)).toEqual([
-      "look at this",
-    ]);
-    dropUnsentMessage("cooper", "a");
-    expect(reloaded.readUnsentMessages("cooper")).toEqual([]);
+    expect(reloaded.readUnsentMessages("scout").map((item) => item.text)).toEqual(["look at this"]);
+    dropUnsentMessage("scout", "a");
+    expect(reloaded.readUnsentMessages("scout")).toEqual([]);
   });
 
   it("say why in the service's words, never in its codes", () => {
@@ -96,7 +94,7 @@ describe("unsent bot messages", () => {
       };
       vi.stubGlobal("window", { desktopBridge: { unoAccount }, location: { search: "" } });
       const error: unknown = await createFluidBotsClient({ baseUrl: DESKTOP_ACCOUNT_BOTS_BASE_URL })
-        .sendMessageStream("cooper", { text: "first" })
+        .sendMessageStream("scout", { text: "first" })
         .then(
           () => null,
           (caught: unknown) => caught,

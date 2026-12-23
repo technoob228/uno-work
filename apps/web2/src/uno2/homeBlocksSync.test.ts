@@ -109,7 +109,7 @@ describe("homeBlocksSync", () => {
   });
 
   it("adds a block once, and shows it when it was hidden", () => {
-    const doc: WorkspaceBlock = { id: "doc:cooper:plan", type: "bot-doc", doc_id: "plan" };
+    const doc: WorkspaceBlock = { id: "doc:scout:plan", type: "bot-doc", doc_id: "plan" };
     const once = addOrShowHomeBlock(defaultHome(), doc);
     expect(once.filter((block) => block.id === doc.id)).toHaveLength(1);
     expect(addOrShowHomeBlock(once, doc)).toBe(once);

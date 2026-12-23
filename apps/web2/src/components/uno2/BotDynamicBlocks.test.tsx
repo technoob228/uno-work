@@ -166,7 +166,7 @@ describe("BotDynamicBlocks", () => {
     expect(out).toContain('src="https://x.dev/1.png"');
     expect(out).toContain('aria-label="Open image: Generated"');
     expect(out).not.toContain("javascript:");
-    expect(out).not.toMatch(/bot_doc|remote_cow|computer:395|doc_launch_plan</);
+    expect(out).not.toMatch(/bot_doc|remote_cow|computer:142|doc_launch_plan</);
     expect(out).not.toMatch(SIDE_STRIPE);
   });
 
@@ -192,7 +192,7 @@ describe("BotDynamicBlocks", () => {
       .mockImplementation(async () => useWorkspaceUiStore.getState().ui);
     const artifact = blocks.filter((block) => block.kind === "artifact");
     const render = () =>
-      html(<BotDynamicBlocks blocks={artifact} botId="cooper" openDocId={null} />);
+      html(<BotDynamicBlocks blocks={artifact} botId="scout" openDocId={null} />);
 
     expect(html(<BotDynamicBlocks blocks={artifact} openDocId={null} />)).not.toContain(
       'data-testid="bot-artifact-pin"',
@@ -204,12 +204,12 @@ describe("BotDynamicBlocks", () => {
 
     useWorkspaceUiStore.getState().pinItem({
       kind: "doc",
-      bot_id: "cooper",
+      bot_id: "scout",
       doc_id: "doc_launch_plan",
       label: "Launch Plan.md",
     });
     const pin = useWorkspaceUiStore.getState().ui.pinned_items?.[0];
-    expect(pin).toMatchObject({ kind: "doc", bot_id: "cooper", doc_id: "doc_launch_plan" });
+    expect(pin).toMatchObject({ kind: "doc", bot_id: "scout", doc_id: "doc_launch_plan" });
     sync();
     out = render();
     expect(out).toContain('aria-pressed="true"');
@@ -300,7 +300,7 @@ describe("Report cards", () => {
 describe("Composer: what's open on the right", () => {
   it("shows Working on with a detach button, and nothing when detached", () => {
     const base = {
-      botName: "Cooper",
+      botName: "Scout",
       draft: "",
       onDraftChange: () => {},
       busy: false,

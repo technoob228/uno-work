@@ -12,13 +12,13 @@ describe("personFirstName", () => {
   it("prefers the Telegram first name, first word, as written", () => {
     expect(
       personFirstName({
-        accountName: "Mikhail Torgashin",
+        accountName: "Maya Baker",
         email: "anna@uno4.dev",
         username: "bob",
         osUser: "kate",
       }),
-    ).toBe("Mikhail");
-    expect(personFirstName({ accountName: "mikhail" })).toBe("Mikhail");
+    ).toBe("Maya");
+    expect(personFirstName({ accountName: "maya" })).toBe("Maya");
     expect(personFirstName({ accountName: "McKenzie" })).toBe("McKenzie");
   });
 
@@ -28,24 +28,24 @@ describe("personFirstName", () => {
   });
 
   it("then the email, then the username, then the computer's user — when they read as names", () => {
+    expect(personFirstName({ email: "anna.k@uno4.dev", username: "maya.t", osUser: "kate" })).toBe(
+      "Anna",
+    );
     expect(
-      personFirstName({ email: "anna.k@uno4.dev", username: "mikhail.t", osUser: "kate" }),
-    ).toBe("Anna");
+      personFirstName({ email: "sunnydaze4th@gmail.com", username: "maya.t", osUser: "kate" }),
+    ).toBe("Maya");
     expect(
-      personFirstName({ email: "shubaduba4th@gmail.com", username: "mikhail.t", osUser: "kate" }),
-    ).toBe("Mikhail");
-    expect(
-      personFirstName({ email: "hello@getuno.xyz", username: "shubaduba4th", osUser: "kate" }),
+      personFirstName({ email: "hello@getuno.xyz", username: "sunnydaze4th", osUser: "kate" }),
     ).toBe("Kate");
-    expect(personFirstName({ username: "shubaduba4th", osUser: "mikhail" })).toBe("Mikhail");
+    expect(personFirstName({ username: "sunnydaze4th", osUser: "maya" })).toBe("Maya");
   });
 
   it("greets without a name when nothing looks like one", () => {
     expect(
       personFirstName({
-        username: "shubaduba4th",
+        username: "sunnydaze4th",
         osUser: "ubuntu",
-        email: "shubaduba4th@gmail.com",
+        email: "sunnydaze4th@gmail.com",
       }),
     ).toBeNull();
     expect(personFirstName({ email: "hello@getuno.xyz" })).toBeNull();
@@ -53,14 +53,14 @@ describe("personFirstName", () => {
   });
 
   it("reads handles", () => {
-    expect(nameFromHandle("Mikhail_T")).toBe("Mikhail");
+    expect(nameFromHandle("Maya_T")).toBe("Maya");
     expect(nameFromHandle("x")).toBeNull();
     expect(nameFromHandle("admin")).toBeNull();
     expect(nameFromHandle("михаил")).toBe("Михаил");
   });
 
   it("takes the user from a home folder", () => {
-    expect(homeFolderUser("/Users/mikhail")).toBe("mikhail");
+    expect(homeFolderUser("/Users/maya")).toBe("maya");
     expect(homeFolderUser("/home/uno/")).toBe("uno");
     expect(homeFolderUser("/")).toBeNull();
     expect(homeFolderUser(null)).toBeNull();

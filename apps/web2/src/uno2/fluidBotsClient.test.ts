@@ -13,7 +13,6 @@ import {
   isActiveBotTask,
   isProxyBotsBaseUrl,
   isFluidBotsApiKeyRemembered,
-  isDemoModeRequested,
   isFluidBotsAuthRequiredError,
   isOnboardingJournalVersionConflictError,
   resetSharedFluidBotsClient,
@@ -22,6 +21,7 @@ import {
   saveFluidBotsApiKey,
   syncFluidBotsParamsFromUrl,
 } from "./fluidBotsClient";
+import { isDemoModeRequested, samplesAllowed } from "./sampleData";
 
 function fakeStorage(map: Map<string, string>) {
   return {
@@ -73,30 +73,30 @@ const jsonResponse = (body: unknown, status = 200) =>
   });
 
 describe("fluidBotsClient (demo fallback)", () => {
-  it("seeds Misha's three bots — Cooper, Uno, Seersite — with tasks and multi-scope memory", async () => {
+  it("seeds three invented bots — Scout, Uno, Juniper — with tasks and multi-scope memory", async () => {
     const client = createDemoFluidBotsStore();
     expect(client.getMode()).toBe("demo");
 
     const bots = await client.listBots();
-    expect(bots.map((bot) => bot.id)).toEqual(["cooper", "uno", "seersite"]);
+    expect(bots.map((bot) => bot.id)).toEqual(["scout", "uno", "juniper"]);
     expect(bots.every((bot) => bot.engine === "fluid")).toBe(true);
     expect(bots.some((bot) => ["jarvis", "uno-cloud", "uno-cut"].includes(bot.id))).toBe(false);
 
-    const stream = await client.getStream("cooper");
+    const stream = await client.getStream("scout");
     expect(stream.messages.length).toBeGreaterThan(0);
     expect(stream.messages.some((msg) => msg.route?.provider === "gemini")).toBe(true);
     expect(stream.active_tasks.every(isActiveBotTask)).toBe(true);
 
-    const memory = await client.getMemory("cooper");
+    const memory = await client.getMemory("scout");
     expect(memory.index.map((entry) => entry.scope)).toContain("bot");
-    expect(memory.index.map((entry) => entry.scope)).toContain("project:uno-project");
+    expect(memory.index.map((entry) => entry.scope)).toContain("project:bakery");
     expect(memory.scopes.bot?.facts.length).toBeGreaterThan(0);
   });
 
   it("spawns a focused task on actionable messages and supports steer + cancel", async () => {
     const client = createDemoFluidBotsStore();
-    const sent = await client.sendMessage("cooper", {
-      text: "Запусти проверку сборки Uno Work 2.0",
+    const sent = await client.sendMessage("scout", {
+      text: "Запусти проверку формы заказа",
       project_hint: "uno-work-app",
     });
     expect(sent.reply?.sender).toBe("bot");
@@ -107,15 +107,15 @@ describe("fluidBotsClient (demo fallback)", () => {
     expect(task.status).toBe("running");
     expect(task.project).toBe("uno-work-app");
 
-    const detail = await client.getTask("cooper", task.id);
+    const detail = await client.getTask("scout", task.id);
     expect(detail.task.id).toBe(task.id);
     expect(detail.trace_url).toBeTruthy();
 
-    const steered = await client.steerTask("cooper", task.id, { text: "Добавь тест" });
+    const steered = await client.steerTask("scout", task.id, { text: "Добавь тест" });
     expect(steered.steering_queue).toContain("Добавь тест");
     expect(steered.status).toBe("running");
 
-    const cancelled = await client.steerTask("cooper", task.id, { text: "Стоп", cancel: true });
+    const cancelled = await client.steerTask("scout", task.id, { text: "Стоп", cancel: true });
     expect(cancelled.status).toBe("cancelled");
     expect(isActiveBotTask(cancelled)).toBe(false);
   });
@@ -123,27 +123,27 @@ describe("fluidBotsClient (demo fallback)", () => {
   it("answers a choice card: the waiting task resumes, the card shows the pick, the inbox clears", async () => {
     const client = createDemoFluidBotsStore();
     const before = await client.getInbox();
-    const waiting = before.items.find((item) => item.task_id === "task_cooper_rollout");
+    const waiting = before.items.find((item) => item.task_id === "task_scout_preorders");
     expect(waiting?.kind).toBe("needs_input");
-    expect(waiting?.id).toBe(inboxItemIdFor("cooper", "task_cooper_rollout"));
+    expect(waiting?.id).toBe(inboxItemIdFor("scout", "task_scout_preorders"));
     expect(before.waiting_count).toBeGreaterThanOrEqual(1);
     // Waiting questions come first.
     expect(before.items[0]?.kind).toBe("needs_input");
 
-    const resumed = await client.steerTask("cooper", "task_cooper_rollout", {
-      text: "Только мой аккаунт",
+    const resumed = await client.steerTask("scout", "task_scout_preorders", {
+      text: "Regulars first, on Friday",
     });
     expect(resumed.status).toBe("running");
     expect(resumed.waiting_question).toBeUndefined();
 
-    const stream = await client.getStream("cooper");
+    const stream = await client.getStream("scout");
     const card = stream.messages
       .flatMap((msg) => msg.cards ?? [])
-      .find((item) => item.kind === "choice" && item.task_id === "task_cooper_rollout");
-    expect(card && card.kind === "choice" ? card.selected : null).toBe("Только мой аккаунт");
+      .find((item) => item.kind === "choice" && item.task_id === "task_scout_preorders");
+    expect(card && card.kind === "choice" ? card.selected : null).toBe("Regulars first, on Friday");
 
     const after = await client.getInbox();
-    expect(after.items.some((item) => item.task_id === "task_cooper_rollout")).toBe(false);
+    expect(after.items.some((item) => item.task_id === "task_scout_preorders")).toBe(false);
     expect(after.waiting_count).toBe(before.waiting_count - 1);
   });
 
@@ -161,60 +161,60 @@ describe("fluidBotsClient (demo fallback)", () => {
     const seeded = await client.listSchedules("uno");
     expect(seeded.map((item) => item.cron)).toEqual(["0 12 * * 5", "0 12 17 12 *"]);
 
-    const created = await client.createSchedule("cooper", {
+    const created = await client.createSchedule("scout", {
       name: "Morning check",
       cron: "0 6 * * 1-5",
       prompt: "Check production",
     });
-    expect(created.bot_id).toBe("cooper");
+    expect(created.bot_id).toBe("scout");
     expect(created.enabled).toBe(true);
 
-    const paused = await client.updateSchedule("cooper", created.id, { enabled: false });
+    const paused = await client.updateSchedule("scout", created.id, { enabled: false });
     expect(paused.enabled).toBe(false);
 
-    const run = await client.runScheduleNow("cooper", created.id);
+    const run = await client.runScheduleNow("scout", created.id);
     expect(run.schedule.last_run_at).toBeTruthy();
     expect(run.task?.status).toBe("running");
 
-    await client.deleteSchedule("cooper", created.id);
-    expect((await client.listSchedules("cooper")).some((item) => item.id === created.id)).toBe(
+    await client.deleteSchedule("scout", created.id);
+    expect((await client.listSchedules("scout")).some((item) => item.id === created.id)).toBe(
       false,
     );
   });
 
   it("adds, forgets and distills memory notes", async () => {
     const client = createDemoFluidBotsStore();
-    const fact = await client.addMemoryFact("seersite", {
-      scope: "project:seersite",
+    const fact = await client.addMemoryFact("juniper", {
+      scope: "project:juniper",
       kind: "decision",
-      text: "Vault tree ships behind a flag",
+      text: "The new menu opens on Friday",
     });
-    let memory = await client.getMemory("seersite");
-    expect(memory.scopes["project:seersite"]?.facts.some((item) => item.id === fact.id)).toBe(true);
+    let memory = await client.getMemory("juniper");
+    expect(memory.scopes["project:juniper"]?.facts.some((item) => item.id === fact.id)).toBe(true);
 
-    await client.addMemoryFact("seersite", {
-      scope: "project:seersite",
+    await client.addMemoryFact("juniper", {
+      scope: "project:juniper",
       kind: "decision",
-      text: "Vault tree ships behind a flag",
+      text: "The new menu opens on Friday",
     });
-    const distilled = await client.distillMemory("seersite");
+    const distilled = await client.distillMemory("juniper");
     expect(distilled.facts_removed).toBeGreaterThanOrEqual(1);
 
-    memory = await client.getMemory("seersite");
-    const remaining = memory.scopes["project:seersite"]?.facts ?? [];
-    const keep = remaining.find((item) => item.text === "Vault tree ships behind a flag")!;
-    await client.deleteMemoryFact("seersite", keep.id, "project:seersite");
-    memory = await client.getMemory("seersite");
+    memory = await client.getMemory("juniper");
+    const remaining = memory.scopes["project:juniper"]?.facts ?? [];
+    const keep = remaining.find((item) => item.text === "The new menu opens on Friday")!;
+    await client.deleteMemoryFact("juniper", keep.id, "project:juniper");
+    memory = await client.getMemory("juniper");
     expect(
-      memory.scopes["project:seersite"]?.facts.some(
-        (item) => item.text === "Vault tree ships behind a flag",
+      memory.scopes["project:juniper"]?.facts.some(
+        (item) => item.text === "The new menu opens on Friday",
       ),
     ).toBe(false);
   });
 
   it("returns a step-by-step trace for a task", async () => {
     const client = createDemoFluidBotsStore();
-    const trace = await client.getTaskTrace("cooper", "task_cooper_dkim");
+    const trace = await client.getTaskTrace("scout", "task_scout_email");
     expect(trace.entries.length).toBeGreaterThan(1);
     expect(trace.entries.some((entry) => entry.kind === "exec")).toBe(true);
     expect(trace.entries.map((entry) => entry.step)).toEqual(
@@ -322,20 +322,30 @@ describe("fluidBotsClient (live HTTP contract)", () => {
     });
   });
 
-  it("falls back to demo mode cleanly on network error when fallbackToDemo is true", async () => {
-    const failingFetch = vi.fn(async () => {
-      throw new Error("ECONNREFUSED");
-    }) as unknown as typeof fetch;
-
-    const client = createFluidBotsClient({
-      baseUrl: "https://unreachable.local",
-      fetchImpl: failingFetch,
-      fallbackToDemo: true,
-    });
-
-    const bots = await client.listBots();
-    expect(client.getMode()).toBe("demo");
-    expect(bots.length).toBeGreaterThan(0);
+  it("a service that is set up and fails shows its failure, never sample bots", async () => {
+    const failures = [
+      [async () => Promise.reject(new Error("ECONNREFUSED")), "Can't reach bot service"],
+      [async () => jsonResponse({ error: "boom" }, 500), "HTTP 500"],
+      [async () => jsonResponse({ error: "gone" }, 404), "HTTP 404"],
+    ] as const;
+    for (const [answer, words] of failures) {
+      const client = createFluidBotsClient({
+        baseUrl: "https://unreachable.local",
+        fetchImpl: vi.fn(answer) as unknown as typeof fetch,
+        // Even where samples are allowed (the dev server).
+        fallbackToDemo: true,
+      });
+      for (const ask of [
+        () => client.listBots(),
+        () => client.createBot({ name: "Maya", role: "Orders" }),
+        () => client.sendMessage("uno", { text: "hi" }),
+        () => client.deleteBot("uno"),
+      ]) {
+        await expect(ask()).rejects.toThrow(words);
+        expect(client.getMode()).toBe("live");
+      }
+      await expect(client.sendMessageStream("uno", { text: "hi" })).rejects.toThrow();
+    }
   });
 
   it("reads ?botsUrl and ?botsKey, keeps the key only for this tab, and sends X-Bot-Api-Key", async () => {
@@ -436,20 +446,38 @@ describe("fluidBotsClient (live HTTP contract)", () => {
     expect(offline.getMode()).toBe("live");
   });
 
-  it("uses sample bots only when no service is configured or ?demo=1 asks", async () => {
+  it("knows ?demo=1 and shows the sample bots where they are asked for", async () => {
     expect(isDemoModeRequested("?demo=1")).toBe(true);
     expect(isDemoModeRequested("?demo=0")).toBe(false);
     expect(isDemoModeRequested("")).toBe(false);
 
-    const unconfigured = createFluidBotsClient({ baseUrl: null });
-    expect((await unconfigured.listBots()).length).toBeGreaterThan(0);
-    expect(unconfigured.getMode()).toBe("demo");
+    const samples = createFluidBotsClient({ baseUrl: null, fallbackToDemo: true });
+    expect((await samples.listBots()).length).toBeGreaterThan(0);
+    expect(samples.getMode()).toBe("demo");
+  });
+
+  it("without a service or an account asks to sign in, never shows made-up bots", async () => {
+    // The built app: only `?demo=1` brings the samples.
+    expect(samplesAllowed({ devServer: false, search: "" })).toBe(false);
+    expect(samplesAllowed({ devServer: false, search: "?demo=1" })).toBe(true);
+    expect(samplesAllowed({ devServer: true, search: "" })).toBe(true);
+
+    const client = createFluidBotsClient({ baseUrl: null, fallbackToDemo: false });
+    for (const ask of [
+      () => client.listBots(),
+      () => client.getInbox(),
+      () => client.sendMessage("uno", { text: "hi" }),
+      () => client.sendMessageStream("uno", { text: "hi" }),
+    ]) {
+      await expect(ask()).rejects.toMatchObject({ name: "FluidBotsConnectingError", status: 401 });
+    }
+    expect(client.getMode()).toBe("live");
   });
 
   it("asks the service for a one-time Telegram link; demo gives a new one each time", async () => {
     const answer = {
-      url: "https://t.me/cooper_bot?start=abc",
-      username: "cooper_bot",
+      url: "https://t.me/scout_bot?start=abc",
+      username: "scout_bot",
       expires_at: "2026-12-23T06:00:00.000Z",
     };
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
@@ -467,25 +495,25 @@ describe("fluidBotsClient (live HTTP contract)", () => {
     expect(init).toMatchObject({ method: "POST", body: "{}" });
 
     const demo = createDemoFluidBotsStore();
-    await demo.updateBot("cooper", { telegram: { connected: true, username: "@cooper_bot" } });
-    const first = await demo.createTelegramLink("cooper");
-    expect(first.url).toMatch(/^https:\/\/t\.me\/cooper_bot\?start=[0-9a-f]{32}$/);
-    expect((await demo.createTelegramLink("cooper")).url).not.toBe(first.url);
-    await demo.updateBot("cooper", { telegram: { connected: true } });
-    await expect(demo.createTelegramLink("cooper")).rejects.toThrow(/409/);
+    await demo.updateBot("scout", { telegram: { connected: true, username: "@scout_bot" } });
+    const first = await demo.createTelegramLink("scout");
+    expect(first.url).toMatch(/^https:\/\/t\.me\/scout_bot\?start=[0-9a-f]{32}$/);
+    expect((await demo.createTelegramLink("scout")).url).not.toBe(first.url);
+    await demo.updateBot("scout", { telegram: { connected: true } });
+    await expect(demo.createTelegramLink("scout")).rejects.toThrow(/409/);
   });
 
   it("connects Telegram in demo mode from a BotFather token and keeps the binding", async () => {
     const demo = createDemoFluidBotsStore();
-    const bot = await demo.updateBot("cooper", {
+    const bot = await demo.updateBot("scout", {
       telegram_bot_token: "1234567:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
     });
-    expect(bot.telegram).toMatchObject({ connected: true, username: "@cooper_bot" });
+    expect(bot.telegram).toMatchObject({ connected: true, username: "@scout_bot" });
     expect(bot).not.toHaveProperty("telegram_bot_token");
-    await expect(demo.updateBot("cooper", { telegram_bot_token: "nope" })).rejects.toThrow(
+    await expect(demo.updateBot("scout", { telegram_bot_token: "nope" })).rejects.toThrow(
       /BotFather/,
     );
-    const off = await demo.updateBot("cooper", { telegram: { connected: false } });
+    const off = await demo.updateBot("scout", { telegram: { connected: false } });
     expect(off.telegram).toEqual({ connected: false });
   });
 
@@ -571,15 +599,15 @@ describe("fluidBotsClient (/_bots proxy on *.uno4.work)", () => {
     expect(client.getApiKey()).toBeNull();
 
     await client.getInbox();
-    await client.listSchedules("cooper");
-    const trace = await client.getTaskTrace("cooper", "t1");
-    await client.dismissInboxItem("task:cooper:t1");
+    await client.listSchedules("scout");
+    const trace = await client.getTaskTrace("scout", "t1");
+    await client.dismissInboxItem("task:scout:t1");
 
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
       "GET /_bots/v1/inbox",
-      "GET /_bots/v1/bots/cooper/schedules",
-      "GET /_bots/v1/bots/cooper/tasks/t1/trace",
-      "POST /_bots/v1/inbox/task%3Acooper%3At1/dismiss",
+      "GET /_bots/v1/bots/scout/schedules",
+      "GET /_bots/v1/bots/scout/tasks/t1/trace",
+      "POST /_bots/v1/inbox/task%3Ascout%3At1/dismiss",
     ]);
     for (const call of calls) {
       expect(call.headers.get("X-Uno-Account")).toBe("1");
@@ -636,7 +664,7 @@ describe("fluidBotsClient (/_bots proxy on *.uno4.work)", () => {
       fallbackToDemo: false,
     });
 
-    const res = await client.sendMessage("cooper", { text: "Canary", card_id: "card_1" });
+    const res = await client.sendMessage("scout", { text: "Canary", card_id: "card_1" });
     expect(res.reply).toBeNull();
     expect(res.queued).toBe(true);
     expect(res.mode).toBe("hold");
@@ -667,49 +695,49 @@ afterEach(() => {
 describe("fluidBotsClient (bot docs)", () => {
   it("lists, reads, creates, edits and deletes docs in demo mode", async () => {
     const demo = createDemoFluidBotsStore();
-    const docs = await demo.listDocs("cooper");
+    const docs = await demo.listDocs("scout");
     expect(docs.map((doc) => doc.id).toSorted()).toEqual([
       "doc_launch_plan",
-      "doc_rollout_metrics",
+      "doc_order_numbers",
       "doc_status_widget",
     ]);
     expect(docs.every((doc) => doc.excerpt.length <= 120)).toBe(true);
 
-    const plan = await demo.getDoc("cooper", "doc_launch_plan");
+    const plan = await demo.getDoc("scout", "doc_launch_plan");
     expect(plan.kind).toBe("markdown");
     expect(plan.version).toBe(2);
 
-    const edited = await demo.updateDoc("cooper", "doc_launch_plan", {
+    const edited = await demo.updateDoc("scout", "doc_launch_plan", {
       content: "# Launch\n\nEdited",
       updated_by: "user",
     });
     expect(edited.version).toBe(3);
     expect(edited.updated_by).toBe("user");
-    expect((await demo.getDoc("cooper", "doc_launch_plan")).content).toBe("# Launch\n\nEdited");
+    expect((await demo.getDoc("scout", "doc_launch_plan")).content).toBe("# Launch\n\nEdited");
 
-    const created = await demo.createDoc("cooper", {
+    const created = await demo.createDoc("scout", {
       title: "Notes.md",
       kind: "markdown",
       content: "# Notes",
     });
     expect(created.version).toBe(1);
-    expect((await demo.listDocs("cooper")).map((doc) => doc.id)).toContain(created.id);
+    expect((await demo.listDocs("scout")).map((doc) => doc.id)).toContain(created.id);
 
-    await demo.deleteDoc("cooper", created.id);
-    await expect(demo.getDoc("cooper", created.id)).rejects.toThrow();
-    expect(await demo.listDocs("seersite")).toEqual([]);
+    await demo.deleteDoc("scout", created.id);
+    await expect(demo.getDoc("scout", created.id)).rejects.toThrow();
+    expect(await demo.listDocs("juniper")).toEqual([]);
   });
 
   it("opens, drafts and edits docs from a message with a panel action", async () => {
     const demo = createDemoFluidBotsStore();
-    const opened = await demo.sendMessage("cooper", { text: "Open the launch plan" });
+    const opened = await demo.sendMessage("scout", { text: "Open the launch plan" });
     expect(opened.reply?.panel_action).toMatchObject({ action: "open", doc_id: "doc_launch_plan" });
 
-    const drafted = await demo.sendMessage("cooper", { text: "Draft a rollout note for Friday" });
+    const drafted = await demo.sendMessage("scout", { text: "Draft a rollout note for Friday" });
     expect(drafted.reply?.panel_action?.doc_id).toBeTruthy();
     expect(drafted.reply?.blocks?.[0]).toMatchObject({ kind: "artifact", action: "created" });
 
-    const updated = await demo.sendMessage("cooper", {
+    const updated = await demo.sendMessage("scout", {
       text: "Add a step for the DNS check",
       active_panel: { source: "bot_doc", doc_id: "doc_launch_plan", title: "Launch Plan.md" },
     });
@@ -719,14 +747,14 @@ describe("fluidBotsClient (bot docs)", () => {
       action: "updated",
       version: 3,
     });
-    expect((await demo.getDoc("cooper", "doc_launch_plan")).content).toContain("DNS check");
+    expect((await demo.getDoc("scout", "doc_launch_plan")).content).toContain("DNS check");
   });
 
   it("calls the docs endpoints over /_bots — PATCH to edit, never PUT — and sends active_panel", async () => {
     const calls: Array<{ method: string; url: string; body?: string }> = [];
     const doc = {
       id: "d1",
-      bot_id: "cooper",
+      bot_id: "scout",
       title: "Plan.md",
       kind: "markdown",
       content: "# Plan",
@@ -748,7 +776,7 @@ describe("fluidBotsClient (bot docs)", () => {
         return jsonResponse({
           reply: {
             id: "m1",
-            bot_id: "cooper",
+            bot_id: "scout",
             seq: 9,
             sender: "bot",
             text: "Ok",
@@ -769,26 +797,26 @@ describe("fluidBotsClient (bot docs)", () => {
       fallbackToDemo: false,
     });
 
-    expect((await client.listDocs("cooper"))[0]!.id).toBe("d1");
-    expect((await client.getDoc("cooper", "d1")).version).toBe(2);
+    expect((await client.listDocs("scout"))[0]!.id).toBe("d1");
+    expect((await client.getDoc("scout", "d1")).version).toBe(2);
     expect(
-      (await client.createDoc("cooper", { title: "Plan.md", kind: "markdown", content: "# Plan" }))
+      (await client.createDoc("scout", { title: "Plan.md", kind: "markdown", content: "# Plan" }))
         .id,
     ).toBe("d1");
-    await client.updateDoc("cooper", "d1", { content: "# Plan 2", updated_by: "user" });
-    await client.deleteDoc("cooper", "d1");
-    await client.sendMessage("cooper", {
+    await client.updateDoc("scout", "d1", { content: "# Plan 2", updated_by: "user" });
+    await client.deleteDoc("scout", "d1");
+    await client.sendMessage("scout", {
       text: "Tighten this",
       active_panel: { source: "bot_doc", doc_id: "d1", title: "Plan.md", kind: "markdown" },
     });
 
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
-      "GET /_bots/v1/bots/cooper/docs",
-      "GET /_bots/v1/bots/cooper/docs/d1",
-      "POST /_bots/v1/bots/cooper/docs",
-      "PATCH /_bots/v1/bots/cooper/docs/d1",
-      "DELETE /_bots/v1/bots/cooper/docs/d1",
-      "POST /_bots/v1/bots/cooper/messages",
+      "GET /_bots/v1/bots/scout/docs",
+      "GET /_bots/v1/bots/scout/docs/d1",
+      "POST /_bots/v1/bots/scout/docs",
+      "PATCH /_bots/v1/bots/scout/docs/d1",
+      "DELETE /_bots/v1/bots/scout/docs/d1",
+      "POST /_bots/v1/bots/scout/messages",
     ]);
     expect(calls.some((call) => call.method === "PUT")).toBe(false);
     expect(JSON.parse(calls[3]!.body!)).toEqual({ content: "# Plan 2", updated_by: "user" });
@@ -842,7 +870,7 @@ describe("fluidBotsClient (workspace UI)", () => {
 
   it("lets a demo bot change the workspace with an undoable change card, and only when asked", async () => {
     const demo = createDemoFluidBotsStore();
-    const res = await demo.sendMessage("cooper", {
+    const res = await demo.sendMessage("scout", {
       text: "Switch my sidebar to the founder layout and make it tinted",
     });
     const block = res.reply?.blocks?.find((item) => item.kind === "workspace_change");
@@ -850,10 +878,10 @@ describe("fluidBotsClient (workspace UI)", () => {
     const ui = await demo.getWorkspaceUI();
     expect(ui.preset).toBe("founder");
     expect(ui.look.sidebar).toBe("tinted");
-    expect(ui.changed_by).toMatchObject({ kind: "bot", label: "Cooper" });
+    expect(ui.changed_by).toMatchObject({ kind: "bot", label: "Scout" });
     expect(block && block.kind === "workspace_change" ? block.version : 0).toBe(ui.version);
 
-    const ru = await demo.sendMessage("cooper", { text: "Настрой интерфейс: акцент #10B981" });
+    const ru = await demo.sendMessage("scout", { text: "Настрой интерфейс: акцент #10B981" });
     expect(ru.reply?.blocks?.[0]?.kind).toBe("workspace_change");
     expect((await demo.getWorkspaceUI()).look.accent).toBe("#10B981");
 
@@ -861,10 +889,10 @@ describe("fluidBotsClient (workspace UI)", () => {
     for (const text of [
       "Open the launch plan",
       "Draft a rollout note for Friday",
-      "Запусти проверку сборки Uno Work 2.0",
+      "Запусти проверку формы заказа",
       "Ask the developer about the minimal fix",
     ]) {
-      const reply = await demo.sendMessage("cooper", { text });
+      const reply = await demo.sendMessage("scout", { text });
       expect(reply.reply?.blocks?.some((item) => item.kind === "workspace_change") ?? false).toBe(
         false,
       );
@@ -971,7 +999,7 @@ describe("fluidBotsClient (workspace UI)", () => {
           bursts: [
             {
               id: "burst_1",
-              bot_id: "cooper",
+              bot_id: "scout",
               title: "Аудит",
               task_ids: ["t1", "t2"],
               total: 2,
@@ -998,7 +1026,7 @@ describe("fluidBotsClient (workspace UI)", () => {
     const receivedInterims: unknown[] = [];
     const receivedDeltas: string[] = [];
     const res = await client.sendMessage(
-      "cooper",
+      "scout",
       { text: "Проверь почту" },
       {
         onInterim: (u) => receivedInterims.push(u),
@@ -1012,7 +1040,7 @@ describe("fluidBotsClient (workspace UI)", () => {
     const board = await client.getSharedBoard?.();
     expect(board).toMatchObject({ active_count: 3, waiting_review_count: 2 });
 
-    const bursts = await client.listBursts?.("cooper");
+    const bursts = await client.listBursts?.("scout");
     expect(bursts?.map((b) => b.id)).toEqual(["burst_1"]);
   });
 

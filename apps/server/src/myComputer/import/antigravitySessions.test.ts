@@ -71,9 +71,9 @@ describe("antigravitySessions parsers", () => {
     );
     expect(
       parseWorkspaceUrisField(
-        JSON.stringify(["file:///var/folders/xx/tmp", "file:///Users/alice/projects/seersite"]),
+        JSON.stringify(["file:///var/folders/xx/tmp", "file:///Users/alice/projects/juniper"]),
       ),
-    ).toBe("/Users/alice/projects/seersite");
+    ).toBe("/Users/alice/projects/juniper");
   });
 
   it("extracts title, workspace, and timestamps from transcript.jsonl peek", () => {

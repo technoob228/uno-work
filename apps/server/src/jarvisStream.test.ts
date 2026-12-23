@@ -51,14 +51,14 @@ async function run(
 }
 
 const CONTEXT = {
-  activeBotId: "cooper",
-  activeBotName: "Cooper",
+  activeBotId: "scout",
+  activeBotName: "Scout",
   canControlMac: true,
   accessibilityGranted: true,
   screenGranted: true,
   frontmostApp: "Google Chrome",
   frontmostWindowTitle: "New Tab",
-  bots: [{ id: "cooper", name: "Cooper" }],
+  bots: [{ id: "scout", name: "Scout" }],
   actionJournal: ["✓ Opened mail.google.com — window: Gmail"],
 };
 

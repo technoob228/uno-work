@@ -20,7 +20,7 @@ describe("botMarkdown", () => {
         "",
         "All green. Two notes:",
         "",
-        "- DKIM still 1024",
+        "- The price list is still old",
         "- backups ok",
         "",
         "1. check",
@@ -57,11 +57,11 @@ describe("botMarkdown", () => {
 
   it("parses bold, italic, code and links but leaves snake_case alone", () => {
     const inline = parseBotInline(
-      "**Done** — see `uno_fluid_bot` and [the page](https://pult.uno4.me)",
+      "**Done** — see `uno_fluid_bot` and [the page](https://garden.uno4.me)",
     );
     expect(inline.map((part) => part.kind)).toEqual(["bold", "text", "code", "text", "link"]);
-    expect(parseBotInline("task_cooper_dkim is done")).toEqual([
-      { kind: "text", text: "task_cooper_dkim is done" },
+    expect(parseBotInline("task_scout_email is done")).toEqual([
+      { kind: "text", text: "task_scout_email is done" },
     ]);
   });
 
@@ -69,27 +69,24 @@ describe("botMarkdown", () => {
     expect(safeHref("javascript:alert(1)")).toBeNull();
     expect(safeHref("data:text/html,hi")).toBeNull();
     expect(safeHref("https://uno.place/changelog")).toBe("https://uno.place/changelog");
-    expect(safeHref("/bots/cooper")).toBe("/bots/cooper");
+    expect(safeHref("/bots/scout")).toBe("/bots/scout");
     const inline = parseBotInline("[x](javascript:alert(1))");
     expect(inline.some((part) => part.kind === "link")).toBe(false);
   });
 
   it("opens Uno apps and sites in the panel, other links in a tab", () => {
-    expect(panelTargetForLink("https://pult.uno4.me/today", "https://misha.uno4.work")).toEqual({
-      url: "https://pult.uno4.me/today",
-      name: "Pult",
+    expect(panelTargetForLink("https://garden.uno4.me/today", "https://maya.uno4.work")).toEqual({
+      url: "https://garden.uno4.me/today",
+      name: "Garden",
     });
-    expect(panelTargetForLink("https://cut.app.uno4.dev", "https://misha.uno4.work")?.name).toBe(
+    expect(panelTargetForLink("https://cut.app.uno4.dev", "https://maya.uno4.work")?.name).toBe(
       "Cut",
     );
     expect(
-      panelTargetForLink(
-        "/app?url=https%3A%2F%2Fdocs.uno4.me&name=Docs",
-        "https://misha.uno4.work",
-      ),
+      panelTargetForLink("/app?url=https%3A%2F%2Fdocs.uno4.me&name=Docs", "https://maya.uno4.work"),
     ).toEqual({ url: "https://docs.uno4.me/", name: "Docs" });
-    expect(panelTargetForLink("https://github.com/x", "https://misha.uno4.work")).toBeNull();
-    expect(panelTargetForLink("https://uno4.me.evil.com", "https://misha.uno4.work")).toBeNull();
+    expect(panelTargetForLink("https://github.com/x", "https://maya.uno4.work")).toBeNull();
+    expect(panelTargetForLink("https://uno4.me.evil.com", "https://maya.uno4.work")).toBeNull();
   });
 });
 

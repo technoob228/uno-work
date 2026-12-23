@@ -1,5 +1,6 @@
 import "../../index.css";
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, describe, expect, it } from "vitest";
@@ -115,7 +116,12 @@ describe("the funnel's computers", () => {
   const computer = (name: string) => page.getByTestId(`sidebar-d-computer-filter-${name}`);
 
   it("lists every computer under the projects, one click keeps it and closes, asleep ones stay grey", async () => {
-    await render(<BarWithComputers />);
+    // The computers' load bars ask through the app's query client.
+    await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BarWithComputers />
+      </QueryClientProvider>,
+    );
     await openFunnel();
     const allProjects = page.getByTestId("sidebar-d-project-filter-all").element();
     const position = allProjects.compareDocumentPosition(computer("All computers").element());

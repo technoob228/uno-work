@@ -21,10 +21,10 @@ const sent = (text: string, baselineMaxSeq: number | null) => ({
 
 describe("a message typed on Home", () => {
   it("is handed to its bot's chat once", () => {
-    handOffHomeMessage("cooper", "hi");
+    handOffHomeMessage("scout", "hi");
     expect(takeHomeMessages("mia")).toEqual([]);
-    expect(takeHomeMessages("cooper")).toEqual(["hi"]);
-    expect(takeHomeMessages("cooper")).toEqual([]);
+    expect(takeHomeMessages("scout")).toEqual(["hi"]);
+    expect(takeHomeMessages("scout")).toEqual([]);
   });
 });
 

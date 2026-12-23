@@ -17,20 +17,26 @@ import { syncDocumentWindowControlsOverlayClass } from "./lib/windowControlsOver
 import { syncDocumentFullscreenClass } from "./lib/windowFullscreen";
 import { BotShortcutPickerControl } from "./components/uno2/BotShortcutSection";
 import { registerBotShortcutPicker } from "./components/uno2/BotShortcutSlot";
+import { SampleTabLineWhenAsked } from "./components/uno2/SampleTabLine";
 import { DEMO, DEMO_ASSIST, DEMO_LOOM } from "./demo/demoFlag";
 import { createDemoHashHistory } from "./demo/demoHistory";
 
 // Demo mode (?demo=w0138): computers answered in the page from fixtures,
-// plus the "what to look at" panel and the variant switcher. Loaded only with the parameter.
-const DemoPanelLazy = React.lazy(() =>
-  DEMO_LOOM
-    ? import("./demo/loom/LoomDemoPanel")
-    : // The assistants base (VITE_DEMO=assist) has its own card: the account's state and scenes.
-      DEMO_ASSIST
-      ? import("./demo/assist/AssistPanel")
-      : import("./demo/DemoPanel"),
-);
-if (DEMO) {
+// plus the "what to look at" panel and the variant switcher. Loaded only with the
+// parameter, and the condition is spelled out in place so that a real build
+// leaves the mocks out: neither their code nor their texts are in it.
+const DemoPanelLazy =
+  import.meta.env.DEV || import.meta.env.VITE_DEMO
+    ? React.lazy(() =>
+        DEMO_LOOM
+          ? import("./demo/loom/LoomDemoPanel")
+          : // The assistants base (VITE_DEMO=assist) has its own card: the account's state and scenes.
+            DEMO_ASSIST
+            ? import("./demo/assist/AssistPanel")
+            : import("./demo/DemoPanel"),
+      )
+    : null;
+if ((import.meta.env.DEV || import.meta.env.VITE_DEMO) && DEMO) {
   const { startDemo } = await import("./demo/demoBoot");
   await startDemo();
   if (DEMO_LOOM) {
@@ -91,9 +97,10 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
 }).render(
   <React.StrictMode>
     <RouterProvider router={router} />
+    <SampleTabLineWhenAsked />
     {window.desktopBridge?.uno2 && new URLSearchParams(window.location.search).get("uno2First") === "1"
       ? <FirstEnableDialog /> : null}
-    {DEMO ? (
+    {DEMO && DemoPanelLazy ? (
       <React.Suspense fallback={null}>
         <DemoPanelLazy router={router} />
       </React.Suspense>

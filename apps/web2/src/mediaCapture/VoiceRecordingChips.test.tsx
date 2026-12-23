@@ -17,7 +17,7 @@ function sampleDraft(overrides: Partial<VoiceRecordingDraft> = {}): VoiceRecordi
     endedAtIso: "2026-12-16T20:15:47.000Z",
     previewUrl: null,
     status: "saved",
-    localPath: "/Users/misha/uno-project/.uno/media/2026-12/voice-2026-12-16-20-15-05.webm",
+    localPath: "/Users/maya/bakery/.uno/media/2026-12/voice-2026-12-16-20-15-05.webm",
     inProject: true,
     driveKey: "Recordings/2026-12/voice-2026-12-16-20-15-05.webm",
     shareUrl: "https://api.getuno.xyz/d/v1",
@@ -44,7 +44,7 @@ describe("VoiceRecordingChips and VoiceRecordingMessagePills", () => {
         clips={[
           sampleDraft({
             inProject: false,
-            localPath: "/Users/misha/Recordings/2026-12/voice-2026-12-16-20-15-05.webm",
+            localPath: "/Users/maya/Recordings/2026-12/voice-2026-12-16-20-15-05.webm",
             status: "saved-local",
           }),
         ]}
@@ -59,7 +59,7 @@ describe("VoiceRecordingChips and VoiceRecordingMessagePills", () => {
         name: "voice-2026-12-16-20-15-05.webm",
         durationMs: 42_000,
         startedAtIso: "2026-12-16T20:15:05.000Z",
-        localPath: "/Users/misha/uno-project/.uno/media/2026-12/voice-2026-12-16-20-15-05.webm",
+        localPath: "/Users/maya/bakery/.uno/media/2026-12/voice-2026-12-16-20-15-05.webm",
         driveKey: "Recordings/2026-12/voice-2026-12-16-20-15-05.webm",
         shareUrl: "https://api.getuno.xyz/d/v1",
       },
@@ -79,18 +79,18 @@ describe("VoiceRecordingChips and VoiceRecordingMessagePills", () => {
 
 describe("resolveBotProjectCwd", () => {
   const projects = [
-    { environmentId: "env-mac", name: "uno-project", cwd: "/Users/misha/uno-project" },
-    { environmentId: "env-cloud", name: "seersite", cwd: "/home/uno/seersite" },
+    { environmentId: "env-mac", name: "bakery", cwd: "/Users/maya/bakery" },
+    { environmentId: "env-cloud", name: "juniper", cwd: "/home/uno/juniper" },
   ];
 
   it("resolves a verified local project cwd on the current environment", () => {
-    expect(resolveBotProjectCwd({ projects: ["uno-project"] }, "env-mac", projects)).toBe(
-      "/Users/misha/uno-project",
+    expect(resolveBotProjectCwd({ projects: ["bakery"] }, "env-mac", projects)).toBe(
+      "/Users/maya/bakery",
     );
   });
 
   it("returns null when the bot's project is only on another environment (safe fallback to Recordings)", () => {
-    expect(resolveBotProjectCwd({ projects: ["seersite"] }, "env-mac", projects)).toBeNull();
+    expect(resolveBotProjectCwd({ projects: ["juniper"] }, "env-mac", projects)).toBeNull();
     expect(resolveBotProjectCwd({ projects: [] }, "env-mac", projects)).toBeNull();
   });
 });

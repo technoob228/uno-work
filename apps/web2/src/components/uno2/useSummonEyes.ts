@@ -12,13 +12,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { readSeesScreenPref, SEES_SCREEN_STORAGE_KEY, writePref } from "./SummonPrefs";
 import { refersToScreen } from "./summonLiveBrain";
 import type { ScreenPicture } from "./summonScreenSummary";
+import { ownStorage } from "../../uno2/ownStorage";
 
 export type EyesMode = "shortcut" | "always";
 export const EYES_MODE_STORAGE_KEY = "uno-work:summon:eyes";
 
 export function readEyesMode(): EyesMode {
   try {
-    return window.localStorage.getItem(EYES_MODE_STORAGE_KEY) === "always" ? "always" : "shortcut";
+    return ownStorage()?.getItem(EYES_MODE_STORAGE_KEY) === "always" ? "always" : "shortcut";
   } catch {
     return "shortcut";
   }
@@ -26,7 +27,7 @@ export function readEyesMode(): EyesMode {
 
 export function writeEyesMode(mode: EyesMode): void {
   try {
-    window.localStorage.setItem(EYES_MODE_STORAGE_KEY, mode);
+    ownStorage()?.setItem(EYES_MODE_STORAGE_KEY, mode);
   } catch {
     // Storage is off: the choice lives until the window closes.
   }

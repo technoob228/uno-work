@@ -9,6 +9,7 @@
 import { CheckCircle2Icon, ExternalLinkIcon, KeyRoundIcon, LogInIcon, PlusIcon } from "lucide-react";
 
 import { consoleLinks } from "../../../account/accountOverview";
+import { UNO_WORK_URL } from "../../../account/unoAccount";
 import { openInNewTab } from "../../../navigation/useOpenApp";
 import {
   CANON_AI_FAMILIES,
@@ -57,6 +58,14 @@ function UnoAiMark(props: { readonly state: UnoAiState; readonly onRecheck: () =
         data-testid="canon-ai-uno-plans"
       >
         See plans
+        <ExternalLinkIcon />
+      </QuietButton>
+    );
+  }
+  if (props.state === "no-account") {
+    return (
+      <QuietButton onClick={() => openInNewTab(UNO_WORK_URL)} data-testid="canon-ai-uno-sign-in">
+        Sign in to Uno
         <ExternalLinkIcon />
       </QuietButton>
     );

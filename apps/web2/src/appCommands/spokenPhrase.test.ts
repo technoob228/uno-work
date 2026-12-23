@@ -20,7 +20,7 @@ const ran: string[] = [];
 beforeEach(() => {
   __resetAppCommandBusForTests();
   ran.length = 0;
-  setGrammarContextProvider(() => ({ botNames: [{ id: "cooper", name: "Cooper" }] }));
+  setGrammarContextProvider(() => ({ botNames: [{ id: "scout", name: "Scout" }] }));
   // Everything could run on screen: only the chat's own filter decides.
   for (const spec of APP_COMMANDS) {
     registerAppCommandHandler(spec.id, () => {
@@ -33,7 +33,7 @@ beforeEach(() => {
 afterEach(() => __resetAppCommandBusForTests());
 
 const inChat = (phrase: string) =>
-  routeSpokenPhrase(phrase, { source: "voice", botId: "cooper", allow: isChatVoiceCommand });
+  routeSpokenPhrase(phrase, { source: "voice", botId: "scout", allow: isChatVoiceCommand });
 
 describe("voice in a bot's chat", () => {
   it.each([
@@ -91,7 +91,7 @@ describe("the window's side of a pill command", () => {
 
   it("a command the pill already gave up on is not run (it went to the brain)", async () => {
     const result = await answerPillCommand(
-      { id: "doc.new", args: {}, phrase: "сделай документ", botId: "cooper", reveal: true },
+      { id: "doc.new", args: {}, phrase: "сделай документ", botId: "scout", reveal: true },
       () => false,
     );
     expect(result).toEqual({ ok: false, reason: "timeout" });

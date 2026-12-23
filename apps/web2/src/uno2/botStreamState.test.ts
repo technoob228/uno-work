@@ -121,7 +121,7 @@ describe("botStreamState", () => {
       bursts: [
         {
           id: "burst_1",
-          bot_id: "cooper",
+          bot_id: "scout",
           title: "Аудит сайтов",
           task_ids: ["t1", "t2"],
           total: 2,
@@ -157,13 +157,13 @@ describe("botStreamState", () => {
 
   it("tracks awaiting queued replies with a 120s timeout and clears cleanly", () => {
     const t0 = 1_700_000_000_000;
-    markBotAwaitingReply("cooper", { baselineBotSeq: 5, nowMs: t0 });
-    expect(getBotAwaitingReply("cooper", t0 + 1_000)?.baselineBotSeq).toBe(5);
-    expect(getBotAwaitingReply("cooper", t0 + AWAITING_REPLY_TIMEOUT_MS + 1)).toBeNull();
+    markBotAwaitingReply("scout", { baselineBotSeq: 5, nowMs: t0 });
+    expect(getBotAwaitingReply("scout", t0 + 1_000)?.baselineBotSeq).toBe(5);
+    expect(getBotAwaitingReply("scout", t0 + AWAITING_REPLY_TIMEOUT_MS + 1)).toBeNull();
 
-    markBotAwaitingReply("cooper", { baselineBotSeq: 8, nowMs: t0 });
-    clearBotAwaitingReply("cooper");
-    expect(getBotAwaitingReply("cooper", t0 + 100)).toBeNull();
+    markBotAwaitingReply("scout", { baselineBotSeq: 8, nowMs: t0 });
+    clearBotAwaitingReply("scout");
+    expect(getBotAwaitingReply("scout", t0 + 100)).toBeNull();
   });
 
   it("deduplicates choice card question against message.text (exact, [Title] prefix, or trailing)", () => {
@@ -211,12 +211,12 @@ describe("botStreamState", () => {
       writable: true,
     });
     try {
-      writeBotDraft("cooper", "Check DNS");
+      writeBotDraft("scout", "Check DNS");
       writeBotDraft("uno", "Schedule digest");
-      expect(readBotDraft("cooper")).toBe("Check DNS");
+      expect(readBotDraft("scout")).toBe("Check DNS");
       expect(readBotDraft("uno")).toBe("Schedule digest");
-      writeBotDraft("cooper", "");
-      expect(readBotDraft("cooper")).toBe("");
+      writeBotDraft("scout", "");
+      expect(readBotDraft("scout")).toBe("");
     } finally {
       Object.defineProperty(globalThis, "window", {
         value: originalWindow,

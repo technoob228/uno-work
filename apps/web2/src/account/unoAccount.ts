@@ -43,6 +43,7 @@ import {
 import { DEMO } from "../demo/demoFlag";
 import { isWorkProxyHost } from "../hooks/useDirectMachineAddress";
 import { isWebLite } from "../lite/flag";
+import { samplesOnly } from "../uno2/sampleData";
 
 export const UNO_WORK_URL = "https://app.uno4.work";
 
@@ -50,6 +51,8 @@ export type AccountTransport = "work-proxy" | "desktop" | "none";
 
 export function accountTransport(): AccountTransport {
   if (typeof window === "undefined") return "none";
+  // `?demo=1`: made-up bots and accounts on the screen, so nothing real is read or changed.
+  if (!DEMO && samplesOnly()) return "none";
   if (window.desktopBridge?.unoAccount) return "desktop";
   // The mock (?demo=w0138) answers /_account in the page (demo/demoBoot.ts).
   if (DEMO) return "work-proxy";

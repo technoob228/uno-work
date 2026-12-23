@@ -147,7 +147,7 @@ export interface BotTelegramBinding {
   readonly dm_policy?: BotTelegramDmPolicy;
   /** Group chats the bot has been added to and whether it may work in each. */
   readonly groups?: readonly BotTelegramGroup[];
-  /** The old bot that still runs on a computer in parallel (`@cooper_helper_bot`). */
+  /** The old bot that still runs on a computer in parallel (`@old_helper_bot`). */
   readonly legacy_username?: string;
   /** Where that old bot runs (`box-395`). */
   readonly legacy_host?: string;

@@ -94,8 +94,8 @@ vi.mock("../components/preview/PreviewPaneContext", () => ({
   makeFilesTabFile: vi.fn(),
   useOptionalPreviewPane: () => ({
     openFile: panelSpies.openFile,
-    currentChatThreadId: "bot:seersite",
-    currentProjectKey: "bot:seersite",
+    currentChatThreadId: "bot:juniper",
+    currentProjectKey: "bot:juniper",
   }),
 }));
 vi.mock("../components/uno2/usePanelOpener", () => ({
@@ -158,7 +158,7 @@ describe("useOpenPinnedItem — where a click lands", () => {
   });
 
   it("opens it in the panel beside a bot", async () => {
-    await clickPin("/bots/seersite", file);
+    await clickPin("/bots/juniper", file);
     expect(panelSpies.openFile).toHaveBeenCalledTimes(1);
     expect(routerState.navigate).not.toHaveBeenCalled();
   });
@@ -174,7 +174,7 @@ describe("useOpenPinnedItem — where a click lands", () => {
     await clickPin("/", site);
     expect(panelSpies.openExternal).toHaveBeenCalledWith("https://uno.place");
     expect(panelSpies.openInPanel).not.toHaveBeenCalled();
-    await clickPin("/bots/seersite", site);
+    await clickPin("/bots/juniper", site);
     expect(panelSpies.openInPanel).toHaveBeenCalledWith({ url: "https://uno.place", name: "Uno" });
   });
 

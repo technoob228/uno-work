@@ -48,7 +48,7 @@ function client(opts: {
   const qc = new QueryClient();
   qc.setQueryData(["workspace", "myUno", "subscription"], opts.subscription ?? null);
   qc.setQueryData(["workspace", "myUno", "balance"], {
-    email: "mikhail@productera.io",
+    email: "maya@company.example",
     username: "uno_2512",
     features: opts.features ?? ["work_ai"],
   });
@@ -134,7 +134,7 @@ describe("web lite sidebar = sidebar D", () => {
     await userEvent.click(page.getByTestId("sidebar-account"));
     const menu = page.getByTestId("sidebar-account-menu");
     await expect.element(menu).toBeVisible();
-    await expect.element(menu).toHaveTextContent("mikhail@productera.io");
+    await expect.element(menu).toHaveTextContent("maya@company.example");
     await expect.element(menu).toHaveTextContent("Free");
     for (const item of [
       "Plan & billing",

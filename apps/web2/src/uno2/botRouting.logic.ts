@@ -6,7 +6,7 @@
  * Where each model runs is not a choice here: it follows from the AI the
  * account has connected (a personal Claude or Gemini plan, else Uno AI) and
  * decides the rule's `executor` (`native_harness` on a personal plan, else
- * `spark`). Every other rule a bot already had (Cooper's "UI work → deep") is
+ * `spark`). Every other rule a bot already had ("UI work → deep") is
  * kept as it is and shown in Advanced; Sonnet anywhere is raised to Opus.
  *
  * Pure: no React, no I/O.

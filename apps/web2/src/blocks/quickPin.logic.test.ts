@@ -6,9 +6,9 @@ const docs = {
   id: "docs",
   label: "Bot docs",
   rows: Array.from({ length: 7 }, (_, index) => ({
-    op: { kind: "doc" as const, bot_id: "cooper", doc_id: `d${index}` },
+    op: { kind: "doc" as const, bot_id: "scout", doc_id: `d${index}` },
     title: `Plan ${index}`,
-    where: "Cooper",
+    where: "Scout",
   })),
 };
 const sites = {

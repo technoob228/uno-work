@@ -23,7 +23,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 const mockVisibleComputers: ConnectedComputer[] = [
   {
-    id: "env-box-395",
+    id: "env-box-142",
     name: "uno-work",
     kind: "cloud_vm",
     status: "online",
@@ -31,8 +31,8 @@ const mockVisibleComputers: ConnectedComputer[] = [
     serverVersion: "0.0.210",
     detail: "Cloud",
     capabilities: ["exec", "files"],
-    environmentId: "env-box-395",
-    boxId: 395,
+    environmentId: "env-box-142",
+    boxId: 142,
     source: "daemon",
   },
   {
@@ -68,8 +68,8 @@ const {
 } = await import("./BotSettingsChoices");
 
 const BASE_BOT: BotProfile = {
-  id: "cooper",
-  name: "Cooper",
+  id: "scout",
+  name: "Scout",
   emoji: "🧭",
   role: "Tech Lead",
   projects: ["uno-project"],

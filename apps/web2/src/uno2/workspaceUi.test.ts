@@ -124,8 +124,8 @@ describe("workspaceUiModel", () => {
     const widget = widgetBlockId("env:Mac mini", "pult/дашборд");
     expect(widget).toMatch(/^[a-zA-Z0-9_.:-]+$/);
     expect(parseWidgetBlockId(widget)).toEqual({ envId: "env:Mac mini", appId: "pult/дашборд" });
-    const doc = botDocBlockId("cooper", "doc_1.md");
-    expect(parseBotDocBlockId(doc)).toEqual({ botId: "cooper", docId: "doc_1.md" });
+    const doc = botDocBlockId("scout", "doc_1.md");
+    expect(parseBotDocBlockId(doc)).toEqual({ botId: "scout", docId: "doc_1.md" });
     expect(parseBotDocBlockId("doc:plan")).toEqual({ botId: null, docId: "plan" });
     expect(parseWidgetBlockId("bots")).toBeNull();
     expect(sidebarWidgetHeight("s")).toBe(112);
@@ -310,10 +310,10 @@ describe("workspaceUiStore", () => {
   });
 
   it("shows a bot's change banner until it is closed", async () => {
-    await getSharedFluidBotsClient().sendMessage("cooper", { text: "Make my sidebar tinted" });
+    await getSharedFluidBotsClient().sendMessage("scout", { text: "Make my sidebar tinted" });
     await useWorkspaceUiStore.getState().refreshWorkspaceUI();
     const banner = selectWorkspaceChangeBanner(useWorkspaceUiStore.getState());
-    expect(banner).toMatchObject({ kind: "bot", label: "Cooper" });
+    expect(banner).toMatchObject({ kind: "bot", label: "Scout" });
     useWorkspaceUiStore.getState().dismissChangeBanner();
     expect(selectWorkspaceChangeBanner(useWorkspaceUiStore.getState())).toBeNull();
   });
@@ -352,14 +352,14 @@ describe("pinned items (model)", () => {
     ).toMatchObject({ label: "uno.place/changelog", url: "https://uno.place/changelog" });
     expect(
       normalizePinnedItem(
-        { kind: "doc", bot_id: "cooper", doc_id: "doc_plan", env_id: "e", id: "d" },
+        { kind: "doc", bot_id: "scout", doc_id: "doc_plan", env_id: "e", id: "d" },
         AT,
       ),
     ).toEqual({
       id: "d",
       kind: "doc",
       label: "doc_plan",
-      bot_id: "cooper",
+      bot_id: "scout",
       doc_id: "doc_plan",
       created_at: AT,
     });
@@ -370,7 +370,7 @@ describe("pinned items (model)", () => {
     expect(normalizePinnedItem({ kind: "file", path: "/" + "a".repeat(600) })).toBeNull();
     expect(normalizePinnedItem({ kind: "site", url: "javascript:alert(1)" })).toBeNull();
     expect(normalizePinnedItem({ kind: "site" })).toBeNull();
-    expect(normalizePinnedItem({ kind: "doc", bot_id: "cooper" })).toBeNull();
+    expect(normalizePinnedItem({ kind: "doc", bot_id: "scout" })).toBeNull();
     expect(normalizePinnedItem({ kind: "app" })).toBeNull();
     expect(normalizePinnedItem({ kind: "widget", path: "/x" })).toBeNull();
     expect(normalizePinnedItem({ kind: "file", path: "/x", pinned_by: "admin" })?.pinned_by).toBe(
@@ -380,8 +380,8 @@ describe("pinned items (model)", () => {
 
   it("keys targets like the service and dedupes by id and by target", () => {
     expect(pinnedItemTargetKey({ kind: "folder", path: "/srv/app/" })).toBe("folder:/srv/app");
-    expect(pinnedItemTargetKey({ kind: "doc", bot_id: "cooper", doc_id: "d1" })).toBe(
-      "doc:cooper:d1",
+    expect(pinnedItemTargetKey({ kind: "doc", bot_id: "scout", doc_id: "d1" })).toBe(
+      "doc:scout:d1",
     );
     expect(pinnedItemTargetKey({ kind: "doc", doc_id: "d1" })).toBe("doc:d1");
     expect(pinnedItemTargetKey({ kind: "app", url: "/apps/x" })).toBe("app:/apps/x");
@@ -484,7 +484,7 @@ describe("pinned items (model)", () => {
   it("restores pins with an undo snapshot and keeps them in the normalized cache", () => {
     const base = createDefaultWorkspaceUI(AT);
     const pinned = applyWorkspaceUIPatch(base, {
-      pin_item: { kind: "doc", bot_id: "cooper", doc_id: "doc_plan", id: "d1" },
+      pin_item: { kind: "doc", bot_id: "scout", doc_id: "doc_plan", id: "d1" },
     }).ui;
     const cleared = applyWorkspaceUIPatch(pinned, { unpin_item_id: "d1" }).ui;
     const restored = restoreWorkspaceUI(cleared, pinned, { canUndo: false, now: AT });
@@ -602,7 +602,7 @@ describe("pinned items (store)", () => {
   });
 
   it("lets the demo bot pin on request", async () => {
-    await getSharedFluidBotsClient().sendMessage("cooper", { text: "pin https://uno.place/docs" });
+    await getSharedFluidBotsClient().sendMessage("scout", { text: "pin https://uno.place/docs" });
     await useWorkspaceUiStore.getState().refreshWorkspaceUI();
     expect(useWorkspaceUiStore.getState().ui.pinned_items).toMatchObject([
       { kind: "site", url: "https://uno.place/docs", pinned_by: "bot" },

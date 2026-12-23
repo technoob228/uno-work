@@ -7,6 +7,7 @@
  */
 import type { ParsedLocation } from "@tanstack/react-router";
 import { create } from "zustand";
+import { ownStorage } from "../uno2/ownStorage";
 
 export type DesktopTabKind = "thread" | "app" | "file" | "files";
 
@@ -171,7 +172,7 @@ export function closeTab(
 
 function readTabs(): DesktopTab[] {
   try {
-    const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]") as unknown;
+    const raw = JSON.parse(ownStorage()?.getItem(STORAGE_KEY) ?? "[]") as unknown;
     return Array.isArray(raw)
       ? raw.filter(
           (entry): entry is DesktopTab =>
@@ -195,7 +196,7 @@ export const useDesktopTabsStore = create<DesktopTabsState>((set) => ({
   tabs: typeof window === "undefined" ? [] : readTabs(),
   setTabs: (tabs) => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tabs));
+      ownStorage()?.setItem(STORAGE_KEY, JSON.stringify(tabs));
     } catch {
       // private mode
     }

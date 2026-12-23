@@ -8,6 +8,8 @@
  * Layer 2 (async): IndexedDB (`uno-work-drafts-v1`) for drafts of any size
  * up to 10 MB. Confirmed saves prune both layers automatically.
  */
+import { ownStorage } from "../uno2/ownStorage";
+import { samplesOnly } from "../uno2/sampleData";
 
 export const DRAFT_STORAGE_PREFIX = "uno:draft:v1:";
 export const SYNC_MIRROR_MAX_CHARS = 100_000;
@@ -34,9 +36,16 @@ export function fsDocId(environmentId: string, path: string): string {
   return `${environmentId}::${path}`;
 }
 
+const BOT_DOC_PREFIX = "botDoc::";
+
 /** Canonical buffer & draft key for a BotDoc. */
 export function botDocId(botId: string, docId: string): string {
-  return `botDoc::${botId}::${docId}`;
+  return `${BOT_DOC_PREFIX}${botId}::${docId}`;
+}
+
+/** `?demo=1`: a doc of a sample bot; its draft lives as long as the tab. */
+function isSampleDoc(docId: string): boolean {
+  return samplesOnly() && docId.startsWith(BOT_DOC_PREFIX);
 }
 
 /** Fast deterministic 64-bit content fingerprint (FNV-1a dual-lane + length). */
@@ -79,6 +88,11 @@ function getLocalStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+/** A file's draft is the person's own in any tab; a bot doc's goes with its bot. */
+function storageOf(docId: string): Storage | null {
+  return docId.startsWith(BOT_DOC_PREFIX) ? ownStorage() : getLocalStorage();
 }
 
 function storageKey(docId: string): string {
@@ -176,7 +190,7 @@ function compactRecordForLocal(record: DraftRecord): DraftRecord {
  * Returns true if the draft was synchronously persisted to localStorage.
  */
 export function writeDraftSync(record: DraftRecord): boolean {
-  const storage = getLocalStorage();
+  const storage = storageOf(record.docId);
   if (!storage) return false;
   const key = storageKey(record.docId);
   if (record.content.length > SYNC_MIRROR_MAX_CHARS) {
@@ -210,7 +224,7 @@ export function writeDraftSync(record: DraftRecord): boolean {
 
 /** Synchronous read from `localStorage` mirror (zero-flicker mount restore). */
 export function readDraftSync(docId: string): DraftRecord | null {
-  const storage = getLocalStorage();
+  const storage = storageOf(docId);
   if (!storage) return null;
   try {
     return parseDraftRecord(storage.getItem(storageKey(docId)));
@@ -221,7 +235,7 @@ export function readDraftSync(docId: string): DraftRecord | null {
 
 /** Synchronously removes the `localStorage` mirror for a docId. */
 export function deleteDraftSync(docId: string): void {
-  const storage = getLocalStorage();
+  const storage = storageOf(docId);
   if (!storage) return;
   try {
     storage.removeItem(storageKey(docId));
@@ -347,7 +361,7 @@ function idbGetAll(db: IDBDatabase): Promise<DraftRecord[]> {
 /** Write draft to both sync localStorage mirror (if <= 100 KB) and IndexedDB. */
 export async function writeDraft(record: DraftRecord): Promise<void> {
   writeDraftSync(record);
-  if (record.content.length > IDB_MAX_CHARS) return;
+  if (record.content.length > IDB_MAX_CHARS || isSampleDoc(record.docId)) return;
   const db = await openDraftDb();
   if (!db) return;
   const stored: DraftRecord = {
@@ -367,6 +381,7 @@ export async function writeDraft(record: DraftRecord): Promise<void> {
 /** Read the newest draft across localStorage mirror and IndexedDB. */
 export async function readDraft(docId: string): Promise<DraftRecord | null> {
   const local = readDraftSync(docId);
+  if (isSampleDoc(docId)) return local;
   const db = await openDraftDb();
   const idb = db ? await idbGet(db, docId) : null;
   if (!local) return idb;
@@ -377,6 +392,7 @@ export async function readDraft(docId: string): Promise<DraftRecord | null> {
 /** Prune draft from both localStorage mirror and IndexedDB (called on confirmed save). */
 export async function deleteDraft(docId: string): Promise<void> {
   deleteDraftSync(docId);
+  if (isSampleDoc(docId)) return;
   const db = await openDraftDb();
   if (!db) return;
   await idbDelete(db, docId);

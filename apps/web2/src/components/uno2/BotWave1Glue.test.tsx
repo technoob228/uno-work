@@ -39,7 +39,7 @@ const SIDE_STRIPE_RE = /border-l-[2-9]|border-s-[2-9]|border-r-[2-9]|shadow-\[in
 
 const makeTask = (id: string, status: BotTask["status"], extra?: Partial<BotTask>): BotTask => ({
   id,
-  bot_id: "cooper",
+  bot_id: "scout",
   title: `Slice ${id}`,
   mode: "focused",
   status,
@@ -149,7 +149,7 @@ describe("Wave 1 UI Glue", () => {
         },
       }),
     ];
-    const rows = groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: slices });
+    const rows = groupTasks([{ id: "scout", name: "Scout" } as BotProfile], { scout: slices });
     expect(rows).toHaveLength(1);
     expect(describeTaskLine(rows, [])).toEqual({
       text: "Working on: Аудит 6 сервисов (4 of 6 parts done)",
@@ -159,8 +159,8 @@ describe("Wave 1 UI Glue", () => {
     const cardHtml = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
         <BotBurstRowCard
-          botId="cooper"
-          botName="Cooper"
+          botId="scout"
+          botName="Scout"
           botEmoji="🧭"
           showBot
           burst={{
@@ -187,7 +187,7 @@ describe("Wave 1 UI Glue", () => {
 
     // The line under the message box counts the six parts as one job, in one button.
     const lineHtml = renderToStaticMarkup(
-      <BotTaskLine botId="cooper" now={rows} shown={null} onOpen={() => undefined} />,
+      <BotTaskLine botId="scout" now={rows} shown={null} onOpen={() => undefined} />,
     );
     expect(lineHtml).toContain("Working on: Аудит 6 сервисов (4 of 6 parts done)");
     expect(lineHtml.match(/<button/g)?.length).toBe(1);
@@ -198,8 +198,8 @@ describe("Wave 1 UI Glue", () => {
     const demo = createDemoFluidBotsStore();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
-    queryClient.setQueryData(uno2QueryKeys.botTasks("cooper"), []);
-    queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), {
+    queryClient.setQueryData(uno2QueryKeys.botTasks("scout"), []);
+    queryClient.setQueryData(uno2QueryKeys.botStream("scout"), {
       active_tasks: [],
       live_interim: {
         text: "Ищу свежие цифры по Stripe (~15–25 сек).",
@@ -222,7 +222,7 @@ describe("Wave 1 UI Glue", () => {
     });
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
-        <FluidBotView botId="cooper" />
+        <FluidBotView botId="scout" />
       </QueryClientProvider>,
     );
     expect(html).toContain('data-testid="bot-live-interim"');

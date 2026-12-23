@@ -745,7 +745,7 @@ function SortableBlock(props: {
           (block.type === "bots" || block.type === "apps" || block.type === "pinned") &&
             "[&>section>div:first-child]:hidden",
           block.type === "threads" && "[&>div>div:first-child]:hidden",
-          // Show up to ~5 bots without clipping Seersite; cap only genuinely long lists.
+          // Show up to ~5 bots without clipping the last; cap only genuinely long lists.
           longList &&
             "max-h-48 overflow-hidden [mask-image:linear-gradient(to_bottom,black_82%,transparent)]",
         )}
@@ -975,7 +975,7 @@ function BlockCatalogPanel(props: { readonly left?: string | undefined }) {
   }, [setOpen]);
 
   const defaultBotId = resolveDefaultBotId(bots, readLastBotId()) ?? DEFAULT_BOT_ID;
-  const defaultBotName = bots.find((bot) => bot.id === defaultBotId)?.name ?? "Cooper";
+  const defaultBotName = bots.find((bot) => bot.id === defaultBotId)?.name ?? "your bot";
   const at = insertIndex(sidebar);
   const has = (id: string) => sidebar.some((block) => block.id === id);
 

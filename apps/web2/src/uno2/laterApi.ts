@@ -21,6 +21,7 @@ import {
 } from "./laterList.logic";
 import type { BotMessage, BotProfile } from "./types";
 import { uno2QueryKeys } from "./useUno2Data";
+import { ownStorage } from "./ownStorage";
 
 const LATER_ALL = ["uno2", "bots", "all-later"] as const;
 
@@ -125,9 +126,9 @@ export const LATER_SINCE_STORAGE_KEY = "uno-work:later:since";
 /** When this device began to fill Later: the first start of a version that does. */
 export function laterCaptureSince(now: number): number {
   try {
-    const saved = Number(window.localStorage.getItem(LATER_SINCE_STORAGE_KEY));
+    const saved = Number(ownStorage()?.getItem(LATER_SINCE_STORAGE_KEY));
     if (Number.isFinite(saved) && saved > 0) return saved;
-    window.localStorage.setItem(LATER_SINCE_STORAGE_KEY, String(now));
+    ownStorage()?.setItem(LATER_SINCE_STORAGE_KEY, String(now));
   } catch {
     // Storage is off: this start of the app is the beginning.
   }

@@ -69,31 +69,31 @@ function deps(over: { readStream?: Mock<Deps["readStream"]>; post?: Mock<Deps["p
 
 describe("messages the connection swallowed", () => {
   it("go out by themselves, one at a time and in order", async () => {
-    keepUnsentMessage("cooper", waiting("a", "first"));
-    keepUnsentMessage("cooper", waiting("b", "second"));
+    keepUnsentMessage("scout", waiting("a", "first"));
+    keepUnsentMessage("scout", waiting("b", "second"));
     const d = deps();
     const tries = new Map();
     await resendWaiting(d, tries);
     await resendWaiting(d, tries);
     await resendWaiting(d, tries);
     expect(d.post.mock.calls).toEqual([
-      ["cooper", "first", "a"],
-      ["cooper", "second", "b"],
+      ["scout", "first", "a"],
+      ["scout", "second", "b"],
     ]);
-    expect(readUnsentMessages("cooper")).toEqual([]);
+    expect(readUnsentMessages("scout")).toEqual([]);
   });
 
   it("never go twice: one that arrived without its answer is only taken off the list", async () => {
-    keepUnsentMessage("cooper", waiting("a", "first"));
+    keepUnsentMessage("scout", waiting("a", "first"));
     const d = deps({ readStream: vi.fn(async () => stream(["first"])) });
     await resendWaiting(d, new Map());
     expect(d.post).not.toHaveBeenCalled();
     expect(d.onLanded).toHaveBeenCalledOnce();
-    expect(readUnsentMessages("cooper")).toEqual([]);
+    expect(readUnsentMessages("scout")).toEqual([]);
   });
 
   it("wait while the conversation can't be read, and are tried less and less often", async () => {
-    keepUnsentMessage("cooper", waiting("a", "first"));
+    keepUnsentMessage("scout", waiting("a", "first"));
     const d = deps({ readStream: vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))) });
     const tries = new Map();
     for (let second = 0; second < 60; second += 1) {
@@ -102,16 +102,16 @@ describe("messages the connection swallowed", () => {
     }
     expect(d.post).not.toHaveBeenCalled();
     expect(d.readStream.mock.calls.length).toBeLessThan(6);
-    expect(readUnsentMessages("cooper")).toHaveLength(1);
+    expect(readUnsentMessages("scout")).toHaveLength(1);
   });
 
   it("are left to the person when old, refused in words, or never marked for it", async () => {
-    keepUnsentMessage("cooper", waiting("a", "yesterday's words"));
+    keepUnsentMessage("scout", waiting("a", "yesterday's words"));
     const old = deps();
     old.wait(RESEND_FOR_MS);
     await resendWaiting(old, new Map(), true);
     expect(old.post).not.toHaveBeenCalled();
-    expect(readUnsentMessages("cooper")[0]?.retry).toBe(false);
+    expect(readUnsentMessages("scout")[0]?.retry).toBe(false);
 
     keepUnsentMessage("halo", waiting("b", "no money"));
     const refused = deps({
@@ -126,9 +126,9 @@ describe("messages the connection swallowed", () => {
   });
 
   it("go from the bot's chat when it is on screen", async () => {
-    keepUnsentMessage("cooper", waiting("a", "first"));
+    keepUnsentMessage("scout", waiting("a", "first"));
     const resend = vi.fn();
-    const stop = registerChatResend("cooper", resend);
+    const stop = registerChatResend("scout", resend);
     const d = deps();
     await resendWaiting(d, new Map());
     stop();
@@ -139,7 +139,7 @@ describe("messages the connection swallowed", () => {
   it("cut off by a reload may still arrive: looked for first, sent only when it didn't", async () => {
     const left = { ...waiting("a", "first"), leftAt: T0 + 5_000 };
     const reloaded = () =>
-      sessionStorage.setItem("uno2:unsent-messages:cooper", JSON.stringify([left]));
+      sessionStorage.setItem("uno2:unsent-messages:scout", JSON.stringify([left]));
     const look = async (d: ReturnType<typeof deps>, seconds: number) => {
       const tries = new Map();
       for (let second = 0; second < seconds; second += 1) {
@@ -156,39 +156,39 @@ describe("messages the connection swallowed", () => {
     });
     await look(slow, 30);
     expect(slow.post).not.toHaveBeenCalled();
-    expect(readUnsentMessages("cooper")).toEqual([]);
+    expect(readUnsentMessages("scout")).toEqual([]);
 
     // It never left the computer.
     reloaded();
     const lost = deps();
     await look(lost, 14);
     expect(lost.post).not.toHaveBeenCalled();
-    expect(readUnsentMessages("cooper")[0]?.leftAt).toBe(left.leftAt);
+    expect(readUnsentMessages("scout")[0]?.leftAt).toBe(left.leftAt);
     lost.wait(1_000);
     await look(lost, 5);
     expect(lost.post).toHaveBeenCalledOnce();
   });
 
   it("are handed to the next window when this one closes", async () => {
-    keepWhileSending("cooper", waiting("a", "first"));
+    keepWhileSending("scout", waiting("a", "first"));
     leaveUnsentMessages();
     sessionStorage.clear();
     vi.resetModules();
     const next = await import("./unsentBotMessages");
     next.takeLeftUnsentMessages();
-    expect(next.readUnsentMessages("cooper").map((item) => item.text)).toEqual(["first"]);
+    expect(next.readUnsentMessages("scout").map((item) => item.text)).toEqual(["first"]);
     // Only once.
     sessionStorage.clear();
     takeLeftUnsentMessages();
-    expect(readUnsentMessages("cooper")).toEqual([]);
+    expect(readUnsentMessages("scout")).toEqual([]);
   });
 
   it("of two windows closed together are both handed on", async () => {
     // The app quits: every window leaves its own, one after another.
-    keepWhileSending("cooper", waiting("a", "from the main window"));
+    keepWhileSending("scout", waiting("a", "from the main window"));
     leaveUnsentMessages();
     sessionStorage.clear();
-    keepWhileSending("cooper", waiting("b", "from the small one"));
+    keepWhileSending("scout", waiting("b", "from the small one"));
     keepWhileSending("halo", waiting("c", "to another bot"));
     leaveUnsentMessages();
     // Leaving twice (a reload, then the close) doesn't double anything.
@@ -198,7 +198,7 @@ describe("messages the connection swallowed", () => {
     vi.resetModules();
     const next = await import("./unsentBotMessages");
     next.takeLeftUnsentMessages();
-    expect(next.readUnsentMessages("cooper").map((item) => item.id)).toEqual(["a", "b"]);
+    expect(next.readUnsentMessages("scout").map((item) => item.id)).toEqual(["a", "b"]);
     expect(next.readUnsentMessages("halo").map((item) => item.id)).toEqual(["c"]);
   });
 

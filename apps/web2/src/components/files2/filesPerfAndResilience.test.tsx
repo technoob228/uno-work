@@ -617,14 +617,14 @@ describe("Files 2.0 returnToPanel scope, Quick Look guard, and FileViewer resili
     expect(
       resolveReturnToPanelTarget(
         {
-          pathname: "/bots/cooper",
+          pathname: "/bots/scout",
           environmentId: hoisted.primaryEnvId,
           threadId: null,
         },
         "__no_project__",
       ),
     ).toEqual({
-      target: { projectKey: "__no_project__", threadId: "bot:cooper" },
+      target: { projectKey: "__no_project__", threadId: "bot:scout" },
       scope: "chat",
     });
 

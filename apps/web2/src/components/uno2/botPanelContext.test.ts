@@ -6,7 +6,7 @@ import { ACTIVE_PANEL_EXCERPT_LIMIT, buildActivePanelContext } from "./botPanelC
 
 const DOC: BotDoc = {
   id: "doc_launch_plan",
-  bot_id: "cooper",
+  bot_id: "scout",
   title: "Launch Plan.md",
   kind: "markdown",
   content: "# Launch\n\n- [ ] DNS",

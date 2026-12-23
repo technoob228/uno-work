@@ -28,7 +28,7 @@ const ENV = "env-1" as EnvironmentId;
 
 const DOC = makeBotDocFile({
   id: "doc_launch_plan",
-  bot_id: "cooper",
+  bot_id: "scout",
   title: "Launch Plan.md",
   kind: "markdown",
   content: "# Plan",
@@ -58,7 +58,7 @@ describe("pinTargetOfPreviewFile", () => {
   it("pins a bot's doc by bot and doc id", () => {
     expect(pinTargetOfPreviewFile(DOC)).toEqual({
       kind: "doc",
-      bot_id: "cooper",
+      bot_id: "scout",
       doc_id: "doc_launch_plan",
       label: "Launch Plan.md",
     });
@@ -149,7 +149,7 @@ describe("PreviewPinButton", () => {
         id: "p1",
         kind: "doc",
         label: "Launch Plan.md",
-        bot_id: "cooper",
+        bot_id: "scout",
         doc_id: "doc_launch_plan",
         created_at: "x",
       },

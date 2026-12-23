@@ -27,6 +27,7 @@ import {
 import { redactSecrets } from "@t3tools/shared/jarvisShellPolicy";
 
 import { isActiveBotTask } from "../../uno2/fluidBotsClient";
+import { samplesOnly } from "../../uno2/sampleData";
 import type {
   AccountSharedBoard,
   BotActivePanelContext,
@@ -37,6 +38,7 @@ import type {
   BotTask,
   ConnectedComputer,
 } from "../../uno2/types";
+import { ownStorage } from "../../uno2/ownStorage";
 
 export interface JarvisContextBot {
   readonly id: string;
@@ -129,7 +131,7 @@ const MAX_PERSISTED_TURNS = 16;
 export function readPersistedJarvisTurns(botId: string | null): readonly JarvisContextTurn[] {
   if (!botId || typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(`${JARVIS_TURNS_STORAGE_PREFIX}${botId}`);
+    const raw = ownStorage()?.getItem(`${JARVIS_TURNS_STORAGE_PREFIX}${botId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -159,7 +161,7 @@ export function writePersistedJarvisTurns(
 ): void {
   if (!botId || typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(
+    ownStorage()?.setItem(
       `${JARVIS_TURNS_STORAGE_PREFIX}${botId}`,
       JSON.stringify(turns.slice(-MAX_PERSISTED_TURNS)),
     );
@@ -491,7 +493,7 @@ export function readActionJournal(botId: string | null): readonly string[] {
   if (!botId || typeof window === "undefined") return [];
   try {
     const parsed = JSON.parse(
-      window.localStorage.getItem(`${JOURNAL_STORAGE_PREFIX}${botId}`) ?? "[]",
+      ownStorage()?.getItem(`${JOURNAL_STORAGE_PREFIX}${botId}`) ?? "[]",
     ) as unknown;
     return Array.isArray(parsed)
       ? parsed.filter((line): line is string => typeof line === "string").slice(-MAX_JOURNAL_LINES)
@@ -513,7 +515,7 @@ export function appendActionJournal(
     ...lines.map((line) => `${stamp} ${redactSecrets(line).slice(0, 240)}`),
   ].slice(-MAX_JOURNAL_LINES);
   try {
-    window.localStorage.setItem(`${JOURNAL_STORAGE_PREFIX}${botId}`, JSON.stringify(next));
+    ownStorage()?.setItem(`${JOURNAL_STORAGE_PREFIX}${botId}`, JSON.stringify(next));
   } catch {
     // ignore quota errors
   }
@@ -612,6 +614,10 @@ export interface JarvisVisualResult {
   readonly model?: string;
 }
 
+/** `?demo=1`: the Quick Bar's live model would get, and spend on, the person's own account. */
+const SAMPLES_DONT_ASK_LINE =
+  "These are sample bots. Open Uno without ?demo=1 in the address to ask your own.";
+
 export async function requestJarvisVisual(
   input: {
     readonly kind: "image" | "html" | "diagram";
@@ -621,6 +627,7 @@ export async function requestJarvisVisual(
   },
   signal?: AbortSignal,
 ): Promise<JarvisVisualResult> {
+  if (samplesOnly()) throw new Error(SAMPLES_DONT_ASK_LINE);
   const response = await fetch("/api/uno/jarvis/visual", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -681,6 +688,7 @@ export async function streamJarvisRequest(
   } = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<JarvisStreamResult> {
+  if (samplesOnly()) throw new JarvisStreamError(SAMPLES_DONT_ASK_LINE, "samples");
   const startedAt = Date.now();
   const response = await fetchImpl("/api/uno/jarvis/stream", {
     method: "POST",

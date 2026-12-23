@@ -26,6 +26,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { isElectron } from "../env";
 import { isMacPlatform } from "../lib/utils";
+import { samplesOnly } from "./sampleData";
 import type { BotProfile } from "./types";
 
 export const SUMMON_STATE_QUERY_KEY = ["desktop", "summon-state"] as const;
@@ -93,7 +94,12 @@ export function updateSummonShortcutsInQueue(
     const freshState = await bridge.getState();
     const nextConfig = updater(freshState.shortcuts);
     if (!nextConfig) return freshState;
-    return bridge.setShortcuts(nextConfig);
+    // `?demo=1`: a key for a sample bot would stay on this Mac for a bot that isn't there.
+    return bridge.setShortcuts(
+      samplesOnly()
+        ? { ...nextConfig, botShortcuts: freshState.shortcuts.botShortcuts }
+        : nextConfig,
+    );
   }, options);
 }
 

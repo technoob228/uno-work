@@ -61,6 +61,7 @@ import { getSharedAISourcesClient } from "./aiSourcesClient";
 import { useHiddenCloudSessionEnvironmentIds } from "./cloudSessionSignIns";
 import type { AISourceModel, BotProfile } from "./types";
 import { useAISources, useBotMutations, useConnectedComputers } from "./useUno2Data";
+import { ownStorage } from "./ownStorage";
 
 // ── What the person has ──────────────────────────────────────────────────────
 
@@ -321,7 +322,7 @@ export const ACCOUNT_AI_PREFS_KEY = "uno2.aiPrefs.v1";
 
 function readPrefs(): AccountAiPrefs {
   try {
-    const raw = globalThis.localStorage?.getItem(ACCOUNT_AI_PREFS_KEY);
+    const raw = ownStorage()?.getItem(ACCOUNT_AI_PREFS_KEY);
     const parsed = raw ? (JSON.parse(raw) as Partial<AccountAiPrefs>) : null;
     if (!parsed) return DEFAULT_ACCOUNT_AI_PREFS;
     const mode: JuggleMode =
@@ -346,7 +347,7 @@ export const useAccountAiPrefsStore = create<AccountAiPrefsState>((set) => ({
   prefs: readPrefs(),
   set: (next) => {
     try {
-      globalThis.localStorage?.setItem(ACCOUNT_AI_PREFS_KEY, JSON.stringify(next));
+      ownStorage()?.setItem(ACCOUNT_AI_PREFS_KEY, JSON.stringify(next));
     } catch {
       // Private mode: kept for this tab only.
     }

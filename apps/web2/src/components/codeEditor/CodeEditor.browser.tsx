@@ -169,9 +169,9 @@ describe("Home's bot chips: the second click opens the chat", () => {
   });
 
   function renderHome() {
-    writeLastBotId("cooper");
+    writeLastBotId("scout");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(uno2QueryKeys.bots, [bot("cooper", "Cooper"), bot("mia", "Mia")]);
+    client.setQueryData(uno2QueryKeys.bots, [bot("scout", "Scout"), bot("mia", "Mia")]);
     return render(
       withQueries(
         <HomeUniversalComposer
@@ -206,10 +206,10 @@ describe("Home's bot chips: the second click opens the chat", () => {
 
   it("opens the picked bot's chat with Enter", async () => {
     renderHome();
-    const cooper = page.getByRole("button", { name: "Cooper" });
-    await expect.element(cooper).toHaveAttribute("aria-current", "true");
-    (cooper.element() as HTMLButtonElement).focus();
+    const scout = page.getByRole("button", { name: "Scout" });
+    await expect.element(scout).toHaveAttribute("aria-current", "true");
+    (scout.element() as HTMLButtonElement).focus();
     await userEvent.keyboard("{Enter}");
-    expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "cooper" } });
+    expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "scout" } });
   });
 });

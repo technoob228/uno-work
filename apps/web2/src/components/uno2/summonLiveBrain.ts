@@ -6,13 +6,12 @@
  *
  * @module components/uno2/summonLiveBrain
  */
+import { ownStorage } from "../../uno2/ownStorage";
 
 export const LIVE_BRAIN_STORAGE_KEY = "uno-work:summon:live-brain";
 
 export function isSummonLiveBrainOn(
-  storage: Pick<Storage, "getItem"> | null = typeof localStorage === "undefined"
-    ? null
-    : localStorage,
+  storage: Pick<Storage, "getItem"> | null = ownStorage(),
 ): boolean {
   try {
     return storage?.getItem(LIVE_BRAIN_STORAGE_KEY) === "1";

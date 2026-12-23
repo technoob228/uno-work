@@ -1,5 +1,5 @@
 /**
- * A finished task shows its result first (Misha, 23.12): the task of the live
+ * A finished task shows its result first: the task of the live
  * clip, two espresso machines compared in five lines with six sources.
  */
 import "../../index.css";

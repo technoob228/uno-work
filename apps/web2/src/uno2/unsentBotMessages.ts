@@ -7,6 +7,7 @@
  * @module uno2/unsentBotMessages
  */
 import type { OptimisticUserMessage } from "./botStreamState";
+import { ownStorage } from "./ownStorage";
 
 export interface UnsentBotMessage extends OptimisticUserMessage {
   readonly notSent: true;
@@ -101,7 +102,8 @@ export function readWaitingMessages(): readonly {
 
 function botsWithUnsent(): readonly string[] {
   try {
-    const storage = globalThis.sessionStorage;
+    const storage = ownStorage("sessionStorage");
+    if (!storage) return [];
     return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "")
       .filter((key) => key.startsWith(KEY_PREFIX))
       .map((key) => key.slice(KEY_PREFIX.length));
@@ -112,8 +114,8 @@ function botsWithUnsent(): readonly string[] {
 
 function write(botId: string, messages: readonly UnsentBotMessage[]) {
   try {
-    if (messages.length === 0) globalThis.sessionStorage?.removeItem(KEY_PREFIX + botId);
-    else globalThis.sessionStorage?.setItem(KEY_PREFIX + botId, JSON.stringify(messages));
+    if (messages.length === 0) ownStorage("sessionStorage")?.removeItem(KEY_PREFIX + botId);
+    else ownStorage("sessionStorage")?.setItem(KEY_PREFIX + botId, JSON.stringify(messages));
   } catch {
     // Private mode or a full disk: kept on screen only.
   }
@@ -130,7 +132,7 @@ function parse(raw: string | null | undefined): readonly UnsentBotMessage[] {
 
 function stored(botId: string): readonly UnsentBotMessage[] {
   try {
-    return parse(globalThis.sessionStorage?.getItem(KEY_PREFIX + botId));
+    return parse(ownStorage("sessionStorage")?.getItem(KEY_PREFIX + botId));
   } catch {
     return [];
   }
@@ -169,7 +171,7 @@ export function dropUnsentMessage(botId: string, id: string): void {
 
 function readLeft(): Record<string, readonly UnsentBotMessage[]> {
   try {
-    const left = JSON.parse(globalThis.localStorage?.getItem(LEFT_KEY) ?? "{}") as object;
+    const left = JSON.parse(ownStorage()?.getItem(LEFT_KEY) ?? "{}") as object;
     return Object.fromEntries(
       Object.entries(left).map(([botId, messages]) => [botId, parse(JSON.stringify(messages))]),
     );
@@ -193,7 +195,7 @@ export function leaveUnsentMessages(): void {
     left[botId] = [...(left[botId] ?? []).filter((entry) => !ids.has(entry.id)), ...messages];
   }
   try {
-    globalThis.localStorage?.setItem(LEFT_KEY, JSON.stringify(left));
+    ownStorage()?.setItem(LEFT_KEY, JSON.stringify(left));
   } catch {
     // Private mode or a full disk: this window's own memory of them is what there is.
   }
@@ -203,7 +205,7 @@ export function leaveUnsentMessages(): void {
 export function takeLeftUnsentMessages(): void {
   const left = readLeft();
   try {
-    globalThis.localStorage?.removeItem(LEFT_KEY);
+    ownStorage()?.removeItem(LEFT_KEY);
   } catch {
     // Not writable: nothing was left there either.
   }

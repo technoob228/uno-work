@@ -49,6 +49,7 @@ import {
   setBlockHidden,
   type WorkspaceSurface,
 } from "./workspaceUiModel";
+import { ownStorage } from "./ownStorage";
 
 export const WORKSPACE_UI_CACHE_KEY = "uno-work:workspace-ui:v1";
 export const WORKSPACE_UI_BANNER_KEY = "uno-work:workspace-ui:banner-dismissed:v1";
@@ -116,14 +117,6 @@ export interface WorkspaceUiState extends Persisted {
 
 // ── Cache ────────────────────────────────────────────────────────────────────
 
-function storage(): Storage | null {
-  try {
-    return typeof window !== "undefined" ? (window.localStorage ?? null) : null;
-  } catch {
-    return null;
-  }
-}
-
 function readCache(): Persisted {
   const fallback: Persisted = {
     ui: createDefaultWorkspaceUI(),
@@ -131,7 +124,7 @@ function readCache(): Persisted {
     unsynced: false,
   };
   try {
-    const raw = storage()?.getItem(WORKSPACE_UI_CACHE_KEY);
+    const raw = ownStorage()?.getItem(WORKSPACE_UI_CACHE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<Record<keyof Persisted, unknown>> | null;
     if (!parsed || typeof parsed !== "object" || !parsed.ui) return fallback;
@@ -147,7 +140,7 @@ function readCache(): Persisted {
 
 function writeCache(value: Persisted): void {
   try {
-    storage()?.setItem(WORKSPACE_UI_CACHE_KEY, JSON.stringify(value));
+    ownStorage()?.setItem(WORKSPACE_UI_CACHE_KEY, JSON.stringify(value));
   } catch {
     // Private mode or a full quota: the layout lives until the tab closes.
   }
@@ -155,7 +148,7 @@ function writeCache(value: Persisted): void {
 
 function readDismissedBanner(): string | null {
   try {
-    return storage()?.getItem(WORKSPACE_UI_BANNER_KEY) ?? null;
+    return ownStorage()?.getItem(WORKSPACE_UI_BANNER_KEY) ?? null;
   } catch {
     return null;
   }
@@ -203,7 +196,7 @@ function mergeCompatLayoutFields(
 
 function readDirectThreadUsed(): boolean {
   try {
-    return storage()?.getItem(DIRECT_THREAD_USED_KEY) === "1";
+    return ownStorage()?.getItem(DIRECT_THREAD_USED_KEY) === "1";
   } catch {
     return false;
   }
@@ -211,7 +204,7 @@ function readDirectThreadUsed(): boolean {
 
 function writeDirectThreadUsed(): void {
   try {
-    storage()?.setItem(DIRECT_THREAD_USED_KEY, "1");
+    ownStorage()?.setItem(DIRECT_THREAD_USED_KEY, "1");
   } catch {
     // ignore storage errors
   }
@@ -468,7 +461,7 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
     dismissChangeBanner: () => {
       const at = get().ui.changed_by?.at ?? null;
       try {
-        if (at) storage()?.setItem(WORKSPACE_UI_BANNER_KEY, at);
+        if (at) ownStorage()?.setItem(WORKSPACE_UI_BANNER_KEY, at);
       } catch {
         // Private mode: the banner stays closed until the tab closes.
       }
@@ -516,9 +509,9 @@ export function resetWorkspaceUiStoreForTests(
   refreshInFlight = null;
   if (!options.keepCache) {
     try {
-      storage()?.removeItem(WORKSPACE_UI_CACHE_KEY);
-      storage()?.removeItem(WORKSPACE_UI_BANNER_KEY);
-      storage()?.removeItem(DIRECT_THREAD_USED_KEY);
+      ownStorage()?.removeItem(WORKSPACE_UI_CACHE_KEY);
+      ownStorage()?.removeItem(WORKSPACE_UI_BANNER_KEY);
+      ownStorage()?.removeItem(DIRECT_THREAD_USED_KEY);
     } catch {
       // ignore storage errors
     }

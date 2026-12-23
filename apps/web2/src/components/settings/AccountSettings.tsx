@@ -33,6 +33,8 @@ import { connectedSummary } from "../connectors/connectorsCatalog.logic";
 import { useConnectorItems } from "../assistants/TeammateAccess";
 import { balanceQuery, subscriptionQuery } from "../myuno/myUnoQueries";
 import { openExternal, SidebarDAvatar } from "../sidebar/SidebarDAccountButton";
+import { leaveSamples } from "../../uno2/leaveSamples";
+import { samplesOnly } from "../../uno2/sampleData";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { useEnvironmentSettings } from "../../environments/settings/serverSettings";
@@ -178,6 +180,16 @@ export function AccountSettings() {
                   Sign out
                 </Button>
               ) : null
+            }
+          />
+        ) : samplesOnly() ? (
+          <SettingsRow
+            title="This tab shows samples"
+            description="Your Uno account isn't read here. Leave the samples to see your plan, connectors and assistants."
+            control={
+              <Button size="xs" variant="outline" onClick={leaveSamples}>
+                Leave samples
+              </Button>
             }
           />
         ) : transport === "none" ? (

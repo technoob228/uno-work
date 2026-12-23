@@ -39,7 +39,7 @@ describe("screen snapshot only when the phrase names the screen", () => {
 
   it.each([
     "Открой браузер и зайди на мою почту",
-    "Скажи Куперу проверить deploy",
+    "Скажи Скауту проверить сайт",
     "Open my work email",
     "Сколько у нас платящих клиентов?",
     "Сделай это быстрее",
@@ -64,7 +64,7 @@ describe("stop from the pill", () => {
           if (input.cancel) steered.push(id);
         },
       },
-      "cooper",
+      "scout",
     );
     expect(n).toBe(2);
     expect(steered).toEqual(["t1", "t2"]);

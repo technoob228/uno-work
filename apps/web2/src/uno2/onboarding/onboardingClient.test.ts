@@ -50,29 +50,29 @@ const SAMPLE_MANIFEST: OnboardingScanManifestV1 = {
     {
       provider: "codex",
       title: "Fix billing webhook retries",
-      cwd: "~/projects/uno-project",
+      cwd: "~/projects/bakery",
       last_active_at: "2026-12-16T09:55:00Z",
     },
   ],
   projects: [
     {
-      slug: "uno-project",
-      name: "uno-project",
-      path: "/Users/mikhail/projects/uno-project",
+      slug: "bakery",
+      name: "bakery",
+      path: "/Users/maya/projects/bakery",
       auto_sync_eligible: true,
       session_count_30d: 25,
-      git_remote: "github.com/uno/uno-project",
+      git_remote: "github.com/example/bakery",
       stack_hints: ["TypeScript", "Go"],
       recent_commits: [{ date: "2026-12-16", subject: "Wave 2 onboarding" }],
       readme_excerpt: "UNO workspace",
     },
     {
-      slug: "seersite",
-      name: "seersite",
-      path: "/Users/mikhail/projects/seersite",
+      slug: "juniper",
+      name: "juniper",
+      path: "/Users/maya/projects/juniper",
       auto_sync_eligible: true,
       session_count_30d: 8,
-      git_remote: "github.com/uno/seersite",
+      git_remote: "github.com/uno/juniper",
       stack_hints: ["Svelte"],
       recent_commits: [],
       readme_excerpt: null,
@@ -96,7 +96,7 @@ describe("Onboarding client & contract", () => {
       used_cu_hours: 12,
       ephemeral_concurrency_cap: 6,
       reservations: [
-        { box_id: 395, name: "uno-work", cu_hours_per_month: 48, always_on: true },
+        { box_id: 142, name: "uno-work", cu_hours_per_month: 48, always_on: true },
         { box_id: 999, name: "token-vm-hidden", cu_hours_per_month: 0, is_token_vm: true },
         { box_id: 998, name: "harness-secret", cu_hours_per_month: 0, role: "harness" },
       ],
@@ -117,7 +117,7 @@ describe("Onboarding client & contract", () => {
       ephemeral_concurrency_cap: 15,
       reservations: [
         { box_id: 101, name: "harness-box", vcpu: 1, ram_mb: 1024, cu: 1, reserved_cu_hours: 730 },
-        { box_id: 395, name: "uno-work", vcpu: 2, ram_mb: 4096, cu: 2, reserved_cu_hours: 730 },
+        { box_id: 142, name: "uno-work", vcpu: 2, ram_mb: 4096, cu: 2, reserved_cu_hours: 730 },
       ],
     });
     expect(parsed).not.toBeNull();
@@ -128,7 +128,7 @@ describe("Onboarding client & contract", () => {
     expect(parsed?.free_cu_hours).toBe(1127.7);
     expect(parsed?.ephemeral_concurrency_cap).toBe(15);
     expect(parsed?.reservations).toEqual([
-      { box_id: 395, name: "uno-work", cu_hours_per_month: 730, always_on: true },
+      { box_id: 142, name: "uno-work", cu_hours_per_month: 730, always_on: true },
     ]);
   });
 
@@ -386,7 +386,7 @@ describe("Onboarding client & contract", () => {
       ...req,
       quiz: { ...req.quiz, team_split: "by_project" },
     });
-    expect(byProj.bots.some((b) => b.name === "uno-project")).toBe(true);
+    expect(byProj.bots.some((b) => b.name === "bakery")).toBe(true);
   });
 
   it("drops incomplete scan manifests (missing environment_label) and projects without path on entry", async () => {
@@ -428,7 +428,7 @@ describe("Onboarding client & contract", () => {
 
     expect(scanRes.manifests).toHaveLength(1);
     expect(scanRes.manifests[0]?.environment_label).toBe("Mac Partial");
-    expect(scanRes.manifests[0]?.projects.map((p) => p.slug)).toEqual(["uno-project"]);
+    expect(scanRes.manifests[0]?.projects.map((p) => p.slug)).toEqual(["bakery"]);
     expect(scanRes.outcomes.map((o) => [o.target.id, o.status])).toEqual([
       ["box-nolabel", "error"],
       ["mac-partial", "ok"],
@@ -456,7 +456,7 @@ describe("Onboarding client & contract", () => {
 
     const sanitized = sanitizeOnboardingProposal(malformedProposal);
     expect(sanitized).not.toBeNull();
-    expect(sanitized?.projects.map((p) => p.slug)).toEqual(["uno-project"]);
+    expect(sanitized?.projects.map((p) => p.slug)).toEqual(["bakery"]);
 
     // Proposal with no valid bots is rejected
     expect(
@@ -552,7 +552,7 @@ describe("Onboarding client & contract", () => {
         protocol: "uno-hand/v1",
         capabilities: ["exec", "files"],
         environmentId: "11111111-2222-4333-8444-555555555555",
-        boxId: 395,
+        boxId: 142,
         source: "daemon" as const,
       },
       {
@@ -577,7 +577,7 @@ describe("Onboarding client & contract", () => {
         boxId: null,
         source: "daemon" as const,
         connectedViaHelper: true,
-        helperComputerId: "mac-mikhail",
+        helperComputerId: "mac-maya",
       },
     ];
 
@@ -594,8 +594,8 @@ describe("Onboarding client & contract", () => {
     // The main bot gets every computer, a project bot only those its project lives on.
     expect(proposal.bots.find((bot) => bot.is_main)?.allowed_computers).toEqual([
       "ephemeral",
-      "computer:395",
-      "computer:mac-mikhail",
+      "computer:142",
+      "computer:mac-maya",
     ]);
     for (const bot of proposal.bots) {
       if (!bot.is_main) expect(bot.allowed_computers).toEqual(["ephemeral"]);
@@ -664,13 +664,13 @@ describe("Onboarding client & contract", () => {
       environment_id: "comp-a",
       environment_label: "MacBook",
       environment_kind: "mac",
-      home_dir: "/Users/mikhail",
+      home_dir: "/Users/maya",
       projects: [
         {
           ...SAMPLE_MANIFEST.projects[0]!,
-          slug: "uno-project",
-          name: "uno-project",
-          path: "/Users/mikhail/projects/uno-project",
+          slug: "bakery",
+          name: "bakery",
+          path: "/Users/maya/projects/bakery",
         },
       ],
     };
@@ -688,7 +688,7 @@ describe("Onboarding client & contract", () => {
       connected_ai_sources: [],
       connected_environments: [
         { id: "comp-a", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
-        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 142 },
       ],
       connected_connectors: [],
       existing_bot_ids: [],
@@ -699,10 +699,10 @@ describe("Onboarding client & contract", () => {
       projects: [
         // Valid: found on comp-a
         {
-          slug: "uno-project",
-          name: "uno-project",
+          slug: "bakery",
+          name: "bakery",
           environment_id: "comp-a",
-          path: "/Users/mikhail/projects/uno-project",
+          path: "/Users/maya/projects/bakery",
           auto_unigit: true,
           secrets_deferred: true,
           reason: "Scanned on A",
@@ -710,9 +710,9 @@ describe("Onboarding client & contract", () => {
         // Invalid: path came from comp-a, but server returned it under comp-b!
         {
           slug: "wrong-computer",
-          name: "uno-project",
+          name: "bakery",
           environment_id: "comp-b",
-          path: "/Users/mikhail/projects/uno-project",
+          path: "/Users/maya/projects/bakery",
           auto_unigit: true,
           secrets_deferred: true,
           reason: "Wrong computer",
@@ -722,7 +722,7 @@ describe("Onboarding client & contract", () => {
           slug: "hallucinated",
           name: "ghost",
           environment_id: "comp-a",
-          path: "/Users/mikhail/projects/ghost",
+          path: "/Users/maya/projects/ghost",
           auto_unigit: true,
           secrets_deferred: true,
           reason: "Not scanned",
@@ -734,13 +734,13 @@ describe("Onboarding client & contract", () => {
       manifests: [manifestA, manifestB],
       connectedEnvironments: [
         { id: "comp-a", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
-        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 142 },
       ],
     });
 
     expect(sanitized).not.toBeNull();
     expect(sanitized?.projects.map((p) => [p.environment_id, p.path])).toEqual([
-      ["comp-a", "/Users/mikhail/projects/uno-project"],
+      ["comp-a", "/Users/maya/projects/bakery"],
     ]);
   });
 
@@ -751,14 +751,14 @@ describe("Onboarding client & contract", () => {
         id: "11111111-2222-4333-8444-555555555555",
         label: "uno-work",
         kind: "cloud_vm" as const,
-        box_id: 395,
-        bot_hand_id: "computer:395",
+        box_id: 142,
+        bot_hand_id: "computer:142",
       },
       {
         id: "22222222-3333-4444-8555-666666666666",
         label: "Mikhail Mac",
         kind: "mac" as const,
-        bot_hand_id: "computer:mac-mikhail",
+        bot_hand_id: "computer:mac-maya",
       },
       {
         id: "33333333-4444-4555-8666-777777777777",
@@ -801,8 +801,8 @@ describe("Onboarding client & contract", () => {
     for (const bot of sanitized!.bots) {
       expect(bot.allowed_computers).toEqual([
         "ephemeral",
-        "computer:395",
-        "computer:mac-mikhail",
+        "computer:142",
+        "computer:mac-maya",
       ]);
       expect(bot.default_hand).toBe("ephemeral");
     }
@@ -948,13 +948,13 @@ describe("who designed the team", () => {
       existing_bot_ids: ["1", "2"],
       existing_bots: [
         { id: "1", name: "Boss", projects: ["*"] },
-        { id: "2", name: "Cooper", projects: ["uno-project"] },
+        { id: "2", name: "Scout", projects: ["bakery"] },
       ],
     });
     expect(send).not.toHaveBeenCalled();
     expect(res.source).toBe("fallback");
     expect(res.proposal.bots.map((b) => b.name)).toEqual(["Boss", "Inbox"]);
-    expect(newBotsIn(res.proposal.bots, ["Boss", "Cooper"]).map((b) => b.name)).toEqual(["Inbox"]);
+    expect(newBotsIn(res.proposal.bots, ["Boss", "Scout"]).map((b) => b.name)).toEqual(["Inbox"]);
   });
 
   it("desktop: a plain JSON answer works too", async () => {
@@ -973,7 +973,7 @@ describe("who designed the team", () => {
       expect(res.source).toBe("fallback");
       expect(res.proposal.bots.map((b) => b.name)).toEqual([
         "Uno",
-        "Uno Project",
+        "Bakery",
         "Inbox",
       ]);
     }

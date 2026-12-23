@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
@@ -23,6 +24,27 @@ function builtinUiManifest() {
         fileName: "manifest.json",
         source: `${JSON.stringify({ format: "uno-ui-builtin/1", app: "work2", serial }, null, 2)}\n`,
       });
+    },
+  };
+}
+
+/** Which mock this build is (`demo-e2e/build-demo.sh`); empty in every real build. */
+const demoBuild = process.env.VITE_DEMO?.trim() ?? "";
+
+/** The mocks' pages and files (`public/demo-*`) ship with the mock builds only. */
+function leaveDemoFilesOut() {
+  let outDir = "";
+  return {
+    name: "uno-leave-demo-files-out",
+    apply: "build" as const,
+    configResolved(config: { readonly root: string; readonly build: { readonly outDir: string } }) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      if (demoBuild || !outDir) return;
+      for (const folder of ["demo-files", "demo-oauth", "demo-site"]) {
+        rmSync(resolve(outDir, folder), { recursive: true, force: true });
+      }
     },
   };
 }
@@ -92,6 +114,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       builtinUiManifest(),
+      leaveDemoFilesOut(),
       tanstackRouter(),
       react(),
       babel({
@@ -118,6 +141,7 @@ export default defineConfig(({ mode }) => {
       // In dev mode, tell the web app where the WebSocket server lives
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
+      "import.meta.env.VITE_DEMO": JSON.stringify(demoBuild),
       "import.meta.env.APP_VERSION": JSON.stringify(appVersion),
       "import.meta.env.VITE_UNO_WORK_LITE": JSON.stringify(lite ? "1" : ""),
     },

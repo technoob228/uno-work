@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { BotInboxItem, BotProfile, BotTask } from "../../uno2/types";
-import { uno2QueryKeys } from "../../uno2/useUno2Data";
+import { DEFAULT_BOT_ID, uno2QueryKeys } from "../../uno2/useUno2Data";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -33,10 +33,10 @@ const NOW = Date.parse("2026-12-10T12:00:00Z");
 
 function inboxItem(patch: Partial<BotInboxItem> = {}): BotInboxItem {
   return {
-    id: "task:cooper:t1",
+    id: "task:scout:t1",
     kind: "needs_input",
-    bot_id: "cooper",
-    bot_name: "Cooper",
+    bot_id: "scout",
+    bot_name: "Scout",
     task_id: "t1",
     title: "Roll out the DNS change",
     summary: "Switch all regions now or one first?",
@@ -68,7 +68,7 @@ function bot(id: string, name: string): BotProfile {
 function task(id: string, status: BotTask["status"], updated: string): BotTask {
   return {
     id,
-    bot_id: "cooper",
+    bot_id: "scout",
     title: `Task ${id}`,
     mode: "focused",
     status,
@@ -104,7 +104,7 @@ describe("bots in Home's Needs you", () => {
   it("keeps the reply box behind a quiet Reply when the question has options", () => {
     const html = render(<BotNeedsYouRows items={[inboxItem()]} now={NOW} />);
     expect(html).toContain('data-testid="home-bot-question-t1"');
-    expect(html).toContain("Cooper");
+    expect(html).toContain("Scout");
     expect(html).toContain("Roll out the DNS change");
     expect(html).toContain("Switch all regions now or one first?");
     expect(html).toContain("5 min");
@@ -119,7 +119,7 @@ describe("bots in Home's Needs you", () => {
 
   it("shows the reply box at once when the question has no options", () => {
     const html = render(<BotNeedsYouRows items={[inboxItem({ options: [] })]} now={NOW} />);
-    expect(html).toContain('placeholder="Reply to Cooper"');
+    expect(html).toContain('placeholder="Reply to Scout"');
     expect(html).toContain('data-testid="home-bot-reply"');
     expect(html).not.toContain('data-testid="home-bot-reply-toggle"');
     expect(html).not.toContain('data-testid="home-bot-choice"');
@@ -133,26 +133,24 @@ describe("bots in Home's Needs you", () => {
 
 describe("bots in Home's In progress", () => {
   it("keeps running and queued tasks across bots, newest first", () => {
-    const cooper = bot("cooper", "Cooper");
+    const scout = bot("scout", "Scout");
     const uno = bot("uno", "Uno");
-    const rows = activeBotTasks([cooper, uno], {
-      cooper: [
+    const rows = activeBotTasks([scout, uno], {
+      scout: [
         task("a", "running", "2026-12-10T11:00:00Z"),
         task("b", "done", "2026-12-10T11:59:00Z"),
         task("c", "waiting_user", "2026-12-10T11:58:00Z"),
       ],
       uno: [task("d", "queued", "2026-12-10T11:30:00Z")],
     });
-    expect(rows.map((row) => `${row.bot.id}:${row.task.id}`)).toEqual(["uno:d", "cooper:a"]);
-    expect(activeBotTasks([cooper], undefined)).toEqual([]);
+    expect(rows.map((row) => `${row.bot.id}:${row.task.id}`)).toEqual(["uno:d", "scout:a"]);
+    expect(activeBotTasks([scout], undefined)).toEqual([]);
   });
 
   it("renders each task with its bot, status and where it runs", () => {
     const html = render(
       <BotInProgressCards
-        tasks={[
-          { bot: bot("cooper", "Cooper"), task: task("a", "running", "2026-12-10T11:58:00Z") },
-        ]}
+        tasks={[{ bot: bot("scout", "Scout"), task: task("a", "running", "2026-12-10T11:58:00Z") }]}
         now={NOW}
       />,
     );
@@ -165,15 +163,15 @@ describe("bots in Home's In progress", () => {
 
 describe("Home's universal composer", () => {
   it("writes to the main bot by default, else a direct thread", () => {
-    const bots = [bot("uno", "Uno"), bot("cooper", "Cooper")];
-    expect(defaultComposerTarget(bots, "seersite")).toBe("cooper");
+    const bots = [bot("uno", "Uno"), bot(DEFAULT_BOT_ID, "Main")];
+    expect(defaultComposerTarget(bots, "juniper")).toBe(DEFAULT_BOT_ID);
     expect(defaultComposerTarget(bots, "uno")).toBe("uno");
-    expect(defaultComposerTarget([], "cooper")).toBe(DIRECT_THREAD);
+    expect(defaultComposerTarget([], "scout")).toBe(DIRECT_THREAD);
   });
 
   it("opens on the bot's box with a quiet target pill", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(uno2QueryKeys.bots, [bot("cooper", "Cooper"), bot("uno", "Uno")]);
+    queryClient.setQueryData(uno2QueryKeys.bots, [bot(DEFAULT_BOT_ID, "Main"), bot("uno", "Uno")]);
     const html = render(
       <HomeUniversalComposer
         environmentId={null}
@@ -184,7 +182,7 @@ describe("Home's universal composer", () => {
       queryClient,
     );
     expect(html).toContain('data-testid="home-universal-composer"');
-    expect(html).toContain('placeholder="Message Cooper"');
+    expect(html).toContain('placeholder="Message Main"');
     expect(html).toContain('data-testid="home-composer-target"');
     expect(html).not.toContain('data-testid="v1-home-composer"');
     // The main bot is lit; a bot's chip opens its conversation (not a radio).
@@ -200,8 +198,8 @@ describe("Home's universal composer", () => {
   });
 
   it("opens the picked bot's chat on a second click, picks on the first", () => {
-    expect(botChipClickAction("cooper", "cooper")).toBe("open-chat");
-    expect(botChipClickAction("cooper", "mia")).toBe("select");
+    expect(botChipClickAction("scout", "scout")).toBe("open-chat");
+    expect(botChipClickAction("scout", "mia")).toBe("select");
     expect(botChipClickAction(DIRECT_THREAD, "mia")).toBe("select");
   });
 

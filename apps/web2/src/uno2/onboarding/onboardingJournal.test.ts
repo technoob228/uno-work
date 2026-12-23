@@ -158,7 +158,7 @@ describe("onboarding apply journal (Round 3)", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_environments: [{ id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 }],
       connected_connectors: ["gmail"],
       existing_bot_ids: [],
     });
@@ -429,7 +429,7 @@ describe("onboarding apply journal & safety (Round 4 blockers)", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_environments: [{ id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 }],
       connected_connectors: [],
       existing_bot_ids: [],
     });
@@ -504,7 +504,7 @@ describe("onboarding apply journal & safety (Round 4 blockers)", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_environments: [{ id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 }],
       connected_connectors: [],
       existing_bot_ids: [],
     });
@@ -564,7 +564,7 @@ describe("onboarding apply journal & safety (Round 4 blockers)", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_environments: [{ id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 }],
       connected_connectors: ["gmail"],
       existing_bot_ids: [],
     });
@@ -574,7 +574,7 @@ describe("onboarding apply journal & safety (Round 4 blockers)", () => {
       bots: baseProposal.bots.map((b) => ({
         ...b,
         projects: [...b.projects, "*"],
-        allowed_computers: ["*", "computer:395"],
+        allowed_computers: ["*", "computer:142"],
         default_hand: "*",
       })),
     };
@@ -596,7 +596,7 @@ describe("onboarding apply journal & safety (Round 4 blockers)", () => {
     for (const [input] of createBotSpy.mock.calls) {
       expect(input.idempotency_key).toMatch(/^onboarding:v1:(main|proj:|domain:)/);
       expect(input.allowed_secrets).toEqual({});
-      expect(input.allowed_computers).toEqual(["computer:395"]);
+      expect(input.allowed_computers).toEqual(["computer:142"]);
       expect(input.allowed_computers).not.toContain("*");
       expect(input.default_hand).toBe("ephemeral");
       expect(input.projects).not.toContain("*");
@@ -630,7 +630,7 @@ describe("onboarding apply journal & safety (Round 4 blockers)", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_environments: [{ id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 }],
       connected_connectors: [],
       existing_bot_ids: [],
     });
@@ -760,7 +760,7 @@ describe("onboarding apply journal & safety (Round 4 blockers)", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_environments: [{ id: "env-box-142", label: "uno-work", kind: "cloud_vm", box_id: 142 }],
       connected_connectors: [],
       existing_bot_ids: [],
     });

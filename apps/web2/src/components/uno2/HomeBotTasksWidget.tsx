@@ -13,6 +13,7 @@ import {
   CheckIcon,
   ClockIcon,
   EllipsisIcon,
+  LogInIcon,
   MessageSquareIcon,
   PanelRightIcon,
   PauseIcon,
@@ -503,7 +504,7 @@ export function HumanTasksList(props: {
   const navigate = useNavigate();
   const { data: human, bots } = useHumanTasks({ botId: props.botId });
   const all = useTaskApp();
-  const { sections, later, loading, failed } = tasksOfBot(all, props.botId ?? null);
+  const { sections, later, loading, failed, signInNeeded } = tasksOfBot(all, props.botId ?? null);
   const [showAll, setShowAll] = useState(false);
 
   const botById = new Map(bots.map((bot) => [bot.id, bot] as const));
@@ -528,6 +529,18 @@ export function HumanTasksList(props: {
     ));
 
   if (sections.now.length + recurring.length + laterCount + sections.done.length === 0) {
+    if (signInNeeded) {
+      return (
+        <TextAction
+          onClick={() => void navigate({ to: "/settings/account" })}
+          className="py-1"
+          data-testid="home-tasks-sign-in"
+        >
+          <LogInIcon />
+          Sign in to Uno to see your tasks
+        </TextAction>
+      );
+    }
     return (
       <p className="py-1 text-sm text-muted-foreground" data-testid="home-tasks-empty">
         {failed

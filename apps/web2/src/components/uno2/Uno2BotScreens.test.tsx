@@ -80,10 +80,10 @@ describe("Schedules", () => {
     const html = render(queryClient, <Uno2SchedulesView />);
     expect(html).toContain("What your bots start by themselves.");
     expect(html).toContain('data-testid="schedules-bot-uno"');
-    expect(html).toContain("Fridays at 15:00 MSK");
+    expect(html).toContain("Fridays at 12:00");
     expect(html).toContain('data-testid="schedule-run-sch_uno_digest"');
     expect(html).toContain('data-testid="schedule-toggle-sch_uno_digest"');
-    expect(html).not.toContain('data-testid="schedules-bot-cooper"');
+    expect(html).not.toContain('data-testid="schedules-bot-scout"');
     expect(html).toContain('data-testid="schedules-new"');
   });
 });
@@ -111,8 +111,8 @@ describe("Bot settings", () => {
 
   it("renders four clean tabs with Role & AI open by default (instructions + 2-step models + delete)", async () => {
     const { queryClient, bots } = await seededClient();
-    const cooper = bots.find((bot) => bot.id === "cooper")!;
-    const html = render(queryClient, <BotSettingsBody bot={cooper} />);
+    const scout = bots.find((bot) => bot.id === "scout")!;
+    const html = render(queryClient, <BotSettingsBody bot={scout} />);
     expect(html).toContain('role="tablist"');
     expect(html).toContain('data-testid="bot-settings-tabs"');
     expect(html).toContain("Role &amp; AI");
@@ -121,7 +121,7 @@ describe("Bot settings", () => {
     expect(html).toContain("Recurring");
     expect(html).toContain('data-testid="bot-settings-face"');
     expect(html).toContain('data-testid="bot-settings-name"');
-    expect(html).toContain('value="Cooper"');
+    expect(html).toContain('value="Scout"');
     const sections = [
       "bot-settings-identity",
       "bot-settings-routing",
@@ -144,10 +144,7 @@ describe("Bot settings", () => {
 
   it("names the rows Models, with no bot-wide switch or row captions", async () => {
     const { queryClient, bots } = await seededClient();
-    const html = render(
-      queryClient,
-      <BotSettingsBody bot={bots.find((b) => b.id === "cooper")!} />,
-    );
+    const html = render(queryClient, <BotSettingsBody bot={bots.find((b) => b.id === "scout")!} />);
     expect(html).toContain(">Models<");
     for (const gone of ["How it works", "Same as account", "Account default"]) {
       expect(html).not.toContain(gone);
@@ -199,7 +196,7 @@ describe("Bot settings", () => {
     });
 
     it("offers no second bot of the same name, and says when none was made", async () => {
-      expect(await draw(cardOf({ name: "Cooper" }))).toMatch(/«Cooper» уже есть(?!.*Создать)/);
+      expect(await draw(cardOf({ name: "Scout" }))).toMatch(/«Scout» уже есть(?!.*Создать)/);
       expect(await draw(cardOf({ name: "Shadow" }, { selected: "create_bot" }))).toContain(
         "«Shadow» не создан",
       );
@@ -208,11 +205,11 @@ describe("Bot settings", () => {
 
   it("has no Role, Folders, way online, Import or Memory — the bot's data stays, unseen", async () => {
     const { queryClient, bots } = await seededClient();
-    const cooper = {
-      ...bots.find((bot) => bot.id === "cooper")!,
+    const scout = {
+      ...bots.find((bot) => bot.id === "scout")!,
       workspace_paths: { fishcode: "~/projects/fishcode" },
     };
-    const html = render(queryClient, <BotSettingsBody bot={cooper} />);
+    const html = render(queryClient, <BotSettingsBody bot={scout} />);
     expect(html).not.toContain('data-testid="bot-settings-role"');
     expect(html).not.toMatch(/data-testid="bot-role-/);
     expect(html).not.toMatch(/>Role</);
@@ -234,11 +231,11 @@ describe("Bot settings", () => {
 
   it("shows Role & instructions open and editable right away on Role & AI tab", async () => {
     const { queryClient, bots } = await seededClient();
-    const cooper = {
-      ...bots.find((bot) => bot.id === "cooper")!,
+    const scout = {
+      ...bots.find((bot) => bot.id === "scout")!,
       role: "Ships fixes fast and explains them in two lines.",
     };
-    const html = render(queryClient, <BotSettingsBody bot={cooper} />);
+    const html = render(queryClient, <BotSettingsBody bot={scout} />);
     expect(html).toContain("Role &amp; instructions");
     expect(html).toContain("Ships fixes fast and explains them in two lines.");
     expect(html).toContain('data-testid="bot-instructions-form"');
@@ -246,15 +243,15 @@ describe("Bot settings", () => {
 
   it("shows the rows' picks in Role & AI and computers in Access", async () => {
     const { queryClient, bots } = await seededClient();
-    const cooper = bots.find((bot) => bot.id === "cooper")!;
-    const roleHtml = render(queryClient, <BotSettingsBody bot={cooper} initialPart="role" />);
+    const scout = bots.find((bot) => bot.id === "scout")!;
+    const roleHtml = render(queryClient, <BotSettingsBody bot={scout} initialPart="role" />);
     expect(roleHtml).not.toMatch(/data-testid="bot-routing-(follows|same-as-account)"/);
     expect(roleHtml).toContain('data-testid="bot-routing-talk-heading"');
     expect(roleHtml).toContain('aria-label="Talks to you in chat: Opus 5.5 · Uno AI"');
     expect(roleHtml).toContain('aria-label="Talks to you in the quick bar: Opus 5.5 · Uno AI"');
     expect(roleHtml).not.toContain("coming this week");
 
-    const accessHtml = render(queryClient, <BotSettingsBody bot={cooper} initialPart="access" />);
+    const accessHtml = render(queryClient, <BotSettingsBody bot={scout} initialPart="access" />);
     expect(accessHtml).toContain('data-testid="bot-settings-projects"');
     expect(accessHtml).toContain('data-testid="bot-settings-connectors"');
     expect(accessHtml).toContain('data-testid="bot-settings-run-on"');
@@ -284,7 +281,7 @@ describe("Bot settings", () => {
     });
     const html = render(
       queryClient,
-      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} />,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "scout")!} />,
     );
     expect(html).toContain("Opus 5.5 · Claude Max (work)");
   });
@@ -314,7 +311,7 @@ describe("Bot settings", () => {
     ]);
     const html = render(
       queryClient,
-      <BotSettingsBody bot={bots.find((bot) => bot.id === "seersite")!} initialPart="access" />,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "juniper")!} initialPart="access" />,
     );
     expect(html).toContain('data-testid="bot-settings-connectors"');
     expect(html).toContain('data-testid="bot-can-use-gmail:work@example.com"');
@@ -327,10 +324,10 @@ describe("Bot settings", () => {
     const { queryClient, bots } = await seededClient();
     const html = render(
       queryClient,
-      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} initialPart="telegram" />,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "scout")!} initialPart="telegram" />,
     );
     expect(html).toContain("Not connected");
-    expect(html).toContain("@cooper_helper_bot running on box-395");
+    expect(html).toContain("@scout_helper_bot running on box-142");
     expect(html).toContain('href="https://t.me/BotFather"');
     expect(html).toContain('type="password"');
     expect(html).toContain('data-testid="bot-telegram-token"');
@@ -340,11 +337,11 @@ describe("Bot settings", () => {
 
   it("shows a connected bot with Open, Test connection, Update token, Disconnect, and Group chats / DM policy", async () => {
     const { demo, queryClient } = await seededClient();
-    await demo.updateBot("cooper", {
+    await demo.updateBot("scout", {
       telegram_bot_token: "123456789:AAEabcdefghijklmnopqrstuvwxyz",
       telegram: {
         connected: true,
-        username: "@cooper_v2_bot",
+        username: "@scout_v2_bot",
         chat_id: "12345",
         dm_policy: "owner",
         groups: [{ chat_id: "-10012345", title: "Founders", enabled: true, mode: "mentions" }],
@@ -354,10 +351,10 @@ describe("Bot settings", () => {
     queryClient.setQueryData(uno2QueryKeys.bots, bots);
     const html = render(
       queryClient,
-      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} initialPart="connections" />,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "scout")!} initialPart="connections" />,
     );
-    expect(html).toContain("Connected as @cooper_v2_bot");
-    expect(html).toContain('href="https://t.me/cooper_v2_bot"');
+    expect(html).toContain("Connected as @scout_v2_bot");
+    expect(html).toContain('href="https://t.me/scout_v2_bot"');
     expect(html).toContain('data-testid="bot-telegram-test"');
     expect(html).toContain('data-testid="bot-telegram-edit"');
     expect(html).toContain('data-testid="bot-telegram-disconnect"');
@@ -374,7 +371,7 @@ describe("Bot settings", () => {
       queryClient,
       <BotSettingsBody bot={bots.find((bot) => bot.id === "uno")!} initialPart="schedules" />,
     );
-    expect(html).toContain('data-testid="schedule-row-sch_uno_dkim"');
+    expect(html).toContain('data-testid="schedule-row-sch_uno_flour"');
     expect(html).toContain('data-testid="bot-settings-new-schedule"');
   });
 });
@@ -382,16 +379,16 @@ describe("Bot settings", () => {
 describe("Memory", () => {
   it("lists notes by scope with Add note, delete and Tidy up", async () => {
     const { demo, queryClient } = await seededClient();
-    queryClient.setQueryData(uno2QueryKeys.botMemory("cooper"), await demo.getMemory("cooper"));
+    queryClient.setQueryData(uno2QueryKeys.botMemory("scout"), await demo.getMemory("scout"));
     const html = render(
       queryClient,
-      <BotMemoryList botId="cooper" botName="Cooper" projects={["uno-project"]} showDistill />,
+      <BotMemoryList botId="scout" botName="Scout" projects={["bakery"]} showDistill />,
     );
-    expect(html).toContain("What Cooper remembers.");
+    expect(html).toContain("What Scout remembers.");
     expect(html).toContain('data-testid="bot-memory-add"');
     expect(html).toContain("Tidy up");
     expect(html).toContain('aria-label="Forget this note"');
-    expect(html.indexOf(">General<")).toBeLessThan(html.indexOf(">uno-project<"));
+    expect(html.indexOf(">General<")).toBeLessThan(html.indexOf(">bakery<"));
   });
 
   it("labels and orders scopes General first", () => {
@@ -428,7 +425,7 @@ describe("Message cards", () => {
             title: "Production overnight",
             summary: "All green.",
             metrics: [{ label: "Errors", value: "0", tone: "good" }],
-            links: [{ label: "Open Pult", url: "https://pult.uno4.me", open_in: "panel" }],
+            links: [{ label: "Open Garden", url: "https://garden.uno4.me", open_in: "panel" }],
           },
         ]}
         onChoose={async () => undefined}
@@ -437,7 +434,7 @@ describe("Message cards", () => {
     expect(html).toContain('data-testid="bot-choice-card-c1"');
     expect(html.indexOf("My account only")).toBeLessThan(html.indexOf(">Wait<"));
     expect(html).toContain('data-testid="bot-report-card-r1"');
-    expect(html).toContain("Open Pult");
+    expect(html).toContain("Open Garden");
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 
@@ -473,7 +470,7 @@ describe("Message cards", () => {
   it("locks a choice card as Closed when closed=true or its linked task is no longer waiting", () => {
     const doneTask: BotTask = {
       id: "t_done",
-      bot_id: "cooper",
+      bot_id: "scout",
       title: "Rollout",
       mode: "focused",
       status: "done",
@@ -522,7 +519,7 @@ describe("Message cards", () => {
     const html = renderToStaticMarkup(
       <BotMessageContent
         text={
-          "## Done\n\nSee [Pult](https://pult.uno4.me) and [GitHub](https://github.com).\n\n```bash\nls\n```\n\n[bad](javascript:alert(1))"
+          "## Done\n\nSee [Garden](https://garden.uno4.me) and [GitHub](https://github.com).\n\n```bash\nls\n```\n\n[bad](javascript:alert(1))"
         }
       />,
     );
@@ -537,7 +534,7 @@ describe("Message cards", () => {
 describe("Task bar and trace", () => {
   const task = (id: string, status: BotTask["status"]): BotTask => ({
     id,
-    bot_id: "cooper",
+    bot_id: "scout",
     title: id,
     mode: "focused",
     status,
@@ -554,8 +551,8 @@ describe("Task bar and trace", () => {
       {
         step: 2,
         kind: "exec",
-        label: "Read the DKIM record",
-        hand: "computer:395",
+        label: "Read the mail settings",
+        hand: "computer:142",
         hand_label: "uno-work",
         command: "dig TXT resend._domainkey.uno.place",
         exit_code: 0,
@@ -566,11 +563,11 @@ describe("Task bar and trace", () => {
     expect(traceStepTitle(entries[0]!)).toBe("Thinking · Antigravity");
     const html = renderToStaticMarkup(<TraceSteps entries={entries} computers={[]} />);
     expect(html).toContain('data-testid="bot-task-trace"');
-    expect(html).toContain("Read the DKIM record");
+    expect(html).toContain("Read the mail settings");
     expect(html).toContain("uno-work · 420 ms");
     expect(html).toContain("dig TXT resend._domainkey.uno.place");
     expect(html).toContain("exit 1");
-    expect(html).not.toContain("computer:395");
+    expect(html).not.toContain("computer:142");
   });
 
   it("numbers the steps by their place, also when several belong to one turn of the engine", () => {
@@ -590,10 +587,10 @@ describe("Task bar and trace", () => {
   });
 
   const line = (...tasks: BotTask[]) => {
-    const groups = groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: tasks });
+    const groups = groupTasks([{ id: "scout", name: "Scout" } as BotProfile], { scout: tasks });
     const { now } = taskSections(groups, { now: Date.now() });
     return renderToStaticMarkup(
-      <BotTaskLine botId="cooper" now={now} shown={null} onOpen={() => undefined} />,
+      <BotTaskLine botId="scout" now={now} shown={null} onOpen={() => undefined} />,
     );
   };
 
@@ -639,9 +636,9 @@ describe("Composer and import", () => {
   });
 
   it("suggests first messages that fit the bot", () => {
-    expect(
-      starterPromptsFor({ id: "seersite", name: "Seersite", projects: ["seersite"] }),
-    ).toContain("Summarize what changed in seersite this week");
+    expect(starterPromptsFor({ id: "juniper", name: "Juniper", projects: ["juniper"] })).toContain(
+      "Summarize what changed in juniper this week",
+    );
     expect(starterPromptsFor({ id: "uno", name: "Uno", projects: [] })[0]).toContain("Remind me");
   });
 });

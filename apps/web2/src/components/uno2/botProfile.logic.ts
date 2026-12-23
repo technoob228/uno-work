@@ -97,7 +97,7 @@ const DANGLING_WORDS = new Set([
 /**
  * One short line under a bot's name: the template's name, or for a Custom
  * bot its first few words — up to the first punctuation mark or bracket,
- * at most five words, never a path (`~/seersite`) or a wall of text. An
+ * at most five words, never a path (`~/projects/menu`) or a wall of text. An
  * empty role says nothing.
  */
 export function botRoleLine(bot: { readonly role: string }): string {

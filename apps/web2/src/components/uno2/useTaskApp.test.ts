@@ -31,6 +31,7 @@ function dataOf(tasksByBot: Record<string, BotTask[]>): TaskAppData {
     })),
     loading: false,
     failed: false,
+    signInNeeded: false,
     laterFailed: false,
   };
 }

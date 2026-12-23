@@ -1427,7 +1427,7 @@ const ROLE_IDS: ReadonlySet<string> = new Set(AI_ROLES);
 const roleRules = (rules: readonly BotRoutingRule[] | undefined) =>
   (rules ?? []).filter((rule) => ROLE_IDS.has(rule.task_type.trim().toLowerCase()));
 
-/** The bot's other rules (Cooper's "UI work → deep"), kept as they are. */
+/** The bot's other rules ("UI work → deep"), kept as they are. */
 export function botExtraRules(rules: readonly BotRoutingRule[] | undefined): BotRoutingRule[] {
   return (rules ?? []).filter((rule) => !ROLE_IDS.has(rule.task_type.trim().toLowerCase()));
 }

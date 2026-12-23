@@ -201,7 +201,8 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
   const subscription = subscriptionAsk.data ?? null;
   const balance = balanceAsk.data ?? null;
   const hours = aiHoursSummary({ subscription, balance });
-  // Not reachable (a local build without an account): never lock the person out.
+  // Not reachable (the computer's own address): the row says "Sign in to Uno",
+  // but the setup never locks the person out.
   const unoAiReady = Boolean(
     hours !== null ||
     (balance && (balance.balanceUsd > 0 || balance.aiBalanceUsd > 0)) ||
@@ -210,6 +211,7 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
     !reachable,
   );
   const unoAi = unoAiState({
+    reachable,
     ready: unoAiReady,
     pending: subscriptionAsk.isPending || balanceAsk.isPending,
     error: subscriptionAsk.error ?? balanceAsk.error,

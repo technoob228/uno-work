@@ -66,15 +66,15 @@ describe("summonShortcuts", () => {
         toggleShortcut: "right-option",
         voiceShortcut: "",
         screenShortcut: "ctrl+shift+space",
-        botShortcuts: { cooper: ["cmd+/"], uno: ["right-cmd"] },
+        botShortcuts: { scout: ["cmd+/"], uno: ["right-cmd"] },
         shortcutGestures: { "cmd+/": "smart" },
       }),
     );
     const config = readSummonShortcutsConfig(file);
-    expect(config.botShortcuts).toEqual({ cooper: ["meta+/"], uno: ["right-cmd"] });
+    expect(config.botShortcuts).toEqual({ scout: ["meta+/"], uno: ["right-cmd"] });
     expect(config.shortcutGestures).toEqual({ "meta+/": "smart" });
     const onDisk = JSON.parse(FS.readFileSync(file, "utf8")) as { botShortcuts: unknown };
-    expect(onDisk.botShortcuts).toEqual({ cooper: ["meta+/"], uno: ["right-cmd"] });
+    expect(onDisk.botShortcuts).toEqual({ scout: ["meta+/"], uno: ["right-cmd"] });
     FS.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -84,7 +84,7 @@ describe("summonShortcuts", () => {
       toggleShortcut: "right-option",
       voiceShortcut: "",
       screenShortcut: "",
-      botShortcuts: { cooper: ["meta+/"], uno: ["right-cmd"], seer: ["k"] },
+      botShortcuts: { scout: ["meta+/"], uno: ["right-cmd"], seer: ["k"] },
     });
     const registered: string[] = [];
     const withoutMonitor = finalizeSummonRegistrations(
@@ -118,14 +118,14 @@ describe("summonShortcuts", () => {
       enabled: true,
       toggleShortcut: "Alt+K",
       voiceShortcut: "",
-      botShortcuts: { cooper: ["Alt+C", "Alt+M", "alt+c"], uno: "Alt+1", empty: "   " },
+      botShortcuts: { scout: ["Alt+C", "Alt+M", "alt+c"], uno: "Alt+1", empty: "   " },
     });
     expect(normalized).toEqual({
       enabled: true,
       toggleShortcut: "alt+k",
       voiceShortcut: "",
       screenShortcut: DEFAULT_SUMMON_SHORTCUTS.screenShortcut,
-      botShortcuts: { cooper: ["alt+c", "alt+m"], uno: ["alt+1"] },
+      botShortcuts: { scout: ["alt+c", "alt+m"], uno: ["alt+1"] },
       shortcutGestures: {},
     });
   });
@@ -137,15 +137,15 @@ describe("summonShortcuts", () => {
       voiceShortcut: "alt+space",
       screenShortcut: "ctrl+shift+space",
       botShortcuts: {
-        cooper: "ctrl+space", // duplicates toggle
+        scout: "ctrl+space", // duplicates toggle
         uno: "alt+2", // OS refuses
         seer: "alt+3", // registers cleanly
       },
     });
     const plan = planSummonRegistrations(config, "darwin");
-    const cooperPlan = plan.find((e) => e.target.kind === "bot" && e.target.botId === "cooper");
-    expect(cooperPlan?.issue).toBe("duplicate");
-    expect(cooperPlan?.conflictWith).toBe("Open Quick Bar");
+    const scoutPlan = plan.find((e) => e.target.kind === "bot" && e.target.botId === "scout");
+    expect(scoutPlan?.issue).toBe("duplicate");
+    expect(scoutPlan?.conflictWith).toBe("Open Quick Bar");
 
     const results = finalizeSummonRegistrations(
       config,

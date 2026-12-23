@@ -13,7 +13,7 @@ import type { BotProfile, BotTask } from "./types";
 const NOW = Date.parse("2026-12-22T10:00:00Z");
 const task = (id: string, status: BotTask["status"], extra?: Partial<BotTask>): BotTask => ({
   id,
-  bot_id: "cooper",
+  bot_id: "scout",
   title: id,
   mode: "focused",
   status,
@@ -28,7 +28,7 @@ const task = (id: string, status: BotTask["status"], extra?: Partial<BotTask>): 
 afterEach(() => vi.unstubAllGlobals());
 
 const rows = (...tasks: BotTask[]) =>
-  groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: tasks });
+  groupTasks([{ id: "scout", name: "Scout" } as BotProfile], { scout: tasks });
 
 describe("describeTaskLine", () => {
   it("says nothing without tasks", () => {
@@ -105,8 +105,8 @@ describe("freshFailures", () => {
       getItem: (key: string) => data.get(key) ?? null,
       setItem: (key: string, value: string) => void data.set(key, value),
     });
-    rememberSeenFailures("cooper", readSeenFailures("cooper"), ["a"]);
-    expect([...readSeenFailures("cooper")]).toEqual(["a"]);
+    rememberSeenFailures("scout", readSeenFailures("scout"), ["a"]);
+    expect([...readSeenFailures("scout")]).toEqual(["a"]);
     expect([...readSeenFailures("mia")]).toEqual([]);
   });
 });
