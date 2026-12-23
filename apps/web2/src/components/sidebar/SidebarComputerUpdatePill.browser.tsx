@@ -17,6 +17,7 @@ const computer = vi.hoisted(() => ({
   status: null as unknown,
   /** What the page asked the computer for, in order. */
   asked: [] as Array<{ path: string; when: unknown }>,
+  offline: false,
 }));
 
 vi.mock("../../environments/http/target", async (original) => ({
@@ -26,6 +27,11 @@ vi.mock("../../environments/http/target", async (original) => ({
       headers: { "content-type": "application/json" },
     }),
   environmentFetchJson: async (input: { pathname: string; body: Record<string, unknown> }) => {
+    if (computer.offline) throw new Error("The computer doesn't answer.");
+    if (input.pathname.endsWith("/cancel")) {
+      computer.status = { ...(computer.status as SelfUpdateStatus), waiting: null };
+      return computer.status;
+    }
     computer.asked.push({ path: input.pathname, when: input.body["when"] ?? "now" });
     const status = computer.status as SelfUpdateStatus;
     // The computer counts its agents itself when it is asked to wait for them.
@@ -87,6 +93,7 @@ const pill = () => page.getByTestId("computer-update-pill");
 
 beforeEach(() => {
   computer.asked.length = 0;
+  computer.offline = false;
   localStorage.clear();
 });
 
@@ -102,6 +109,35 @@ describe("Update available", () => {
 
     await expect.element(page.getByText("Updates after the agents")).toBeVisible();
     expect(computer.asked).toEqual([{ path: "/api/self-update/start", when: "after-agents" }]);
+  });
+
+  it("a second click doesn't cut the agents it waits for", async () => {
+    computer.status = available(3);
+    await mountPill();
+    await page.getByText("Update available").click();
+    await expect.element(page.getByText("Updates after the agents")).toBeVisible();
+
+    // Resting on it says whom it waits for and until when.
+    await page.getByText("Updates after the agents").unhover();
+    await page.getByText("Updates after the agents").hover();
+    await expect.element(page.getByText(/3 agents are still working/)).toBeVisible();
+
+    await page.getByText("Updates after the agents").click();
+    await page.getByText("Updates after the agents").click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(computer.asked).toEqual([{ path: "/api/self-update/start", when: "after-agents" }]);
+  });
+
+  it("can be called off, and says so when that didn't work", async () => {
+    computer.status = available(3);
+    await mountPill();
+    await page.getByText("Update available").click();
+    computer.offline = true;
+    await page.getByRole("button", { name: "Don't update" }).click();
+    await expect.element(page.getByText("Didn't cancel. Try again")).toBeVisible();
+    computer.offline = false;
+    await page.getByRole("button", { name: "Don't update" }).click();
+    await expect.element(page.getByText("Update available")).toBeVisible();
   });
 
   it("updates right away when nobody works", async () => {

@@ -29,6 +29,7 @@ import {
   PAGE_LOADED_AT,
   cancelWaitingSelfUpdate,
   dismissSelfUpdateNotice,
+  formatClock,
   isSelfUpdateNoticeDismissed,
   requestSelfUpdate,
   resolveSelfUpdateView,
@@ -188,14 +189,6 @@ interface NoticeParts {
   readonly description: string;
   readonly actions: ReactNode;
   readonly dismissable: boolean;
-}
-
-/** "14:35" in the person's own clock. */
-function formatClock(iso: string): string | null {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime())
-    ? null
-    : at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 /** One wording for the banner and the card. */

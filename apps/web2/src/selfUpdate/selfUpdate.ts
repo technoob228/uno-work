@@ -351,6 +351,14 @@ export const SELF_UPDATE_COPY = {
   tryAgain: "Try again",
 } as const;
 
+/** "14:35" in the person's own clock. */
+export function formatClock(iso: string): string | null {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime())
+    ? null
+    : at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 const DISMISSED_STORAGE_KEY = "uno:self-update-dismissed:v1";
 
 function readDismissed(): ReadonlyArray<string> {
