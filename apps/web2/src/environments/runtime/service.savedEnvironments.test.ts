@@ -297,6 +297,28 @@ describe("saved environment startup", () => {
     await resetEnvironmentServiceForTests();
   });
 
+  it("a computer that hasn't answered its first dial yet is connecting, not disconnected", async () => {
+    mockFetchRemoteSessionState.mockReturnValue(new Promise(() => undefined));
+    mockCreateEnvironmentConnection.mockImplementation((input) => ({
+      kind: input.kind,
+      environmentId: input.knownEnvironment.environmentId,
+      knownEnvironment: input.knownEnvironment,
+      client: input.client,
+      ensureBootstrapped: vi.fn(async () => undefined),
+      reconnect: vi.fn(async () => undefined),
+      dispose: vi.fn(async () => undefined),
+    }));
+    delete mockRuntimeById[savedRecord.environmentId];
+    const { startEnvironmentConnectionService } = await import("./service");
+
+    const stop = startEnvironmentConnectionService(new QueryClient());
+    await vi.runAllTimersAsync();
+
+    expect(mockRuntimeById[savedRecord.environmentId]?.connectionState).toBe("connecting");
+
+    stop();
+  });
+
   it("tries again by itself when the network isn't up as the app opens", async () => {
     mockFetchRemoteSessionState
       .mockRejectedValueOnce(new Error("Failed to fetch"))
