@@ -3,6 +3,7 @@
  * refreshes Cloud storage (uploads, deletes in the browser) refreshes Drive.
  */
 import type { EnvironmentId } from "@t3tools/contracts";
+import { copiesWithoutLink } from "@t3tools/shared/sharedCopy";
 import { queryOptions } from "@tanstack/react-query";
 
 import { filesApi } from "../files/filesApi";
@@ -17,6 +18,8 @@ export const driveQueryKeys = {
     ["files", "cloud", "drive", "search", environmentId, query] as const,
   shares: (environmentId: EnvironmentId | null) =>
     ["files", "cloud", "drive", "shares", environmentId] as const,
+  copiesWithoutLink: (environmentId: EnvironmentId | null) =>
+    ["files", "cloud", "drive", "copies-without-link", environmentId] as const,
 };
 
 export function driveStateQueryOptions(environmentId: EnvironmentId | null) {
@@ -54,6 +57,17 @@ export function driveSharesQueryOptions(environmentId: EnvironmentId | null, ena
     queryKey: driveQueryKeys.shares(environmentId),
     queryFn: () => filesApi(environmentId).driveShareList(),
     enabled: environmentId !== null && enabled,
+    staleTime: 10_000,
+    retry: 1,
+  });
+}
+
+/** Copies of links that are off, so "Delete copy" outlives the page. */
+export function copiesWithoutLinkQueryOptions(environmentId: EnvironmentId | null) {
+  return queryOptions({
+    queryKey: driveQueryKeys.copiesWithoutLink(environmentId),
+    queryFn: () => copiesWithoutLink(filesApi(environmentId)),
+    enabled: environmentId !== null,
     staleTime: 10_000,
     retry: 1,
   });

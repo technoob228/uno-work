@@ -6,10 +6,8 @@
  * over everything, recent files, share links that work while the computer
  * sleeps, and Telegram: send a file to the bot, it lands here.
  */
-import { turnOffLink, withoutCopyFolder } from "@t3tools/shared/sharedCopy";
-import { describeSharePeople } from "@t3tools/shared/sharePeople";
-import type { FilesDriveFile, FilesDriveShare } from "@t3tools/contracts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { FilesDriveFile } from "@t3tools/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ClockIcon,
@@ -17,7 +15,6 @@ import {
   FolderOpenIcon,
   HardDriveIcon,
   LinkIcon,
-  Loader2Icon,
   PencilIcon,
   SearchIcon,
   SendIcon,
@@ -46,7 +43,8 @@ import {
   formatFileSize,
   formatModified,
 } from "../files/fileTypes";
-import { rowsWithTurnedOff, TurnedOffLink, type TurnedOff } from "../share/TurnedOffLink";
+import { DriveLinks } from "./DriveLinks";
+import { DriveBusy, DriveEmpty } from "./DriveNotice";
 import { DriveShareDialog } from "./DriveShareDialog";
 import { DriveTelegramPanel } from "./DriveTelegramPanel";
 import {
@@ -54,7 +52,6 @@ import {
   driveRecentQueryOptions,
   driveQueryKeys,
   driveSearchQueryOptions,
-  driveSharesQueryOptions,
   driveStateQueryOptions,
   type DriveTab,
 } from "./driveApi";
@@ -77,7 +74,6 @@ export function DriveView() {
   const environmentId = activeEnvironmentId ?? primaryEnvironmentId;
   const search = useSearch({ from: "/_chat/drive" });
   const navigate = useNavigate({ from: "/drive" });
-  const queryClient = useQueryClient();
   const uploads = useFilesUploads(environmentId);
   const tab: DriveTab = search.tab ?? "files";
   const [query, setQuery] = useState("");
@@ -99,17 +95,6 @@ export function DriveView() {
     retry: 0,
   });
   const recent = useQuery(driveRecentQueryOptions(environmentId, tab === "recent" && !trimmed));
-  const shares = useQuery(driveSharesQueryOptions(environmentId, tab === "links" && !trimmed));
-  const [turnedOff, setTurnedOff] = useState<ReadonlyArray<TurnedOff<FilesDriveShare>>>([]);
-  const revoke = useMutation({
-    mutationFn: ({ link }: { link: FilesDriveShare; at: number }) =>
-      turnOffLink(filesApi(environmentId), link),
-    onSuccess: (copy, row) => {
-      setTurnedOff((rows) => [...rows, { ...row, copy }]);
-      void queryClient.invalidateQueries({ queryKey: driveQueryKeys.shares(environmentId) });
-    },
-  });
-
   const bucketId = state.data?.bucketId ?? null;
   const setTab = (next: DriveTab) => {
     setQuery("");
@@ -313,14 +298,14 @@ export function DriveView() {
   } else if (trimmed) {
     const smartFiles = smartResults.data?.files ?? [];
     body = results.isPending ? (
-      <Busy text="Searching…" />
+      <DriveBusy text="Searching…" />
     ) : results.isError ? (
       <DriveEmpty title="Couldn't search" detail={errorText(results.error)} />
     ) : results.data.files.length > 0 ? (
       fileList(results.data.files, null)
     ) : smart ? (
       smartResults.isPending ? (
-        <Busy text="Asking Uno AI…" />
+        <DriveBusy text="Asking Uno AI…" />
       ) : smartFiles.length > 0 ? (
         <>
           <p className="px-5 pt-3 text-xs text-muted-foreground">
@@ -352,7 +337,7 @@ export function DriveView() {
     );
   } else if (tab === "recent") {
     body = recent.isPending ? (
-      <Busy text="Loading…" />
+      <DriveBusy text="Loading…" />
     ) : recent.isError ? (
       <DriveEmpty title="Couldn't load recent files" detail={errorText(recent.error)} />
     ) : (
@@ -365,66 +350,7 @@ export function DriveView() {
       )
     );
   } else if (tab === "links") {
-    const list = rowsWithTurnedOff(shares.data?.shares ?? [], turnedOff, (share) => share.id);
-    body = shares.isPending ? (
-      <Busy text="Loading…" />
-    ) : shares.isError ? (
-      <DriveEmpty title="Couldn't load links" detail={errorText(shares.error)} />
-    ) : list.length === 0 ? (
-      <DriveEmpty
-        title="No shared links"
-        detail="Share a file to get a link anyone can download from — it works even while your computer is asleep."
-      />
-    ) : (
-      <ul className="divide-y divide-border/60">
-        {list.map(({ link: share, off }, at) => (
-          <li key={share.id} className="flex items-center gap-3 px-3 py-2.5 sm:px-5">
-            <LinkIcon className="size-4 shrink-0 text-sky-500" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">
-                {withoutCopyFolder(share.key)}
-              </span>
-              {off ? null : (
-                <span className="block text-xs text-muted-foreground">
-                  {share.expiresAt
-                    ? `Until ${new Date(share.expiresAt).toLocaleDateString()}`
-                    : "No end date"}{" "}
-                  · {share.downloads} {share.downloads === 1 ? "open" : "opens"}
-                  {share.hasPassword ? " · password" : ""}
-                  {share.access === "people"
-                    ? ` · only ${describeSharePeople({
-                        emailsCount: share.emails?.length ?? 0,
-                        emails: share.emails ?? [],
-                        domains: share.domains ?? [],
-                      })}`
-                    : ""}
-                  {share.createdVia === "telegram"
-                    ? " · from Telegram"
-                    : share.createdVia === "agent"
-                      ? " · made by an agent"
-                      : ""}
-                </span>
-              )}
-            </span>
-            {off ? (
-              <TurnedOffLink environmentId={environmentId} copy={off.copy} />
-            ) : (
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={revoke.isPending}
-                onClick={() => revoke.mutate({ link: share, at })}
-              >
-                Turn off
-              </Button>
-            )}
-          </li>
-        ))}
-        <li className="px-5 py-3 text-xs text-muted-foreground">
-          A link is shown once, when it's made. To send it again, share the file again.
-        </li>
-      </ul>
-    );
+    body = <DriveLinks environmentId={environmentId} />;
   } else if (tab === "telegram") {
     body = (
       <DriveTelegramPanel
@@ -463,33 +389,5 @@ export function DriveView() {
         }}
       />
     </SidebarInset>
-  );
-}
-
-function Busy({ text }: { text: string }) {
-  return (
-    <div className="flex items-center justify-center gap-2 p-10 text-sm text-muted-foreground">
-      <Loader2Icon className="size-4 animate-spin" />
-      {text}
-    </div>
-  );
-}
-
-function DriveEmpty({
-  title,
-  detail,
-  action,
-}: {
-  title: string;
-  detail?: string | null;
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="mx-auto flex max-w-sm flex-col items-center gap-2 px-6 py-14 text-center">
-      <HardDriveIcon className="size-8 text-muted-foreground/60" />
-      <div className="text-sm font-medium">{title}</div>
-      {detail ? <p className="text-sm text-muted-foreground">{detail}</p> : null}
-      {action ? <div className="mt-2">{action}</div> : null}
-    </div>
   );
 }

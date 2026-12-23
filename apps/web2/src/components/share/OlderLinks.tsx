@@ -5,7 +5,13 @@
  * when it can't tell, it says that instead of keeping quiet.
  */
 import type { EnvironmentId, FilesDriveShare, FilesShare } from "@t3tools/contracts";
-import { linkOpensFor, olderLinksForOthers, turnOffLink } from "@t3tools/shared/sharedCopy";
+import {
+  linkDay,
+  linkOpensFor,
+  linkTime,
+  olderLinksForOthers,
+  turnOffLink,
+} from "@t3tools/shared/sharedCopy";
 import type { SharePeople } from "@t3tools/shared/sharePeople";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon } from "lucide-react";
@@ -34,8 +40,9 @@ type OlderLink =
   | { readonly from: "drive"; readonly share: FilesDriveShare }
   | { readonly from: "computer"; readonly share: FilesShare };
 
-function day(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+function openedText(times: number): string {
+  if (times === 0) return "not opened yet";
+  return times === 1 ? "opened once" : `opened ${times} times`;
 }
 
 function describe(link: OlderLink): string {
@@ -46,8 +53,9 @@ function describe(link: OlderLink): string {
       : linkOpensFor({ hasPassword: link.share.hasPassword });
   return [
     opensFor,
-    share.createdAt ? `made ${day(share.createdAt)}` : null,
-    share.expiresAt ? `until ${day(share.expiresAt)}` : "no end date",
+    share.createdAt ? `made ${linkTime(share.createdAt)}` : null,
+    share.expiresAt ? `until ${linkDay(share.expiresAt)}` : "no end date",
+    openedText(link.from === "drive" ? link.share.downloads : link.share.accessCount),
   ]
     .filter(Boolean)
     .join(" · ");

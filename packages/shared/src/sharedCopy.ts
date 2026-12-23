@@ -98,6 +98,23 @@ export async function uploadSharedCopy(
   return key;
 }
 
+/** "Dec 30". */
+export function linkDay(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** "Dec 23, 7:07 AM": tells apart two links made to one file on the same day. */
+export function linkTime(iso: string, now: Date = new Date()): string {
+  const made = new Date(iso);
+  return made.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(made.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /** Who a link opens for, in a few words. */
 export function linkOpensFor(
   share: Pick<FilesDriveShare, "access" | "hasPassword" | "emails" | "domains">,
@@ -180,6 +197,51 @@ export interface LinkCopyApi {
     readonly bucketId: number;
     readonly key: string;
   }) => Promise<unknown>;
+}
+
+/** Copies without a link read at a time: each one is a request of its own. */
+const LEFT_COPIES_SHOWN = 20;
+const OWN_FOLDER_PREFIX = new RegExp(`^${SHARED_COPIES_FOLDER}/${OWN_FOLDER}/$`);
+
+/** A copy in Uno Drive that no link opens anymore. */
+export interface CopyWithoutLink extends CopyLeft {
+  readonly modifiedAt: string | null;
+}
+
+/**
+ * Copies whose link was turned off or ran out, found in the Drive itself: the
+ * same after a reload and on another computer. None when that can't be told.
+ */
+export async function copiesWithoutLink(
+  api: Pick<LinkCopyApi, "driveState" | "driveShareList"> & {
+    readonly cloudList: (input: {
+      readonly bucketId: number;
+      readonly prefix: string;
+    }) => Promise<Pick<FilesCloudListResult, "folders" | "objects">>;
+  },
+): Promise<{ readonly copies: ReadonlyArray<CopyWithoutLink>; readonly more: number }> {
+  const none = { copies: [], more: 0 };
+  const drive = await api.driveState();
+  if (!drive.available || drive.bucketId === null) return none;
+  const { bucketId } = drive;
+  const { folders } = await api.cloudList({ bucketId, prefix: `${SHARED_COPIES_FOLDER}/` });
+  const own = folders.filter((folder) => OWN_FOLDER_PREFIX.test(folder.prefix));
+  if (own.length === 0) return none;
+  // After the folders, not before: a link made meanwhile must be on this list.
+  const { shares } = await api.driveShareList();
+  if (shares.length >= LISTED_LINKS_MAX) return none;
+  const linked = new Set(shares.map(({ key }) => key.slice(0, key.lastIndexOf("/") + 1)));
+  const left = own.filter((folder) => !linked.has(folder.prefix));
+  const listings = await Promise.all(
+    left.slice(0, LEFT_COPIES_SHOWN).map(({ prefix }) => api.cloudList({ bucketId, prefix })),
+  );
+  return {
+    copies: listings
+      .flatMap((listing) => listing.objects)
+      .filter((object) => OWN_COPY_KEY.test(object.key))
+      .map(({ key, size, modifiedAt }) => ({ key, size, modifiedAt })),
+    more: Math.max(0, left.length - LEFT_COPIES_SHOWN),
+  };
 }
 
 /** The bucket, when the key is a link's own copy and a full, fresh list has no link to it. */

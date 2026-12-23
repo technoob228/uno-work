@@ -50,7 +50,7 @@ import {
 import { type NewLink, OlderLinks } from "../share/OlderLinks";
 import { checkPeopleShare, confirmPeopleShare } from "../share/peopleShareCheck";
 import { desktopShareLocalFile } from "./desktopFileShare";
-import { type FileShareRoute } from "./fileShare.logic";
+import { cloudCopyReason, type FileShareRoute } from "./fileShare.logic";
 
 const DURATIONS = [
   { id: "1d", label: "1 day", hours: 24 },
@@ -116,7 +116,7 @@ export function FileShareForm({
   computerName,
   peopleOnly = false,
 }: FileShareTarget & { readonly peopleOnly?: boolean }) {
-  const base = useShareBaseUrl(preferredRoute === "computer-link" ? environmentId : null);
+  const base = useShareBaseUrl(environmentId);
   // A computer whose links can't open from the internet shares a copy instead.
   const [routeOverride, setRouteOverride] = useState<FileShareRoute | null>(null);
   const [audience, setAudience] = useState<ShareAudience>(peopleOnly ? "people" : "link");
@@ -246,7 +246,7 @@ export function FileShareForm({
         {audience === "people"
           ? `Uno puts a copy in Cloud storage → ${SHARED_COPIES_FOLDER}/; only the people you list can open that copy. Nothing is uploaded until you press the button.`
           : route === "cloud-copy"
-            ? `${computerName} can't be reached from the internet, so Uno puts a copy in Cloud storage → ${SHARED_COPIES_FOLDER}/ and links to it. Nothing is uploaded until you press the button.`
+            ? `${cloudCopyReason(computerName, base.reachable)} Nothing is uploaded until you press the button.`
             : `The link opens this file on ${computerName}. If it's asleep, it wakes up for the visitor — the first open takes a few seconds.`}
       </p>
 
@@ -283,9 +283,11 @@ export function FileShareForm({
           {route === "cloud-copy" ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <span className={cn("min-w-0 flex-1", update.error && "text-destructive")}>
-                {update.error ? errorText(update.error) : copyMadeByDesktop
-                  ? "A copy as of now. Changed the file? Share it again — you get a new link."
-                  : "A copy as of now. Changed the file? Update the copy — the link stays the same."}
+                {update.error
+                  ? errorText(update.error)
+                  : copyMadeByDesktop
+                    ? "A copy as of now. Changed the file? Share it again — you get a new link."
+                    : "A copy as of now. Changed the file? Update the copy — the link stays the same."}
               </span>
               <Button
                 size="xs"

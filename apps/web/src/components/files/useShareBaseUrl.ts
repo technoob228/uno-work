@@ -18,6 +18,8 @@ export interface ShareBase {
   readonly origin: string | null;
   /** True for the computer's public address; false for a local/LAN one. */
   readonly isPublic: boolean;
+  /** Do its links open from the internet; null while that isn't known. */
+  readonly reachable: boolean | null;
 }
 
 function originOf(value: string | null | undefined): string | null {
@@ -30,18 +32,23 @@ function originOf(value: string | null | undefined): string | null {
 }
 
 export function useShareBaseUrl(environmentId: EnvironmentId | null): ShareBase {
-  const computer = useQuery(computerStateQueryOptions(environmentId, null)).data;
+  const { data: computer, isSuccess } = useQuery(computerStateQueryOptions(environmentId, null));
   const address = computer?.own ? originOf(computer.box?.address) : null;
-  if (address) return { origin: address, isPublic: true };
-  if (environmentId === null) return { origin: null, isPublic: false };
+  const at = (origin: string | null, isPublic: boolean): ShareBase => ({
+    origin,
+    isPublic,
+    reachable: isPublic ? true : origin !== null && isSuccess ? false : null,
+  });
+  if (address) return at(address, true);
+  if (environmentId === null) return at(null, false);
   if (isPrimaryEnvironmentId(environmentId) && typeof window !== "undefined") {
     const origin = window.location.origin;
     // Behind the app.uno4.work proxy the page origin needs a console login.
-    if (isWorkProxyHost(origin)) return { origin: null, isPublic: false };
-    return { origin, isPublic: origin.startsWith("https://") && origin.includes(".app.uno4.dev") };
+    if (isWorkProxyHost(origin)) return at(null, false);
+    return at(origin, origin.startsWith("https://") && origin.includes(".app.uno4.dev"));
   }
   const saved = originOf(getEnvironmentHttpBaseUrl(environmentId));
-  return { origin: saved, isPublic: saved?.includes(".app.uno4.dev") ?? false };
+  return at(saved, saved?.includes(".app.uno4.dev") ?? false);
 }
 
 export function shareUrl(base: ShareBase, urlPath: string): string | null {

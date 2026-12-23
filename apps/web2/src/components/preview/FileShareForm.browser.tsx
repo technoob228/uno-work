@@ -16,6 +16,18 @@ const drive = vi.hoisted(() => ({
   listFails: false,
 }));
 
+const computer = vi.hoisted(() => ({ address: null as string | null, answers: true }));
+
+vi.mock("../computer/computerQueries", () => ({
+  computerStateQueryOptions: () => ({
+    queryKey: ["computer-state-for-test"],
+    queryFn: async () => {
+      if (!computer.answers) return new Promise(() => undefined);
+      return { own: true, box: { address: computer.address } };
+    },
+  }),
+}));
+
 vi.mock("../files/filesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../files/filesApi")>()),
   filesApi: () => ({
@@ -72,6 +84,8 @@ beforeEach(() => {
   drive.turnedOff = [];
   drive.deleted = [];
   drive.listFails = false;
+  computer.address = "studio.app.uno4.dev";
+  computer.answers = true;
 });
 
 async function shareWithAna() {
@@ -111,7 +125,9 @@ it("an older link anyone can open is named and turned off in one press", async (
   await shareWithAna();
   const older = page.getByTestId("older-links");
   await expect.element(older).toHaveTextContent(/An older link to “report\.pdf” still works/);
-  await expect.element(older).toHaveTextContent(/Anyone with the link · made Dec 12 · until Jan 5/);
+  await expect
+    .element(older)
+    .toHaveTextContent(/Anyone with the link · made Dec 12.* · until Jan 5 · not opened yet/);
   expect(drive.turnedOff).toEqual([]);
   await older.getByRole("button", { name: "Turn off" }).click();
   await expect.element(older).toHaveTextContent(/Older links to “report\.pdf” are off/);
@@ -145,4 +161,51 @@ it("no list of links: says older ones may still work", async () => {
   await expect
     .element(page.getByTestId("older-links"))
     .toHaveTextContent(/Couldn't check for older links/);
+});
+
+it("two links anyone can open are told apart by when they were made and how often opened", async () => {
+  const [first, second] = [link(3, "Shared/report.pdf"), link(6, "Shared/report.pdf")];
+  drive.shares = [
+    { ...first, createdAt: "2026-12-12T10:05:00", downloads: 4 },
+    { ...second, createdAt: "2026-12-12T16:40:00", downloads: 1 },
+  ];
+  await shareWithAna();
+  const older = page.getByTestId("older-links");
+  await expect
+    .element(older)
+    .toHaveTextContent(/made Dec 12, 10:05\sAM · until Jan 5 · opened 4 times/);
+  await expect
+    .element(older)
+    .toHaveTextContent(/made Dec 12, 4:40\sPM · until Jan 5 · opened once/);
+});
+
+function anyoneForm() {
+  return render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <div className="w-96 p-4">
+        <FileShareForm
+          environmentId={EnvironmentId.make("env-1")}
+          path="/home/me/report.pdf"
+          name="report.pdf"
+          route="cloud-copy"
+          computerName="This computer"
+        />
+      </div>
+    </QueryClientProvider>,
+  );
+}
+
+it("a computer that opens from the internet isn't called unreachable", async () => {
+  const screen = await anyoneForm();
+  await expect.element(screen.getByText(/opens even when the computer is off/)).toBeVisible();
+  expect(document.body.textContent).not.toContain("can't be reached from the internet");
+});
+
+it("nor one that hasn't answered yet", async () => {
+  computer.answers = false;
+  const screen = await anyoneForm();
+  await expect.element(screen.getByText(/opens even when the computer is off/)).toBeVisible();
+  expect(document.body.textContent).not.toContain("can't be reached from the internet");
 });
