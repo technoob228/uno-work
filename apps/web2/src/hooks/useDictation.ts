@@ -26,6 +26,7 @@ import { rememberDictationLanguage, resolveDictationLanguageHint } from "./dicta
 import { retryWithoutLanguageHint } from "./dictationRetry";
 import { stripPhantomLines } from "./dictationPhantoms";
 import {
+  MIC_DENIED_MESSAGE,
   type DictationDraft,
   dictationErrorMessage,
   isNothingHeard,
@@ -132,7 +133,7 @@ interface ActiveLiveTake {
 function classifyMicError(err: unknown): string {
   const name = err instanceof Error ? err.name : "";
   if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-    return "Microphone access was denied.";
+    return MIC_DENIED_MESSAGE;
   }
   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
     return "No microphone found — check input device in System Settings.";
@@ -432,7 +433,7 @@ export function useDictation(callbacks: {
     // Synchronous 0ms macOS permission pre-check when status is already known.
     const knownMic = callbacksRef.current.micPermissionStatus;
     if (knownMic === "denied" || knownMic === "restricted") {
-      callbacksRef.current.onError("Microphone access was denied.", null);
+      callbacksRef.current.onError(MIC_DENIED_MESSAGE, null);
       return;
     }
 
@@ -464,7 +465,7 @@ export function useDictation(callbacks: {
                 active.capture.cancel();
                 setState("idle");
               }
-              callbacksRef.current.onError("Microphone access was denied.", null);
+              callbacksRef.current.onError(MIC_DENIED_MESSAGE, null);
             }
           })
           .catch(() => {});

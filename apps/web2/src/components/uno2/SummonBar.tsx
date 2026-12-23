@@ -33,6 +33,7 @@ import { refreshAccountQueries } from "../../account/unoAccount";
 import { useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { isMicDenied } from "../../hooks/dictationDraft";
 import { useDictation, isDictationSupported } from "../../hooks/useDictation";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
@@ -670,7 +671,7 @@ export function SummonBar() {
       // A microphone that never started doesn't change `dictation.state`: say it is over, or
       // the next press of the key would "send" this take instead of starting a new one.
       void summonBridge?.setListening?.(false);
-      if (/denied|microphone access/i.test(message)) {
+      if (isMicDenied(message)) {
         setPermissionBanner({
           kind: "microphone",
           message:

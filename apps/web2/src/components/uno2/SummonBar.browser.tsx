@@ -7,6 +7,8 @@ import { userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { dictationErrorMessage, MIC_DENIED_MESSAGE } from "../../hooks/dictationDraft";
+
 /**
  * The Quick Bar's eyes in a real page: when a turn takes the window, and that the camera is
  * off whenever the take came to nothing. The desktop app is a stub; the camera is a canvas.
@@ -161,6 +163,17 @@ describe("the camera goes off when the take came to nothing", () => {
     captureScreen.mockClear();
     await userEvent.keyboard("{Escape}"); // "not now" to the microphone's permission, if it asks
     expect(await say("Посчитай, сколько будет два плюс два")).toMatchObject({ screen: null });
+  });
+
+  it("silence is not a refused microphone: nothing asks for the permission", async () => {
+    await start();
+    mic.callbacks.onError(dictationErrorMessage("No speech was recognized."), null);
+    await off();
+    expect(document.querySelector("[data-testid=summon-permission]")).toBeNull();
+    mic.callbacks.onError(MIC_DENIED_MESSAGE, null);
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-testid=summon-permission]")).not.toBeNull(),
+    );
   });
 
   it("the key pressed again before the microphone started", async () => {

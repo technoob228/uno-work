@@ -405,7 +405,9 @@ export const runUnoTranscriptionStream = (options: {
               return;
             }
             commitTimer = setTimeout(() => {
-              finishWithTranscript();
+              // Late words are not silence: with none so far the kept recording is heard whole.
+              if (committedSegments.length > 0 || lastPartial.length > 0) finishWithTranscript();
+              else finishWithError("Live dictation didn't answer in time.", true);
             }, COMMIT_TIMEOUT_MS);
           },
         };
@@ -561,7 +563,7 @@ export const runUnoTranscriptionStream = (options: {
         ws.addEventListener("close", () => {
           if (finished || cancelled) return;
           const hasSpeech = committedSegments.length > 0 || lastPartial.length > 0;
-          if (stopping || hasSpeech) {
+          if (hasSpeech) {
             finishWithTranscript();
           } else {
             finishWithError("Live dictation closed unexpectedly.", true);

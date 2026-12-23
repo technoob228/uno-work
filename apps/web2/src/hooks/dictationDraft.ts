@@ -229,6 +229,14 @@ export function isNothingHeard(message: string): boolean {
   return NOTHING_HEARD.test(message);
 }
 
+/** The system refused the microphone: the only take error that asks for the permission. */
+export const MIC_DENIED_MESSAGE = "Microphone access was denied.";
+
+/** Not a word match: "Didn't hear anything — check microphone access" is silence, not a refusal. */
+export function isMicDenied(message: string): boolean {
+  return message === MIC_DENIED_MESSAGE;
+}
+
 /**
  * The dictation error a person can act on (the gateway's own words otherwise).
  * `kept`: the recording is kept for Retry — the message says so (08.12: a 502
