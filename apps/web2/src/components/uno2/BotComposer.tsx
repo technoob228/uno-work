@@ -63,7 +63,10 @@ import { homeRecordingPrefill, homeSendCheck } from "../../screenRecording/homeR
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { appendRecordingToPrompt } from "../../screenRecording/recordingLogic";
+import { recordingFrameAttachments } from "../../screenRecording/frameAttachments";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
+import { rememberLocalPicture } from "../../uno2/localPictures";
+import { pictureForBot } from "../../uno2/pictureForBot";
 import type { BotProfile } from "../../uno2/types";
 import { useWorkHotkeyDictation } from "../../uno2/useWorkHotkeyDictation";
 import {
@@ -90,6 +93,7 @@ import {
   MAX_IMAGE_ATTACHMENT_BYTES,
   type SavedBotImage,
   saveBotImage,
+  saveRecordingFrames,
 } from "./botComposerImages";
 
 /** A picture on its way to the computer; the message waits for it on Send. */
@@ -515,6 +519,9 @@ export function BotComposer(props: {
         ),
         savedVoice,
       );
+    // What the recording showed goes as pictures: its text alone isn't the screen.
+    const frames =
+      takenRecording && effectiveEnvId ? recordingFrameAttachments(takenRecording.item) : [];
     // Clips still being written wait under a key of their own, out of the box.
     const voiceStore = useVoiceRecordingStore.getState();
     const voiceKey = voiceClips.length > 0 ? `sending:${randomUUID()}` : null;
@@ -529,6 +536,14 @@ export function BotComposer(props: {
       const savedImages = (await Promise.all(sentImages.map((image) => image.saved))).filter(
         (image): image is SavedBotImage => image !== null,
       );
+      if (frames.length > 0 && effectiveEnvId) {
+        savedImages.push(
+          ...(await saveRecordingFrames(realRawMediaWriterDeps(effectiveEnvId), {
+            frames,
+            projectCwd: props.projectCwd ?? null,
+          })),
+        );
+      }
       // Only pictures, and none could be saved (each said so in a toast): nothing to send.
       const ready = compose(savedImages, voice.taken?.forAgent ?? []).trim() || null;
       if (ready === null && voice.taken && voice.taken.items.length > 0) {
@@ -545,7 +560,7 @@ export function BotComposer(props: {
     };
     const queue = sendQueueRef.current;
     const message: OutgoingBotMessage =
-      voiceKey || sentImages.length > 0 || queue.waiting
+      voiceKey || sentImages.length > 0 || frames.length > 0 || queue.waiting
         ? {
             preview: previewWithFiles(compose([], []), {
               saving: sentImages,
@@ -592,11 +607,14 @@ export function BotComposer(props: {
       });
       return null;
     }
-    const saved = saveBotImage(realRawMediaWriterDeps(effectiveEnvId), {
-      file,
-      projectCwd: props.projectCwd ?? null,
-      ...(kind ? { kind } : {}),
-    }).catch((error: unknown) => {
+    const deps = realRawMediaWriterDeps(effectiveEnvId);
+    if (!kind) rememberLocalPicture(file.name || "image", file);
+    const saved = (async () =>
+      saveBotImage(deps, {
+        file: kind ? file : await pictureForBot(file),
+        projectCwd: props.projectCwd ?? null,
+        ...(kind ? { kind } : {}),
+      }))().catch((error: unknown) => {
       toastManager.add({
         type: "error",
         title: `Couldn't attach ${file.name || "the picture"}`,

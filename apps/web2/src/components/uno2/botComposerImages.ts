@@ -10,6 +10,7 @@
  */
 import type { RawMediaWriterDeps } from "../../mediaCapture/rawMediaWriter";
 import { saveRawMedia } from "../../mediaCapture/rawMediaWriter";
+import { rememberLocalPicture } from "../../uno2/localPictures";
 
 /** Big enough for a Retina full-screen screenshot, small enough to stay a chat attachment. */
 export const MAX_IMAGE_ATTACHMENT_BYTES = 50 * 1024 * 1024;
@@ -99,6 +100,7 @@ export async function saveBotImage(
     // A conversation or a document never gets a link anyone could open.
     createShareLink: input.kind === undefined,
   });
+  if (input.kind === undefined) rememberLocalPicture(saved.localPath, input.file);
   return {
     ...(input.kind ? { kind: input.kind } : {}),
     name: input.file.name || "image",
@@ -106,6 +108,30 @@ export async function saveBotImage(
     driveKey: saved.driveKey,
     shareUrl: saved.shareUrl,
   };
+}
+
+/** Frames go to the computer a few at a time: a long recording has two dozen. */
+const FRAMES_AT_ONCE = 4;
+
+/**
+ * A recording's key frames, saved like any picture, in their order. One that
+ * couldn't be saved is left out: the recording's own text still goes.
+ */
+export async function saveRecordingFrames(
+  deps: RawMediaWriterDeps,
+  input: {
+    readonly frames: readonly { readonly name: string; readonly blob: File }[];
+    readonly projectCwd?: string | null | undefined;
+  },
+): Promise<SavedBotImage[]> {
+  const saved: Array<SavedBotImage | null> = [];
+  for (let from = 0; from < input.frames.length; from += FRAMES_AT_ONCE) {
+    const batch = input.frames.slice(from, from + FRAMES_AT_ONCE).map((frame) =>
+      saveBotImage(deps, { file: frame.blob, projectCwd: input.projectCwd }).catch(() => null),
+    );
+    saved.push(...(await Promise.all(batch)));
+  }
+  return saved.filter((image) => image !== null);
 }
 
 const KIND_LABELS = {
