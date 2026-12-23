@@ -74,7 +74,7 @@ describe("a screenshot dropped on the chat", () => {
     const drop = dragEvent("drop");
     empty.dispatchEvent(drop);
     expect(drop.defaultPrevented).toBe(true);
-    await expect.element(screen.getByText("shot.png")).toBeVisible();
+    await expect.element(screen.getByAltText("shot.png")).toBeVisible();
     await expect.element(screen.getByTestId("bot-composer")).not.toHaveClass(/bg-primary/);
     expect(saves).toHaveLength(1);
   });
@@ -83,7 +83,7 @@ describe("a screenshot dropped on the chat", () => {
     const onSend = vi.fn<(message: OutgoingBotMessage) => void>();
     const screen = await render(<Chat onSend={onSend} />);
     screen.getByTestId("empty-chat").element().dispatchEvent(dragEvent("drop"));
-    await expect.element(screen.getByText("shot.png")).toBeVisible();
+    await expect.element(screen.getByAltText("shot.png")).toBeVisible();
     await userEvent.type(screen.getByTestId("bot-message-input"), "look{Enter}{Enter}");
 
     expect(onSend).toHaveBeenCalledTimes(1);
@@ -91,7 +91,7 @@ describe("a screenshot dropped on the chat", () => {
     if (typeof message === "string") throw new Error("expected a message waiting for its picture");
     expect(message.preview).toBe("look\n\n**shot.png** (image)");
     await expect.element(screen.getByTestId("bot-message-input")).toHaveValue("");
-    await expect.element(screen.getByText("shot.png")).not.toBeInTheDocument();
+    await expect.element(screen.getByAltText("shot.png")).not.toBeInTheDocument();
 
     saves[0]!(SAVED);
     expect(await message.text).toContain("`/home/me/Recordings/shot.png`");
