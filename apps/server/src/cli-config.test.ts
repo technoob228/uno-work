@@ -5,7 +5,7 @@ import { ConfigProvider, Effect, FileSystem, Layer, Option, Path } from "effect"
 
 import { NetService } from "@t3tools/shared/Net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { deriveServerPaths } from "./config.ts";
+import { deriveServerPaths, loopsWaitForAScreen } from "./config.ts";
 import { resolveServerConfig } from "./cli.ts";
 
 it.layer(NodeServices.layer)("cli config resolution", (it) => {
@@ -303,6 +303,54 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServePort: 443,
       });
       assert.equal(join(baseDir, "dev"), resolved.stateDir);
+    }),
+  );
+
+  it.effect("takes sockets from the desktop shell only as its own server", () =>
+    Effect.gen(function* () {
+      const resolve = Effect.fn(function* (bootstrap: Record<string, unknown>) {
+        const fd = yield* openBootstrapFd({ port: 4888, t3Home: "/tmp/t3-sockets", ...bootstrap });
+        return yield* resolveServerConfig(
+          {
+            mode: Option.none(),
+            port: Option.none(),
+            host: Option.none(),
+            baseDir: Option.none(),
+            cwd: Option.none(),
+            devUrl: Option.none(),
+            noBrowser: Option.none(),
+            bootstrapFd: Option.none(),
+            autoBootstrapProjectFromCwd: Option.none(),
+            logWebSocketEvents: Option.none(),
+            tailscaleServeEnabled: Option.none(),
+            tailscaleServePort: Option.none(),
+          },
+          Option.none(),
+        ).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({ env: { T3CODE_BOOTSTRAP_FD: String(fd) } }),
+              ),
+              NetService.layer,
+            ),
+          ),
+        );
+      });
+
+      const desktop = yield* resolve({ mode: "desktop", socketsFromDesktop: true });
+      assert.equal(desktop.socketsFromDesktop, true);
+      assert.equal(loopsWaitForAScreen(desktop), true);
+
+      // A cloud computer has no shell: it binds its port and keeps its loops.
+      const web = yield* resolve({ mode: "web", socketsFromDesktop: true });
+      assert.equal(web.socketsFromDesktop, undefined);
+      assert.equal(loopsWaitForAScreen(web), false);
+
+      // The desktop as it is today, with the switch off.
+      const usual = yield* resolve({ mode: "desktop" });
+      assert.equal("socketsFromDesktop" in usual, false);
+      assert.equal(loopsWaitForAScreen(usual), false);
     }),
   );
 

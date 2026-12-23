@@ -14,7 +14,7 @@ import {
   isDesktopSocketMessage,
 } from "@t3tools/shared/desktopSockets";
 
-type Channel = Pick<NodeJS.Process, "on" | "off" | "send">;
+type Channel = Pick<NodeJS.Process, "on" | "send" | "channel">;
 
 /**
  * Makes `listen()` of this server start taking handed connections, and
@@ -80,7 +80,9 @@ export function takeSocketsFromDesktop(
   server.close = (done?: (error?: Error) => void) => {
     if (open) {
       open = false;
-      channel.off("message", onMessage);
+      // Keep listening: a connection may be on its way, and one that nobody
+      // takes would hang in the browser. But don't stay alive for it.
+      channel.channel?.unref();
       // Idle keep-alive connections end here; running ones end by themselves.
       closeServer();
     }
