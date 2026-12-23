@@ -7,10 +7,15 @@
 import { useEffect } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { appendImagesToMessage, saveRecordingFrames } from "../components/uno2/botComposerImages";
+import { realRawMediaWriterDeps } from "../mediaCapture/rawMediaRuntime";
 import { readBotDraft } from "../uno2/botStreamState";
 import { useBotMutations } from "../uno2/useUno2Data";
+import { holdCapturing } from "./capturing";
+import { recordingFrameAttachments, withFramesSent } from "./frameAttachments";
 import { recordingGoesNow } from "./homeRecording";
-import { appendRecordingToPrompt } from "./recordingLogic";
+import type { RecordingItem } from "./pipeline";
+import { type RecordingForAgent, appendRecordingToPrompt } from "./recordingLogic";
 import { useScreenRecordingStore } from "./recordingStore";
 
 const boxesOnScreen = new Map<string, number>();
@@ -30,6 +35,24 @@ export function useRecordingBox(key: string | null): void {
 
 const BOT_KEY = "bot:";
 
+/**
+ * The message as the bot's own box makes it: a bot gets text only, so what the recording showed
+ * is saved as pictures first and named in it. Without them the bot knows only the words.
+ */
+async function messageForBot(
+  words: string,
+  { item, forAgent }: { readonly item: RecordingItem; readonly forAgent: RecordingForAgent },
+): Promise<string> {
+  const pictures = await saveRecordingFrames(realRawMediaWriterDeps(item.environmentId), {
+    frames: recordingFrameAttachments(item, () => ""),
+    projectCwd: item.projectCwd,
+  });
+  return appendRecordingToPrompt(
+    appendImagesToMessage(words, pictures),
+    withFramesSent(forAgent, pictures),
+  );
+}
+
 export function RecordingAutoSend() {
   const items = useScreenRecordingStore((state) => state.items);
   const { sendMessage } = useBotMutations();
@@ -47,17 +70,19 @@ export function RecordingAutoSend() {
         toastManager.add({ type: "info", title: "Your recording waits in the chat" });
         continue;
       }
-      void mutateAsync({
-        botId,
-        input: { text: appendRecordingToPrompt(next.text, taken.forAgent) },
-      }).catch((error: unknown) => {
-        store.restore(taken.item);
-        toastManager.add({
-          type: "error",
-          title: "Recording not sent",
-          description: `It waits in the chat. ${error instanceof Error ? error.message : ""}`.trim(),
-        });
-      });
+      const release = holdCapturing();
+      void messageForBot(next.text, taken)
+        .then((text) => mutateAsync({ botId, input: { text } }))
+        .catch((error: unknown) => {
+          store.restore(taken.item);
+          toastManager.add({
+            type: "error",
+            title: "Recording not sent",
+            description:
+              `It waits in the chat. ${error instanceof Error ? error.message : ""}`.trim(),
+          });
+        })
+        .finally(release);
     }
   }, [items, mutateAsync]);
   return null;

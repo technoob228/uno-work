@@ -6,6 +6,7 @@
  */
 import { keyFrameName } from "./agentView";
 import type { RecordingItem } from "./pipeline";
+import type { RecordingForAgent } from "./recordingLogic";
 
 export interface RecordingFrameAttachment {
   readonly id: string;
@@ -23,4 +24,16 @@ export function recordingFrameAttachments(
     const file = new File([frame.blob], name, { type: "image/jpeg" });
     return { id: `${item.id}-frame-${index + 1}`, name, blob: file, previewUrl: createUrl(file) };
   });
+}
+
+/** The recording's text promises only the pictures that really go with the message. */
+export function withFramesSent(
+  recording: RecordingForAgent,
+  sent: readonly { readonly name: string }[],
+): RecordingForAgent {
+  const names = new Set(sent.map((picture) => picture.name));
+  return {
+    ...recording,
+    frames: (recording.frames ?? []).filter((frame) => names.has(keyFrameName(frame))),
+  };
 }
