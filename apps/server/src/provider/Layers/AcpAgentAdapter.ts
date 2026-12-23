@@ -451,7 +451,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           yield* Fiber.interrupt(ctx.notificationFiber);
         }
         yield* Effect.ignore(Scope.close(ctx.scope, Exit.void));
-        sessions.delete(ctx.threadId);
+        if (sessions.get(ctx.threadId) === ctx) sessions.delete(ctx.threadId);
         yield* offerRuntimeEvent({
           type: "session.exited",
           ...(yield* makeEventStamp()),
@@ -1082,7 +1082,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             agent: options.displayName,
             threadId: ctx.threadId,
             stderr: ctx.stderr.get,
-            end: (reason) => stopSessionInternal(ctx, reason),
+            // Under the chat's lock: its next agent starts when this one is gone.
+            end: (reason) => withThreadLock(input.threadId, stopSessionInternal(ctx, reason)),
           }).pipe(Effect.forkIn(adapterScope));
 
           yield* offerRuntimeEvent({

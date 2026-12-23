@@ -28,7 +28,7 @@ import { makeHermesAdapter } from "./HermesAdapter.ts";
 
 const instanceId = ProviderInstanceId.make("harness-mortal");
 
-/** An ACP agent that does what the prompt says: `die`, `rest-leave`, `mute`, or an echo. */
+/** An ACP agent that does what the prompt says: `die`, `garble`, `rest-leave`, `mute`, or an echo. */
 const AGENT = `
 import { createInterface } from "node:readline";
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
@@ -46,6 +46,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (/\\bdie\\b/.test(text)) { process.stderr.write("out of memory\\n"); process.exit(3); }
   if (/\\bmute\\b/.test(text)) return;
   say(msg.params.sessionId, "pid " + process.pid);
+  // Nobody can read it any more, and it takes its time to go.
+  if (/\\bgarble\\b/.test(text)) {
+    process.on("SIGTERM", () => {});
+    setInterval(() => {}, 1000);
+    return setTimeout(() => process.stdout.write("[warn] rate limit\\n"), 100);
+  }
   send({ id: msg.id, result: { stopReason: "end_turn" } });
   if (/rest-leave/.test(text)) setTimeout(() => process.exit(0), 50);
 });
@@ -176,6 +182,50 @@ describe.each(kinds)("$name whose process is gone", (kind) => {
         assert.notEqual(first, second);
       }),
     ),
+  );
+});
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe.each(kinds)("$name that is slow to go", (kind) => {
+  it.live(
+    "is gone before the chat's next one starts, and leaves that one alone",
+    () =>
+      withAdapter(kind, ({ adapter, events, waitFor }) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("slow-to-go");
+          yield* adapter.startSession(start(kind, threadId));
+          yield* adapter
+            .sendTurn({ threadId, input: "garble", attachments: [] })
+            .pipe(Effect.timeout("8 seconds"), Effect.forkChild);
+          yield* waitFor("its answer", () => said(events).length === 1);
+          const oldPid = Number(said(events)[0]?.slice(4));
+          // As ProviderService does: no session, so a new one, then the message.
+          for (let left = 200; left > 0 && (yield* adapter.hasSession(threadId)); left -= 1) {
+            yield* Effect.sleep("10 millis");
+          }
+          yield* adapter.startSession(start(kind, threadId));
+          assert.isFalse(alive(oldPid), "two agents in one chat");
+          yield* adapter
+            .sendTurn({ threadId, input: "hello", attachments: [] })
+            .pipe(Effect.timeout("8 seconds"));
+          yield* waitFor("the second answer", () => said(events).length === 2);
+          yield* Effect.sleep("500 millis");
+
+          const types = events.map((event) => event.type);
+          assert.equal(types.filter((type) => type === "session.exited").length, 1);
+          assert.isBelow(types.indexOf("session.exited"), types.lastIndexOf("session.started"));
+          assert.isTrue(yield* adapter.hasSession(threadId), "the new session was removed");
+        }),
+      ),
+    20_000,
   );
 });
 

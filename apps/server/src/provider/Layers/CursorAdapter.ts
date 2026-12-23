@@ -462,7 +462,7 @@ export function makeCursorAdapter(
           yield* Fiber.interrupt(ctx.notificationFiber);
         }
         yield* Effect.ignore(Scope.close(ctx.scope, Exit.void));
-        sessions.delete(ctx.threadId);
+        if (sessions.get(ctx.threadId) === ctx) sessions.delete(ctx.threadId);
         yield* offerRuntimeEvent({
           type: "session.exited",
           ...(yield* makeEventStamp()),
@@ -894,7 +894,8 @@ export function makeCursorAdapter(
             sessionEnded: ctx.ended,
             agent: "Cursor",
             threadId: input.threadId,
-            end: (reason) => stopSessionInternal(liveCtx, reason),
+            // Under the chat's lock: its next agent starts when this one is gone.
+            end: (reason) => withThreadLock(input.threadId, stopSessionInternal(liveCtx, reason)),
           }).pipe(Effect.forkIn(adapterScope));
 
           yield* offerRuntimeEvent({
