@@ -23,6 +23,7 @@ import {
   CommandId,
   MessageId,
   ThreadId,
+  TurnId,
   isAssistantProjectId,
   type ManagerAssistantTurnInput,
   type ManagerAssistantTurnResult,
@@ -284,6 +285,29 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
         }
       });
 
+    /**
+     * The run's time is up while its turn waits for the person's Allow: the
+     * turn is stopped (and its request with it), or the chat would stay busy
+     * and the next runs would be skipped. A turn that still works goes on.
+     */
+    const stopIfItWaits = (threadId: ThreadId, turnId: string | null) =>
+      Effect.gen(function* () {
+        if (turnId === null) return;
+        const shell = Option.getOrNull(yield* projections.getThreadShellById(threadId));
+        if (shell?.session?.activeTurnId !== turnId) return;
+        if (!shell.hasPendingApprovals && !shell.hasPendingUserInput) return;
+        yield* engine.dispatch(
+          {
+            type: "thread.turn.interrupt",
+            commandId: CommandId.make(`scheduled-turn:${crypto.randomUUID()}`),
+            threadId,
+            turnId: TurnId.make(turnId),
+            createdAt: new Date().toISOString(),
+          },
+          { origin: systemCommandOrigin("scheduled-turn", "nobody allowed it in time") },
+        );
+      }).pipe(Effect.ignoreCause({ log: true }));
+
     // The answer of the turn THIS message started (see `decidePendingReply`):
     // a Telegram message landing meanwhile has a turn — and an answer — of
     // its own.
@@ -337,6 +361,7 @@ export const makeAssistantScheduledTurns = (options?: { readonly pollMs?: number
               return { text: `${failurePrefix}: ${verdict.reason}` };
           }
         }
+        yield* stopIfItWaits(threadId, knownTurnId);
         return null;
       });
 

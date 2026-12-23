@@ -170,7 +170,7 @@ describe("buildHermesConfigYaml", () => {
         "  intent_ack_continuation: true",
         "  verify_on_stop: false",
         "approvals:",
-        "  timeout: 86400",
+        "  timeout: 1800",
         "model:",
         '  provider: "openai-api"',
         '  default: "anthropic/claude-haiku-4.5"',

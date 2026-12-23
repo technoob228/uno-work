@@ -439,14 +439,13 @@ describe("ProviderSessionReaper", () => {
   });
 
   it.each([
-    { hoursAgo: 23, stops: false },
-    { hoursAgo: 25, stops: true },
+    { hoursAgo: 1, stops: false },
+    { hoursAgo: 3, stops: true },
   ])(
     "a turn waiting for the person's Allow for $hoursAgo h: stopped - $stops",
     async ({ hoursAgo, stops }) => {
       const threadId = ThreadId.make(`thread-reaper-waits-${hoursAgo}`);
       const harness = await createHarness({
-        activeTurnThresholdMs: 1_000,
         readModel: makeReadModel([
           {
             id: threadId,

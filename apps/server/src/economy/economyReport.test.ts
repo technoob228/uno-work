@@ -15,8 +15,6 @@ import {
   countRunningTurns,
   detectWake,
   earliestFuture,
-  isParkedTurn,
-  PARKED_TURN_MS,
   presenceFromConsole,
   probeSignature,
   readKeepAwakeApps,
@@ -156,20 +154,6 @@ describe("readKeepAwakeApps", () => {
     await writeFile(path.join(apps, "notes.png"), "png");
     expect(await readKeepAwakeApps(apps)).toEqual(["app:bot", "app:worker"]);
     expect(await readKeepAwakeApps(path.join(dir, "missing"))).toEqual([]);
-  });
-});
-
-describe("isParkedTurn", () => {
-  const now = 10 * 60 * 60 * 1_000;
-  const waiting = { waitsForPerson: true, backgroundTaskCount: 0 };
-  it("a turn that waited for the person for hours lets the computer sleep", () => {
-    expect(isParkedTurn({ ...waiting, lastEventMs: now - PARKED_TURN_MS }, now)).toBe(true);
-  });
-  it("a fresh wait, a working turn and a background task keep it awake", () => {
-    expect(isParkedTurn({ ...waiting, lastEventMs: now - PARKED_TURN_MS + 1 }, now)).toBe(false);
-    expect(isParkedTurn({ ...waiting, waitsForPerson: false, lastEventMs: 0 }, now)).toBe(false);
-    expect(isParkedTurn({ ...waiting, backgroundTaskCount: 1, lastEventMs: 0 }, now)).toBe(false);
-    expect(isParkedTurn({ ...waiting, lastEventMs: undefined }, now)).toBe(false);
   });
 });
 

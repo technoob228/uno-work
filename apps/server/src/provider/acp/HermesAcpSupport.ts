@@ -42,7 +42,6 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/schema";
 
 import { gatewayBaseUrlForApp, isAppLabel } from "../../appSdk/appTaskLabel.ts";
-import { PERSON_HOLD_MS } from "../../personAsks/holdTime.ts";
 import type { HarnessSandboxSpec } from "../../sandbox/harnessSandbox.ts";
 import {
   ACP_HARNESS_FORCE_KILL_AFTER_MS,
@@ -377,11 +376,10 @@ export const HERMES_GATEWAY_STALE_TIMEOUT_SECONDS = 120;
 export const HERMES_GATEWAY_REQUEST_TIMEOUT_SECONDS = 180;
 /**
  * How long a permission card stays live (`approvals.timeout`, read from 0.21
- * on): as long as every other request to the person. 5 minutes by default was
- * still "stepped away for coffee, came back to a refused edit"; the agent just
- * sits and costs nothing while it waits.
+ * on). 5 minutes by default was still "stepped away for coffee, came back to a
+ * refused edit"; the agent just sits and costs nothing while it waits.
  */
-export const HERMES_APPROVAL_TIMEOUT_SECONDS = PERSON_HOLD_MS / 1_000;
+export const HERMES_APPROVAL_TIMEOUT_SECONDS = 1_800;
 /** Неймспейснутый id — голый `whisper-large-v3` hermes подменяет на whisper-1. */
 export const HERMES_STT_MODEL = "openai/whisper-large-v3";
 /**

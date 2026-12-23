@@ -49,7 +49,6 @@ import {
   type ReportedApp,
 } from "./economyReport.ts";
 import { scanWorkCommands } from "./commandScan.ts";
-import { workingThreadIds } from "./runningTurns.ts";
 import { signalMachineWoke } from "./wakeSignal.ts";
 
 export interface EconomyPresenceShape {
@@ -139,9 +138,12 @@ export const EconomyPresenceLive = Layer.effect(
         if (!sql) {
           return live.filter((s) => s.status === "running").length;
         }
+        const rows = yield* sql<{
+          readonly thread_id: string;
+        }>`SELECT thread_id FROM projection_thread_sessions WHERE status = 'running'`;
         return countRunningTurns(
           live.map((s) => String(s.threadId)),
-          yield* workingThreadIds(sql),
+          rows.map((r) => r.thread_id),
         );
       }).pipe(Effect.orElseSucceed(() => 0));
       const manifestKeepAwake = yield* Effect.promise(() => readKeepAwakeApps(manifestDir));
