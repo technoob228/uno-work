@@ -944,8 +944,8 @@ const scenarios = {
         const id = await c.say(threadId, "say AFTER");
         chats.push({ what, threadId, id, answer: "AFTER", sentAt: Date.now() });
       }
-      // What the person sees meanwhile: from a second after the message on, the
-      // chat reads as busy until the answer is there.
+      // What the person sees meanwhile: the longest time without an answer that
+      // the chat did not read as busy. Between two steps it may be a blink.
       const deadline = Date.now() + 30_000;
       while (Date.now() < deadline && chats.some((chat) => chat.took === undefined)) {
         const now = Date.now();
@@ -953,17 +953,23 @@ const scenarios = {
           const chat = chats[n];
           if (chat.took !== undefined) continue;
           if (entry.answered) chat.took = now - chat.sentAt;
-          else if (!entry.busy && now - chat.sentAt > 1000) chat.silent = now - chat.sentAt;
+          if (entry.answered || entry.busy) chat.quietSince = undefined;
+          else chat.quietSince ??= now;
+          chat.quiet = Math.max(chat.quiet ?? 0, now - (chat.quietSince ?? now));
         }
-        await sleep(250);
+        await sleep(100);
       }
-      for (const { what, took, silent, pid } of chats) {
+      for (const { what, took, quiet, pid } of chats) {
         check(
           `${agent}: ${what}: the message is answered in time`,
           took < (pid === undefined ? 5000 : 15_000),
           `${took ?? "not in 30000"} ms`,
         );
-        check(`${agent}: …until then the chat reads as busy`, silent === undefined, `${silent}`);
+        check(
+          `${agent}: …until then the chat reads as busy`,
+          quiet < 1000,
+          `${quiet} ms at most it did not`,
+        );
       }
       // One that ignores SIGTERM is killed 7 s after it was asked to leave.
       const alive = () =>
