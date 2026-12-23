@@ -60,7 +60,7 @@ const marksOf = (text: string): readonly string[] => {
   const words = wordsOf(text);
   const whole = words.join("");
   // A short answer is known only by a number in it: "No chats today" must not make the next request personal.
-  const short = whole.length >= 6 && /\d.*\d.*\d/.test(whole);
+  const short = whole.length >= (words.length > 1 ? 12 : 6) && /\d/.test(whole);
   const said = words.length >= RUN ? runs(words, RUN) : short ? runs(words, words.length) : [];
   return [...said, ...rareOf(text).map(hash)];
 };
