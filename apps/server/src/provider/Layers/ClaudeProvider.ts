@@ -690,10 +690,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     cliModels: capabilities?.models ?? cliModelMemory?.recall(parsedVersion, mode),
   });
   rememberClaudeModels(modelList.models);
-  const versionUpgradeMessage =
-    modelList.upgradeMessage !== undefined && updatesItself && (yield* updatesItself)
-      ? undefined
-      : modelList.upgradeMessage;
+  const updating =
+    modelList.upgradeMessage !== undefined && updatesItself !== undefined && (yield* updatesItself);
+  const versionUpgradeMessage = updating ? undefined : modelList.upgradeMessage;
+  const updatingForModel = updating ? modelList.missingModel : undefined;
   const updateAvailable = versionUpgradeMessage !== undefined;
   const models = providerModelsFromSettings(
     modelList.models,
@@ -719,6 +719,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         message: CLAUDE_UNO_UNAVAILABLE_MESSAGE,
       },
       ...(updateAvailable ? { updateAvailable } : {}),
+      ...(updatingForModel ? { updatingForModel } : {}),
     });
   }
 
@@ -751,6 +752,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         message: "Could not verify Claude authentication status from initialization result.",
       },
       ...(updateAvailable ? { updateAvailable } : {}),
+      ...(updatingForModel ? { updatingForModel } : {}),
     });
   }
 
@@ -785,6 +787,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       ...(message.length > 0 ? { message } : {}),
     },
     ...(updateAvailable ? { updateAvailable } : {}),
+    ...(updatingForModel ? { updatingForModel } : {}),
   });
 });
 

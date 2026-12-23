@@ -461,6 +461,7 @@ export function HomeComposer({
           signedIn: entry.snapshot.auth.status === "authenticated",
           email: entry.snapshot.auth.email ?? null,
           models: entry.models,
+          updatingForModel: entry.snapshot.updatingForModel ?? null,
         })),
         yourPlans,
       ),

@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const agentRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const desktop = vi.hoisted(() => ({ on: false }));
 const runtime = vi.hoisted(() => ({ byId: {} as Record<string, unknown> }));
+/** What the person's own computer said about its sign-ins; null — nothing yet. */
+const ownComputer = vi.hoisted(() => ({ config: { providers: [] } as object | null }));
 const cloudWay = vi.hoisted(() => ({
   path: { kind: "legacy" } as
     | { kind: "legacy" }
@@ -65,6 +67,10 @@ vi.mock("../../environments/primary", () => ({
   usePrimaryEnvironmentDescriptor: () => null,
   usePrimaryEnvironmentId: () => "env-mac",
   isLoopbackHostname: () => false,
+}));
+vi.mock("../../rpc/serverState", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useServerConfig: () => ownComputer.config,
 }));
 vi.mock("../../environments/runtime", () => ({
   useSavedEnvironmentRuntimeStore: (selector: (s: { byId: Record<string, unknown> }) => unknown) =>
@@ -192,6 +198,7 @@ beforeEach(() => {
   agentRows.rows = [];
   desktop.on = false;
   runtime.byId = {};
+  ownComputer.config = { providers: [] };
   cloudWay.path = {
     kind: "session",
     session: { state: "ready", cleanIp: true, includedInPlan: true, plan: "Plus" },
@@ -243,6 +250,7 @@ describe("Settings → AI: one screen, four parts", () => {
   });
 
   it("shows no plans at all until the account answers, not the Mac's first", () => {
+    ownComputer.config = null;
     runtime.byId = {
       "env-mac": { serverConfig: { providers: [provider("antigravity", "me@example.com")] } },
     };
@@ -257,9 +265,27 @@ describe("Settings → AI: one screen, four parts", () => {
     // Answered: a plan that is only on the Mac says so and offers to add it.
     const html = render(<UnifiedAiSettings />);
     expect(html).not.toContain('data-testid="your-ai-loading"');
-    expect(html).toContain("Only on MacBook · not added for bots");
+    expect(html).toContain("On MacBook · bots can use it only through that computer");
     expect(html).toContain("Add for bots");
     expect(html).not.toContain("Ready · Signed in on MacBook");
+  });
+
+  it("a computer that is slow to connect holds only the rows it may change", () => {
+    runtime.byId = { "env-work": { connectionState: "connecting", serverConfig: null } };
+    const html = render(
+      <UnifiedAiSettings />,
+      client([cloudSource("w", "Claude · Work Max", "anthropic", "work")]),
+    );
+    // The plan saved on the account is here at once, and what it does for bots.
+    expect(html).toContain("Ready · In your cloud session");
+    expect(html).toContain('aria-label="Does the work: Opus 5.5 · Claude Max (work)"');
+    expect(html).not.toContain('data-testid="your-ai-loading"');
+    expect(html).toContain("Still checking uno-work");
+
+    // Nothing saved: "Add it" isn't offered while the computer may have a plan.
+    const nothingSaved = render(<UnifiedAiSettings />);
+    expect(nothingSaved).toContain('data-testid="your-ai-loading"');
+    expect(nothingSaved).not.toContain('data-testid="your-ai-empty"');
   });
 
   it("one plan: nothing to juggle", () => {

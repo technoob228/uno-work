@@ -78,15 +78,20 @@ export function useNowTick(): number {
   return nowMs;
 }
 
-/** `Ready · In your cloud session`, `Sign in needed`, `Resting until 9:40 PM`. */
-export function planStateLine(plan: YourAiPlan, nowMs: number): string {
+/**
+ * `Ready · In your cloud session`, `Sign in needed`, `Resting until 9:40 PM`,
+ * `On MacBook Air · bots can use it only through that computer`. While the
+ * row isn't settled, only where it was found: `On MacBook Air`.
+ */
+export function planStateLine(plan: YourAiPlan, nowMs: number, checking = false): string {
+  if (checking && plan.place.kind === "computer") return `On ${ownComputerName(plan.place.name)}`;
   const where =
     plan.place.kind === "cloud" ? "In your cloud session" : `Signed in on ${plan.place.name}`;
   switch (plan.state) {
     case "ready":
       return `Ready · ${where}`;
     case "local":
-      return `Only on ${plan.place.kind === "computer" ? plan.place.name : "your computer"} · not added for bots`;
+      return `On ${plan.place.kind === "computer" ? ownComputerName(plan.place.name) : "your computer"} · bots can use it only through that computer`;
     case "signin":
       return "Sign in needed";
     case "starting":
@@ -99,6 +104,9 @@ export function planStateLine(plan: YourAiPlan, nowMs: number): string {
     }
   }
 }
+
+/** Plans saved before 0.0.225 call every Mac "Mac": say whose. */
+const ownComputerName = (name: string) => (name === "Mac" ? "your Mac" : name);
 
 /** The plan "Add AI plan" opens on for a family; Grok has none yet. */
 const CONNECT_CHOICE: Readonly<Partial<Record<AiFamily, ConnectChoice>>> = {
@@ -150,6 +158,8 @@ function PlanLimits(props: { readonly plan: YourAiPlan }) {
 function PlanRow(props: {
   readonly plan: YourAiPlan;
   readonly nowMs: number;
+  /** Not settled: another source may still turn it into a plan bots use. */
+  readonly checking: boolean;
   readonly busy: boolean;
   readonly onSignIn: (family: AiFamily) => void;
   readonly onPause: (paused: boolean) => void;
@@ -168,7 +178,7 @@ function PlanRow(props: {
       }
       description={
         <span className={cn(attention && "text-warning-foreground")}>
-          {planStateLine(plan, props.nowMs)}
+          {planStateLine(plan, props.nowMs, props.checking)}
         </span>
       }
       trailing={
@@ -183,7 +193,7 @@ function PlanRow(props: {
           ) : (
             <PlanLimits plan={plan} />
           )}
-          {plan.state === "local" && CONNECT_CHOICE[plan.family] ? (
+          {plan.state === "local" && !props.checking && CONNECT_CHOICE[plan.family] ? (
             <TextAction
               onClick={() => props.onSignIn(plan.family)}
               data-testid={`your-ai-add-for-bots-${plan.key}`}
@@ -283,6 +293,9 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
   const yourAi = useYourAi(nowMs);
   const { updateSource, deleteSource } = useAISourcesMutations();
   const busy = updateSource.isPending || deleteSource.isPending;
+  const waits = Object.values(yourAi.waits);
+  const nothingYet = yourAi.plans.length === 0 && yourAi.keys.length === 0;
+  const grey = nothingYet && waits.includes("loading");
   const pause = (sourceId: string, paused: boolean) =>
     void updateSource.mutateAsync({ id: sourceId, patch: { enabled: !paused } });
   const remove = (sourceId: string, title: string) =>
@@ -292,15 +305,23 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
 
   return (
     <div data-testid="your-ai-section">
-      <SettingsSection title="Your AI">
+      <SettingsSection
+        title="Your AI"
+        // In the header, so the list doesn't move when the last source answers.
+        headerAction={
+          waits.length > 0 && !grey ? (
+            <span data-testid="your-ai-still-checking">{yourAi.checkingText}</span>
+          ) : null
+        }
+      >
         <div className="divide-y divide-border/60">
           <UnoAiRow />
-          {yourAi.isLoading ? <PlansLoadingRow /> : null}
           {yourAi.plans.map((plan) => (
             <PlanRow
               key={plan.key}
               plan={plan}
               nowMs={nowMs}
+              checking={yourAi.waits[plan.family] === "checking"}
               busy={busy}
               onSignIn={(family) =>
                 props.onAdd(CONNECT_CHOICE[family] ?? "claude")
@@ -318,6 +339,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
               onRemove={() => remove(item.sourceId, item.title)}
             />
           ))}
+          {grey ? <PlansLoadingRow /> : null}
           {yourAi.isError ? (
             <Uno2Row
               testId="your-ai-load-error"
@@ -329,7 +351,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
                 </TextAction>
               }
             />
-          ) : yourAi.plans.length === 0 && yourAi.keys.length === 0 && !yourAi.isLoading ? (
+          ) : nothingYet && waits.length === 0 ? (
             <Uno2Row
               testId="your-ai-empty"
               title="Have Claude, ChatGPT or Antigravity? Add it and Uno uses it first."

@@ -148,6 +148,36 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     );
   });
 
+  it("does not start with a Claude model the last checked Claude Code is too old for", () => {
+    const model = (slug: string, isCustom = false) => ({
+      slug,
+      name: slug,
+      isCustom,
+      capabilities: emptyCapabilities,
+    });
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const fallbackProvider = makeProvider(claude, {
+      models: [model("claude-opus-5-6"), model("claude-opus-5-5"), model("claude-opus-6", true)],
+    });
+    const slugs = (version: string | null, cached: ReadonlyArray<string>) =>
+      hydrateCachedProvider({
+        cachedProvider: makeProvider(claude, { version, models: cached.map((s) => model(s)) }),
+        fallbackProvider,
+      }).models.map((entry) => entry.slug);
+
+    assert.deepStrictEqual(slugs("2.1.352", ["claude-opus-5-5"]), [
+      "claude-opus-5-5",
+      "claude-opus-6",
+    ]);
+    // It runs it, it listed it itself, or nobody knows the version: kept, first.
+    assert.strictEqual(slugs("2.1.356", ["claude-opus-5-5"])[0], "claude-opus-5-6");
+    assert.strictEqual(
+      slugs("2.1.352", ["claude-opus-5-6", "claude-opus-5-5"])[0],
+      "claude-opus-5-6",
+    );
+    assert.strictEqual(slugs(null, ["claude-opus-5-5"])[0], "claude-opus-5-6");
+  });
+
   it("ignores stale cached enabled state when the provider is now disabled", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",

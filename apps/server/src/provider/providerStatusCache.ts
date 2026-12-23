@@ -7,6 +7,7 @@ import {
 import { Cause, Effect, FileSystem, Path, Schema } from "effect";
 
 import { writeFileStringAtomically } from "../atomicWrite.ts";
+import { claudeModelNeedsNewerCli } from "./Layers/claudeModelCatalog.ts";
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
@@ -19,6 +20,19 @@ const mergeProviderModels = (
   const fallbackSlugs = new Set(fallbackModels.map((model) => model.slug));
   return [...fallbackModels, ...cachedModels.filter((model) => !fallbackSlugs.has(model.slug))];
 };
+
+/**
+ * A built-in model this harness's installed CLI is too old for (Opus 5.6 on
+ * Claude Code 2.1.352). It used to hang at the bottom of the picker, carried
+ * over from the built-in list the server starts with.
+ */
+export const needsNewerCli = (
+  provider: Pick<ServerProvider, "driver" | "version">,
+  model: ServerProvider["models"][number],
+): boolean =>
+  provider.driver === "claudeAgent" &&
+  !model.isCustom &&
+  claudeModelNeedsNewerCli(model.slug, provider.version);
 
 /** Harnesses listed first, in this order (Misha 16.10): Uno Hermes, Uno Code. */
 const LEADING_DRIVERS: ReadonlyArray<string> = ["hermes", "uno"];
@@ -62,9 +76,15 @@ export const hydrateCachedProvider = (input: {
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
+  // The last check's own list knows better than the version (a CLI may list a
+  // model earlier than its floor says).
+  const cachedSlugs = new Set(input.cachedProvider.models.map((model) => model.slug));
+  const fallbackModels = input.fallbackProvider.models.filter(
+    (model) => cachedSlugs.has(model.slug) || !needsNewerCli(input.cachedProvider, model),
+  );
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
-    models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+    models: mergeProviderModels(fallbackModels, input.cachedProvider.models),
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,

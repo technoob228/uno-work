@@ -779,7 +779,14 @@ export function AddAISourceBody(props: {
 
   const macHost: SignInHost | null =
     place === "mac" && accountEnvironmentId
-      ? { id: accountEnvironmentId, name: "Mac", environmentId: accountEnvironmentId, boxId: null }
+      ? {
+          id: accountEnvironmentId,
+          name:
+            computers.find((computer) => computer.environmentId === accountEnvironmentId)?.name ??
+            "Mac",
+          environmentId: accountEnvironmentId,
+          boxId: null,
+        }
       : null;
   const legacyWay = cloud.path?.kind === "legacy";
   const signInAt: EnvironmentId | null =

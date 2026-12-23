@@ -193,6 +193,8 @@ export function buildServerProvider(input: {
   probe: ProviderProbeResult;
   /** A newer CLI is needed for the newest models; installing again updates it. */
   updateAvailable?: boolean;
+  /** The newest model this CLI is too old for, while Uno Work updates it by itself. */
+  updatingForModel?: string;
 }): ServerProviderDraft {
   return {
     displayName: input.presentation.displayName,
@@ -208,6 +210,7 @@ export function buildServerProvider(input: {
     checkedAt: input.checkedAt,
     ...(input.probe.message ? { message: input.probe.message } : {}),
     ...(input.updateAvailable ? { updateAvailable: true } : {}),
+    ...(input.updatingForModel ? { updatingForModel: input.updatingForModel } : {}),
     models: input.models,
     slashCommands: [...(input.slashCommands ?? [])],
     skills: [...(input.skills ?? [])],
