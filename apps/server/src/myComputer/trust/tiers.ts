@@ -166,6 +166,8 @@ export interface TierContext extends PathJudgeContext {
   readonly facts: PathFacts;
   /** Settings → My computer: command starts that run with a chat's Allow. */
   readonly allowedCommands: ReadonlyArray<string>;
+  /** What is left of `CHECK_LIMIT` for the line being judged. */
+  readonly checked?: { left: number };
 }
 
 export const BLOCKED_CONTAINERS =
@@ -678,27 +680,28 @@ interface State {
   cwd: string | null;
   /** The line set a variable: it may steer a later push or install (`PIP_TARGET`). */
   envSet?: boolean;
-  /** A shell here gets its commands as text on the line, judged on their own. */
-  readonly fed?: boolean;
+  /** A shell here gets commands as text on the line, judged on their own; `whole`: only those. */
+  readonly fed?: "whole" | "part" | undefined;
 }
 
 const UNREAD_DANGER =
   /\b(sudo|doas|ssh|scp|sftp|id_\w+|push|osascript|security|launchctl|rm|shred|srm|chown|vercel|netlify|heroku|flyctl|aws|gcloud|doctl|hcloud|pulumi|pbpaste|screencapture|sendmail|(npm|pnpm|yarn|bun|cargo) publish|wrangler deploy)\b|\.(ssh|env|aws|kube|gnupg|netrc|npmrc|pypirc)\b/;
 
-/** A line in more folders than this isn't followed. */
-const MAX_FOLDERS = 6;
-const TOO_MANY = r("always", "a line that goes through too many folders to check");
+/** How much of one line is checked, nested commands and other folders included. */
+const CHECK_LIMIT = 150_000;
+const TOO_MUCH = r("always", "too much in one line to check");
 const GROUP_START = new Set(["{", "if", "while", "until", "for", "select", "case"]);
 /** What closes a group of commands. */
 const GROUP_END = new Set(["}", "done", "fi", "esac"]);
 
 type Folders = ReadonlyArray<string | null>;
-const together = (a: Folders, b: Folders): Folders => [...new Set([...a, ...b])];
+const together = (...lists: ReadonlyArray<Folders>): Folders => [...new Set(lists.flat())];
 
 /**
- * The segments in order, each judged in every folder it may run in. A `cd` in
- * `( )`, in a pipe, in a group sent on, or before `&` moves what follows in one
- * shell and not in another: from there on both folders count.
+ * The segments in order, each judged in every folder it may run in: where the
+ * shell is by its own rules (`real`: a `cd` in `( )` or before a `|` stays
+ * there; where shells differ, both) and where the last `cd` before it points
+ * (`last`), whatever the brackets around it seemed to say.
  */
 function segmentsTier(
   segments: ReadonlyArray<Segment>,
@@ -706,22 +709,23 @@ function segmentsTier(
   depth: number,
 ): { readonly result: TierResult; readonly seen: Folders } {
   let result: TierResult = FREE;
-  let folders: Folders = [ctx.cwd];
-  let seen = folders;
+  let last: string | null = ctx.cwd;
+  let real: Folders = [ctx.cwd];
+  let seen = real;
   let envSet = false;
   /** Where the current `a && b || c` began. */
-  let list = folders;
-  const outer: Array<{ folders: Folders; list: Folders; group: boolean }> = [];
+  let list = real;
+  const outer: Array<{ real: Folders; list: Folders; group: boolean }> = [];
   const enter = (group: boolean) => {
-    outer.push({ folders, list, group });
-    list = folders;
+    outer.push({ real, list, group });
+    list = real;
   };
-  const leave = (group: boolean): Folders => {
+  const leave = (group: boolean): Folders | null => {
     // A `case x)` closes nothing: only its own kind is taken off.
-    if (outer.at(-1)?.group !== group) return folders;
+    if (outer.at(-1)?.group !== group) return null;
     const kept = outer.pop()!;
     list = kept.list;
-    return kept.folders;
+    return kept.real;
   };
   const shells = segments.some((segment) => segment.words.some(isShell));
   for (const segment of segments) {
@@ -730,46 +734,77 @@ function segmentsTier(
       if (word.quoted || !(GROUP_START.has(word.text) || KEYWORDS.has(word.text))) break;
       if (GROUP_START.has(word.text)) enter(true);
     }
-    let before = folders;
-    let after: Folders = [];
-    for (const cwd of folders) {
-      const state: State = { cwd, fed: isFed(segment, shells) };
+    const fed = fedBy(segment, shells);
+    const next = new Map<string | null, string | null>();
+    for (const cwd of together(real, [last])) {
+      if (spent(ctx, 20)) return { result: TOO_MUCH, seen };
+      const state: State = { cwd, fed };
       result = higher(result, segmentTier(segment, state, ctx, depth));
-      after = together(after, [state.cwd]);
+      next.set(cwd, state.cwd);
       envSet ||= state.envSet === true;
     }
-    folders = after;
-    const last = segment.words[0];
-    if (last !== undefined && !last.quoted && GROUP_END.has(last.text)) before = leave(true);
+    let before = real;
+    real = together(real.map((cwd) => next.get(cwd)!));
+    last = next.get(last)!;
+    const first = segment.words[0];
+    if (first !== undefined && !first.quoted && GROUP_END.has(first.text)) {
+      before = leave(true) ?? before;
+    }
     for (let close = 0; close < segment.closes; close += 1) {
-      folders = together(folders, leave(false));
+      // Not the bracket we thought: anywhere the line was, it may still be.
+      real = leave(false) ?? together(real, ...outer.map((kept) => kept.real));
+      before = real;
     }
     const pipes = segment.end === "|" || segment.end === "|&";
-    if (segment.piped || pipes) folders = together(folders, before);
-    if (segment.end === "&") folders = together(folders, list);
-    if (segment.end !== "&&" && segment.end !== "||" && !pipes) list = folders;
-    seen = together(seen, folders);
-    if (folders.length > MAX_FOLDERS) return { result: higher(result, TOO_MANY), seen: [ctx.cwd] };
+    // The last of a pipe runs here in zsh, apart in bash.
+    if (pipes) real = before;
+    else if (segment.piped) real = together(real, before);
+    if (segment.end === "&") real = together(real, list);
+    if (segment.end !== "&&" && segment.end !== "||" && !pipes) list = real;
+    seen = together(seen, real, [last]);
   }
   return { result: envSet ? notEveryday(result) : result, seen };
 }
 
+/** Counts what a line has cost so far; true: over the limit. */
+function spent(ctx: TierContext, cost: number): boolean {
+  if (ctx.checked === undefined) return false;
+  ctx.checked.left -= cost;
+  return ctx.checked.left < 0;
+}
+
 const isShell = (word: Word) => SHELLS.has(lower(word.text.slice(word.text.lastIndexOf("/") + 1)));
 
-/** `bash <<EOF`, `sh <<< "x"`, `source /dev/stdin <<EOF`, `{ bash; } <<EOF`. */
-function isFed(segment: Segment, shells: boolean): boolean {
+/**
+ * `bash <<EOF`, `sh <<< "x"`, `source /dev/stdin <<EOF`, `{ bash; } <<EOF`:
+ * `whole` when that text is all it runs, as it stands on the line.
+ */
+function fedBy(segment: Segment, shells: boolean): State["fed"] {
   const first = segment.words[0]?.text ?? "";
-  return (
-    segment.redirects.some(({ op, body }) => op === "<<<" || body !== undefined) &&
-    (segment.words.some(isShell) ||
-      first === "source" ||
-      first === "." ||
-      (shells && GROUP_END.has(first)))
-  );
+  const given = segment.redirects.filter(({ op, body }) => op === "<<<" || body !== undefined);
+  if (given.length === 0) return undefined;
+  const shell =
+    segment.words.some(isShell) ||
+    first === "source" ||
+    first === "." ||
+    (shells && (first === "" || GROUP_END.has(first)));
+  if (!shell) return undefined;
+  const whole =
+    !segment.redirects.some(({ op }) => op === "<" || op === "<&" || op === "<>") &&
+    given.every(({ op, target, filledIn }) => (op === "<<<" ? literal([target]) : !filledIn));
+  return whole ? "whole" : "part";
 }
 
 export function commandTier(command: string, ctx: TierContext, depth = 0): TierResult {
   if (depth > MAX_DEPTH) return r("ask", "commands nested too deep to check");
+  if (ctx.checked === undefined) {
+    return commandTier(
+      command,
+      { ...ctx, checked: { left: CHECK_LIMIT + command.length * 3 } },
+      depth,
+    );
+  }
+  if (spent(ctx, command.length + 100)) return TOO_MUCH;
   if (/[\u0000-\u0008\u000e-\u001f\u007f]/.test(command)) {
     return r("ask", "control characters in the command");
   }
@@ -790,9 +825,9 @@ export function commandTier(command: string, ctx: TierContext, depth = 0): TierR
     result = higher(result, r("ask", "a heredoc that runs $( ) or backticks"));
   }
   const line = segmentsTier(parsed.segments, ctx, depth);
-  if (parsed.substitutions.length > 0 && line.seen.length > MAX_FOLDERS * 2) return TOO_MANY;
   for (const inner of parsed.substitutions) {
     for (const cwd of line.seen) {
+      if (ctx.checked.left < 0) return TOO_MUCH;
       result = higher(result, commandTier(inner, { ...ctx, cwd: cwd ?? ctx.cwd }, depth + 1));
     }
   }
@@ -939,7 +974,8 @@ const fedScriptTier = (
   }, FREE);
 
 function segmentTier(segment: Segment, state: State, ctx: TierContext, depth: number): TierResult {
-  let result: TierResult = state.fed === true ? fedScriptTier(segment, state, ctx, depth) : FREE;
+  let result: TierResult =
+    state.fed !== undefined ? fedScriptTier(segment, state, ctx, depth) : FREE;
   for (const redirect of segment.redirects) {
     result = higher(result, redirectTier(redirect.op, redirect.target, state, ctx));
   }
@@ -1268,7 +1304,7 @@ function shellTier(
     }
   }
   if (piped) return r("always", "piping into a shell");
-  return state.fed === true ? FREE : r("ask", "a shell");
+  return state.fed === "whole" ? FREE : r("ask", "a shell");
 }
 
 function xargsTier(

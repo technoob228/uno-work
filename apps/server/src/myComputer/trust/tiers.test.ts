@@ -653,11 +653,19 @@ describe("a cd that may not move the rest of the line: both folders count", () =
       true,
     );
   });
-  it("a line through too many folders asks", () => {
-    const many = Array.from({ length: 9 }, (_, at) => `cd /private/tmp/d${at} & `).join("");
-    expect(tier(`${many}cat config`)).toBe("always");
-    const plain = Array.from({ length: 9 }, (_, at) => `cd ~/projects/app/d${at} && ls`).join("; ");
-    expect(tier(plain)).toBe("free");
+  it.each([
+    "(cd web && npm i) && (cd api && npm i) && (cd shared && npm i) && (cd x && npm i)",
+    "cd web && ls | wc -l; cd ../api && ls | wc -l; cd ../x && ls | wc -l; cd ../y && ls | wc -l",
+  ])("%s: package after package", (command) => {
+    expect(["free", "chat", "ask"]).toContain(tier(command));
+  });
+  it("a small line can't keep the judge busy", () => {
+    const cds = "cd a & cd b & cd c & cd d & cd e & ";
+    let nested = `${cds}ls`;
+    for (let at = 0; at < 4; at += 1) nested = `${cds}echo $(${nested}) $(${nested})`;
+    const started = performance.now();
+    expect(tier(nested)).toBe("always");
+    expect(performance.now() - started).toBeLessThan(3000);
   });
 });
 
@@ -670,6 +678,8 @@ describe("a script given to a shell as text", () => {
     "bash <<< 'sudo id'",
     "zsh <<-'EOF'\n\tlaunchctl load x\n\tEOF",
     "{ bash; } <<'EOF'\nsudo id\nEOF",
+    "(bash) <<'EOF'\nsudo id\nEOF",
+    "bash <<EOF\nX=\\$(sudo id)\nEOF",
     "source /dev/stdin <<'EOF'\nsudo id\nEOF",
     "cat <<EOF\n$(sudo id)\nEOF",
     "cat <<EOF\n`sudo id`\nEOF",
@@ -680,6 +690,13 @@ describe("a script given to a shell as text", () => {
     expect(tier("bash <<'EOF'\nls\nEOF")).toBe("free");
     expect(tier("bash x.sh <<'EOF'\nls\nEOF")).toBe("ask");
     expect(tier('bash <<< "$X"')).toBe("ask");
+    expect(tier("bash <<EOF\nls\nEOF")).toBe("free");
+    // More than the text on the line.
+    expect(tier("bash <<EOF < evil.sh\nls\nEOF")).toBe("ask");
+    expect(tier("X='; rm -rf src'; bash <<EOF\necho $X\nEOF")).toBe("ask");
+    // Escaped: it stays text for whoever reads the file.
+    expect(tier("cat > run.sh <<EOF\nIP=\\$(ssh box hostname)\nEOF")).toBe("chat");
+    expect(tier("cat > README.md <<EOF\nRun \\`npm publish\\`\nEOF")).toBe("chat");
     expect(tier("cat <<'EOF'\nsudo id\n$(sudo id)\nEOF")).toBe("free");
     expect(tier("git commit -F - <<'EOF'\nDrop sudo from the script\nEOF")).toBe("chat");
     expect(commandTier("bash <<'EOF'\ngit push origin HEAD\nEOF", ctx()).everyday).toBe(true);

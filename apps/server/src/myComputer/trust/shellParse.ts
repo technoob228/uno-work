@@ -33,6 +33,8 @@ export interface Redirect {
   readonly target: Word;
   /** `<<`: the text given to the command. */
   readonly body?: string | undefined;
+  /** The shell puts something of its own into that text first. */
+  readonly filledIn?: boolean;
 }
 
 export interface Segment {
@@ -191,6 +193,17 @@ function matchParen(source: string, start: number): number {
   return -1;
 }
 
+const unescaped = (_: string, letter: string) => (letter === "\n" ? "" : letter);
+
+/** The next backtick that isn't escaped, or -1. */
+function closingTick(text: string, start: number): number {
+  for (let at = start; at < text.length; at += 1) {
+    if (text[at] === "\\") at += 1;
+    else if (text[at] === "`") return at;
+  }
+  return -1;
+}
+
 export function parseShell(source: string, home: string): ParsedShell {
   const tokens: Array<Token> = [];
   const substitutions: Array<string> = [];
@@ -200,6 +213,8 @@ export function parseShell(source: string, home: string): ParsedShell {
   let broken = false;
   /** A heredoc's text, by its delimiter. */
   const bodies = new Map<Word, string>();
+  /** The ones with a `$x` or a `$( )` in them. */
+  const filledIn = new Set<Word>();
   let i = 0;
   /** The next word is a heredoc's delimiter. */
   let delimiterNext: { stripTabs: boolean } | null = null;
@@ -222,18 +237,25 @@ export function parseShell(source: string, home: string): ParsedShell {
       }
       if (!closed) broken = true;
       const text = body.join("\n");
-      if (doc.word !== undefined) bodies.set(doc.word, text);
+      if (doc.word !== undefined) {
+        // Unquoted, `\$` and `` \` `` reach the command as `$` and a backtick.
+        bodies.set(doc.word, doc.quoted ? text : text.replace(/\\([$`\\]|\n)/g, unescaped));
+        if (!doc.quoted && /(^|[^\\])(\\\\)*[$`]/.test(text)) filledIn.add(doc.word);
+      }
       if (doc.quoted) continue;
       // The shell runs `$( )` in an unquoted text before anyone reads it.
-      for (let at = text.indexOf("$("); at >= 0; at = text.indexOf("$(", at + 2)) {
-        const end = matchParen(text, at + 2);
-        hiddenCode = true;
-        if (end < 0) break;
-        substitutions.push(text.slice(at + 2, end));
-        at = end - 1;
+      for (let at = 0; at < text.length; at += 1) {
+        if (text[at] === "\\") at += 1;
+        else if (text[at] === "`" || text.startsWith("$(", at)) {
+          const tick = text[at] === "`";
+          const from = at + (tick ? 1 : 2);
+          const end = tick ? closingTick(text, from) : matchParen(text, from);
+          hiddenCode = true;
+          if (end < 0) break;
+          substitutions.push(text.slice(from, end));
+          at = end;
+        }
       }
-      for (const tick of text.matchAll(/`([^`]*)`/g)) substitutions.push(tick[1]!);
-      if (text.includes("`")) hiddenCode = true;
     }
   };
 
@@ -535,7 +557,12 @@ export function parseShell(source: string, home: string): ParsedShell {
     if (REDIRECT_OPS.has(token.op)) {
       const target = tokens[t + 1];
       if (target?.kind === "word") {
-        redirects.push({ op: token.op, target: target.word, body: bodies.get(target.word) });
+        redirects.push({
+          op: token.op,
+          target: target.word,
+          body: bodies.get(target.word),
+          filledIn: filledIn.has(target.word),
+        });
         t += 1;
       } else {
         broken = true;
