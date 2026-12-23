@@ -423,6 +423,28 @@ export function toggleBotConnectorChoice(
 }
 
 /**
+ * The apps setup gives a bot, with two accounts of one app written out by
+ * address (`gmail:a@x`, `gmail:b@y`), as the ticks in its settings do. A bare
+ * `gmail` reads there as "the main account only", while the engine answers
+ * with both.
+ */
+export function connectorGrantsByAccount(
+  ids: readonly string[],
+  choices: readonly BotConnectorChoice[],
+): readonly string[] {
+  return [
+    ...new Set(
+      ids.flatMap((id) => {
+        const accounts = choices.filter(
+          (choice) => choice.connected && choice.multiAccount && choice.provider === id,
+        );
+        return accounts.length > 0 ? accounts.map((choice) => choice.key) : [id];
+      }),
+    ),
+  ];
+}
+
+/**
  * Builds the flat selectable list of every connector in the account:
  * - Preserves multiple accounts of the same provider (e.g. 2 Gmail accounts →
  *   each gets its own key `gmail:<account>` and email/label sub-label);

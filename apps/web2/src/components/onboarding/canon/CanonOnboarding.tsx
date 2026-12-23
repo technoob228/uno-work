@@ -105,6 +105,7 @@ import { withOwnComputerSpecs } from "../../localComputer/addComputer.logic";
 import { toastManager } from "../../ui/toast";
 import { AddAISourceDialog, type ConnectChoice } from "../../uno2/AddAISourceDialog";
 import { planStateLine, useNowTick } from "../../uno2/AISourcesView";
+import { buildBotConnectorChoices, connectorGrantsByAccount } from "../../uno2/BotSettingsChoices";
 import { formatUnoAiStatusLine } from "../v2/StepConnectAi";
 import { AdvancedSshServers } from "../v2/StepEnvironments";
 import { CanonOnboardingView } from "./CanonOnboardingView";
@@ -492,6 +493,8 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
         applyDeps: {
           accountAiSetup: aiAccount.setup,
           aiPlans: aiAccount.plans,
+          connectorGrants: (ids) =>
+            connectorGrantsByAccount(ids, buildBotConnectorChoices(connectors)),
           ...createOnboardingProjectSyncDeps({
             storeProjects,
             computers,
@@ -573,6 +576,7 @@ export function CanonOnboarding(props: { readonly rerun?: boolean }) {
     answers,
     botsBefore,
     computers,
+    connectors,
     languageCode,
     launching,
     mergedScan,

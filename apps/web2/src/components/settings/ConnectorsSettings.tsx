@@ -269,10 +269,18 @@ function TeamWhoCanUseConnectors({
   );
 }
 
-/** `Gmail & Calendar, Notion` — or that the bot has none yet. */
+/** `Gmail & Calendar (a@x, b@y), Notion`: each app once; or that the bot has none yet. */
 export function botConnectorsLine(connectors: readonly string[] | undefined): string {
   if (!connectors || connectors.length === 0) return "No connectors yet";
-  return connectors.map(connectorName).join(", ");
+  const accounts = new Map<string, string[]>();
+  for (const key of connectors) {
+    const colon = key.startsWith("mcp:") ? -1 : key.indexOf(":");
+    const app = connectorName(colon > 0 ? key.slice(0, colon) : key);
+    accounts.set(app, [...(accounts.get(app) ?? []), ...(colon > 0 ? [key.slice(colon + 1)] : [])]);
+  }
+  return [...accounts]
+    .map(([app, mine]) => (mine.length > 0 ? `${app} (${mine.join(", ")})` : app))
+    .join(", ");
 }
 
 /** Work 2.0: live bots and the connectors each may use; a row opens its Access tab. */

@@ -446,6 +446,9 @@ describe("Settings → Computers (Work 2.0)", () => {
 describe("Settings → Connectors and App (Work 2.0)", () => {
   it("names a bot's connectors in plain words", () => {
     expect(botConnectorsLine(["gmail", "notion"])).toBe("Gmail & Calendar, Notion");
+    expect(botConnectorsLine(["gmail:a@x.io", "google-drive:a@x.io", "gmail:b@y.io"])).toBe(
+      "Gmail & Calendar (a@x.io, b@y.io), Google Drive (a@x.io)",
+    );
     expect(botConnectorsLine([])).toBe("No connectors yet");
     expect(botConnectorsLine(undefined)).toBe("No connectors yet");
   });
