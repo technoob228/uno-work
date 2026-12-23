@@ -127,6 +127,7 @@ function ShareRow({
   const Icon = FILE_KIND_ICON[kind];
   const meta = [
     ACCESS_META[share.access],
+    `Made ${formatDate(share.createdAt)}`,
     share.expiresAt ? `Expires ${formatDate(share.expiresAt)}` : "No expiry",
     share.hasPassword ? "Password" : null,
     share.accessCount > 0
@@ -180,9 +181,7 @@ function ShareRow({
         ) : null}
       </div>
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {meta.join(" · ")}
-        </span>
+        <span className="min-w-0 flex-1 text-xs text-muted-foreground">{meta.join(" · ")}</span>
         <Button size="xs" variant="destructive-outline" disabled={revoking} onClick={onRevoke}>
           {revoking ? <Loader2Icon className="animate-spin" /> : null}
           Stop sharing

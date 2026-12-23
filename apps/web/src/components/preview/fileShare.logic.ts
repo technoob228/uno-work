@@ -11,6 +11,8 @@
  * first uploads a copy to Cloud storage and shares that.
  */
 
+import { SHARED_COPIES_FOLDER } from "@t3tools/shared/sharedCopy";
+
 export type FileShareRoute = "computer-link" | "cloud-copy";
 
 export interface FileActionPlan {
@@ -28,4 +30,12 @@ export function planFileActions(input: {
     menu: input.desktop,
     share: input.desktop && input.onThisLaptop ? "cloud-copy" : "computer-link",
   };
+}
+
+/** Why a link goes to a copy. Only a computer known to be out of reach is called that. */
+export function cloudCopyReason(computerName: string, reachable: boolean | null): string {
+  const place = `Cloud storage → ${SHARED_COPIES_FOLDER}/`;
+  return reachable === false
+    ? `${computerName} can't be reached from the internet, so Uno puts a copy in ${place} and links to it.`
+    : `Uno puts a copy in ${place} and links to it. The link opens even when the computer is off.`;
 }

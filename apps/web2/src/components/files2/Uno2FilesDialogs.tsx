@@ -159,14 +159,23 @@ export function Uno2FilesDialogs(props: {
           if (dialog.type !== "delete") return;
           const paths = dialog.entries.map((entry) => entry.path);
           for (const path of paths) dispatchFlushDocumentBuffers(path);
-          const result = await filesApi(dialog.environmentId).delete({ paths });
-          await invalidateFileMutation(queryClient, {
-            environmentId: dialog.environmentId,
-            paths,
-            directories: [...new Set(paths.map(parentOf))],
-            includeRecent: true,
-            includeShares: result.revokedShares > 0,
-          });
+          const refresh = (includeShares: boolean) =>
+            invalidateFileMutation(queryClient, {
+              environmentId: dialog.environmentId,
+              paths,
+              directories: [...new Set(paths.map(parentOf))],
+              includeRecent: true,
+              includeShares,
+            });
+          const result = await filesApi(dialog.environmentId)
+            .delete({ paths })
+            .catch((error: unknown) => {
+              // It may have stopped midway: some of them are gone already.
+              void refresh(true);
+              if (paths.length > 1) props.onGone();
+              throw error;
+            });
+          await refresh(result.revokedShares > 0);
           props.onGone();
           if (openFilePath && paths.includes(openFilePath)) {
             props.setPlace(searchFromLocation(location));
@@ -180,6 +189,7 @@ export function Uno2FilesDialogs(props: {
           environmentId={dialog.environmentId}
           entries={dialog.entries}
           onClose={onClose}
+          onStopped={props.onGone}
           onMoved={(folder, moved) => {
             props.onGone();
             const openNow = openFilePath ? moved.get(openFilePath) : undefined;
@@ -252,6 +262,8 @@ function MoveFor(props: {
   readonly onClose: () => void;
   /** The folder they are in now, and where each one is by where it was. */
   readonly onMoved: (folder: string, moved: ReadonlyMap<string, string>) => void;
+  /** Several, and not all of them moved. */
+  readonly onStopped: () => void;
 }) {
   const queryClient = useQueryClient();
   const home = useQuery(filesListQueryOptions(props.environmentId, null, false));
@@ -269,10 +281,13 @@ function MoveFor(props: {
       onMove={async (destination) => {
         const paths = props.entries.map((entry) => entry.path);
         for (const path of paths) dispatchFlushDocumentBuffers(path);
-        props.onMoved(
-          destination,
-          await moveFiles(queryClient, props.environmentId, paths, destination),
+        const moved = await moveFiles(queryClient, props.environmentId, paths, destination).catch(
+          (error: unknown) => {
+            if (paths.length > 1) props.onStopped();
+            throw error;
+          },
         );
+        props.onMoved(destination, moved);
       }}
     />
   );

@@ -2,9 +2,11 @@ import type { FilesDriveShare } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
+  copiesWithoutLink,
   copyKeyIn,
   deleteLinkCopy,
   linkOpensFor,
+  linkTime,
   newCopyFolder,
   olderLinksForOthers,
   turnOffLink,
@@ -223,4 +225,80 @@ describe("a link turned off and its copy", () => {
     await expect(deleteLinkCopy(api, key)).rejects.toThrow(/another link/);
     expect(deleted).toEqual([]);
   });
+});
+
+describe("copies no link opens anymore", () => {
+  const folder = (digit: string) => `Shared/${digit.repeat(32)}`;
+  function drive(keys: string[], linked: string[]) {
+    const asked: string[] = [];
+    return {
+      asked,
+      api: {
+        driveShareRevoke: async () => ({ ok: true }),
+        driveShareList: async () => {
+          asked.push("links");
+          return { shares: linked.map((key) => ({ key })) };
+        },
+        driveState: async () => ({ available: true, bucketId: 7, message: null }),
+        cloudList: async ({ prefix }: { readonly prefix: string }) => {
+          asked.push(prefix);
+          const under = keys.filter((key) => key.startsWith(prefix));
+          const rest = under.map((key) => key.slice(prefix.length));
+          return {
+            folders: [...new Set(rest.filter((name) => name.includes("/")))].map((name) => ({
+              prefix: `${prefix}${name.slice(0, name.indexOf("/") + 1)}`,
+              name: name.slice(0, name.indexOf("/")),
+            })),
+            objects: under
+              .filter((_, index) => !rest[index]!.includes("/"))
+              .map((key) => ({
+                key,
+                name: key.slice(prefix.length),
+                size: 48,
+                modifiedAt: "2026-12-23T07:07:00Z",
+              })),
+            truncated: false,
+            listingSupported: true,
+          };
+        },
+        cloudDelete: async () => ({ deleted: 1 }),
+      },
+    };
+  }
+
+  it("finds them in the Drive itself, so a reload or another computer changes nothing", async () => {
+    const off = `${folder("a")}/report.pdf`;
+    const live = `${folder("b")}/report.pdf`;
+    const { api, asked } = drive([off, live, "Shared/old.pdf", "Shared/mine/plan.pdf"], [live]);
+    expect(await copiesWithoutLink(api)).toEqual({
+      copies: [{ key: off, size: 48, modifiedAt: "2026-12-23T07:07:00Z" }],
+      more: 0,
+    });
+    // The links are read after the folders: a link made in between keeps its copy off this list.
+    expect(asked).toEqual(["Shared/", "links", `${folder("a")}/`]);
+  });
+
+  it("says nothing when the list of links may be incomplete", async () => {
+    const links = Array.from({ length: 200 }, (_, n) => `Reports/${n}.pdf`);
+    const { api } = drive([`${folder("a")}/report.pdf`], links);
+    expect(await copiesWithoutLink(api)).toEqual({ copies: [], more: 0 });
+  });
+
+  it("reads twenty of them at most and counts the rest", async () => {
+    const keys = Array.from(
+      { length: 23 },
+      (_, n) => `Shared/${n.toString(16).padStart(32, "0")}/report.pdf`,
+    );
+    const { api, asked } = drive(keys, []);
+    const found = await copiesWithoutLink(api);
+    expect(found.copies).toHaveLength(20);
+    expect(found.more).toBe(3);
+    expect(asked).toHaveLength(22);
+  });
+});
+
+it("the time a link was made, to the minute; the year only when it isn't this one", () => {
+  const now = new Date("2026-12-23T12:00:00");
+  expect(linkTime("2026-12-23T07:07:00", now).replace(/\s/g, " ")).toBe("Dec 23, 7:07 AM");
+  expect(linkTime("2025-12-23T07:07:00", now).replace(/\s/g, " ")).toBe("Dec 23, 2025, 7:07 AM");
 });

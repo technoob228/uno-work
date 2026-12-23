@@ -12,22 +12,26 @@ import { filesApi } from "../files/filesApi";
 import { formatFileSize } from "../files/fileTypes";
 import { Button } from "../ui/button";
 
-export interface TurnedOff<Link> {
-  readonly link: Link;
+export interface TurnedOff<Row> {
+  readonly link: Row;
   /** Where the row was in the list: it stays there. */
   readonly at: number;
   /** The copy left behind; null when there is none that may be deleted here. */
   readonly copy: CopyLeft | null;
 }
 
+type LinkRow<Row, Live extends Row> =
+  | { readonly link: Live; readonly off: null }
+  | { readonly link: Row; readonly off: TurnedOff<Row> };
+
 /** The links that work and, at their old places, the ones just turned off. */
-export function rowsWithTurnedOff<Link>(
-  live: ReadonlyArray<Link>,
-  off: ReadonlyArray<TurnedOff<Link>>,
-  idOf: (link: Link) => string | number,
-): Array<{ readonly link: Link; readonly off: TurnedOff<Link> | null }> {
+export function rowsWithTurnedOff<Row, Live extends Row>(
+  live: ReadonlyArray<Live>,
+  off: ReadonlyArray<TurnedOff<Row>>,
+  idOf: (link: Row) => string | number,
+): LinkRow<Row, Live>[] {
   const gone = new Set(off.map((row) => idOf(row.link)));
-  const rows: Array<{ readonly link: Link; readonly off: TurnedOff<Link> | null }> = live
+  const rows: LinkRow<Row, Live>[] = live
     .filter((link) => !gone.has(idOf(link)))
     .map((link) => ({ link, off: null }));
   for (const row of off.toSorted((a, b) => a.at - b.at)) {

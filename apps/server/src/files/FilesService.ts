@@ -70,7 +70,7 @@ import {
   type FilesDriveTelegramLinkInput,
   FILES_SHARE_ROUTE_PREFIX,
 } from "@t3tools/contracts";
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Effect, Layer, Option, Result } from "effect";
 
 import { FileSharesRepository, type FileShareRow } from "../persistence/Services/FileShares.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -81,6 +81,7 @@ import {
   invalidateListFolderCache,
   listFolder,
   moveEntries,
+  type MovedEntry,
   renameEntry,
   searchByName,
   statPath,
@@ -286,6 +287,23 @@ function attempt<A>(run: () => Promise<A>, fallback: string): Effect.Effect<A, F
   });
 }
 
+/** Several items, and it stopped at one of them: how many are done, and why not the rest. */
+function stoppedMidway(
+  error: FilesError,
+  paths: ReadonlyArray<string>,
+  done: number,
+  verb: "moved" | "deleted",
+): FilesError {
+  const at = paths[done];
+  if (done === 0 || at === undefined) return error;
+  const name = `“${nodePath.basename(at)}”`;
+  const why = error.message.includes(name) ? error.message : `${name}: ${error.message}`;
+  return new FilesError({
+    message: `${done} of ${paths.length} ${verb}, the rest stayed. ${why}`,
+    cause: error.cause,
+  });
+}
+
 function persistenceError(cause: unknown): FilesError {
   return new FilesError({ message: "Couldn't update share links. Try again.", cause });
 }
@@ -349,26 +367,37 @@ export const makeFilesService = (
 
     const move: FilesServiceShape["move"] = (input) =>
       Effect.gen(function* () {
-        const moved = yield* withRoot("Couldn't move it.", (root) => moveEntries(root, input));
+        const moved: MovedEntry[] = [];
+        const outcome = yield* Effect.result(
+          withRoot("Couldn't move it.", (root) => moveEntries(root, input, moved)),
+        );
+        // The links follow what has moved, also when it stopped midway.
         for (const item of moved) {
           if (item.from === item.entry.path) continue;
           yield* shares
             .repointPath({ fromPath: item.from, toPath: item.entry.path })
             .pipe(Effect.mapError(persistenceError));
         }
+        if (Result.isFailure(outcome)) {
+          return yield* stoppedMidway(outcome.failure, input.paths, moved.length, "moved");
+        }
         return { entries: moved.map((item) => item.entry) };
       });
 
     const remove: FilesServiceShape["remove"] = (input) =>
       Effect.gen(function* () {
-        const deleted = yield* withRoot("Couldn't delete it.", (root) =>
-          deleteEntries(root, input.paths),
+        const deleted: string[] = [];
+        const outcome = yield* Effect.result(
+          withRoot("Couldn't delete it.", (root) => deleteEntries(root, input.paths, deleted)),
         );
         let revokedShares = 0;
         for (const path of deleted) {
           revokedShares += yield* shares
             .revokeUnder({ path, revokedAt: nowIso() })
             .pipe(Effect.mapError(persistenceError));
+        }
+        if (Result.isFailure(outcome)) {
+          return yield* stoppedMidway(outcome.failure, input.paths, deleted.length, "deleted");
         }
         return { deleted: deleted.length, revokedShares };
       });

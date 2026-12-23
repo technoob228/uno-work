@@ -131,6 +131,23 @@ const clock = () => {
   return () => new Date(Date.UTC(2026, 9, 16, 9, 0, tick++));
 };
 
+describe("copying one file to share", () => {
+  it("asks the console about its own folder only, never about the whole Drive", async () => {
+    const { deps, calls, objects } = fakeCloud();
+    objects.set("Photos/a.jpg", new Uint8Array([1]));
+    const folder = `Shared/${"a1".repeat(16)}/`;
+    const copy = () =>
+      copyToCloud(deps, { paths: [nodePath.join(home, "notes.md")], bucketId: 7, prefix: folder });
+    expect((await copy()).files).toBe(1);
+    // The console reads everything under the folder it lists: seconds for a full Drive's root.
+    const lists = () => calls.filter((call) => call.includes("/objects?prefix="));
+    expect(lists()).toEqual([`GET /api/v1/buckets/7/objects?prefix=${encodeURIComponent(folder)}`]);
+    // Update copy still keeps what it replaces.
+    fs.writeFileSync(nodePath.join(home, "notes.md"), "# notes, second");
+    expect((await copy()).overwritten).toMatchObject([{ versionKept: true }]);
+  });
+});
+
 describe("saving over a cloud file", () => {
   it("keeps the replaced file as an older copy that Files doesn't show", async () => {
     const { deps, objects } = fakeCloud();

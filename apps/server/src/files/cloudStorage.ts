@@ -282,10 +282,14 @@ export async function existingObjectSizes(
     if (listing === null || listing.truncated) return true;
     return listing.folders.some((folder) => folder.prefix === prefix);
   };
+  // One folder is asked about alone. Its parents would cost more than they
+  // save: the console reads all that lies under a folder it lists, which for
+  // the root is the whole Drive (4 to 6 seconds on a full one).
+  const oneFolder = new Set(keys.map(parentPrefix)).size === 1;
   const sizes = new Map<string, number>();
   for (const key of keys) {
     const folder = parentPrefix(key);
-    if (!(await folderMayExist(folder))) continue;
+    if (!oneFolder && !(await folderMayExist(folder))) continue;
     const listing = await list(folder);
     const listed = listing?.objects.find((object) => object.key === key);
     if (listed) {

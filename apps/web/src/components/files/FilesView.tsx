@@ -364,6 +364,11 @@ export function FilesBrowser({
     () => queryClient.invalidateQueries({ queryKey: filesQueryKeys.all }),
     [queryClient],
   );
+  /** Several files may stop midway: what is done already has to show. */
+  const refreshAndRethrow = (error: unknown): never => {
+    void refreshAll();
+    throw error;
+  };
 
   const renameEntry = async (entry: FilesEntry, newName: string) => {
     const renamed = await filesApi(environmentId).rename({ path: entry.path, newName });
@@ -371,10 +376,9 @@ export function FilesBrowser({
     if (search.file === entry.path) openFile(renamed);
   };
   const moveEntries = async (entries: ReadonlyArray<FilesEntry>, destination: string) => {
-    const result = await filesApi(environmentId).move({
-      paths: entries.map((entry) => entry.path),
-      destinationPath: destination,
-    });
+    const result = await filesApi(environmentId)
+      .move({ paths: entries.map((entry) => entry.path), destinationPath: destination })
+      .catch(refreshAndRethrow);
     await refreshAll();
     toastManager.add({
       type: "success",
@@ -386,9 +390,9 @@ export function FilesBrowser({
     if (search.file && openedMoved) openFile(openedMoved);
   };
   const deleteEntries = async (entries: ReadonlyArray<FilesEntry>) => {
-    const result = await filesApi(environmentId).delete({
-      paths: entries.map((entry) => entry.path),
-    });
+    const result = await filesApi(environmentId)
+      .delete({ paths: entries.map((entry) => entry.path) })
+      .catch(refreshAndRethrow);
     await refreshAll();
     toastManager.add({
       type: "success",
