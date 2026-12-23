@@ -12,13 +12,16 @@ import { cn } from "../../lib/utils";
 import { extractVoiceRecordingBlocks } from "../../mediaCapture/voiceRecording";
 import { VoiceRecordingMessagePills } from "../../mediaCapture/VoiceRecordingChips";
 import { RecordingMessageCard } from "../../screenRecording/RecordingCards";
+import { parseKeyFrameName } from "../../screenRecording/agentView";
 import { extractRecordingBlock } from "../../screenRecording/recordingLogic";
 import { localRecordingUrl } from "../../screenRecording/recordingStore";
+import { extractSentFiles, textWithFileNames } from "../../uno2/botMessageFiles";
 import { type ParsedUserAttachment, parseUserMessageAttachments } from "../../uno2/botStreamState";
 import type { BotMessage } from "../../uno2/types";
 import { SentQuotes } from "../chat/ComposerQuoteChips";
 import { MessageCopyButton } from "../chat/MessageCopyButton";
 import { withContentKeys } from "./BotMessageContent";
+import { SentBotFiles, sentPictureUrl } from "./SentBotFiles";
 import { TextAction } from "./uno2Layout";
 
 export function formatTime(iso: string): string {
@@ -85,15 +88,31 @@ export function UserMessageBubble(props: {
     () => extractQuotes(voicePart.text),
     [voicePart.text],
   );
-  const parsed = useMemo(() => parseUserMessageAttachments(withoutQuotes), [withoutQuotes]);
+  const sent = useMemo(() => extractSentFiles(withoutQuotes), [withoutQuotes]);
+  const parsed = useMemo(() => parseUserMessageAttachments(sent.text), [sent.text]);
+  // A recording's key frames belong to its card, not to a row of pictures.
+  const { frames, files } = useMemo(() => {
+    const isFrame = (name: string) =>
+      recordingPart.recording !== null && parseKeyFrameName(name) !== null;
+    return {
+      frames: sent.files
+        .filter((file) => isFrame(file.name))
+        .map((file) => ({
+          id: file.localPath ?? file.name,
+          name: file.name,
+          previewUrl: sentPictureUrl(file),
+        })),
+      files: sent.files.filter((file) => !isFrame(file.name)),
+    };
+  }, [recordingPart.recording, sent.files]);
   const keyedAttachments = useMemo(
     () => withContentKeys(parsed.attachments, (file) => `${file.name}|${file.bytes}|${file.lines}`),
     [parsed.attachments],
   );
-  const copyText = useMemo(
-    () => (quotes.length > 0 ? quotesAsText(withoutQuotes, quotes) : withoutQuotes),
-    [quotes, withoutQuotes],
-  );
+  const copyText = useMemo(() => {
+    const words = textWithFileNames(sent.text, files);
+    return quotes.length > 0 ? quotesAsText(words, quotes) : words;
+  }, [files, quotes, sent.text]);
   const time = formatTime(message.created_at);
 
   return (
@@ -104,10 +123,16 @@ export function UserMessageBubble(props: {
           <RecordingMessageCard
             recording={recordingPart.recording}
             localUrl={localRecordingUrl(recordingPart.recording.name)}
+            frames={frames}
           />
         ) : null}
         {voicePart.recordings.length > 0 ? (
           <VoiceRecordingMessagePills recordings={voicePart.recordings} />
+        ) : null}
+        {files.length > 0 ? (
+          <div className={cn(parsed.text && "mb-2")}>
+            <SentBotFiles files={files} />
+          </div>
         ) : null}
         {parsed.text ? <div className="whitespace-pre-wrap">{parsed.text}</div> : null}
         {keyedAttachments.length > 0 ? (

@@ -24,6 +24,7 @@ import { usePanelFilesStore } from "../files/filesPanelTab";
 import { makeFilesTabFile, useOptionalPreviewPane } from "../preview/PreviewPaneContext";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { CloudFileMention } from "./CloudFileMention";
 import { useFileMention } from "./fileMentionStore";
 import { chatFileEntry, COPY_TO_CLOUD_LABEL, useCopyFileToCloud } from "./useCopyFileToCloud";
 import { VscodeEntryIcon } from "./VscodeEntryIcon";
@@ -35,6 +36,8 @@ export interface FileMentionContextValue {
   /** An answer still being written: no chips yet, its words are still changing. */
   readonly isStreaming: boolean;
   readonly theme: "light" | "dark";
+  /** A bot's answer: no computer of its own, files come from the cloud copy of these projects. */
+  readonly cloudProjects?: ReadonlyArray<string> | undefined;
 }
 
 export const FileMentionContext = createContext<FileMentionContextValue>({
@@ -221,7 +224,7 @@ export function FileMention({
   className?: string;
   children?: ReactNode;
 }) {
-  const { environmentId, cwd, isStreaming } = useContext(FileMentionContext);
+  const { environmentId, cwd, isStreaming, theme, cloudProjects } = useContext(FileMentionContext);
   const mention = path ?? "";
   const state = useFileMention(environmentId, cwd, mention, !isStreaming);
   const lineNumber = line ? Number.parseInt(line, 10) : undefined;
@@ -230,6 +233,20 @@ export function FileMention({
   const name = label ?? mention;
   const text = position ? `${name} · ${position}` : name;
 
+  if (mention && !environmentId && cloudProjects) {
+    return (
+      <CloudFileMention
+        mention={mention}
+        label={text}
+        projects={cloudProjects}
+        isStreaming={isStreaming}
+        theme={theme}
+        className={className}
+      >
+        {children}
+      </CloudFileMention>
+    );
+  }
   // Spotted paths mean something only on a computer (not in a settings guide, say).
   if (!mention || (!environmentId && !link)) return <>{children}</>;
   if (state?.status === "found") {

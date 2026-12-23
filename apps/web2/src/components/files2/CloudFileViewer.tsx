@@ -38,7 +38,8 @@ export function CloudFileViewer(props: {
   readonly path: string;
   /** The version to read; null — the current one. */
   readonly version: string | null;
-  readonly onClose: () => void;
+  /** Without it (a tab of the right panel closes itself) there is no close button. */
+  readonly onClose?: (() => void) | undefined;
 }) {
   const name = props.path.slice(props.path.lastIndexOf("/") + 1);
   const kind = fileKindOf(name);
@@ -139,15 +140,17 @@ export function CloudFileViewer(props: {
               <DownloadIcon />
             </Button>
           ) : null}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Close"
-            title="Close (Esc)"
-            onClick={props.onClose}
-          >
-            <XIcon />
-          </Button>
+          {props.onClose ? (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Close"
+              title="Close (Esc)"
+              onClick={props.onClose}
+            >
+              <XIcon />
+            </Button>
+          ) : null}
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-auto">{body}</div>

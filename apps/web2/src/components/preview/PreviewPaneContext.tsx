@@ -117,6 +117,8 @@ export interface PreviewFile {
   openedBy?: "agent";
   /** A bot's cloud doc (not a file of a computer): edited and saved through the bot service. */
   botDoc?: PreviewBotDocMeta;
+  /** A project's file from the account's cloud (not of a computer): it opens with all of them off. */
+  cloudFile?: { readonly ref: string; readonly path: string };
 }
 
 /** Where a cloud bot doc tab saves to, and which version it shows. */
@@ -137,6 +139,21 @@ export function isBotDocTab(
   file: Pick<PreviewFile, "botDoc">,
 ): file is Pick<PreviewFile, "botDoc"> & { botDoc: PreviewBotDocMeta } {
   return file.botDoc !== undefined;
+}
+
+/** A project's cloud file as a panel tab: one tab per file. */
+export function makeCloudFileTab(file: {
+  readonly ref: string;
+  readonly path: string;
+}): PreviewFile {
+  const name = file.path.slice(file.path.lastIndexOf("/") + 1);
+  return {
+    id: `cloudfile:${file.ref}:${file.path}`,
+    name,
+    kind: detectFileKind(name),
+    content: "",
+    cloudFile: { ref: file.ref, path: file.path },
+  };
 }
 
 const BOT_DOC_PREVIEW_KIND: Readonly<Record<BotDocKind, PreviewFileKind>> = {

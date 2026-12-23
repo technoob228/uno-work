@@ -152,7 +152,7 @@ describe("placeComputerFile", () => {
     expect(fileComputerMissingText(null)).toBe("None of your connected computers has this file.");
     expect(fileComputerMissingText(UNO_WORK)).toBe("uno-work doesn't have this file anymore.");
     expect(fileComputerMissingText({ ...UNO_WORK, status: "offline", reachable: false })).toBe(
-      "It's on uno-work, which isn't connected right now.",
+      "No copy in the cloud yet. It opens here when uno-work is back on.",
     );
   });
 });
