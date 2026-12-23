@@ -67,11 +67,18 @@ const RAW_ARTIFACT_URL_RE =
 const STEP_BUDGET_RE =
   /\bReached step budget\s*(?:\(\d+\))?(?:\s*;\s*closing task cleanly without compaction)?\.?/gi;
 
-export function sanitizeHumanTaskText(raw: string | undefined): string | undefined {
+/** `about`: the task's own words; a person who writes in Russian gets the line in Russian. */
+export function sanitizeHumanTaskText(
+  raw: string | undefined,
+  about = "",
+): string | undefined {
   if (!raw) return undefined;
   const cleaned = raw
     .replace(RAW_ARTIFACT_URL_RE, "")
-    .replace(STEP_BUDGET_RE, "Stopped before finishing")
+    .replace(
+      STEP_BUDGET_RE,
+      /[а-яё]/i.test(`${about} ${raw}`) ? "Не успел закончить" : "Stopped before finishing",
+    )
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([.,;!?])/g, "$1")
     .trim();
@@ -180,7 +187,7 @@ function isSpawnedSubtask(task: BotTask): boolean {
 }
 
 function statusTextForTask(task: BotTask): string {
-  const summary = sanitizeHumanTaskText(task.summary);
+  const summary = sanitizeHumanTaskText(task.summary, task.wish ?? task.title);
   const question = sanitizeHumanTaskText(task.waiting_question);
   const queuePos = taskQueuePosition(task);
   switch (task.status) {
@@ -250,7 +257,7 @@ export function synthesizeHumanTasks(input: {
         if (task.status === "cancelled" || task.closed_at) continue;
         if (task.schedule_id && task.silent && task.status === "done") continue;
 
-        const cleanSummary = sanitizeHumanTaskText(task.summary);
+        const cleanSummary = sanitizeHumanTaskText(task.summary, task.wish ?? task.title);
         const cleanLinks = filterHumanTaskLinks(task.artifact_urls);
         const queuePos = taskQueuePosition(task);
         const base = {

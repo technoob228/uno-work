@@ -4,17 +4,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
-import type { BotBurst, BotTask } from "../../uno2/types";
+import type { BotProfile, BotTask } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { BotBurstRowCard, QueuePositionTag } from "./BotBurstCard";
 import {
   BotInterimStatusLine,
-  BotPersistedInterimTag,
   resolveLiveReplyPresentation,
   stripInterimDuplicateEta,
 } from "./BotInterimStatus";
 import { describeTaskLine } from "../../uno2/taskLine.logic";
-import { ActiveTasksBar } from "./BotTaskTrace";
+import { groupTasks } from "../../uno2/taskApp.logic";
+import { BotTaskLine } from "./BotTaskLine";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -102,29 +102,6 @@ describe("Wave 1 UI Glue", () => {
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
 
-  it("renders subtle muted ETA tag on persisted background handoff messages and hides once tasks finish", () => {
-    const activeTasks = new Map<string, BotTask>([["t1", makeTask("t1", "running")]]);
-    const activeHtml = renderToStaticMarkup(
-      <BotPersistedInterimTag
-        message={{ interim: true, eta: "~1–3 мин", task_ids: ["t1"] }}
-        taskById={activeTasks}
-      />,
-    );
-    expect(activeHtml).toContain('data-testid="bot-message-interim-tag"');
-    expect(activeHtml).toContain("In background");
-    expect(activeHtml).toContain("~1–3 мин");
-    expect(activeHtml).not.toMatch(SIDE_STRIPE_RE);
-
-    const finishedTasks = new Map<string, BotTask>([["t1", makeTask("t1", "done")]]);
-    const doneHtml = renderToStaticMarkup(
-      <BotPersistedInterimTag
-        message={{ interim: true, eta: "~1–3 мин", task_ids: ["t1"] }}
-        taskById={finishedTasks}
-      />,
-    );
-    expect(doneHtml).toBe("");
-  });
-
   it("renders a parallel burst as one calm group card with progress bar and queue_position tag", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const slices = [
@@ -172,22 +149,10 @@ describe("Wave 1 UI Glue", () => {
         },
       }),
     ];
-    const burst: BotBurst = {
-      id: "b1",
-      bot_id: "cooper",
-      title: "Аудит 6 сервисов",
-      task_ids: slices.map((s) => s.id),
-      total: 6,
-      done: 4,
-      failed: 0,
-      cancelled: 0,
-      status: "running",
-      created_at: "2026-12-16T10:00:00Z",
-      updated_at: "2026-12-16T10:05:00Z",
-    };
-
-    expect(describeTaskLine(slices, [burst], [])).toEqual({
-      text: "Working on: Аудит 6 сервисов (4 of 6 done)",
+    const rows = groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: slices });
+    expect(rows).toHaveLength(1);
+    expect(describeTaskLine(rows, [])).toEqual({
+      text: "Working on: Аудит 6 сервисов (4 of 6 parts done)",
       tone: "quiet",
     });
 
@@ -220,32 +185,16 @@ describe("Wave 1 UI Glue", () => {
     expect(queueHtml).toContain("Queued #2");
     expect(queueHtml).not.toMatch(SIDE_STRIPE_RE);
 
-    // ActiveTasksBar collapses the 6 burst slices into ONE burst row.
-    const barHtml = renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
-        <ActiveTasksBar
-          botId="cooper"
-          botName="Cooper"
-          botEmoji="🧭"
-          activeTasks={slices.filter((s) => s.status !== "done")}
-          finishedTasks={slices.filter((s) => s.status === "done")}
-          bursts={[burst]}
-          computers={[]}
-          expanded
-          onExpandedChange={() => undefined}
-          focusTaskId={null}
-          busy={false}
-          onSteer={async () => undefined}
-          onStop={async () => undefined}
-        />
-      </QueryClientProvider>,
+    // The line under the message box counts the six parts as one job, in one button.
+    const lineHtml = renderToStaticMarkup(
+      <BotTaskLine botId="cooper" now={rows} shown={null} onOpen={() => undefined} />,
     );
-    expect(barHtml).toContain('data-testid="burst-card-b1"');
-    expect(barHtml).not.toContain('data-testid="bot-task-card-s5"');
-    expect(barHtml).not.toContain('data-testid="bot-task-card-s6"');
+    expect(lineHtml).toContain("Working on: Аудит 6 сервисов (4 of 6 parts done)");
+    expect(lineHtml.match(/<button/g)?.length).toBe(1);
+    expect(lineHtml).not.toMatch(SIDE_STRIPE_RE);
   });
 
-  it("wires live_interim, and persisted interim ETA tag inside FluidBotView", async () => {
+  it("wires live_interim, and no badge under a message that started a task", async () => {
     const demo = createDemoFluidBotsStore();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
@@ -279,8 +228,9 @@ describe("Wave 1 UI Glue", () => {
     expect(html).toContain('data-testid="bot-live-interim"');
     expect(html).toContain("Ищу свежие цифры по Stripe.");
     expect(html).toContain("~15–25 сек");
-    expect(html).toContain('data-testid="bot-message-interim-tag"');
-    expect(html).toContain("~1–3 мин");
+    // The task's own card says it is being worked on: no second badge under the words.
+    expect(html).not.toContain("In background");
+    expect(html).not.toContain("~1–3 мин");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
 });

@@ -7,12 +7,14 @@ import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import type { FluidBotsClient } from "../../uno2/fluidBotsClient";
+import type { BotMessage, BotTask } from "../../uno2/types";
 import { handOffHomeMessage } from "../../uno2/homeMessageHandoff";
 
-const { never, sendMessage, getStream } = vi.hoisted(() => ({
+const { never, sendMessage, getStream, listTasks } = vi.hoisted(() => ({
   never: new Promise<never>(() => undefined),
   sendMessage: vi.fn<FluidBotsClient["sendMessage"]>(),
   getStream: vi.fn<FluidBotsClient["getStream"]>(),
+  listTasks: vi.fn<FluidBotsClient["listTasks"]>(),
 }));
 
 vi.mock("@tanstack/react-router", async (original) => ({
@@ -37,17 +39,15 @@ vi.mock("../../uno2/fluidBotsClient", async (original) => {
   const actual = await original<typeof import("../../uno2/fluidBotsClient")>();
   const demo = actual.createFluidBotsClient({ baseUrl: "" });
   // The slowest case: the history is still on its way and the bot hasn't answered.
-  const client: FluidBotsClient = { ...demo, getStream, sendMessage };
+  const client: FluidBotsClient = { ...demo, getStream, sendMessage, listTasks };
   return { ...actual, getSharedFluidBotsClient: () => client };
 });
 
 const { FluidBotView } = await import("./FluidBotView");
 
-const open = () =>
+const open = (client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) =>
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <FluidBotView botId="cooper" />
     </QueryClientProvider>,
   );
@@ -57,6 +57,8 @@ beforeEach(() => {
   sendMessage.mockImplementation(() => never);
   getStream.mockReset();
   getStream.mockImplementation(() => never);
+  listTasks.mockReset();
+  listTasks.mockImplementation(async () => []);
   sessionStorage.clear();
 });
 
@@ -76,9 +78,9 @@ describe("a sent message", () => {
     const screen = await open();
     const input = screen.getByTestId("bot-message-input");
     await userEvent.type(input, "ship the release{Enter}");
-    await expect.element(screen.getByTestId("not-sent")).toHaveTextContent(
-      "Can't reach bot service",
-    );
+    await expect
+      .element(screen.getByTestId("not-sent"))
+      .toHaveTextContent("Can't reach bot service");
     await expect.element(screen.getByText("ship the release")).toBeVisible();
     // The box is free for the next message meanwhile.
     await expect.element(input).toHaveValue("");
@@ -107,7 +109,13 @@ describe("a sent message", () => {
   it("what the bot is doing stands under the box and never moves the conversation", async () => {
     getStream.mockImplementation(async () => ({
       messages: [
-        { id: "m1", seq: 1, sender: "bot", text: "A long answer", created_at: "2026-12-22T01:00:00Z" },
+        {
+          id: "m1",
+          seq: 1,
+          sender: "bot",
+          text: "A long answer",
+          created_at: "2026-12-22T01:00:00Z",
+        },
       ],
       active_tasks: [],
     }));
@@ -115,13 +123,66 @@ describe("a sent message", () => {
     const answer = screen.getByText("A long answer");
     await expect.element(answer).toBeVisible();
     const stream = screen.getByTestId("bot-stream").element();
-    const before = { top: answer.element().getBoundingClientRect().top, height: stream.clientHeight };
+    const before = {
+      top: answer.element().getBoundingClientRect().top,
+      height: stream.clientHeight,
+    };
     await userEvent.type(screen.getByTestId("bot-message-input"), "and now this{Enter}");
     const thinking = screen.getByTestId("bot-thinking-indicator");
     await expect.element(thinking).toBeVisible();
     expect(stream.contains(thinking.element())).toBe(false);
     expect(stream.clientHeight).toBe(before.height);
     expect(answer.element().getBoundingClientRect().top).toBe(before.top);
+  });
+
+  it("finished tasks put their cards at the end and the end stays in view", async () => {
+    const at = "2026-12-22T01:00:00Z";
+    const said = (seq: number, text: string, more = {}) =>
+      ({ id: `m${seq}`, seq, sender: "bot", text, created_at: at, ...more }) as BotMessage;
+    const task = (id: string, status: BotTask["status"]) =>
+      ({
+        id,
+        bot_id: "cooper",
+        title: `Job ${id}`,
+        mode: "focused",
+        status,
+        role_tier: "coder",
+        rules: [],
+        summary: status === "done" ? "The prices of five neighbours are in one table" : "",
+        created_at: at,
+        updated_at: at,
+      }) as BotTask;
+    const talk = [
+      ...Array.from({ length: 30 }, (_, i) => said(i, `Line ${i}`)),
+      said(30, "On it", { task_ids: ["a"] }),
+      said(31, "On that too", { task_ids: ["b"] }),
+    ];
+    const client = new QueryClient();
+    listTasks.mockImplementation(async () => [task("a", "running"), task("b", "running")]);
+    getStream.mockImplementation(async () => ({ messages: talk, active_tasks: [] }));
+    const screen = await open(client);
+    await expect.element(screen.getByTestId("task-link-b")).toBeVisible();
+    listTasks.mockImplementation(async () => [task("a", "done"), task("b", "done")]);
+    const ended = ["a", "b"].map((id, i) =>
+      said(32 + i, "Finished", { sender: "system", task_ids: [id] }),
+    );
+    getStream.mockImplementation(async () => ({
+      messages: [...talk, ...ended],
+      active_tasks: [],
+    }));
+    await client.invalidateQueries();
+    await expect.element(screen.getByTestId("task-report-b")).toBeInTheDocument();
+    const stream = screen.getByTestId("bot-stream").element();
+    const fromEnd = () => stream.scrollHeight - stream.clientHeight - stream.scrollTop;
+    expect(stream.scrollHeight).toBeGreaterThan(stream.clientHeight);
+    await expect.poll(fromEnd).toBeLessThan(2);
+    // The browser may tell of a scroll before the view is back at the end: nobody has moved away.
+    const card = document.createElement("div");
+    card.style.height = "300px";
+    stream.firstElementChild!.append(card);
+    stream.dispatchEvent(new Event("scroll"));
+    await expect.poll(fromEnd).toBeLessThan(2);
+    await expect.element(screen.getByTestId("bot-scroll-to-bottom")).not.toBeInTheDocument();
   });
 
   it("typed on Home shows in the chat it opened", async () => {

@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
-import type { BotChoiceCard, BotTask, TaskTraceEntry } from "../../uno2/types";
+import { groupTasks, taskSections } from "../../uno2/taskApp.logic";
+import type { BotChoiceCard, BotProfile, BotTask, TaskTraceEntry } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { cloudQueryKeys } from "../files2/useCloudProjects";
 
@@ -47,7 +48,8 @@ const { botSettingsPartOf, parseBotSettingsTab } = await import("./BotSettingsVi
 const { BotSettingsBody } = await import("./BotSettingsSheet");
 const { NEW_BOT_ACCESS, NewBotForm } = await import("./BotDialogs");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
-const { ActiveTasksBar, TraceSteps, traceStepTitle } = await import("./BotTaskTrace");
+const { TraceSteps, traceStepTitle } = await import("./BotTaskTrace");
+const { BotTaskLine } = await import("./BotTaskLine");
 const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./BotMemoryDrawer");
 const { BotMessageContent } = await import("./BotMessageContent");
 const { BotOnboardingSetupCard } = await import("./BotOnboardingSetupCard");
@@ -571,72 +573,30 @@ describe("Task bar and trace", () => {
     expect(html).not.toContain("computer:395");
   });
 
-  const bar = (props: Partial<Parameters<typeof ActiveTasksBar>[0]>) =>
-    renderToStaticMarkup(
-      <ActiveTasksBar
-        botId="cooper"
-        activeTasks={[]}
-        finishedTasks={[]}
-        computers={[]}
-        expanded={false}
-        onExpandedChange={() => undefined}
-        focusTaskId={null}
-        busy={false}
-        onSteer={async () => undefined}
-        onStop={async () => undefined}
-        {...props}
-      />,
+  const line = (...tasks: BotTask[]) => {
+    const groups = groupTasks([{ id: "cooper", name: "Cooper" } as BotProfile], { cooper: tasks });
+    const { now } = taskSections(groups, { now: Date.now() });
+    return renderToStaticMarkup(
+      <BotTaskLine botId="cooper" now={now} shown={null} onOpen={() => undefined} />,
     );
+  };
 
-  it("is absent with nothing to say, faint while working, noticeable when a person is needed", () => {
-    expect(bar({})).toBe("");
-    expect(bar({ finishedTasks: [task("Build", "done"), task("Old", "failed")] })).toBe("");
+  it("is one line: absent with nothing to say, faint while working, noticeable when a person is needed", () => {
+    expect(line()).toBe("");
+    expect(line(task("Old", "failed"))).toBe("");
 
-    const working = bar({ activeTasks: [task("Build", "running")] });
+    const working = line(task("Build", "running"));
     expect(working).toContain("Working on: Build");
     expect(working).toContain('data-tone="quiet"');
     expect(working).not.toContain("bg-warning");
 
-    const waiting = bar({ activeTasks: [task("Rollout", "waiting_user")] });
+    const waiting = line(task("Rollout", "waiting_user"));
     expect(waiting).toContain("Needs your answer: Rollout");
     expect(waiting).toContain("bg-warning");
 
-    const failed = { ...task("Deploy", "failed"), updated_at: new Date().toISOString() };
-    const failedHtml = bar({ finishedTasks: [failed] });
-    expect(failedHtml).toContain("finish: Deploy");
-    expect(failedHtml).toContain("bg-warning");
-  });
-
-  it("opens into a list where a task can be changed, stopped and looked into", () => {
-    const html = bar({ activeTasks: [task("Build", "running")], expanded: true });
-    expect(html).toContain(">Change</");
-    expect(html).toContain(">Stop</");
-    expect(html).toContain(">Steps</");
-  });
-
-  it("does not repeat a question the chat already shows", () => {
-    // When the waiting task already has an inline choice card in chat, expanding does not duplicate its Answer panel.
-    const waitingTask: BotTask = {
-      ...task("Rollout", "waiting_user"),
-      waiting_question: "Which env?",
-      waiting_options: [{ label: "Stage" }],
-    };
-    const suppressedHtml = renderToStaticMarkup(
-      <ActiveTasksBar
-        botId="cooper"
-        activeTasks={[waitingTask]}
-        finishedTasks={[]}
-        computers={[]}
-        expanded
-        onExpandedChange={() => undefined}
-        focusTaskId={null}
-        inlineChoiceTaskIds={new Set(["Rollout"])}
-        busy={false}
-        onSteer={async () => undefined}
-        onStop={async () => undefined}
-      />,
-    );
-    expect(suppressedHtml).not.toContain('data-testid="task-answer-Rollout"');
+    const failed = line({ ...task("Deploy", "failed"), updated_at: new Date().toISOString() });
+    expect(failed).toContain("finish: Deploy");
+    expect(failed).toContain("bg-warning");
   });
 });
 
