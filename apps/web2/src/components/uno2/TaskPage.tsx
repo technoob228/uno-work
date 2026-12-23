@@ -46,6 +46,7 @@ import { toastManager } from "../ui/toast";
 import { BotInlineArtifactImage } from "./BotArtifactImage";
 import { BotMessageContent } from "./BotMessageContent";
 import { TaskTraceTimeline } from "./BotTaskTrace";
+import { BotProjectsContext } from "./botProjectsContext";
 import { FeedbackBox } from "./FeedbackBox";
 import { canReadHere, type TaskResultItem, TaskResultView } from "./TaskResultView";
 import { BotMonogram, PrimaryButton, QuietButton, StatusDot, TextAction } from "./uno2Layout";
@@ -597,7 +598,10 @@ export function TaskPage(props: {
               </div>
             </header>
 
-            <OutcomeBlock group={group} onOpenItem={setViewing} />
+            {/* A file the result names opens from here, as it does in the chat. */}
+            <BotProjectsContext.Provider value={bot.projects}>
+              <OutcomeBlock group={group} onOpenItem={setViewing} />
+            </BotProjectsContext.Provider>
 
             {group.parts.length > 0 ? (
               <PartsList parts={group.parts} onOpenPart={props.onOpenPart} />

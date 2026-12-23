@@ -18,6 +18,7 @@ import {
   FILE_PATH_CHANGED_EVENT,
   flushAllDocumentBuffers,
 } from "../../documentBuffer/documentBufferStore";
+import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import type { BotDoc, BotDocKind } from "../../uno2/types";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -519,7 +520,7 @@ interface PreviewPaneStore {
   readonly dispose: () => void;
 }
 
-function createPreviewPaneStore(initialConfig: PreviewPaneInternalConfig): PreviewPaneStore {
+export function createPreviewPaneStore(initialConfig: PreviewPaneInternalConfig): PreviewPaneStore {
   let statesByScopeKey: Record<string, PreviewBucketState> = initialStates();
   let currentProjectKey: string = NO_PROJECT_KEY;
   let currentChatProjectCwd: string | null = null;
@@ -695,6 +696,12 @@ function createPreviewPaneStore(initialConfig: PreviewPaneInternalConfig): Previ
     transition((prev) => updatePanelView(prev, currentTarget(), updater));
   };
 
+  // Tasks lie over the panel's tabs: what the person opens must not stay under them.
+  const uncover = (source: PanelOpenSource) => {
+    const tasks = useBotReviewPanelStore.getState();
+    if (source === "person" && tasks.open) tasks.closeReview();
+  };
+
   const actions: PreviewPaneActions = {
     setOpen(open: boolean) {
       if (!open) void flushAllDocumentBuffers({ reason: "panel-close" });
@@ -734,6 +741,7 @@ function createPreviewPaneStore(initialConfig: PreviewPaneInternalConfig): Previ
         void flushAllDocumentBuffers({ reason: "open-file" });
       }
       transition((prev) => openTab(prev, target, scope, file, source, openTabOptions()));
+      uncover(source);
     },
     openFile(file) {
       actions.openFileForTarget(currentTarget(), personScope(), file);
@@ -773,6 +781,7 @@ function createPreviewPaneStore(initialConfig: PreviewPaneInternalConfig): Previ
           openTabOptions(),
         ),
       );
+      uncover(source);
     },
     openUrl(url) {
       actions.openUrlForTarget(currentTarget(), personScope(), url);
