@@ -483,10 +483,8 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
         speech: item.watch.speech,
         visual: item.watch.visual,
         timeline: item.watch.status === "done" ? item.watch.timeline : [],
-        frames:
-          item.watch.status === "done"
-            ? item.watch.frames.map((frame) => ({ t: frame.t, reason: frame.reason }))
-            : [],
+        // Also when nobody could describe it: the pictures go anyway (frameAttachments.ts).
+        frames: item.watch.frames.map((frame) => ({ t: frame.t, reason: frame.reason })),
         notWatched:
           item.watch.status === "done"
             ? null

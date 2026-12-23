@@ -2,6 +2,7 @@
  * A recording's key frames as the message's pictures (Loom Work 28.10): named
  * by their moment (`recording-frame 0m12.4s click.jpg`) so the chat can show
  * them inside the recording card and the agent reads the legend in order.
+ * They go also when nobody could describe the recording (`watch` failed).
  */
 import { keyFrameName } from "./agentView";
 import type { RecordingItem } from "./pipeline";
@@ -17,7 +18,6 @@ export function recordingFrameAttachments(
   item: Pick<RecordingItem, "id" | "watch">,
   createUrl: (blob: Blob) => string = (blob) => URL.createObjectURL(blob),
 ): RecordingFrameAttachment[] {
-  if (item.watch.status !== "done") return [];
   return item.watch.frames.map((frame, index) => {
     const name = keyFrameName(frame);
     const file = new File([frame.blob], name, { type: "image/jpeg" });

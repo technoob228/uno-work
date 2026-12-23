@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { recordingFrameAttachments } from "./frameAttachments";
 import {
   INITIAL_SAVE,
   INITIAL_WATCH,
@@ -317,6 +318,36 @@ describe("Watch — the agent copy through /video/describe", () => {
     expect(writes[0]!.relativePath).toBe(".uno-recordings/rec1/agent-copy.mp4");
     expect(writes.reduce((sum, write) => sum + write.bytes, 0)).toBe(5 * 1024 * 1024);
     expect(watch.last()).toMatchObject({ status: "done", speech: "Make it green" });
+  });
+
+  it("nobody could describe it: the pictures taken while recording still go", async () => {
+    const blob = new Blob(["x"], { type: "image/jpeg" });
+    const taken = item({
+      liveFrames: [
+        { t: 0, reason: "start", blob, width: 1280, height: 720 },
+        { t: 8_000, reason: "scene", blob, width: 1280, height: 720 },
+      ],
+    });
+    const { deps: d } = deps({
+      describe: async () => {
+        throw new Error("Watching the recording failed (HTTP 401).");
+      },
+    });
+    const failed = collect<RecordingItem["watch"]>();
+    await runWatch(taken, d, failed.patch);
+    expect(failed.last().status).toBe("failed");
+    expect(failed.last().frames?.map((frame) => frame.t)).toEqual([0, 8_000]);
+    expect(
+      recordingFrameAttachments(
+        { id: "rec1", watch: { ...INITIAL_WATCH, ...failed.last() } },
+        () => "blob:x",
+      ).map((frame) => frame.name),
+    ).toEqual(["recording-frame 0m0.0s start.jpg", "recording-frame 0m8.0s scene.jpg"]);
+
+    const skipped = collect<RecordingItem["watch"]>();
+    await runWatch({ ...taken, durationMs: 61 * 60 * 1000 }, d, skipped.patch);
+    expect(skipped.last()).toMatchObject({ status: "skipped" });
+    expect(skipped.last().frames).toHaveLength(2);
   });
 
   it("one failure is tried again before the card says it failed", async () => {

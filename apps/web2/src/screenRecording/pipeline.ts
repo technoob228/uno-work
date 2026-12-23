@@ -542,7 +542,7 @@ export async function runWatch(
 ): Promise<void> {
   const skip = watchSkipReason(item);
   if (skip) {
-    patch({ status: "skipped", error: skip });
+    patch({ status: "skipped", error: skip, frames: await pickKeyFrames(item, deps, []) });
     return;
   }
   patch({ status: "running", error: null });
@@ -557,6 +557,8 @@ export async function runWatch(
         patch({
           status: "failed",
           error: errorText(error, "The agent couldn't watch the recording."),
+          // Nobody described it, but the pictures taken while recording are here: they still go.
+          frames: await pickKeyFrames(item, deps, []),
         });
         return;
       }
