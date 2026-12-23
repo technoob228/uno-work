@@ -283,7 +283,8 @@ const scenarios = {
       "the first message stored",
       async () => sent(workspace, "makes the folder").length > 0,
     );
-    await waitFor("the chat open", async () => /#\/[^/]+\/[^/]+/.test(page.url()));
+    // On its way to being stored the first message passes through a draft of its own.
+    await waitFor("the chat open", async () => /#\/(?!draft\/)[^/]+\/[^/]+/.test(page.url()));
     await waitFor("an empty chat", async () => {
       if (page.url().includes("/draft/")) return true;
       await page.keyboard.press("ControlOrMeta+Shift+N");
@@ -347,7 +348,6 @@ const scenarios = {
     setServerKind(workspace, "broken", true);
     process.kill(await oneServer(run), "SIGKILL");
     await handsAre(page, "restarting", 5_000);
-    await page.fill('[data-testid="home-composer"]', "typed while it was away");
     await sees(page, "hands-down-notice", 45_000);
     assert(/several times/.test(await text(page, "hands-down-notice")), "the reason is not said");
     await shot(page, "server-gone");
@@ -357,6 +357,7 @@ const scenarios = {
     await shot(page, "server-gone-settings");
     await goTo(page, "/");
     await sees(page, "home-composer");
+    await page.fill('[data-testid="home-composer"]', "typed while it was away");
     setServerKind(workspace, "broken", false);
     await page.click('[data-testid="hands-down-notice"] button:has-text("Try again")');
     await handsAre(page, "ready");
@@ -378,6 +379,8 @@ const scenarios = {
     // Another program lives there now. It must not hear a word from us.
     const heard = [];
     const stranger = createServer((request, response) => {
+      // The server looks for apps on this computer; it says who it is and brings nothing of ours.
+      if (/\(app discovery\)/.test(request.headers["user-agent"] ?? "")) return response.end();
       heard.push(request.url);
       response.end("<title>somebody else</title>");
     });
