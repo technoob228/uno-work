@@ -45,7 +45,6 @@ import {
   BROWSER_BRIDGE_TOKEN_ENV,
   BrowserBridge,
   requireBridgeThread,
-  type LateToolApprovalOutcome,
 } from "../browserBridge.ts";
 import { ComputerResourcesService } from "../computerResources/ComputerResourcesService.ts";
 import { FilesService } from "../files/FilesService.ts";
@@ -140,7 +139,13 @@ import {
 import { ServerSecretStore } from "../auth/Services/ServerSecretStore.ts";
 import { UNO_WORK_MCP_SESSION_ARG } from "./constants.ts";
 import { currentWorkAddress } from "../workAddress.ts";
-import { answerApprovalFromInbox, askPersonApproval, tellChat } from "../personApproval.ts";
+import {
+  answerApprovalFromInbox,
+  askPersonApproval,
+  tellChat,
+  type LateApprovalResult,
+} from "../personApproval.ts";
+import { MAX_REPLAY_ARGS_CHARS, type AskReplay } from "../personAsks/askStore.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
 import { isAssistantConversationThread } from "../manager/assistantPush.ts";
 import { readIncomingRemoteChats, remoteStarterOf } from "../remoteComputers/remoteChatStore.ts";
@@ -319,8 +324,18 @@ function myComputerCallId(body: unknown): string | number | null {
     : null;
 }
 
+/** The call as a restarted daemon would run it; null — too big to keep. */
+function replayOf(
+  tool: string,
+  args: Record<string, unknown> | undefined,
+  cwd: string | undefined,
+): AskReplay | null {
+  if (args === undefined || JSON.stringify(args).length > MAX_REPLAY_ARGS_CHARS) return null;
+  return { tool, args, cwd: cwd ?? null };
+}
+
 /** Everything the tools use, bound to the calling thread. */
-const makeDeps = (input: {
+export const makeUnoWorkToolDeps = (input: {
   readonly token: string;
   readonly threadId: string;
   readonly cwd: string | undefined;
@@ -751,7 +766,7 @@ const makeDeps = (input: {
       // The card, the Inbox row ("Needs you" until answered) and, with no
       // window open, the assistant's messenger; a late answer runs the call
       // and tells this chat (personApproval.ts).
-      requestApproval: ({ later, ...approval }) =>
+      requestApproval: ({ later, args, ...approval }) =>
         Effect.gen(function* () {
           const owner = yield* callerAssistant;
           // An assistant's conversation asked from Telegram / Slack: the late
@@ -765,9 +780,10 @@ const makeDeps = (input: {
             askerName: owner?.title ?? thread?.title ?? "Chat",
             inboxSource: { kind: "agent", id: input.threadId },
             context,
+            replay: replayOf(approval.tool, args, context.cwd),
             ...(later
               ? {
-                  onLate: (outcome: LateToolApprovalOutcome) =>
+                  onLate: (outcome: LateApprovalResult) =>
                     later(outcome).pipe(Effect.provideContext(secretServices)),
                 }
               : {}),
@@ -1242,7 +1258,7 @@ export const unoWorkMcpRouteLayer = HttpRouter.add(
       );
     }
     stripSessionArg(body);
-    const deps = yield* makeDeps({
+    const deps = yield* makeUnoWorkToolDeps({
       token: sessionCaller.token,
       threadId: thread.threadId,
       cwd: thread.context.cwd,

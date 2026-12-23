@@ -595,6 +595,46 @@ it.effect("a queued approval nobody answers expires with a timeout", () =>
   }).pipe(Effect.provide(BrowserBridgeTest)),
 );
 
+it.effect("a request held for a day is still open in the 23rd hour, and gone after", () =>
+  Effect.gen(function* () {
+    const browserBridge = yield* BrowserBridge;
+    const late: Array<string> = [];
+    const settle = Effect.gen(function* () {
+      for (let attempt = 0; attempt < 2_000; attempt += 1) yield* Effect.yieldNow;
+    });
+    const hold = (requestId: string) =>
+      browserBridge.requestToolApproval({
+        tool: "db_create",
+        title: "Create a database",
+        sensitive: true,
+        // A request from before a restart keeps its id.
+        requestId,
+        late: {
+          syncWaitMs: 0,
+          holdMs: 24 * 3_600_000,
+          onLateOutcome: (answer) => Effect.sync(() => void late.push(`${requestId}: ${answer}`)),
+        },
+      });
+    yield* hold("answered");
+    yield* hold("forgotten");
+    yield* hold("over");
+    yield* settle;
+    yield* TestClock.adjust("23 hours");
+    yield* settle;
+    assert.deepEqual(late, []);
+    assert.isTrue(
+      yield* browserBridge.completeToolApprovalById({ requestId: "answered", approved: true }),
+    );
+    assert.isTrue(yield* browserBridge.expireToolApproval({ requestId: "over" }));
+    assert.isFalse(yield* browserBridge.expireToolApproval({ requestId: "over" }));
+    yield* settle;
+    assert.deepEqual(late, ["answered: approved", "over: timeout"]);
+    yield* TestClock.adjust("61 minutes");
+    yield* settle;
+    assert.deepEqual(late, ["answered: approved", "over: timeout", "forgotten: timeout"]);
+  }).pipe(Effect.provide(BrowserBridgeTest)),
+);
+
 it.effect("asks the person for a tool approval and returns their answer", () =>
   Effect.gen(function* () {
     const browserBridge = yield* BrowserBridge;

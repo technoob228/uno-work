@@ -212,6 +212,15 @@ describe("UnoAccountService", () => {
       false,
     );
     expect(isAllowedAccountRequest("GET", "/api/v1/work/projects/notes/archive", uno2)).toBe(false);
+    // Open requests to the person: this window lists them, it never answers them.
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/asks?status=pending", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/asks?status=pending")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/asks?status=pending&x=1", uno2)).toBe(
+      false,
+    );
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/asks", uno2)).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/asks/1/settle", uno2)).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/me/asks/1/decide", uno2)).toBe(false);
     // Neighbours of the prefix stay closed.
     expect(isAllowedAccountRequest("GET", "/api/v1/work/project-archives/tok", uno2)).toBe(false);
     expect(isAllowedAccountRequest("GET", "/api/v1/work/projectsx", uno2)).toBe(false);

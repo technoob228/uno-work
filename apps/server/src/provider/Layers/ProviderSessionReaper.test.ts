@@ -55,6 +55,7 @@ function makeReadModel(
     readonly id: ThreadId;
     readonly assistantRole?: "chat" | "spawned";
     readonly projectId?: ProjectId;
+    readonly hasPendingApprovals?: boolean;
     readonly session: {
       readonly threadId: ThreadId;
       readonly status: "starting" | "running" | "ready" | "interrupted" | "stopped" | "error";
@@ -99,7 +100,7 @@ function makeReadModel(
       archivedAt: null,
       pinnedAt: null,
       latestUserMessageAt: null,
-      hasPendingApprovals: false,
+      hasPendingApprovals: thread.hasPendingApprovals ?? false,
       hasPendingUserInput: false,
       hasActionableProposedPlan: false,
       latestTurn: null,
@@ -437,6 +438,54 @@ describe("ProviderSessionReaper", () => {
     const remaining = await runtime!.runPromise(repository.getByThreadId({ threadId }));
     expect(Option.isSome(remaining)).toBe(true);
   });
+
+  it.each([
+    { hoursAgo: 1, stops: false },
+    { hoursAgo: 3, stops: true },
+  ])(
+    "a turn waiting for the person's Allow for $hoursAgo h: stopped - $stops",
+    async ({ hoursAgo, stops }) => {
+      const threadId = ThreadId.make(`thread-reaper-waits-${hoursAgo}`);
+      const harness = await createHarness({
+        readModel: makeReadModel([
+          {
+            id: threadId,
+            hasPendingApprovals: true,
+            session: {
+              threadId,
+              status: "running",
+              providerName: "claudeAgent",
+              runtimeMode: "approval-required",
+              activeTurnId: TurnId.make("turn-waits"),
+              lastError: null,
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        ]),
+      });
+      const repository = await runtime!.runPromise(
+        Effect.service(ProviderSessionRuntimeRepository),
+      );
+      await runtime!.runPromise(
+        repository.upsert({
+          threadId,
+          providerName: "claudeAgent",
+          providerInstanceId: null,
+          adapterKey: "claudeAgent",
+          runtimeMode: "approval-required",
+          status: "running",
+          lastSeenAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(),
+          resumeCursor: { opaque: "resume-waits" },
+          runtimePayload: null,
+        }),
+      );
+      const reaper = await runtime!.runPromise(Effect.service(ProviderSessionReaper));
+      scope = await Effect.runPromise(Scope.make("sequential"));
+      await Effect.runPromise(reaper.start().pipe(Scope.provide(scope)));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(harness.stopSession.mock.calls.length > 0).toBe(stops);
+    },
+  );
 
   it("interrupts stale active turns after the active turn threshold", async () => {
     const threadId = ThreadId.make("thread-reaper-stale-active-turn");

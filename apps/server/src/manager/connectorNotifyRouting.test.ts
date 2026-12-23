@@ -12,6 +12,7 @@ import { ManagerConnectorBindingRepository } from "../persistence/Services/Manag
 import { ManagerConnectorRepository } from "../persistence/Services/ManagerConnectors.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ConnectorNotifyServiceLive } from "./Layers/ConnectorNotify.ts";
+import { relayCredential } from "./channelRelay.ts";
 import { ManagerSlackService } from "./Layers/SlackConnector.ts";
 import { ManagerTelegramService } from "./Layers/TelegramConnector.ts";
 import { ConnectorNotifyService } from "./Services/ConnectorNotify.ts";
@@ -22,7 +23,11 @@ const SITE_PROJECT = ProjectId.make("project-site");
 const MAIN_CHAT = ThreadId.make("thread-uno");
 const SITE_CHAT = ThreadId.make("thread-site");
 
-function setup(input: { readonly cloud: boolean; readonly consoleSent?: boolean }) {
+function setup(input: {
+  readonly cloud: boolean;
+  readonly consoleSent?: boolean;
+  readonly botToken?: string;
+}) {
   const telegram: Array<{ chatId: string; text: string }> = [];
   const console: Array<{ url: string; body: unknown }> = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
@@ -57,7 +62,7 @@ function setup(input: { readonly cloud: boolean; readonly consoleSent?: boolean 
                   {
                     projectId: ASSISTANT,
                     config: {
-                      botToken: "123456:AAEownbottokenownbottoken",
+                      botToken: input.botToken ?? "123456:AAEownbottokenownbottoken",
                       allowedChatIds: ["100"],
                       enabled: true,
                     },
@@ -98,6 +103,11 @@ function setup(input: { readonly cloud: boolean; readonly consoleSent?: boolean 
           Effect.sync(() => {
             telegram.push({ chatId: message.chatId, text: message.text });
             return true;
+          }),
+        sendRich: (message) =>
+          Effect.sync(() => {
+            telegram.push({ chatId: message.chatId, text: message.text });
+            return { ok: true, error: null } as never;
           }),
       }),
     ),
@@ -170,5 +180,39 @@ describe("notify: the assistant's bot is the assistant's", () => {
     );
     expect(telegram.map((entry) => entry.chatId)).toEqual(["100"]);
     expect(console).toEqual([]);
+  });
+});
+
+describe("sendToPerson only through the person's own bot", () => {
+  const ask = (service: typeof ConnectorNotifyService.Service, ownBotOnly: boolean) =>
+    service.sendToPerson({
+      threadId: MAIN_CHAT,
+      text: "Publish the site",
+      approval: true,
+      ...(ownBotOnly ? { ownBotOnly: true } : {}),
+    });
+
+  it("their own bot sends it", async () => {
+    const { telegram, run } = setup({ cloud: true });
+    expect(await run((service) => ask(service, true))).toMatchObject({
+      delivered: 1,
+      via: "telegram",
+    });
+    expect(telegram).toHaveLength(1);
+  });
+
+  it("Uno's shared bot stays quiet: the console writes there itself", async () => {
+    const { telegram, console, run } = setup({
+      cloud: true,
+      botToken: relayCredential("shared-bot-relay-token"),
+    });
+    expect(await run((service) => ask(service, true))).toEqual({
+      delivered: 0,
+      via: "none",
+      note: null,
+    });
+    expect(telegram).toEqual([]);
+    expect(console).toEqual([]);
+    expect(await run((service) => ask(service, false))).toMatchObject({ via: "telegram" });
   });
 });

@@ -44,6 +44,8 @@ import {
   waitingInboxItems,
 } from "../../../inbox/inboxNeedsYou.logic";
 import { useOpenInboxItem } from "../../../inbox/useOpenInboxItem";
+import { AskRows } from "../../../personAsks/AskRows";
+import { useAsksFromElsewhere } from "../../../personAsks/personAsksStore";
 import { useUiStateStore } from "../../../uiStateStore";
 import { SkipForNowMenu } from "../../inbox/InboxItemActions";
 import { InboxItemRow } from "../../inbox/InboxItemRow";
@@ -482,6 +484,8 @@ export function NeedsYouWidget({ threads, now }: { threads: HomeThread[]; now: n
     () => (v2 ? itemsBesideThreads(waitingItems, attention) : []),
     [attention, v2, waitingItems],
   );
+  // What chats on the account's other computers wait for (personAsks/).
+  const asks = useAsksFromElsewhere({ waitingThreads: attention, waitingItems, now });
   // Deploy-window requests and open windows (deployApprovals/): on top.
   const deployLive = useDeployLiveCount();
   // Chat requests from the cloud (chatRequests/), first: they wait at most 2 h.
@@ -491,7 +495,8 @@ export function NeedsYouWidget({ threads, now }: { threads: HomeThread[]; now: n
     botItems.length === 0 &&
     inboxItems.length === 0 &&
     deployLive === 0 &&
-    chatRequests === 0
+    chatRequests === 0 &&
+    asks.length === 0
   ) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -514,6 +519,7 @@ export function NeedsYouWidget({ threads, now }: { threads: HomeThread[]; now: n
           ))}
         </ul>
       ) : null}
+      <AskRows asks={asks} className="-mx-3" />
     </>
   );
 }

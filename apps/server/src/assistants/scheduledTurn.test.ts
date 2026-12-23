@@ -33,6 +33,14 @@ interface World {
   readonly sent: Array<{ chats: number; text: string }>;
   readonly resolveInputs: Array<Record<string, unknown>>;
   reply: string | null;
+  /** The turn (`turn-1`) runs on until somebody stops it; `open` — unanswered requests of the chat. */
+  readonly running?: { readonly open: ReadonlyArray<OpenRequest> };
+}
+
+interface OpenRequest {
+  readonly kind: "approval.requested" | "user-input.requested";
+  readonly requestId: string;
+  readonly turnId: string | null;
 }
 
 function makeLayer(
@@ -41,6 +49,15 @@ function makeLayer(
 ) {
   let requestedAt: string | null = null;
   let requestedMessageId: string | null = null;
+  const isRunning = () =>
+    world.running !== undefined &&
+    requestedAt !== null &&
+    !world.dispatched.some((command) => command.type === "thread.turn.interrupt");
+  const session = () =>
+    isRunning()
+      ? { status: "running", activeTurnId: "turn-1", updatedAt: requestedAt }
+      : { status: "ready", activeTurnId: null, updatedAt: requestedAt };
+  const open = () => (isRunning() ? (world.running?.open ?? []) : []);
   const threads = options.mainChat
     ? [
         {
@@ -64,14 +81,30 @@ function makeLayer(
             projects: [{ id: ProjectId.make(options.projectId) }],
           } as never),
         getThreadShellById: (threadId) =>
-          Effect.succeed(
-            Option.fromNullishOr(threads.find((thread) => thread.id === threadId) as never),
-          ),
+          Effect.sync(() => {
+            const thread = threads.find((one) => one.id === threadId);
+            return thread === undefined
+              ? Option.none()
+              : Option.some({
+                  ...thread,
+                  session: session(),
+                  hasPendingApprovals: open().some((one) => one.kind === "approval.requested"),
+                  hasPendingUserInput: open().some((one) => one.kind === "user-input.requested"),
+                } as never);
+          }),
         getThreadDetailById: () =>
-          Effect.succeed(
+          Effect.sync(() =>
             Option.some({
-              session: { status: "ready", activeTurnId: null, updatedAt: requestedAt },
-              activities: [],
+              session: session(),
+              activities: open().map(({ kind, requestId, turnId }) => ({
+                id: `activity-${requestId}`,
+                tone: "info",
+                kind,
+                summary: "Waiting",
+                payload: { requestId, questions: [{ id: "answer", question: "Which one?" }] },
+                turnId,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              })),
               messages:
                 requestedAt !== null && world.reply !== null
                   ? [
@@ -93,16 +126,16 @@ function makeLayer(
     Layer.provide(
       Layer.mock(ProjectionTurnRepository)({
         listByThreadId: () =>
-          Effect.succeed(
+          Effect.sync(() =>
             requestedAt === null
               ? []
               : ([
                   {
                     turnId: "turn-1",
                     pendingMessageId: requestedMessageId,
-                    state: "completed",
+                    state: isRunning() ? "running" : "completed",
                     requestedAt,
-                    completedAt: requestedAt,
+                    completedAt: isRunning() ? null : requestedAt,
                   },
                 ] as never),
           ),
@@ -147,7 +180,12 @@ function makeLayer(
   );
 }
 
-const runTurn = (world: World, options: { mainChat: boolean; projectId: string }, label: string) =>
+const runTurn = (
+  world: World,
+  options: { mainChat: boolean; projectId: string },
+  label: string,
+  timeoutSec = 30,
+) =>
   Effect.runPromise(
     Effect.result(
       Effect.gen(function* () {
@@ -155,7 +193,7 @@ const runTurn = (world: World, options: { mainChat: boolean; projectId: string }
         return yield* turns.run(caller(label), {
           prompt: "Collect mentions",
           name: "Digest",
-          timeoutSec: 30,
+          timeoutSec,
         });
       }).pipe(Effect.provide(makeLayer(world, options))),
     ),
@@ -304,6 +342,64 @@ describe("scheduled assistant turn", () => {
     );
     expect(result).toMatchObject({ _tag: "Success", success: { status: "no_reply" } });
     expect(world.sent).toEqual([]);
+  });
+
+  describe("the time is up and nobody is there", () => {
+    const MAIN_CHAT = { mainChat: true, projectId: "assistant-home" };
+    const interrupts = (world: World) =>
+      world.dispatched.filter((command) => command.type === "thread.turn.interrupt");
+    const ALLOW: OpenRequest = {
+      kind: "approval.requested",
+      requestId: "allow-1",
+      turnId: "turn-1",
+    };
+
+    it.each<OpenRequest>([ALLOW, { ...ALLOW, kind: "user-input.requested" }])(
+      "a turn that waits for the person ($kind) is stopped, so the next run gets the chat",
+      async (request) => {
+        const world: World = { ...freshWorld(null), running: { open: [request] } };
+        const result = await runTurn(world, MAIN_CHAT, "assistant:assistant-home", 0.05);
+        expect(result).toMatchObject({ _tag: "Success", success: { status: "timeout" } });
+        expect(interrupts(world)).toMatchObject([{ threadId: MAIN, turnId: "turn-1" }]);
+      },
+    );
+
+    it("so is an automation's turn in a chat", async () => {
+      const world: World = { ...freshWorld(null), running: { open: [ALLOW] } };
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const turns = yield* AssistantScheduledTurns;
+          return yield* turns.runInChat!({
+            target: { kind: "chat", threadId: MAIN },
+            prompt: "[Automation …]",
+            timeoutSec: 0.05,
+            reason: "automation 7",
+          });
+        }).pipe(Effect.provide(makeLayer(world, { ...MAIN_CHAT, chatProjectId: "p-work" }))),
+      );
+      expect(result.status).toBe("timeout");
+      expect(interrupts(world)).toHaveLength(1);
+    });
+
+    // A question card (`ask_user`) never holds a turn: its answer is the next message.
+    it.each<{ readonly what: string; readonly open: ReadonlyArray<OpenRequest> }>([
+      { what: "nothing open", open: [] },
+      { what: "an Allow left by a dead turn", open: [{ ...ALLOW, turnId: "turn-0" }] },
+      { what: "an Allow of no turn", open: [{ ...ALLOW, turnId: null }] },
+      {
+        what: "an old question card",
+        open: [{ kind: "user-input.requested", requestId: "uno-ask:1", turnId: "turn-0" }],
+      },
+      {
+        what: "a question card of this turn",
+        open: [{ kind: "user-input.requested", requestId: "uno-ask:2", turnId: "turn-1" }],
+      },
+    ])("a turn that still works goes on, as before: $what", async ({ open }) => {
+      const world: World = { ...freshWorld(null), running: { open } };
+      const result = await runTurn(world, MAIN_CHAT, "assistant:assistant-home", 0.05);
+      expect(result).toMatchObject({ _tag: "Success", success: { status: "timeout" } });
+      expect(interrupts(world)).toEqual([]);
+    });
   });
 
   it("gives another assistant its own Scheduled tasks thread", async () => {

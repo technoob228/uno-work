@@ -10,7 +10,18 @@ import type {
   BrowserBridgeStreamEvent,
   PreviewTabScope,
 } from "@t3tools/contracts";
-import { Context, Deferred, Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  PubSub,
+  Ref,
+  Stream,
+} from "effect";
 
 import { withUnoCliOnPath } from "./appSdk/unoCliPath.ts";
 import { isDirectLocalRequest } from "./auth/loopbackPeer.ts";
@@ -253,9 +264,29 @@ export type LateToolApprovalOutcome = "approved" | "denied" | "timeout";
 
 interface PendingToolApproval {
   readonly responseToken: string;
-  readonly deferred: Deferred.Deferred<"approved" | "denied">;
+  readonly deferred: Deferred.Deferred<LateToolApprovalOutcome>;
   readonly event: BridgeToolApprovalRequestEvent;
 }
+
+/** A long wait looks at the clock this often: a sleeping computer's timers stand still. */
+const APPROVAL_CLOCK_CHECK_MS = 10 * 60_000;
+
+/** The answer, or none once the clock passes `untilMs`. */
+const awaitAnswerUntil = (
+  deferred: Deferred.Deferred<LateToolApprovalOutcome>,
+  untilMs: number,
+): Effect.Effect<Option.Option<LateToolApprovalOutcome>> =>
+  Effect.gen(function* () {
+    for (;;) {
+      if (yield* Deferred.isDone(deferred)) return Option.some(yield* Deferred.await(deferred));
+      const leftMs = untilMs - (yield* Clock.currentTimeMillis);
+      if (leftMs <= 0) return Option.none();
+      const answer = yield* Deferred.await(deferred).pipe(
+        Effect.timeoutOption(Duration.millis(Math.min(leftMs, APPROVAL_CLOCK_CHECK_MS))),
+      );
+      if (Option.isSome(answer)) return answer;
+    }
+  });
 
 export function approvalTimeoutMs(timeoutMs: number | undefined): number {
   return Math.min(
@@ -460,6 +491,8 @@ export interface BrowserBridgeShape {
       };
       /** Called once with the request id (e.g. to tie an Inbox row to it). */
       readonly onRequestId?: (requestId: string) => void;
+      /** A request from before a daemon restart comes back under its own id. */
+      readonly requestId?: string;
     },
     context?: BrowserBridgeRequestContext,
   ) => Effect.Effect<ToolApprovalOutcome>;
@@ -471,6 +504,8 @@ export interface BrowserBridgeShape {
     readonly requestId: string;
     readonly approved: boolean;
   }) => Effect.Effect<boolean>;
+  /** An open approval's time is over (`timeout` for its caller). False: not open. */
+  readonly expireToolApproval: (input: { readonly requestId: string }) => Effect.Effect<boolean>;
   /** The person's answer from the card; false — unknown id or token. */
   readonly completeToolApproval: (input: {
     readonly requestId: string;
@@ -906,10 +941,10 @@ export const makeBrowserBridge = (input: {
       requestToolApproval: (input, context?) =>
         Effect.gen(function* () {
           const subscribers = yield* Ref.get(subscriberCountRef);
-          const requestId = randomBytes(12).toString("hex");
+          const requestId = input.requestId ?? randomBytes(12).toString("hex");
           input.onRequestId?.(requestId);
           const responseToken = randomBytes(24).toString("hex");
-          const deferred = yield* Deferred.make<"approved" | "denied">();
+          const deferred = yield* Deferred.make<LateToolApprovalOutcome>();
           const sequence = yield* Ref.updateAndGet(sequenceRef, (value) => value + 1);
           const event = {
             version: 1,
@@ -953,10 +988,10 @@ export const makeBrowserBridge = (input: {
 
           // Nobody to look at the card right now: don't hold the caller.
           const syncWaitMs = subscribers === 0 ? 0 : Math.max(0, late.syncWaitMs);
-          const startedAt = Date.now();
+          const startedAt = yield* Clock.currentTimeMillis;
           const quick =
             syncWaitMs === 0
-              ? Option.none<"approved" | "denied">()
+              ? Option.none<LateToolApprovalOutcome>()
               : yield* Deferred.await(deferred).pipe(
                   Effect.timeoutOption(Duration.millis(Math.min(syncWaitMs, late.holdMs))),
                 );
@@ -964,9 +999,11 @@ export const makeBrowserBridge = (input: {
             pendingToolApprovals.delete(requestId);
             return quick.value;
           }
-          const remainingMs = Math.max(1_000, late.holdMs - (Date.now() - startedAt));
-          yield* Deferred.await(deferred).pipe(
-            Effect.timeoutOption(Duration.millis(remainingMs)),
+          const untilMs = Math.max(
+            startedAt + late.holdMs,
+            (yield* Clock.currentTimeMillis) + 1_000,
+          );
+          yield* awaitAnswerUntil(deferred, untilMs).pipe(
             Effect.flatMap((answer) =>
               Option.isSome(answer)
                 ? Effect.sync(() => pendingToolApprovals.delete(requestId)).pipe(
@@ -988,6 +1025,21 @@ export const makeBrowserBridge = (input: {
           if (!pending) return false;
           pendingToolApprovals.delete(input.requestId);
           yield* Deferred.succeed(pending.deferred, input.approved ? "approved" : "denied");
+          const sequence = yield* Ref.updateAndGet(sequenceRef, (value) => value + 1);
+          yield* publishEvent({
+            version: 1,
+            type: "toolApprovalSettled",
+            sequence,
+            requestId: input.requestId,
+          } satisfies BrowserBridgeStreamEvent);
+          return true;
+        }),
+      expireToolApproval: (input) =>
+        Effect.gen(function* () {
+          const pending = pendingToolApprovals.get(input.requestId);
+          if (!pending) return false;
+          pendingToolApprovals.delete(input.requestId);
+          yield* Deferred.succeed(pending.deferred, "timeout");
           const sequence = yield* Ref.updateAndGet(sequenceRef, (value) => value + 1);
           yield* publishEvent({
             version: 1,

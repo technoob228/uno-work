@@ -23,6 +23,7 @@ import { InboxService } from "../inbox/InboxService.ts";
 import { ManagerAssistantService } from "../manager/Services/AssistantService.ts";
 import { ConnectorNotifyService } from "../manager/Services/ConnectorNotify.ts";
 import { askPersonApproval } from "../personApproval.ts";
+import { PersonAsks } from "../personAsks/PersonAsks.ts";
 import { UnoGatewayKey } from "../unoGatewayKey.ts";
 import { avatarFormat, personaPrompt, saveAvatar } from "./assistantAvatar.ts";
 import { requestGatewayImage } from "./imageGenerate.ts";
@@ -65,6 +66,7 @@ export const AssistantTeamLive = Layer.effect(
     const schedules = yield* Effect.serviceOption(AssistantSchedules);
     const inbox = yield* Effect.serviceOption(InboxService);
     const connectorNotify = yield* Effect.serviceOption(ConnectorNotifyService);
+    const personAsks = yield* Effect.serviceOption(PersonAsks);
     const agentMail = yield* Effect.serviceOption(AgentMailService);
     const bridge = yield* Effect.serviceOption(BrowserBridge);
     const gatewayKey = yield* Effect.serviceOption(UnoGatewayKey);
@@ -227,7 +229,7 @@ export const AssistantTeamLive = Layer.effect(
         ? {
             // Same as the uno-work tools: card, Inbox row until answered,
             // messenger when nobody looks; a late Allow runs `later`.
-            askPerson: ({ title, detail, threadId, later }) =>
+            askPerson: ({ title, detail, threadId, later, onQueued }) =>
               askPersonApproval(
                 {
                   tool: "assistant_create",
@@ -239,10 +241,12 @@ export const AssistantTeamLive = Layer.effect(
                   inboxSource: { kind: "system", id: "assistant-create" },
                   context: threadId ? { threadId } : undefined,
                   ...(later ? { onLate: later } : {}),
+                  ...(onQueued ? { onQueued } : {}),
                 },
                 {
                   inbox: Option.getOrNull(inbox),
                   notify: Option.getOrNull(connectorNotify),
+                  asks: Option.getOrNull(personAsks),
                 },
               ).pipe(Effect.provideService(BrowserBridge, bridge.value)),
           }

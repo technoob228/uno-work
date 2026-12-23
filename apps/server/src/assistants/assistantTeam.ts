@@ -71,7 +71,12 @@ import * as nodePath from "node:path";
 import type { InboxPost } from "../inbox/inboxModel.ts";
 import type { ManagerCaller } from "../manager/Services/ManagerToolService.ts";
 import { ASKED_FOR_NOTE, refusalMessage } from "../unoWork/policy.ts";
-import { lateApprovalNote, queuedApprovalMessage } from "../personApproval.ts";
+import {
+  lateApprovalNote,
+  queuedApprovalMessage,
+  type LateApprovalResult,
+} from "../personApproval.ts";
+import type { ApprovalPlace } from "../personAsks/askWords.ts";
 import { askCardQuestion, newAskCardRequestId } from "./askCards.ts";
 import { assistantOfTokenLabel } from "./assistantAccess.ts";
 import { assistantSandboxGrantDenial } from "./assistantSandboxRules.ts";
@@ -190,7 +195,9 @@ export interface AssistantTeamDeps {
     readonly detail: string;
     readonly threadId: ThreadId | null;
     /** The person answered after the call returned `queued`. */
-    readonly later?: (outcome: "approved" | "denied" | "timeout") => Effect.Effect<void>;
+    readonly later?: (outcome: LateApprovalResult) => Effect.Effect<void>;
+    /** Called before `queued` returns: where the person can answer. */
+    readonly onQueued?: (place: ApprovalPlace) => void;
   }) => Effect.Effect<"approved" | "denied" | "timeout" | "queued">;
   /**
    * The person switched on "Ask me first" for creating things (`askBefore`):
@@ -916,9 +923,13 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
           conversation === null
             ? Effect.void
             : deps.startTurn({ threadId: conversation, text, system: true });
+        let place: ApprovalPlace | null = null;
         const outcome = deps.askPerson
           ? yield* deps.askPerson({
               title,
+              onQueued: (where) => {
+                place = where;
+              },
               detail: `${cautious ? `${memberName(parent)} is Cautious, so it asks first.` : ASKED_FOR_NOTE} Projects: ${projectsLine(child.projects, known)} · ${ASSISTANT_PRESET_COPY[child.preset].name}.`,
               threadId: conversation,
               later: (late) =>
@@ -942,7 +953,7 @@ export const makeAssistantTeam = (deps: AssistantTeamDeps): AssistantTeamShape =
             })
           : "timeout";
         if (outcome === "queued") {
-          return { queued: true, name: input.name, note: queuedApprovalMessage(title) };
+          return { queued: true, name: input.name, note: queuedApprovalMessage(title, place) };
         }
         if (outcome !== "approved") return yield* fail(refusalMessage(outcome, title), 403);
       }

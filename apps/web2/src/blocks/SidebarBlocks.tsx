@@ -77,6 +77,7 @@ import { resolveDefaultBotId } from "../uno2/sidebar2.logic";
 import type { WorkspaceBlock, WorkspaceBlockSize, WorkspacePinItemOp } from "../uno2/types";
 import { useInboxBellStore } from "../inbox/inboxBellStore";
 import { useOpenInboxItem } from "../inbox/useOpenInboxItem";
+import { askPlace } from "../personAsks/personAsks.logic";
 import { useUnifiedNeedsYou } from "../uno2/useUnifiedNeedsYou";
 import { DEFAULT_BOT_ID, readLastBotId, useFluidBots } from "../uno2/useUno2Data";
 import {
@@ -163,7 +164,7 @@ export function SidebarLayoutUndoNote() {
 
 export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
   const navigate = useNavigate();
-  const { bots: botItems, threads, inbox, summary } = useUnifiedNeedsYou();
+  const { bots: botItems, threads, inbox, asks, summary } = useUnifiedNeedsYou();
   const openThread = useOpenThread();
   const openInboxItem = useOpenInboxItem();
   const openList = useInboxBellStore((state) => state.setOpen);
@@ -210,6 +211,21 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
         >
           <MessageCircleQuestionIcon className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{item.title}</span>
+        </button>
+      </li>
+    )),
+    // From a computer this window isn't connected to: the list says where to answer.
+    ...asks.map((ask) => (
+      <li key={`ask:${ask.id}`} className="list-none">
+        <button
+          type="button"
+          onClick={() => openList(true)}
+          title={askPlace(ask)}
+          data-testid={`sidebar-needs-you-ask-${ask.id}`}
+          className={cn(SIDEBAR_ROW_CLASS, sidebarRowStateClass(false))}
+        >
+          <MessageCircleQuestionIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{ask.title}</span>
         </button>
       </li>
     )),

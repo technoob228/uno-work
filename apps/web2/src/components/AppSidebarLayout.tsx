@@ -10,6 +10,7 @@ import { InboxListener } from "../inbox/InboxListener";
 import { DockBadgeListener } from "../inbox/DockBadgeListener";
 import { DeployApprovalsListener } from "../deployApprovals/DeployApprovalsListener";
 import { ChatRequestsListener } from "../chatRequests/ChatRequestsListener";
+import { PersonAsksListener } from "../personAsks/PersonAsksListener";
 import { TeamInboxListener } from "../team/TeamInboxListener";
 import { ChatRequestBriefDialog } from "./chatRequests/ChatRequestBriefDialog";
 import { PaymentNoticeBanner } from "./billing/PaymentNoticeBanner";
@@ -191,6 +192,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
         <DeployApprovalsListener />
         <ChatRequestsListener />
         <TeamInboxListener />
+        <PersonAsksListener />
         <ChatRequestBriefDialog />
         <DockBadgeListener />
       </SidebarProvider>

@@ -63,6 +63,9 @@ import type { RecordingItem } from "../screenRecording/pipeline";
 import { useScreenRecordingStore } from "../screenRecording/recordingStore";
 import { selectBootstrapCompleteForActiveEnvironment, useStore } from "../store";
 import { useTerminalStateStore } from "../terminalStateStore";
+import { useInboxStore } from "../inbox/inboxStore";
+import { parsePersonAsks } from "../personAsks/personAsks.logic";
+import { setPersonAsks } from "../personAsks/personAsksStore";
 import { useUiStateStore } from "../uiStateStore";
 import { useChatBoxFiles } from "./chat/chatBoxFiles";
 import { useComposerDropStore } from "./chat/chatDrop";
@@ -3413,6 +3416,105 @@ describe("ChatView timeline estimator parity (full app)", () => {
     );
 
   const UNO_AI_AUTH = { status: "authenticated", type: "unoAi", label: "Uno AI" } as const;
+
+  it("the chat that handed work out says what the chats it started wait for", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-parent-target" as MessageId,
+        targetText: "Build the notes app and publish the page",
+      }),
+    });
+    const waiting = (id: string, childId: string, over: Record<string, unknown>) => ({
+      id,
+      kind: "approval",
+      status: "pending",
+      detail: "",
+      computer: { id: 7, name: "Cloud 1", kind: "cloud" },
+      thread: { id: childId, title: "Notes app" },
+      parent: { computer_id: null, thread_id: THREAD_ID },
+      open_url: "https://work.example/env/child-there",
+      console_url: `https://console.example/asks/${id}`,
+      created_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+      expires_at: null,
+      ...over,
+    });
+    try {
+      await waitForElement(
+        () => document.querySelector('[data-chat-composer-form="true"]'),
+        "Unable to find the composer.",
+      );
+      expect(document.querySelector('[data-testid="child-asks"]')).toBeNull();
+
+      const bell = () =>
+        document.querySelector('[data-testid="inbox-bell"]')?.getAttribute("aria-label");
+      const before = Number(/(\d+) waiting/.exec(bell() ?? "")?.[1] ?? 0);
+
+      // One child runs on a computer this window isn't connected to, one right here.
+      useInboxStore.getState().setSnapshot(LOCAL_ENVIRONMENT_ID, {
+        items: [
+          {
+            id: "item-here",
+            kind: "agent.approval",
+            source: { kind: "agent", id: "child-here", name: "Page", icon: null },
+            title: "Publish the site",
+            body: "landing.example",
+            open: { kind: "thread", threadId: "child-here" },
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            count: 1,
+            readAt: null,
+            snoozedUntil: null,
+          },
+        ],
+        unread: 1,
+      } as never);
+      setPersonAsks(
+        parsePersonAsks({
+          asks: [
+            waiting("ask-there", "child-there", {
+              title: "Show Notes on the internet",
+              detail: "Anyone with the link can open it.",
+            }),
+            waiting("ask-here", "child-here", { title: "Publish the site" }),
+            waiting("ask-other", "child-other", {
+              title: "Another chat's child",
+              parent: { computer_id: null, thread_id: "thread-other" },
+            }),
+          ],
+        }),
+      );
+      const card = await waitForElement(
+        () => document.querySelector<HTMLElement>('[data-testid="child-asks"]'),
+        "Unable to find what the child chats wait for.",
+      );
+      expect(card.textContent).toContain("2 requests from chats started here wait for you");
+      expect(card.textContent).toContain("Notes app · Cloud 1");
+      expect(card.textContent).not.toContain("Another chat's child");
+      const row = card.querySelector('[data-testid="person-ask-ask-there"]')!;
+      expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+        expect.stringContaining("Show Notes on the internet"),
+        "Answer",
+        "Open chat",
+      ]);
+      // Its computer is right here: answered in place.
+      const here = card.querySelector('[data-testid="inbox-item"]')!;
+      expect([...here.querySelectorAll("button")].map((button) => button.textContent)).toEqual(
+        expect.arrayContaining(["Allow", "Decline"]),
+      );
+      // The bell counts each once: the item here is also the account's request.
+      expect(bell()).toContain(`${before + 3} waiting`);
+      await page.screenshot({ path: "/private/tmp/person-asks-app/parent-chat.png" });
+
+      setPersonAsks([]);
+      await vi.waitFor(() =>
+        expect(document.querySelector('[data-testid="child-asks"]')).toBeNull(),
+      );
+    } finally {
+      setPersonAsks([]);
+      await mounted.cleanup();
+    }
+  });
 
   it("Claude on Uno AI with no choice yet: asks, sends nothing, then sends on Use Uno credits", async () => {
     const mounted = await claudeOnUnoAiTest({ auth: UNO_AI_AUTH });

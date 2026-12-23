@@ -40,6 +40,12 @@ export interface PersonMessageInput {
   /** An approval request: not counted against the chat's message limit. */
   readonly approval?: boolean;
   /**
+   * Only through a Telegram bot of the person's own: not Uno's shared bot,
+   * Slack or Uno's service bot — the console writes there itself
+   * (personAsks/). No such bot: nothing is sent.
+   */
+  readonly ownBotOnly?: boolean;
+  /**
    * `show_card`: the card drawn natively (Telegram: a Rich Message or quiz
    * polls; telegramRichCard.ts); `text` is its plain Markdown for Slack and
    * Uno's service bot. `file` / `buttons` are ignored with a card.

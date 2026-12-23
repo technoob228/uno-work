@@ -113,6 +113,7 @@ import { ComposerSecretRequestPanel } from "./ComposerSecretRequestPanel";
 import { ComposerBrowserHelpPanel } from "../preview/BrowserHelpCard";
 import { ComposerPanelNewsChip } from "../preview/PanelNewsChip";
 import { ComposerToolApprovalPanel } from "./ComposerToolApprovalPanel";
+import { ChildAsksPanel } from "../../personAsks/ChildAsksPanel";
 import {
   PersonalAiPanel,
   isPersonalAiModel,
@@ -3758,6 +3759,7 @@ export const ChatComposer = memo(
             />
             <ComposerBrowserHelpPanel environmentId={environmentId} threadId={activeThread?.id} />
             <ComposerToolApprovalPanel threadId={activeThread?.id} />
+            <ChildAsksPanel threadId={activeThread?.id} />
             {unoCreditsChoice && selectedProviderStatus ? (
               <UnoCreditsChoicePanel
                 environmentId={environmentId}

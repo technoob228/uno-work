@@ -20,8 +20,12 @@ import { sendUnoServiceNotification, UNO_SERVICE_CHAT_ID } from "../unoServiceNo
 import { readWorkMachineIdentity } from "../workConsole.ts";
 import { ManagerConnectorBindingRepository } from "../../persistence/Services/ManagerConnectorBindings.ts";
 import { ManagerConnectorRepository } from "../../persistence/Services/ManagerConnectors.ts";
-import { resolveNotifyChats, type NotifyConnector } from "../connectorBindings.ts";
-import { isRouteCredential } from "../channelRelay.ts";
+import {
+  resolveNotifyChats,
+  type NotifyConnector,
+  type ResolvedNotifyChat,
+} from "../connectorBindings.ts";
+import { isRelayCredential, isRouteCredential } from "../channelRelay.ts";
 import {
   admitPersonMessage,
   formatChannelNotifyText,
@@ -101,6 +105,27 @@ const makeConnectorNotifyService = Effect.gen(function* () {
             : [];
         }),
       ),
+      Effect.orElseSucceed(() => []),
+    );
+
+  /** The Telegram chats among these whose bot is the person's own (not Uno's shared one). */
+  const throughOwnBots = (
+    chats: ReadonlyArray<ResolvedNotifyChat>,
+  ): Effect.Effect<ReadonlyArray<ResolvedNotifyChat>> =>
+    connectorRepository.listByKind("telegram").pipe(
+      Effect.map((records) => {
+        const own = new Set(
+          records.flatMap((record) => {
+            const decoded = Schema.decodeUnknownExit(ManagerTelegramConnectorConfig)(record.config);
+            if (decoded._tag !== "Success") return [];
+            const { botToken } = decoded.value;
+            return isRouteCredential(botToken) || isRelayCredential(botToken)
+              ? []
+              : [record.projectId];
+          }),
+        );
+        return chats.filter((chat) => chat.kind === "telegram" && own.has(chat.connectorProjectId));
+      }),
       Effect.orElseSucceed(() => []),
     );
 
@@ -396,7 +421,7 @@ const makeConnectorNotifyService = Effect.gen(function* () {
           });
         });
 
-      const chats = pickPersonChats(
+      const everyChat = pickPersonChats(
         yield* resolveChats({
           threadId: input.threadId,
           projectId,
@@ -404,6 +429,10 @@ const makeConnectorNotifyService = Effect.gen(function* () {
           includeSlack: true,
         }),
       );
+      const chats = input.ownBotOnly === true ? yield* throughOwnBots(everyChat) : everyChat;
+      if (input.ownBotOnly === true && chats.length === 0) {
+        return { delivered: 0, via: "none" as const, note: null };
+      }
       const buttons = input.buttons ?? [];
       const plainText =
         input.textWithoutButtons === undefined

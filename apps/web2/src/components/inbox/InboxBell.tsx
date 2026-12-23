@@ -18,6 +18,7 @@ import {
   useSystemNotificationsState,
 } from "../../inbox/systemNotifications";
 import { cn } from "../../lib/utils";
+import { AskRows } from "../../personAsks/AskRows";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSidebar } from "../ui/sidebar";
@@ -115,7 +116,7 @@ export const InboxBell = memo(function InboxBell(props: {
 export function BellPanel({ onClose }: { onClose: () => void }) {
   const entries = useInboxEntries();
   const [filter, setFilter] = useState<BellFilter>("all");
-  const { summary, bots, threads, waitingItems, now } = useUnifiedNeedsYou();
+  const { summary, bots, threads, waitingItems, asks, now } = useUnifiedNeedsYou();
   const sections = useMemo(
     () => bellSections(entries, filter, now, waitingItems),
     [entries, filter, now, waitingItems],
@@ -135,7 +136,7 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
     sections.every((section) => section.items.length === 0) &&
     !(
       (filter === "all" || filter === "needs-you") &&
-      (chatRequestsWaiting > 0 || bots.length > 0 || bareThreads.length > 0)
+      (chatRequestsWaiting > 0 || bots.length > 0 || bareThreads.length > 0 || asks.length > 0)
     );
   const assistantChatId = useAssistantChat().chat?.id ?? null;
 
@@ -233,6 +234,12 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
                 />
               </div>
             ) : null}
+            {asks.length > 0 ? (
+              <p className="px-2 pt-2 pb-1 text-2xs font-medium tracking-wide text-muted-foreground/70 uppercase">
+                On other computers
+              </p>
+            ) : null}
+            <AskRows asks={asks} onNavigate={onClose} />
           </>
         ) : null}
         {empty ? (

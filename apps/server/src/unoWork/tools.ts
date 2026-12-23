@@ -109,8 +109,13 @@ import { diskUsedPct, resourceWarnings } from "../computerResources/resourceWarn
 import { WORK_SITES_PATH, parseWorkSites } from "../sites/workSites.ts";
 import type { InboxPost } from "../inbox/inboxModel.ts";
 import type { HtmlRenderReference, HtmlRenderSource } from "@t3tools/shared/htmlRender";
-import type { LateToolApprovalOutcome, ToolApprovalOutcome } from "../browserBridge.ts";
-import { lateApprovalNote, queuedApprovalMessage } from "../personApproval.ts";
+import type { ToolApprovalOutcome } from "../browserBridge.ts";
+import {
+  lateApprovalNote,
+  queuedApprovalMessage,
+  type LateApprovalResult,
+} from "../personApproval.ts";
+import type { ApprovalPlace } from "../personAsks/askWords.ts";
 import { McpContent, type McpServerDefinition } from "../mcp/mcpJsonRpc.ts";
 import {
   buildUnoWorkGuide,
@@ -419,7 +424,11 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
      * The person answered after the call returned `queued`: run the call
      * then (and tell the chat). Absent: the call waits for the answer.
      */
-    readonly later?: (outcome: LateToolApprovalOutcome) => Effect.Effect<void>;
+    readonly later?: (outcome: LateApprovalResult) => Effect.Effect<void>;
+    /** The call as it came: what a restarted daemon runs on a late Allow. */
+    readonly args?: Record<string, unknown>;
+    /** Called before `queued` returns: where the person can answer. */
+    readonly onQueued?: (place: ApprovalPlace) => void;
   }) => Effect.Effect<ToolApprovalOutcome>;
   /** A note from Uno Work into this chat as a new turn (late answers). Absent: none. */
   readonly tellChat?: (text: string) => Effect.Effect<void>;
@@ -5888,11 +5897,10 @@ export function runUnoWorkTool(
           level: gate.sensitive === true ? "sensitive" : level,
           title,
           detail,
+          args,
           later: lateRun(deps, title, approved.pipe(Effect.andThen(tool.run(judged, args)))),
         });
-        if (outcome === "queued") {
-          return { ok: false, waiting: true, message: queuedApprovalMessage(title) };
-        }
+        if (outcome !== "approved") return outcome;
         yield* approved;
       }
       return yield* tool.run(judged, args);
@@ -5936,18 +5944,18 @@ export function runUnoWorkTool(
         level,
         title,
         detail,
+        args,
         ...(clientAction ? { clientAction } : {}),
         later: lateRun(deps, title, tool.run(deps, args)),
       });
-      if (outcome === "queued")
-        return { ok: false, waiting: true, message: queuedApprovalMessage(title) };
+      if (outcome !== "approved") return outcome;
     }
     return yield* tool.run(deps, args);
   });
 }
 
 /** Result text for the late note: the tool's answer, clipped. */
-function lateResultText(result: unknown): string {
+export function lateResultText(result: unknown): string {
   const raw =
     result instanceof McpContent
       ? result.content
@@ -5971,7 +5979,7 @@ function lateRun(
   deps: UnoWorkToolDeps,
   title: string,
   run: Effect.Effect<unknown, UnoWorkToolError>,
-): ((outcome: LateToolApprovalOutcome) => Effect.Effect<void>) | undefined {
+): ((outcome: LateApprovalResult) => Effect.Effect<void>) | undefined {
   const tell = deps.tellChat;
   if (tell === undefined) return undefined;
   return (outcome) =>
@@ -6083,6 +6091,13 @@ export function orchestratorRefusal(name: string, tool: string): string {
   return `${tool} is work, and ${name}'s own conversation only orchestrates: start a chat for it with chat_create (on the right computer — computerId; it has every tool, and in Accounts work it signs in with browser_command {"login": …} there), tell the person in one short line, and end your turn. The result comes back to you by itself.`;
 }
 
+/** The call's answer while the person hasn't answered: the tool runs later. */
+interface WaitingAnswer {
+  readonly ok: false;
+  readonly waiting: true;
+  readonly message: string;
+}
+
 /** The approval card; a refusal fails with the message the model reads. */
 function askPerson(
   deps: UnoWorkToolDeps,
@@ -6091,11 +6106,13 @@ function askPerson(
     readonly level: UnoWorkToolLevel;
     readonly title: string;
     readonly detail: string | undefined;
+    readonly args: Record<string, unknown>;
     readonly clientAction?: ToolApprovalClientAction;
-    readonly later?: ((outcome: LateToolApprovalOutcome) => Effect.Effect<void>) | undefined;
+    readonly later?: ((outcome: LateApprovalResult) => Effect.Effect<void>) | undefined;
   },
-): Effect.Effect<"approved" | "queued", UnoWorkToolError> {
+): Effect.Effect<"approved" | WaitingAnswer, UnoWorkToolError> {
   return Effect.gen(function* () {
+    let place: ApprovalPlace | null = null;
     const outcome = yield* deps.requestApproval({
       tool: input.tool,
       title: input.title,
@@ -6103,8 +6120,15 @@ function askPerson(
       sensitive: input.level === "sensitive",
       ...(input.clientAction ? { clientAction: input.clientAction } : {}),
       ...(input.later ? { later: input.later } : {}),
+      args: input.args,
+      onQueued: (where) => {
+        place = where;
+      },
     });
-    if (outcome === "approved" || outcome === "queued") return outcome;
+    if (outcome === "approved") return outcome;
+    if (outcome === "queued") {
+      return { ok: false, waiting: true, message: queuedApprovalMessage(input.title, place) };
+    }
     return yield* toolError(refusalMessage(outcome, input.title));
   });
 }
@@ -6316,11 +6340,10 @@ export function connectorMcpTool(
               ]
                 .filter(Boolean)
                 .join(" · ") || undefined,
+            args: given,
             later: lateRun(deps, title, call),
           });
-          if (outcome === "queued") {
-            return { ok: false, waiting: true, message: queuedApprovalMessage(title) };
-          }
+          if (outcome !== "approved") return outcome;
         }
         return yield* call;
       }),
