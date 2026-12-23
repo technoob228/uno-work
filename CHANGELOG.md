@@ -8,6 +8,10 @@
 
 ---
 
+## v0.0.225 — 2026-12-23
+
+- **Your own computer: fewer questions, and the right ones.** A chat with full access downloads to a temporary folder or Downloads, installs into a project's virtual environment and changes a project's everyday git settings at once. A command that steps into another folder first is judged by where it really runs, a script handed to a shell is read, and sending a key file somewhere always asks.
+
 ## v0.0.224 — 2026-12-23
 
 - **Agents work without a question at every step.** What you asked for in the chat is the answer: sharing an app or a site, a link, a database, a Telegram group no longer wait for Allow. Only deleting for good still asks, and so does a chat that holds a stranger's text. On your own computer a chat with full access pushes to git and installs packages by name at once; sudo, keys, changes outside the allowed folders and a push that deletes or overwrites still ask. Want to confirm something yourself, such as email or anything that goes on the internet? Turn it on in Settings → AI → Ask me first.
