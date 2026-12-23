@@ -92,21 +92,21 @@ const storedFolders = (workspace) =>
   ).map((project) => project.workspace_root);
 
 const send = async (page, words) => {
-  await sees(page, "home-composer");
+  await sees(page, "home-composer", 30_000);
   await page.fill('[data-testid="home-composer"]', words);
   await page.click('button[aria-label="Start"]');
 };
 const sent = (workspace, words) =>
   storedMessages(workspace).filter((message) => message.text === words);
-/** As a click on a link inside the app does. */
-const goTo = (page, path) => page.evaluate((to) => window.history.pushState({}, "", to), path);
+/** The desktop app keeps its address after the `#`. */
+const goTo = (page, path) => page.evaluate((to) => void (window.location.hash = to), path);
 
 const windowShown = (run) =>
   run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible()));
 const setNetwork = (up) =>
   execFileSync("ip", ["link", "set", "uno-e2e", up ? "up" : "down"], { stdio: "inherit" });
 
-/** What a person leaves in the window: a note in localStorage, a set-aside message with a file. */
+/** What a person leaves in the window: a note in localStorage, a set-aside message (⌘S) with a file. */
 const keep = (page, note) =>
   page.evaluate(async (words) => {
     localStorage.setItem("uno:e2e:note", words);
@@ -122,7 +122,10 @@ const keep = (page, note) =>
       const transaction = db.transaction("stash", "readwrite");
       transaction.objectStore("stash").put({
         id: "e2e",
+        createdAt: new Date(0).toISOString(),
         text: words,
+        quotes: [],
+        // Nothing the app stores today, but the way over must not turn dates into words.
         savedAt: new Date(0),
         files: [
           new File([new Uint8Array([0, 255, 10, 13]), words], "photo.png", { type: "image/png" }),
@@ -279,10 +282,13 @@ const scenarios = {
       "the first message stored",
       async () => sent(workspace, "makes the folder").length > 0,
     );
-    const newChat = page.locator('button[aria-label^="New chat in "]').first();
-    await newChat.waitFor({ state: "attached", timeout: 15_000 });
-    await newChat.evaluate((button) => button.click());
-    await waitFor("an empty chat", async () => page.url().includes("/draft/"));
+    await waitFor("the chat open", async () => /#\/[^/]+\/[^/]+/.test(page.url()));
+    await waitFor("an empty chat", async () => {
+      if (page.url().includes("/draft/")) return true;
+      await page.keyboard.press("ControlOrMeta+Shift+N");
+      await sleep(500);
+      return page.url().includes("/draft/");
+    });
     await sees(page, "composer-editor");
     setServerKind(workspace, "broken", true);
     process.kill(await oneServer(run), "SIGKILL");

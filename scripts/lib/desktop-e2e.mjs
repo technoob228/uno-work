@@ -265,6 +265,9 @@ export async function launchApp(
   writeFileSync(hook, launchHook(workspace));
   setServerDelay(workspace, serverDelayMs);
   Object.assign(env, {
+    // On macOS the window's profile lives under the home folder, whatever XDG says.
+    HOME: workspace.root,
+    USERPROFILE: workspace.root,
     T3CODE_HOME: workspace.home,
     ...(port ? { T3CODE_PORT: String(port) } : {}),
     UNO_WORK_DESKTOP_FLAVOR: "stage",
