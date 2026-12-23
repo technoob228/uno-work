@@ -10,7 +10,7 @@
  */
 import { randomUUID } from "../../lib/utils";
 import { extractSentFiles } from "../../uno2/botMessageFiles";
-import type { BotActivePanelContext } from "../../uno2/types";
+import type { BotActivePanelContext, RecordBotMessageItem } from "../../uno2/types";
 
 /** One message to a bot, whole: it can be sent again without putting it together anew. */
 export interface QuickMessage {
@@ -34,6 +34,8 @@ export interface UnsentQuickTurn {
   readonly cardId?: string;
   /** Only what didn't go out. */
   readonly messages: readonly QuickMessage[];
+  /** The exchange for the chosen bot's history: written once the task did go out. */
+  readonly history?: readonly RecordBotMessageItem[];
 }
 
 let unsent: UnsentQuickTurn | null = null;
@@ -61,6 +63,19 @@ export function takeUnsentQuickTurn(now: {
     kept.cardId === now.cardId
     ? kept
     : null;
+}
+
+/** The words in the history carry the tasks they started, so nobody starts them again. */
+export function historyWithTasks(
+  history: readonly RecordBotMessageItem[],
+  taskIds: readonly string[],
+): readonly RecordBotMessageItem[] {
+  if (taskIds.length === 0) return history;
+  return history.map((item) =>
+    item.sender === "user"
+      ? { ...item, task_ids: [...new Set([...(item.task_ids ?? []), ...taskIds])] }
+      : item,
+  );
 }
 
 /** The box changed: other words in it are a new message, also when the old ones are typed again. */

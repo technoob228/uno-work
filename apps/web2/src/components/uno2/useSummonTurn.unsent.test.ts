@@ -214,3 +214,44 @@ describe("the same words sent again from the quick bar", () => {
     expect(service.taken.map((message) => message.botId)).toEqual(["uno", "maker"]);
   });
 });
+
+describe("a task for another bot that didn't go out", () => {
+  const task = { kind: "delegate", botId: "maker", task: "Make a page about our prices" } as never;
+
+  it("gives the words back, and the same task goes once more", async () => {
+    service.directives = [task];
+    service.lost.add("maker");
+    draft = "Сделай страницу про наши цены";
+    expect(await enter()).toBe(false);
+    expect(draft).toBe("Сделай страницу про наши цены");
+    expect(statusError).toContain("unavailable");
+    // Nothing was passed on: the history doesn't say it was.
+    expect(service.record).not.toHaveBeenCalled();
+
+    service.lost.clear();
+    // Asked again, the quick bar's brain would word the task differently: a second task.
+    service.directives = [{ kind: "delegate", botId: "maker", task: "A price page" } as never];
+    expect(await enter()).toBe(true);
+    expect(service.taken).toHaveLength(2);
+    expect(service.taken[1]).toEqual(service.taken[0]);
+    expect(service.taken[0]).toMatchObject({ text: "Make a page about our prices" });
+    expect(service.routed).toBe(1);
+    const said = service.record.mock.calls[0]![1].find((item) => item["sender"] === "user");
+    expect(said).toMatchObject({ text: "Сделай страницу про наши цены", task_ids: ["tsk_1"] });
+  });
+
+  it("goes out alone when the other half of the words arrived", async () => {
+    service.directives = [task, { kind: "converse" } as never];
+    service.lost.add("maker");
+    draft = "Answer Ana and make a page about our prices";
+    await enter();
+    service.lost.clear();
+    await enter();
+    expect(service.taken.map((message) => message.botId).toSorted()).toEqual([
+      "maker",
+      "maker",
+      "uno",
+    ]);
+    expect(service.record).not.toHaveBeenCalled();
+  });
+});
