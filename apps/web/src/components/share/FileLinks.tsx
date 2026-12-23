@@ -9,6 +9,7 @@ import type { EnvironmentId, FilesDriveShare, FilesShare } from "@t3tools/contra
 import {
   driveLinksToFile,
   fileNameOf,
+  folderOf,
   linkOpensFor,
   linkTime,
   LISTED_LINKS_MAX,
@@ -21,7 +22,7 @@ import { CloudIcon, Loader2Icon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { driveQueryKeys, driveSharesQueryOptions } from "../drive/driveApi";
-import { filesApi, filesSharesQueryOptions } from "../files/filesApi";
+import { filesApi, filesListQueryOptions, filesSharesQueryOptions } from "../files/filesApi";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { rowsWithTurnedOff, TurnedOffLink, type TurnedOff } from "./TurnedOffLink";
@@ -35,6 +36,8 @@ export interface FileLinks {
   readonly copies: ReadonlyArray<FilesDriveShare>;
   /** Links to files in Uno Drive that only have its name. */
   readonly maybe: ReadonlyArray<FilesDriveShare>;
+  /** Links to copies of a file its folder doesn't have anymore: maybe this one, renamed. */
+  readonly renamed: ReadonlyArray<FilesDriveShare>;
   readonly checking: boolean;
   /** The computer has no Uno account, so nobody can list its links in Uno Drive. */
   readonly notConnected: boolean;
@@ -125,9 +128,20 @@ export function useFileLinks({
 
   const own = active ? (computer.data?.shares ?? []) : [];
   const listed = inDrive ? (drive.data?.shares ?? []) : [];
-  const { sure, maybe } = inDrive
+  const { sure, maybe, beside } = inDrive
     ? driveLinksToFile(listed, { path, computer: environmentId })
-    : { sure: [], maybe: [] };
+    : { sure: [], maybe: [], beside: [] };
+  const folder = useQuery({
+    ...filesListQueryOptions(
+      environmentId,
+      path === null ? null : folderOf(path).replace(/(.)[\\/]$/, "$1"),
+      false,
+    ),
+    enabled: beside.length > 0,
+    networkMode: "always",
+  });
+  const stillThere = new Set(folder.data?.entries.map((entry) => entry.name.normalize("NFC")));
+  const checkingFolder = beside.length > 0 && folder.isPending && !noAnswer(folder);
   const computerFailed = active && noAnswer(computer);
   const driveFailed = inDrive && noAnswer(drive);
   const notConnected = inDrive && drive.isError && isNotConnected(drive.error);
@@ -142,7 +156,11 @@ export function useFileLinks({
     ),
     copies: sure,
     maybe,
+    renamed: checkingFolder
+      ? []
+      : beside.filter((share) => !stillThere.has(fileNameOf(share.key).normalize("NFC"))),
     checking:
+      checkingFolder ||
       (active && computer.isPending && !computerFailed) ||
       (inDrive && drive.isPending && !driveFailed),
     notConnected,
@@ -295,6 +313,18 @@ export function FileLinksList({
       <DriveLinkRows
         environmentId={environmentId}
         links={links.maybe}
+        nameOf={(share) => `Uno Drive → ${withoutCopyFolder(share.key)}`}
+      />
+      {links.renamed.length > 0 ? (
+        <p className="pt-1 text-xs text-muted-foreground" data-testid="renamed-links">
+          {links.renamed.length === 1
+            ? "Uno Drive also has a link to a file that isn't in this folder anymore. It may be this file under its old name."
+            : "Uno Drive also has links to files that aren't in this folder anymore. One of them may be this file under its old name."}
+        </p>
+      ) : null}
+      <DriveLinkRows
+        environmentId={environmentId}
+        links={links.renamed}
         nameOf={(share) => `Uno Drive → ${withoutCopyFolder(share.key)}`}
       />
       {links.notConnected ? (

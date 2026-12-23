@@ -165,6 +165,23 @@ describe("driveLinksToFile", () => {
   const copy = (path: string, computer?: string, parent?: string) =>
     `${newCopyFolder(path, { ...(computer ? { computer } : {}), ...(parent ? { parent } : {}) })}/${path.split("/").pop()}`;
 
+  it("tells a copy of another file from the same folder: maybe this one before a rename", () => {
+    const keys = [
+      copy("/home/me/a/draft.PDF", "studio"),
+      copy("/home/me/a/draft.txt", "studio"),
+      copy("/home/me/b/draft.pdf", "studio"),
+      copy("/home/me/a/draft.pdf", "laptop"),
+      copy("/home/me/a/draft.pdf"),
+      "Shared/draft.pdf",
+    ];
+    const { sure, maybe, beside } = driveLinksToFile(
+      keys.map((key, at) => link(at, key)),
+      file,
+    );
+    expect(beside.map(({ id }) => id)).toEqual([0]);
+    expect([...sure, ...maybe]).toEqual([]);
+  });
+
   it("is sure only of a copy marked with this very file", () => {
     expect(ids([copy(file.path, "studio"), copy(file.path, "studio")])).toEqual({
       sure: [0, 1],

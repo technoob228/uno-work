@@ -25,6 +25,9 @@ const uno = vi.hoisted(() => ({
   /** Nothing answers, as when the browser has no network. */
   silent: false,
   driveAsked: 0,
+  /** The names in the file's folder, and the folders asked for. */
+  folder: [] as string[],
+  listed: [] as unknown[],
   turnedOff: [] as unknown[],
 }));
 
@@ -37,6 +40,13 @@ vi.mock("../computer/computerQueries", () => ({
 
 vi.mock("./filesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./filesApi")>()),
+  filesListQueryOptions: (environmentId: string, path: string | null) => ({
+    queryKey: ["files", "list", environmentId, path, false],
+    queryFn: async () => {
+      uno.listed.push(path);
+      return { entries: uno.folder.map((name) => ({ name })) };
+    },
+  }),
   filesSharesQueryOptions: (environmentId: string, path: string | null) => ({
     queryKey: ["files", "shares", environmentId, path],
     queryFn: async () => {
@@ -142,6 +152,8 @@ beforeEach(() => {
   uno.driveFails = false;
   uno.silent = false;
   uno.driveAsked = 0;
+  uno.folder = ["offer.txt"];
+  uno.listed = [];
   uno.turnedOff = [];
 });
 
@@ -256,6 +268,24 @@ it("a computer without an Uno account: its own links, one line about Uno Drive, 
   expect(text()).toContain("Links that work now");
   expect(page.getByTestId("links-missing").query()).toBeNull();
   expect(uno.driveAsked).toBe(1);
+});
+
+it("a file renamed after sharing: the copy under its old name stands apart, in words", async () => {
+  const renamed = "/home/me/Documents/offer-final.txt";
+  uno.computer = [onComputer("one", { path: renamed, name: "offer-final.txt" })];
+  uno.drive = [
+    inDrive(7, copyOf(PATH)),
+    // Its file is still in the folder, so this one isn't it.
+    inDrive(6, `${newCopyFolder("/home/me/Documents/plan.txt", { computer: HERE })}/plan.txt`),
+  ];
+  uno.folder = ["offer-final.txt", "plan.txt"];
+  await openShare("file", renamed);
+  await expect.element(page.getByTestId("renamed-links")).toHaveTextContent(/under its old name/);
+  const rows = page.getByTestId("drive-link");
+  expect(rows.elements()).toHaveLength(1);
+  await expect.element(rows).toHaveTextContent(/Uno Drive → Shared\/offer\.txt.*Stop sharing/);
+  expect(text()).toContain("Link that works now");
+  expect(uno.listed).toEqual(["/home/me/Documents"]);
 });
 
 it("a list the console cut short isn't called full", async () => {
