@@ -10,6 +10,7 @@ import { PlayIcon, Trash2Icon } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import {
   cronForTiming,
   describeCron,
@@ -35,8 +36,6 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const PRESETS: readonly { readonly id: SchedulePreset; readonly label: string }[] = [
   { id: "daily", label: "Daily" },

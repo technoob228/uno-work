@@ -31,6 +31,7 @@ import {
 import { type FormEvent, useState } from "react";
 
 import { humanTaskQueuePosition } from "../../uno2/botBursts.logic";
+import { botErrorText } from "../../uno2/botErrorText";
 import { describeCron, formatRelativeTime } from "../../uno2/botSchedules.logic";
 import {
   filterHumanTaskLinks,
@@ -242,7 +243,7 @@ function GroupHeading(props: { readonly children: string; readonly count?: numbe
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return botErrorText(error);
 }
 
 function TaskItemRow(props: {

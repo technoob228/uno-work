@@ -18,6 +18,7 @@ import { BotIcon, ChevronDownIcon, SparklesIcon } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 
 import { cn } from "../../lib/utils";
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import { BOT_OWN_AI_CONNECTION } from "../../uno2/botRouting.logic";
 import {
   type BotConnectionChoice,
@@ -31,8 +32,6 @@ import { handIdForComputer, isInvisibleBaseHost } from "../../uno2/useUno2Comput
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { botFaceText } from "./botProfile.logic";
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Save, and say so only when it didn't work. */
 export function pickConnectionExit(

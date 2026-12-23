@@ -18,6 +18,7 @@
  */
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import type { BotProfile } from "../../uno2/types";
 import { useBotMutations } from "../../uno2/useUno2Data";
 import { Sheet, SheetPanel, SheetPopup, SheetTitle } from "../ui/sheet";
@@ -46,8 +47,6 @@ function resolveInitialTab(part: BotSettingsPart | null | undefined): BotSetting
   if (part === "schedules") return "schedules";
   return "role";
 }
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function BotIdentity(props: { readonly bot: BotProfile }) {
   const { bot } = props;

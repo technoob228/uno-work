@@ -15,6 +15,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronRightIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import { useBotOnboardingActions } from "../../uno2/humanTasksApi";
 import type { BotProfile } from "../../uno2/types";
 import { useBotMutations } from "../../uno2/useUno2Data";
@@ -32,8 +33,6 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { PrimaryButton, TextAction, Uno2Section } from "./uno2Layout";
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const splitLines = (text: string) =>
   text

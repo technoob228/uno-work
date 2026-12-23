@@ -25,6 +25,7 @@ import type {
 import { PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { botErrorText } from "../../uno2/botErrorText";
 import type { BotProfile } from "../../uno2/types";
 import {
   addBotShortcutToConfig,
@@ -116,7 +117,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
         toastManager.add({
           type: "error",
           title: "Couldn't save shortcut",
-          description: error instanceof Error ? error.message : String(error),
+          description: botErrorText(error),
         });
       });
     };
@@ -170,7 +171,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
       toastManager.add({
         type: "error",
         title: "Couldn't remove shortcut",
-        description: error instanceof Error ? error.message : String(error),
+        description: botErrorText(error),
       });
     });
   };

@@ -16,6 +16,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpIcon } from "lucide-react";
 import { type FormEvent, useMemo, useRef, useState } from "react";
 
+import { botErrorText } from "../../uno2/botErrorText";
 import type { BotInboxItem, BotInboxResponse, BotProfile, BotTask } from "../../uno2/types";
 import {
   handLabel,
@@ -46,7 +47,7 @@ export function useBotNeedsYouItems(enabled: boolean): readonly BotInboxItem[] {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return botErrorText(error);
 }
 
 function timeOf(iso: string): number {

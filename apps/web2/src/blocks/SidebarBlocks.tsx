@@ -77,6 +77,7 @@ import { attentionThreads } from "../components/computer/home/homeModel";
 import { BotDocKindIcon } from "../components/uno2/BotDynamicBlocks";
 import { useBotNeedsYouItems } from "../components/uno2/HomeBotSections";
 import { BotMonogram, PrimaryButton } from "../components/uno2/uno2Layout";
+import { botErrorText } from "../uno2/botErrorText";
 import { resolveDefaultBotId } from "../uno2/sidebar2.logic";
 import type { WorkspaceBlock, WorkspaceBlockSize, WorkspacePinItemOp } from "../uno2/types";
 import { useUnifiedNeedsYouSummary } from "../uno2/useUnifiedNeedsYou";
@@ -411,7 +412,7 @@ function SidebarAppRow(props: {
     toastManager.add({
       type: "error",
       title,
-      description: error instanceof Error ? error.message : String(error),
+      description: botErrorText(error),
     });
   const open = url ? () => openHere({ url, name: app.name }) : null;
   const pinOp: WorkspacePinItemOp | null = url

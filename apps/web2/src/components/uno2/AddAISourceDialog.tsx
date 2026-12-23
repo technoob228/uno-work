@@ -46,6 +46,7 @@ import {
   AI_SOURCE_PROVIDER_SHORT,
   validateCreateAISourceInput,
 } from "../../uno2/aiSourcesClient";
+import { botErrorText } from "../../uno2/botErrorText";
 import {
   CLOUD_SESSION_PROBLEM_TEXT,
   type CloudSession,
@@ -859,7 +860,7 @@ export function AddAISourceBody(props: {
       toastManager.add({ type: "success", title: `${created.label} added` });
       props.onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(botErrorText(cause));
     }
   };
 

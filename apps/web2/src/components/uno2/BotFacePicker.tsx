@@ -11,6 +11,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useContext, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import type { BotProfile } from "../../uno2/types";
 import { uno2QueryKeys, useBotMutations } from "../../uno2/useUno2Data";
 import { EMOJI_GROUPS } from "../assistants/assistantAvatar.logic";
@@ -19,8 +20,6 @@ import { toastManager } from "../ui/toast";
 import { BotAvatarArt } from "./BotAvatarArt";
 import { BOT_AVATARS, botFace, storedAvatar, storedEmojiFor } from "./botProfile.logic";
 import { BotFaceView } from "./uno2Layout";
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The emoji without its variation selector: a picked robot and the default look alike. */
 const plain = (emoji: string) => emoji.replace(/️/g, "");

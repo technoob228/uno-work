@@ -54,6 +54,7 @@ import {
   ensureVoiceRecordingRuntime,
   useVoiceRecordingStore,
 } from "../../mediaCapture/voiceRecordingStore";
+import { botErrorText } from "../../uno2/botErrorText";
 import {
   createSendQueue,
   type OutgoingBotMessage,
@@ -600,7 +601,7 @@ export function BotComposer(props: {
       toastManager.add({
         type: "error",
         title: `Couldn't attach ${file.name || "the picture"}`,
-        description: error instanceof Error ? error.message : String(error),
+        description: botErrorText(error),
       });
       return null;
     });
@@ -640,7 +641,7 @@ export function BotComposer(props: {
         toastManager.add({
           type: "error",
           title: `Couldn't read ${file.name}`,
-          description: error instanceof Error ? error.message : String(error),
+          description: botErrorText(error),
         });
       }
     }
@@ -679,7 +680,7 @@ export function BotComposer(props: {
             toastManager.add({
               type: "error",
               title: `Couldn't attach ${file.name}`,
-              description: error instanceof Error ? error.message : String(error),
+              description: botErrorText(error),
             });
             return null;
           });
@@ -692,7 +693,7 @@ export function BotComposer(props: {
           toastManager.add({
             type: "error",
             title: "Couldn't read that chat",
-            description: error instanceof Error ? error.message : String(error),
+            description: botErrorText(error),
           });
         }
       }),

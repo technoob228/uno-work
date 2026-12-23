@@ -21,6 +21,7 @@ import {
   useDocumentBufferStore,
 } from "../../documentBuffer/documentBufferStore";
 import { botDocId, fsDocId } from "../../documentBuffer/draftJournal";
+import { botErrorText } from "../../uno2/botErrorText";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type {
   BotActivePanelContext,
@@ -169,7 +170,7 @@ export function useBotWorkspacePanel(input: {
             toastManager.add({
               type: "error",
               title: "Couldn't open the doc",
-              description: error instanceof Error ? error.message : String(error),
+              description: botErrorText(error),
             });
           }
         });
@@ -211,7 +212,7 @@ export function useBotWorkspacePanel(input: {
       toastManager.add({
         type: "error",
         title: "Couldn't create doc",
-        description: error instanceof Error ? error.message : String(error),
+        description: botErrorText(error),
       });
     }
   }, [botId, pane, queryClient]);

@@ -44,6 +44,7 @@ import {
 import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import {
   clearBotAwaitingReply,
   dedupeChoiceCardText,
@@ -220,8 +221,6 @@ export function messageFallbackLine(msg: Pick<BotMessage, "route">): string | nu
     ? `Answered by Uno AI · your plan is resting until ${until}`
     : "Answered by Uno AI · your plan couldn't answer";
 }
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 // ── Live thinking indicator (v1 WorkingTimer cadence + reassurance) ──────────
 

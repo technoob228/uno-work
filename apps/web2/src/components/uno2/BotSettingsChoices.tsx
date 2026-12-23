@@ -21,6 +21,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { selectProjectsAcrossEnvironments, useStore } from "../../store";
 import { type AiRole, modelGroupsForRole } from "../../uno2/aiSetup.logic";
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import { computerState } from "../../uno2/computerState.logic";
 import {
   useBotSecrets,
@@ -45,8 +46,6 @@ import { toastManager } from "../ui/toast";
 import { AiSetupRows, botDefaultPick, modelSaveErrorText } from "./AiModelPicker";
 import { computerAllowed, toggleComputerAccess, togglePersonalMacAccess } from "./botProfile.logic";
 import { TextAction, Uno2Section } from "./uno2Layout";
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export const CHIP_CLASS =
   "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-60";

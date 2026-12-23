@@ -10,6 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRightIcon, PlusIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { botErrorText as errorText } from "../../uno2/botErrorText";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type {
   BotProfile,
@@ -45,8 +46,6 @@ import {
   Uno2Row,
   Uno2Section,
 } from "./uno2Layout";
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function BotSchedulesSection(props: { readonly bot: BotProfile }) {
   const schedulesQuery = useBotSchedules(props.bot.id);

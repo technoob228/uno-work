@@ -8,6 +8,7 @@
  */
 import { useMemo } from "react";
 
+import { botErrorText } from "../../uno2/botErrorText";
 import { useHumanTaskActions } from "../../uno2/humanTasksApi";
 import { useLater, useLaterActions } from "../../uno2/laterApi";
 import { addLater, type LaterItem, laterMessage } from "../../uno2/laterList.logic";
@@ -108,7 +109,7 @@ export async function attempt(title: string, action: () => Promise<unknown>): Pr
     toastManager.add({
       type: "error",
       title,
-      description: error instanceof Error ? error.message : String(error),
+      description: botErrorText(error),
     });
     return false;
   }
