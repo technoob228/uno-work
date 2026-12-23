@@ -157,8 +157,11 @@ describe("canonical setup screens", () => {
     expect(html).toContain('data-testid="team-cloud-billing-api"');
     expect(html).toMatch(/aria-pressed="false"[^>]*data-testid="team-cloud-old-notes"/);
     expect(html).toContain("Stays only on your computer");
-    // Honest: the files leave without keys, the keys go to the vault.
-    expect(html).toContain("Keys from .env files go to your private Uno vault.");
+    // Honest: the files leave without keys; the keys go to the vault and into .env on the
+    // person's other computers, where nothing asks before a bot uses them.
+    expect(html).toContain("go to your private Uno vault and your other computers.");
+    expect(html).toContain("can use them without asking.");
+    expect(html).not.toContain("Bots ask before");
     expect(html.match(/Bots are always on/g)).toHaveLength(1);
     expect(html).toContain("They work on your computer while it’s on.");
     expect(html).toContain('data-testid="canon-launch"');

@@ -162,7 +162,12 @@ export function CanonStartStep(props: CanonStartStepProps) {
         ) : null}
         {going > 0 ? (
           <Fact icon={KeyRoundIcon} title="Keys stay out of the copied files" testId="start-keys">
-            <p>Keys from .env files go to your private Uno vault. Bots ask before they use one.</p>
+            {/* The sync writes a project's keys into .env on the person's other computers
+                (projectSyncCore syncKeys): a bot that works there needs no word for them. */}
+            <p>
+              Keys from .env files go to your private Uno vault and your other computers. Bots on
+              your cloud computer can use them without asking. Temporary computers don’t get them.
+            </p>
           </Fact>
         ) : null}
         <Fact icon={ZapIcon} title="How your bots live" testId="start-bots-live">
