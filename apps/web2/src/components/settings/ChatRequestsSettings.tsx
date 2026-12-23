@@ -91,7 +91,7 @@ export function ChatRequestsSettingsSection(props: {
       <MacLinkMismatch />
       <SettingsRow
         title="Allow bots and cloud agents here"
-        description="Off by default (double opt-in). Even when turned on here, only bots you explicitly allow in Bot Settings → Access → Computers can run macOS-specific tasks here. Every risky command waits for your confirmation."
+        description="Off by default. Even when it’s on, only bots you allow in Bot settings → Access → Computers can run tasks here, and every risky command waits for your confirmation."
         status={state ? cloudAgentsStatus(state) : null}
         control={
           <Switch

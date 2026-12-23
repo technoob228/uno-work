@@ -284,7 +284,12 @@ export function UnifiedComputersSettings(props: {
       )}
 
       <AddComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />
-      <AddEnvModal open={createOpen} initialStep="uno" onOpenChange={setCreateOpen} />
+      <AddEnvModal
+        open={createOpen}
+        initialStep="uno"
+        startCreating
+        onOpenChange={setCreateOpen}
+      />
     </SettingsPageContainer>
   );
 }

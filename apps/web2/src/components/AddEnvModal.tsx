@@ -69,6 +69,8 @@ interface AddEnvModalProps {
    * flow — "Add a box" or "Connect my computer" from the machines panel.
    */
   initialStep?: Step | undefined;
+  /** "New cloud computer" was pressed: the form for a new one is open already. */
+  startCreating?: boolean | undefined;
 }
 type SavedBackendMode = "remote" | "ssh";
 
@@ -216,7 +218,12 @@ export function AddEnvModal(props: AddEnvModalProps) {
   return <AddEnvModalView {...props} />;
 }
 
-function AddEnvModalView({ open, onOpenChange, initialStep }: AddEnvModalProps) {
+function AddEnvModalView({
+  open,
+  onOpenChange,
+  initialStep,
+  startCreating = false,
+}: AddEnvModalProps) {
   const startStep = initialStep ?? "choice";
   const [step, setStep] = useState<Step>(startStep);
 
@@ -245,7 +252,9 @@ function AddEnvModalView({ open, onOpenChange, initialStep }: AddEnvModalProps) 
             )}
             {step === "uno" && (
               <UnoVpsStep
-                onBack={() => setStep("choice")}
+                startCreating={startCreating}
+                // Opened straight here: there is no earlier screen to go back to.
+                onBack={startStep === "uno" ? null : () => setStep("choice")}
                 onClose={() => handleOpenChange(false)}
               />
             )}
@@ -903,7 +912,15 @@ const UnoBoxRow = memo(function UnoBoxRow({
   );
 });
 
-function UnoVpsStep({ onBack, onClose }: { onBack: () => void; onClose: () => void }) {
+function UnoVpsStep({
+  startCreating,
+  onBack,
+  onClose,
+}: {
+  startCreating: boolean;
+  onBack: (() => void) | null;
+  onClose: () => void;
+}) {
   const environmentId = usePrimaryEnvironmentId();
   const primaryDescriptor = usePrimaryEnvironmentDescriptor();
   const queryClient = useQueryClient();
@@ -917,7 +934,7 @@ function UnoVpsStep({ onBack, onClose }: { onBack: () => void; onClose: () => vo
     null,
   );
   const [stillStarting, setStillStarting] = useState<UnoBox | null>(null);
-  const [creatingOpen, setCreatingOpen] = useState(false);
+  const [creatingOpen, setCreatingOpen] = useState(startCreating);
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -993,11 +1010,12 @@ function UnoVpsStep({ onBack, onClose }: { onBack: () => void; onClose: () => vo
     <>
       <div className="flex flex-col gap-1 border-b border-border p-6">
         <DialogPrimitive.Title className="font-heading font-semibold text-lg leading-none">
-          Connect an Uno box
+          {startCreating ? "New cloud computer" : "Your cloud computers"}
         </DialogPrimitive.Title>
         <DialogPrimitive.Description className="mt-1 text-muted-foreground text-sm">
-          Pick a computer from your Uno account — it links in one click. Asleep ones are woken up
-          first.
+          {startCreating
+            ? "Create one, or connect a computer your Uno account already has."
+            : "Pick a computer from your Uno account — it links in one click. Asleep ones are woken up first."}
         </DialogPrimitive.Description>
       </div>
 
@@ -1102,10 +1120,16 @@ function UnoVpsStep({ onBack, onClose }: { onBack: () => void; onClose: () => vo
       ) : null}
 
       <div className="flex justify-between gap-2 border-t border-border bg-muted/40 px-6 py-4">
-        <Button variant="ghost" size="sm" onClick={onBack} disabled={isConnecting}>
-          <ChevronLeftIcon className="size-3.5" />
-          Back
-        </Button>
+        {onBack ? (
+          <Button variant="ghost" size="sm" onClick={onBack} disabled={isConnecting}>
+            <ChevronLeftIcon className="size-3.5" />
+            Back
+          </Button>
+        ) : (
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        )}
         <Button
           variant="outline"
           size="sm"
