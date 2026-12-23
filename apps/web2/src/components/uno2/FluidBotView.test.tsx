@@ -327,7 +327,7 @@ describe("FluidBotView", () => {
     expect(html).toContain("Load earlier messages");
   });
 
-  it("renders system task completion messages with TaskLinks and deduplicates choice card text", async () => {
+  it("shows a finished task as its card and deduplicates choice card text", async () => {
     const { demo, queryClient } = await cooperClient();
     const stream = await demo.getStream("cooper");
     const tasks = await demo.listTasks("cooper");
@@ -381,10 +381,11 @@ describe("FluidBotView", () => {
         <FluidBotView botId="cooper" />
       </QueryClientProvider>,
     );
-    // System message keeps TaskLinks and parses markdown!
+    // The end of a task is its card; the engine's own words about it are not printed.
     expect(html).toContain('data-testid="bot-message-sys_task_done"');
-    expect(html).toContain("<strong>Verify backups</strong>");
-    expect(html).toContain("· Done");
+    expect(html).toContain('data-testid="task-report-task_finished_1"');
+    expect(html).toContain("All good");
+    expect(html).not.toContain("Finished <strong>");
     // Duplicate question is rendered ONCE (inside the card), and terminal task locks card as Closed.
     expect(html.match(/Proceed with cleanup\?/g)?.length).toBe(1);
     expect(html).toContain('data-testid="bot-choice-closed"');

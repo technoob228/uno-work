@@ -198,8 +198,25 @@ describe("groupTasks", () => {
       failed,
       task("new", "running", { wish: "Send the letter", retry_of: "old", created_at: ago(1) }),
     );
-    expect(tryingAgain(again!)?.id).toBe("old");
+    expect(tryingAgain(again!)?.fell).toBe(true);
     expect(groupLabel(again!, false)).toBe("Trying again");
+  });
+
+  it("a task that goes on by itself after a fall is no failure for the person", () => {
+    const second_try = { error: "claude exited with code 137", at: ago(1) };
+    const own = groups(task("a", "running", { second_try, summary: "Не вышло с первого раза" }));
+    expect(own[0]!.outcome).toMatchObject({ state: "working" });
+    expect(groupLabel(own[0]!, false)).toBe("Trying again");
+    expect(tryingAgain(own[0]!)?.reason).toBe("The program it worked in quit.");
+
+    // The bot has started it anew while the old one is still called running.
+    const anew = groups(
+      task("b", "running", { retry_of: "a", created_at: ago(1) }),
+      task("a", "running", { second_try }),
+    );
+    expect(anew.map((group) => group.task.id)).toEqual(["b"]);
+    expect(groupLabel(anew[0]!, false)).toBe("Trying again");
+    expect(tryingAgain(anew[0]!)?.reason).toBe("The program it worked in quit.");
   });
 
   it("a run that still asks or works is not folded into a newer one", () => {

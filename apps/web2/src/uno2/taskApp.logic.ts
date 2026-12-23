@@ -138,6 +138,10 @@ export function taskProof(task: BotTask): TaskProof {
 
 /** Codes and transport errors, in words a person can use. The raw text stays in Details. */
 const FAILURE_WORDS: readonly (readonly [RegExp, string])[] = [
+  [
+    /exited with (?:code|status)|\bSIG(?:KILL|TERM)\b|out of memory/i,
+    "The program it worked in quit.",
+  ],
   [/step[_ ]budget|лимит шагов/i, "It ran out of steps before it got to the end."],
   [
     /heartbeat|exceeded \d+-minute|harness dispatch|COMPUTER_OFFLINE|HARNESS_TARGET|\/boxes\/\d+\/run|uno-connect exec/i,
@@ -364,6 +368,11 @@ function asksTheSame(newer: BotTask, older: BotTask, words: string): boolean {
   return apart > ONE_MESSAGE_MS && words.split(" ").length >= 3;
 }
 
+/** One row of the list, whichever of its tasks is asked about. */
+export function groupKey(group: TaskAppGroup): string {
+  return group.parts.length > 0 ? `burst:${group.task.burst_id}` : group.task.id;
+}
+
 const OPEN_STATUSES: ReadonlySet<BotTask["status"]> = new Set([
   "waiting_user",
   "running",
@@ -419,11 +428,11 @@ export function groupTasks(
         parseMs(same.created_at) - parseMs(task.created_at) < TWICE_MS;
       // Yesterday's run that still asks or works is current: folded away, nobody would answer it.
       const open = OPEN_STATUSES.has(task.status) && !task.closed_at;
-      const head = open
-        ? task
-        : (headById.get(task.id) ??
-          (empty || twice || task.schedule_id ? same : undefined) ??
-          task);
+      // Started again under a new id, it is that one, whatever is still said about this.
+      const head =
+        headById.get(task.id) ??
+        (!open && (empty || twice || task.schedule_id) ? same : undefined) ??
+        task;
       if (head === task) attempts.set(task.id, []);
       else attempts.get(head.id)!.push(task);
       for (const key of keys) if (!byRequest.has(key)) byRequest.set(key, { head, task });
@@ -503,10 +512,28 @@ export function taskSections(
   };
 }
 
-/** This run is another go at a task that didn't work out. */
-export function tryingAgain(group: TaskAppGroup): BotTask | null {
-  if (group.outcome.state !== "working" || !group.task.retry_of) return null;
-  return group.attempts.find((task) => task.id === group.task.retry_of) ?? null;
+/** A run that is another go at the same task. */
+export interface AnotherGo {
+  /** The go before it fell; otherwise the person asked for a correction. */
+  readonly fell: boolean;
+  /** What stopped the go before it, in plain words. */
+  readonly reason: string | null;
+}
+
+/** This run is another go at a task that didn't work out, whoever started it. */
+export function tryingAgain(group: TaskAppGroup): AnotherGo | null {
+  const { task, outcome, attempts } = group;
+  if (outcome.state !== "working") return null;
+  if (task.second_try) {
+    const { error } = task.second_try;
+    return { fell: true, reason: failureReason({ ...task, error, result: "", summary: "" }) };
+  }
+  const before = attempts.find(({ id }) => id === task.retry_of);
+  if (!before) return null;
+  // The bot service calls a fallen task running until the bot has set it right.
+  const fell = before.status !== "done" || taskOutcome(before).state === "failed";
+  const error = before.error ?? before.second_try?.error;
+  return { fell, reason: fell ? failureReason({ ...before, ...(error ? { error } : {}) }) : null };
 }
 
 /** One task as a page of its own: a part of a parallel job, or a helper's task. */
@@ -555,8 +582,8 @@ export function fileLabel(url: string): string {
 
 /** The state of a row or a page, in a few words. */
 export function groupLabel(group: TaskAppGroup, closed: boolean): string {
-  const before = tryingAgain(group);
-  if (before) return taskOutcome(before).state === "failed" ? "Trying again" : "Fixing it";
+  const again = tryingAgain(group);
+  if (again) return again.fell ? "Trying again" : "Fixing it";
   return outcomeLabel(group.outcome, closed);
 }
 

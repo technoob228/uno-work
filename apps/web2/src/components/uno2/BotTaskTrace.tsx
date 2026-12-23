@@ -21,7 +21,7 @@ export const TASK_STATUS_LABEL: Readonly<Record<BotTask["status"], string>> = {
   running: "Running",
   waiting_user: "Needs input",
   done: "Done",
-  failed: "Failed",
+  failed: "Didn't finish",
   cancelled: "Stopped",
 };
 

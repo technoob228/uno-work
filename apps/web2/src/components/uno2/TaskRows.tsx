@@ -11,7 +11,7 @@ import { type ReactNode, useState } from "react";
 import { cn } from "../../lib/utils";
 import { formatRelativeTime } from "../../uno2/botSchedules.logic";
 import { plainHumanTaskLine } from "../../uno2/humanTasksApi";
-import { groupLabel, outcomeTone, type TaskAppGroup } from "../../uno2/taskApp.logic";
+import { groupLabel, outcomeTone, shortTitle, type TaskAppGroup } from "../../uno2/taskApp.logic";
 import { FeedbackBox } from "./FeedbackBox";
 import { BotMonogram, QuietButton, StatusDot, TextAction } from "./uno2Layout";
 import { type LaterEntry, useLaterEntryActions } from "./useTaskApp";
@@ -91,10 +91,10 @@ export function LaterWordsRow(props: { readonly entry: LaterEntry; readonly hide
           <span
             className={cn(
               "block text-[0.8125rem] leading-snug break-words text-foreground",
-              !open && "line-clamp-2",
+              open ? "whitespace-pre-line" : "truncate font-medium",
             )}
           >
-            {item.text}
+            {open ? item.text : shortTitle(item.text)}
           </span>
           <span className="mt-0.5 block text-xs text-muted-foreground">
             You said this, nobody started it

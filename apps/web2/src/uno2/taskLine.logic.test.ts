@@ -34,6 +34,14 @@ describe("describeTaskLine", () => {
     expect(describeTaskLine([], [])).toBeNull();
   });
 
+  it("tells another go after a fall from the first one", () => {
+    const second_try = { error: "HTTP 502", at: "2026-12-22T09:30:00Z" };
+    expect(describeTaskLine(rows(task("Build", "running", { second_try })), [])).toEqual({
+      text: "Trying again: Build",
+      tone: "quiet",
+    });
+  });
+
   it("puts what needs the person first, then failures, then the work", () => {
     const running = task("Build", "running");
     const failed = rows(task("Deploy", "failed"));

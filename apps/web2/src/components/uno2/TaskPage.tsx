@@ -27,7 +27,6 @@ import { formatRelativeTime } from "../../uno2/botSchedules.logic";
 import {
   acceptLine,
   canAccept,
-  failureReason,
   fileLabel,
   groupLabel,
   hasProof,
@@ -147,14 +146,13 @@ function ResultVideo(props: { readonly url: string }) {
 /** Before there is a result: what it is doing, and why it is going again. */
 function WorkingNote(props: { readonly group: TaskAppGroup }) {
   const { group } = props;
-  const before = tryingAgain(group);
-  const failed = before && taskOutcome(before).state === "failed";
+  const again = tryingAgain(group);
   return (
     <>
-      {failed ? (
+      {again?.fell ? (
         <p className="text-sm leading-6 text-foreground" data-testid="task-trying-again">
           The last try didn't finish, so it's trying again.{" "}
-          <span className="text-muted-foreground">{failureReason(before)}</span>
+          <span className="text-muted-foreground">{again.reason}</span>
         </p>
       ) : null}
       {group.outcome.text ? <Words text={group.outcome.text} chars={NOTE_CHARS} /> : null}

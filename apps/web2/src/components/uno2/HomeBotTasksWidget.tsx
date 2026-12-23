@@ -69,7 +69,7 @@ export const HOME_TASK_STATE: Readonly<Partial<Record<string, string>>> = {
   running: "Working",
   queued: "Up next",
   done: "Done",
-  failed: "Failed",
+  failed: "Didn't finish",
   active: "On",
   paused: "Paused",
 };

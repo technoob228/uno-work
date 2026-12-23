@@ -68,6 +68,7 @@ import {
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
+import { findTaskGroup, groupKey, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import {
   getSharedFluidBotsClient,
@@ -135,7 +136,7 @@ import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent } from "./BotMessageContent";
 import { BotReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
 import { BotTaskLine } from "./BotTaskLine";
-import { providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
+import { providerLabel } from "./BotTaskTrace";
 import { formatTime, type UnsentActions, UserMessageBubble } from "./BotUserMessage";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import { SummonLiveVisualStrip } from "./SummonLiveVisualStrip";
@@ -148,6 +149,13 @@ import {
   Uno2TopBar,
 } from "./uno2Layout";
 import { BotShortcutHint } from "./BotShortcutHint";
+import {
+  type ChatTasks,
+  isTaskReport,
+  messageTasks,
+  TaskLinks,
+  TaskReportCard,
+} from "./TaskReport";
 import { tasksOfBot, useTaskApp } from "./useTaskApp";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
@@ -260,44 +268,10 @@ export function BotThinkingIndicator(props: { readonly startedAt: string }) {
 
 // ── Messages ─────────────────────────────────────────────────────────────────
 
-function TaskLinks(props: {
-  readonly message: BotMessage;
-  readonly taskById: ReadonlyMap<string, BotTask>;
-  readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
-  readonly onOpenTask: (taskId: string) => void;
-}) {
-  const taskIds = (props.message.task_ids ?? []).filter(
-    (taskId) =>
-      !props.latestTaskMessageByTaskId ||
-      props.latestTaskMessageByTaskId.get(taskId) === props.message.id,
-  );
-  if (taskIds.length === 0) return null;
-  return (
-    <div className="mt-3 flex flex-wrap gap-2">
-      {taskIds.map((taskId) => {
-        const task = props.taskById.get(taskId);
-        return (
-          <button
-            key={taskId}
-            type="button"
-            onClick={() => props.onOpenTask(taskId)}
-            className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <ListChecksIcon className="size-3.5 shrink-0" />
-            <span className="truncate text-foreground/85">{task?.title ?? "Task"}</span>
-            {task ? <span className="shrink-0">· {TASK_STATUS_LABEL[task.status]}</span> : null}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function MessageItem(props: {
   readonly message: BotMessage;
   readonly taskById: ReadonlyMap<string, BotTask>;
-  readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
-  readonly onOpenTask: (taskId: string) => void;
+  readonly chatTasks: ChatTasks;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
   readonly onConfirmOnboarding?:
     | ((card: BotChoiceCard, instruction: string) => Promise<void>)
@@ -318,6 +292,19 @@ function MessageItem(props: {
 
   if (message.sender === "user") {
     return <UserMessageBubble message={message} notSent={props.notSent} />;
+  }
+
+  const shownTasks = messageTasks(message, props.chatTasks);
+  if (isTaskReport(message, props.chatTasks.groupOf)) {
+    // What came later about the same task shows it: nothing is told twice.
+    if (shownTasks.length === 0) return null;
+    return (
+      <div className="flex flex-col gap-2" data-testid={`bot-message-${message.id}`}>
+        {shownTasks.map((group) => (
+          <TaskReportCard key={group.task.id} group={group} onOpen={props.chatTasks.onOpen} />
+        ))}
+      </div>
+    );
   }
 
   const displayText = dedupeChoiceCardText(message.text, message.cards);
@@ -389,14 +376,7 @@ function MessageItem(props: {
           </div>
         ) : null}
         {extras}
-        <TaskLinks
-          message={message}
-          taskById={props.taskById}
-          {...(props.latestTaskMessageByTaskId
-            ? { latestTaskMessageByTaskId: props.latestTaskMessageByTaskId }
-            : {})}
-          onOpenTask={props.onOpenTask}
-        />
+        <TaskLinks groups={shownTasks} onOpen={props.chatTasks.onOpen} />
       </div>
     );
   }
@@ -417,14 +397,7 @@ function MessageItem(props: {
       ) : null}
       <BotPersistedInterimTag message={message} taskById={props.taskById} />
       {extras}
-      <TaskLinks
-        message={message}
-        taskById={props.taskById}
-        {...(props.latestTaskMessageByTaskId
-          ? { latestTaskMessageByTaskId: props.latestTaskMessageByTaskId }
-          : {})}
-        onOpenTask={props.onOpenTask}
-      />
+      <TaskLinks groups={shownTasks} onOpen={props.chatTasks.onOpen} />
       {footnote || message.text.trim() ? (
         <div className="mt-1.5 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           {footnote ? (
@@ -607,6 +580,7 @@ export function FluidBotView(props: {
     [activeBot, envProjectById, workspaceEnvironmentId],
   );
   const reviewOpen = useBotReviewPanelStore((state) => state.open);
+  const reviewedTask = useBotReviewPanelStore((state) => state.task);
   const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const openReview = useBotReviewPanelStore((state) => state.openReview);
   const openTaskPage = useBotReviewPanelStore((state) => state.openTask);
@@ -1277,15 +1251,28 @@ export function FluidBotView(props: {
     [displayMessages],
   );
 
-  const latestTaskMessageByTaskId = useMemo(() => {
-    const map = new Map<string, string>();
+  // The same rows as in the task list, from the freshest answer about this bot.
+  const chatGroups = useMemo(
+    () => (activeBot ? groupTasks([activeBot], { [activeBot.id]: allTasks }) : []),
+    [activeBot, allTasks],
+  );
+  const chatTasks = useMemo((): Omit<ChatTasks, "onOpen"> => {
+    const groupOf = (taskId: string) => {
+      const task = taskById.get(taskId);
+      if (!activeBot || !task) return null;
+      return findTaskGroup(chatGroups, activeBot.id, taskId) ?? singleGroup(activeBot, task);
+    };
+    const lastMessageOf = new Map<string, string>();
     for (const msg of displayMessages) {
       // The person's own words may carry the task they started; its link is on the bot's line.
       if (msg.sender === "user") continue;
-      for (const id of msg.task_ids ?? []) map.set(id, msg.id);
+      for (const id of msg.task_ids ?? []) {
+        const group = groupOf(id);
+        if (group) lastMessageOf.set(groupKey(group), msg.id);
+      }
     }
-    return map;
-  }, [displayMessages]);
+    return { groupOf, lastMessageOf };
+  }, [activeBot, chatGroups, displayMessages, taskById]);
 
   // The reply being written: "Thinking" or the 2s interim status + ETA while
   // slow tools run, then the streamed words, then the persisted reply.
@@ -1315,7 +1302,7 @@ export function FluidBotView(props: {
             created_at: liveStartedAt ?? new Date().toISOString(),
           }}
           taskById={taskById}
-          onOpenTask={openTask}
+          chatTasks={{ ...chatTasks, onOpen: openTask }}
           onChoose={choose}
           onSendPrompt={sendPrompt}
           onOpenDoc={openDoc}
@@ -1356,6 +1343,9 @@ export function FluidBotView(props: {
   const { sections: taskSections } = tasksOfBot(useTaskApp(ready), botId ?? null);
   // What was said here and became no task is kept in Later.
   useCaptureLater(ready ? botId : null, streamQuery.data?.messages);
+  // The panel's start page lists the bot's tasks too.
+  const listOpen = reviewOpen ? reviewedTask === null : panel.open && !panel.activeTab;
+  const shownInPanel = listOpen ? "list" : reviewOpen ? reviewedTask : null;
   const toggleReviewBoard = () => {
     if (!reviewOpen) return showInPanel(openReview);
     closeReview();
@@ -1685,8 +1675,7 @@ export function FluidBotView(props: {
                       key={message.id}
                       message={message}
                       taskById={taskById}
-                      latestTaskMessageByTaskId={latestTaskMessageByTaskId}
-                      onOpenTask={openTask}
+                      chatTasks={{ ...chatTasks, onOpen: openTask }}
                       onChoose={choose}
                       onConfirmOnboarding={confirmOnboarding}
                       onSendPrompt={sendPrompt}
@@ -1846,6 +1835,7 @@ export function FluidBotView(props: {
                     <BotTaskLine
                       botId={activeBot.id}
                       now={taskSections.now}
+                      shown={shownInPanel}
                       onOpen={() => showInPanel(openReview)}
                     />
                   </div>

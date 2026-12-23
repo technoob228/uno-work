@@ -7,7 +7,7 @@
  *
  * @module uno2/taskLine.logic
  */
-import type { TaskAppGroup } from "./taskApp.logic";
+import { type TaskAppGroup, tryingAgain } from "./taskApp.logic";
 
 export interface TaskLine {
   readonly text: string;
@@ -63,9 +63,14 @@ export function describeTaskLine(
       text: `Working on: ${title}${outcome.text ? ` (${outcome.text})` : ""}`,
     };
   }
+  const verb = tryingAgain(working[0]!)?.fell
+    ? "Trying again"
+    : task.status === "queued"
+      ? "Starting soon"
+      : "Working on";
   return {
     tone: "quiet",
-    text: `${task.status === "queued" ? "Starting soon" : "Working on"}: ${title}`,
+    text: `${verb}: ${title}`,
   };
 }
 
