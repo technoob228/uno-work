@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { createDemoFluidBotsStore } from "../../uno2/fluidBotsClient";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { workspacePresetTemplate } from "../../uno2/workspaceUiModel";
@@ -10,6 +11,7 @@ import { resetWorkspaceUiStoreForTests, useWorkspaceUiStore } from "../../uno2/w
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
+  useParams: () => null,
   useRouter: () => ({ history: { push: vi.fn() } }),
   useLocation: (opts?: { select?: (loc: { pathname: string }) => unknown }) =>
     opts?.select ? opts.select({ pathname: "/" }) : { pathname: "/" },
@@ -224,6 +226,36 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     const html = renderSidebar(queryClient);
     expect(html).toContain('data-testid="uno2-workbench-section"');
     expect(html).toContain('data-testid="workbench-slot-stub"');
+  });
+
+  it("folded Threads say how many drafts wait inside, and nothing when open or empty", async () => {
+    devModeState.enabled = true;
+    const initial = useComposerDraftStore.getInitialState();
+    const before = initial.draftsByThreadKey;
+    const count = (html: string) => html.match(/uno2-threads-drafts">([^<]*)</)?.[1] ?? null;
+    const leave = (...chats: string[]) => {
+      const { setPrompt } = useComposerDraftStore.getState();
+      for (const threadId of chats) {
+        setPrompt({ environmentId: "env", threadId } as never, `words for ${threadId}`);
+      }
+      // The static render reads the first state of the store.
+      initial.draftsByThreadKey = useComposerDraftStore.getState().draftsByThreadKey;
+    };
+    try {
+      expect(count(renderSidebar(await seededClient()))).toBeNull();
+      leave("one");
+      expect(count(renderSidebar(await seededClient()))).toBe("1 draft");
+      leave("two");
+      expect(count(renderSidebar(await seededClient()))).toBe("2 drafts");
+
+      // With no bots the section is open: the drafts are in sight, no number.
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData(uno2QueryKeys.bots, []);
+      expect(count(renderSidebar(queryClient))).toBeNull();
+    } finally {
+      initial.draftsByThreadKey = before;
+      useComposerDraftStore.setState({ draftsByThreadKey: before });
+    }
   });
 
   it("an account with no bots has a way back to the setup it put off", async () => {

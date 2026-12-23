@@ -126,6 +126,7 @@ import { formatSummonShortcutLabel } from "./summonBar.logic";
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFullscreenFiles } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
+import { UnsentCount } from "../sidebar/SidebarDraftsBlock";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
 import { useBotChatDrop } from "../sidebar/useSidebarChatDrag";
 import { Kbd } from "../ui/kbd";
@@ -885,6 +886,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
             )}
           />
           <span className="min-w-0 flex-1 truncate">Threads</span>
+          {workbenchExpanded ? null : <UnsentCount />}
         </button>
         {sectionMenu}
         {/* Sort and filter only for what is in sight (Misha 14.12). */}

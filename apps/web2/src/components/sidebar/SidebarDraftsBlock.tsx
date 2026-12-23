@@ -88,8 +88,8 @@ function DraftRow(props: {
   );
 }
 
-export function SidebarDraftsBlock() {
-  const navigate = useNavigate();
+/** What waits unsent, but for the box on screen. The box started last is first: it is the one just left. */
+function useUnsent() {
   const route = useParams({ strict: false, select: (params) => resolveThreadRouteTarget(params) });
   const onScreenKey = route
     ? route.kind === "draft"
@@ -99,13 +99,30 @@ export function SidebarDraftsBlock() {
   const drafts = useComposerDraftStore((store) => store.draftsByThreadKey);
   const sessions = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const stashed = useComposerStashStore((store) => store.entries);
-  const removeStashed = useComposerStashStore((store) => store.remove);
-  const [showAll, setShowAll] = useState(false);
-  // The box started last is first: it is the one just left.
   const unsent = useMemo(
     () => unsentDrafts({ drafts, sessions, onScreenKey }).toReversed(),
     [drafts, onScreenKey, sessions],
   );
+  return { unsent, stashed };
+}
+
+/** "2 drafts" on the folded Threads row, where the list itself is out of sight. */
+export function UnsentCount() {
+  const { unsent, stashed } = useUnsent();
+  const count = unsent.length + stashed.length;
+  if (count === 0) return null;
+  return (
+    <span className="shrink-0 text-xs text-muted-foreground" data-testid="uno2-threads-drafts">
+      {count === 1 ? "1 draft" : `${count} drafts`}
+    </span>
+  );
+}
+
+export function SidebarDraftsBlock() {
+  const navigate = useNavigate();
+  const { unsent, stashed } = useUnsent();
+  const removeStashed = useComposerStashStore((store) => store.remove);
+  const [showAll, setShowAll] = useState(false);
   if (unsent.length === 0 && stashed.length === 0) return null;
   const limit = showAll ? Number.POSITIVE_INFINITY : MAX_DRAFT_ROWS;
   const hiddenCount =
