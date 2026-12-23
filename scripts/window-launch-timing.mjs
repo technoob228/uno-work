@@ -82,8 +82,8 @@ async function measure(workspace, port, delay) {
     return steps;
   } finally {
     await run.close();
-    const { ms, forced } = run.closed();
-    quits.push(forced ? `over ${ms}` : ms);
+    const { ms, forced, lingered } = run.closed();
+    quits.push(forced || lingered ? `over ${ms}` : ms);
   }
 }
 

@@ -444,7 +444,12 @@ export async function launchApp(
         at: Date.now() - startedAt,
         line: `[e2e] ${quit ? "quit" : "KILLED: did not quit"} after ${Date.now() - askedAt} ms`,
       });
-      closed = { ms: Date.now() - askedAt, forced: !quit };
+      // On macOS a cold computer keeps Electron for up to 25 s and more after its own
+      // `quit`, windows closed: 3 of 16 without "window first" and without Playwright
+      // (GitHub, 23.12.2026). The app has done its part by then; `lingered` tells.
+      const steps = quitTrail(workspace).match(/ (will-quit|quit|before-quit)(?=;|$)/gm);
+      const lingered = !quit && process.platform === "darwin" && steps?.at(-1) === " quit";
+      closed = { ms: Date.now() - askedAt, forced: !quit && !lingered, lingered };
       killTree(pid, "SIGKILL");
       openApps.delete(pid);
     },

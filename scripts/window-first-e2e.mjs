@@ -644,7 +644,10 @@ async function play(name, cloud) {
     }
     if (run && !run.exited()) await run.close();
     assert(!runs.some((each) => each.closed()?.forced), "the app did not quit");
-    const quits = runs.map((each) => each.closed()?.ms ?? null);
+    const quits = runs.map((each) => {
+      const closed = each.closed();
+      return closed?.lingered ? `over ${closed.ms}` : (closed?.ms ?? null);
+    });
     const slow = runs.map((each) => each.output().split("[e2e] still quitting:")[1]).find(Boolean);
     if (slow) console.log(`${name}: quits slowly\n${slow}`);
     return { name, ok: true, ms: Date.now() - startedAt, details, quits };
