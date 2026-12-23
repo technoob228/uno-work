@@ -94,21 +94,24 @@ export function useWaitingBesideWords(): Readonly<Record<string, string>> {
   }, [drafts, files, quotes, recordings]);
 }
 
-/** The person threw the draft away: all that waits in its box goes. */
+/**
+ * The person threw an unsent draft away: all that waits in its box goes. In a
+ * chat that has started, its words, pictures and files.
+ */
 export function discardBox(target: ComposerThreadTarget): void {
   const store = useComposerDraftStore.getState();
   store.clearComposerContent(target);
-  const session = typeof target === "string" ? store.getDraftSession(target) : null;
-  const chat = typeof target === "string" ? session && chatOf(session) : target;
-  if (!chat) return;
-  emptyChatBox(chat);
-  useComposerQuotesStore.getState().take(chat.threadId);
-  useScreenRecordingStore.getState().remove(chat.threadId);
-  // The folder's new chat opens on another draft by now: nothing leads here.
-  if (
-    typeof target === "string" &&
-    !Object.values(store.logicalProjectDraftThreadKeyByLogicalProjectKey).includes(target)
-  ) {
-    store.clearDraftThread(target);
+  if (typeof target !== "string") {
+    emptyChatBox(target);
+    return;
   }
+  const session = store.getDraftSession(target);
+  if (!session) return;
+  const chat = session.threadId;
+  emptyChatBox(chatOf(session));
+  useComposerQuotesStore.getState().take(chat);
+  useScreenRecordingStore.getState().remove(chat);
+  // The folder's new chat opens on another draft by now: nothing leads to this one.
+  const current = Object.values(store.logicalProjectDraftThreadKeyByLogicalProjectKey);
+  if (!current.includes(target)) store.clearDraftThread(target);
 }
