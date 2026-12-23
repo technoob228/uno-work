@@ -270,6 +270,7 @@ import {
   isRegularListChat,
 } from "../assistant/assistantChat.logic";
 import { useAssistantChat } from "../assistant/useAssistantChat";
+import { SidebarComputerUpdatePill } from "./sidebar/SidebarComputerUpdatePill";
 import { SidebarUpdatePill } from "./sidebar/SidebarUpdatePill";
 import { SidebarThreadUndoNotice } from "./sidebar/SidebarThreadUndoNotice";
 import { backgroundWorkLabel, chatAgeLabel, chatAgeTitle } from "./sidebar/chatAgeLabel";
@@ -5416,6 +5417,7 @@ export default function Sidebar() {
           )}
           <SidebarFooter className="gap-1 px-[var(--sidebar-content-inset)] py-1 empty:hidden">
             <SidebarThreadUndoNotice />
+            {unoWorkV2 ? <SidebarComputerUpdatePill /> : null}
             <SidebarUpdatePill />
           </SidebarFooter>
           {showPanel

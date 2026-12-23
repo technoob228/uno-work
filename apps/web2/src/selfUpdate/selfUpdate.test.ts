@@ -47,6 +47,7 @@ describe("resolveSelfUpdateView", () => {
       kind: "available",
       version: "0.0.114",
       canUpdate: true,
+      agents: 0,
       key: "available:0.0.114",
     });
     expect(view({ available: true, latestVersion: "0.0.114", canUpdate: false })).toMatchObject({

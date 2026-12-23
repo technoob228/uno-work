@@ -170,6 +170,8 @@ export type SelfUpdateView =
       readonly kind: "available";
       readonly version: string;
       readonly canUpdate: boolean;
+      /** Agents at work: the update lets them finish first. */
+      readonly agents: number;
       readonly key: string;
     }
   | {
@@ -222,6 +224,8 @@ export function resolveSelfUpdateView(input: {
   readonly handProtocol?: string | null | undefined;
   /** Uno Work 2.0 cloud-bot mode decouples client version from server releases. */
   readonly cloudBotMode?: boolean | undefined;
+  /** The quiet pill in the 2.0 sidebar offers it there too (22.12: nobody saw updates in 2.0). */
+  readonly offerInCloudBotMode?: boolean | undefined;
 }): SelfUpdateView | null {
   const normalizedProtocol = normalizeHandProtocol(input.handProtocol);
   if (normalizedProtocol !== null) {
@@ -281,7 +285,7 @@ export function resolveSelfUpdateView(input: {
     if (
       shouldSuppressVersionMismatchBanner({
         handProtocol: normalizedProtocol,
-        cloudBotMode: input.cloudBotMode,
+        cloudBotMode: input.cloudBotMode && !input.offerInCloudBotMode,
       })
     ) {
       return null;
@@ -290,6 +294,7 @@ export function resolveSelfUpdateView(input: {
       kind: "available",
       version: status.latestVersion,
       canUpdate: status.canUpdate,
+      agents: workingAgentsOf(status),
       key: `available:${status.latestVersion}`,
     };
   }
@@ -313,6 +318,10 @@ export const SELF_UPDATE_COPY = {
   availableTitle: "A new version of Uno Work is ready",
   availableBody: (version: string) =>
     `Version ${version}. Updating takes about two minutes; your chats and files stay as they are.`,
+  pillHint: (version: string, agents: number) =>
+    agents > 0
+      ? `Uno Work ${version}. Starts when the agents finish; this page comes back as it is.`
+      : `Uno Work ${version}. About two minutes; this page comes back as it is.`,
   notOwner: "The owner of the computer can update it from Uno Work.",
   update: "Update",
   later: "Later",
