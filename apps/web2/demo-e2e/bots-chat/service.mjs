@@ -51,11 +51,13 @@ const putTask = (bot, patch) => {
 const active = (bot) =>
   bot.tasks.filter((task) => ["queued", "running", "waiting_user"].includes(task.status));
 
-const cors = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-headers": "*",
+/** Files are asked for with credentials, and then the page has to be named, not `*`. */
+const cors = (request) => ({
+  "access-control-allow-origin": request.headers.origin ?? "*",
+  "access-control-allow-credentials": "true",
+  "access-control-allow-headers": request.headers["access-control-request-headers"] ?? "*",
   "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
-};
+});
 
 /**
  * A press on a card, kept as the real service keeps it: the first answer stays,
@@ -130,7 +132,7 @@ const read = async (request) => {
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, `http://localhost:${port}`);
   const send = (status, body, type = "application/json") => {
-    response.writeHead(status, { ...cors, "content-type": type });
+    response.writeHead(status, { ...cors(request), "content-type": type });
     response.end(type === "application/json" ? JSON.stringify(body) : body);
   };
   if (request.method === "OPTIONS") return send(204, {});
@@ -206,7 +208,7 @@ const server = http.createServer(async (request, response) => {
         await answer(bot, body, (event) => (done = event.done ?? done));
         return send(200, done);
       }
-      response.writeHead(200, { ...cors, "content-type": "text/event-stream" });
+      response.writeHead(200, { ...cors(request), "content-type": "text/event-stream" });
       await answer(bot, body, (event) => response.write(`data: ${JSON.stringify(event)}\n\n`));
       return response.end();
     }

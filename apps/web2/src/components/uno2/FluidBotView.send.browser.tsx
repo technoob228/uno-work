@@ -1,6 +1,6 @@
 import "../../index.css";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
@@ -172,6 +172,44 @@ describe("a sent message", () => {
     await expect.element(answer.getByTestId("bot-face")).toHaveAttribute("data-state", "rest");
     expect(topOf(answer.getByTestId("bot-face").element())).toBe(stood);
     expect(topOf(answer.getByText("Sent to all of them.").element())).toBe(words);
+  });
+
+  it("a button pressed with no network says it has not gone out, and goes out once with the network", async () => {
+    const question: BotMessage = {
+      id: "m1",
+      seq: 1,
+      sender: "bot",
+      text: "Two ways to go.",
+      created_at: "2026-12-22T01:00:00Z",
+      cards: [
+        {
+          kind: "choice",
+          id: "way",
+          question: "Which way?",
+          options: [{ label: "Short", value: "short" }, { label: "Long" }],
+        },
+      ],
+    };
+    getStream.mockImplementation(async () => ({ messages: [question], active_tasks: [] }));
+    const screen = await open();
+    const short = screen.getByRole("button", { name: "Short" });
+    await expect.element(short).toBeVisible();
+    onlineManager.setOnline(false);
+    try {
+      await short.click();
+      await expect
+        .element(screen.getByTestId("bot-quiet-line"))
+        .toHaveTextContent("Not sent yet. Goes out when you're online.");
+      expect(screen.getByTestId("bot-thinking-indicator").elements()).toHaveLength(0);
+      expect(screen.getByTestId("bot-live-reply").elements()).toHaveLength(0);
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+    await expect.element(screen.getByTestId("bot-waits-for-network")).not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("bot-thinking-indicator")).toBeVisible();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({ text: "short", card_id: "way" });
   });
 
   it("finished tasks leave the conversation alone, the line under the box tells, the end stays in view", async () => {

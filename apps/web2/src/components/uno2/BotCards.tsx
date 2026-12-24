@@ -14,7 +14,7 @@
  * @module components/uno2/BotCards
  */
 import { CalendarClockIcon, CheckIcon, ExternalLinkIcon, KeyRoundIcon, PanelRightIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import {
@@ -22,6 +22,7 @@ import {
   sanitizeScheduleLabel,
   scheduleWhen,
 } from "../../uno2/botSchedules.logic";
+import { hasPreviews } from "../../uno2/choicePreviews";
 import { undisguised } from "../../uno2/personalMessage";
 import { answerLabel, isAnswer } from "../../uno2/questionNumber";
 import type {
@@ -37,6 +38,7 @@ import { Textarea } from "../ui/textarea";
 import { AccessCard } from "./AccessCard";
 import { ACCESS_CARD, accessCardAsk } from "./accessCard.logic";
 import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
+import { BotPreviewChoice } from "./BotPreviewChoice";
 import { PersonalText } from "./PersonalText";
 import { preparedBot } from "./preparedBot.logic";
 import { PreparedBotCard } from "./PreparedBotCard";
@@ -275,6 +277,9 @@ function ChoiceCardView(props: {
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Two presses can come before the first one is drawn: only one of them answers.
+  const sendingRef = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const isOnboardingCard = props.card.meta?.kind === "confirm_onboarding";
   // Real server (`uno-fluid-bot` onboarding.ts) puts the draft instruction in `message.text`,
@@ -313,13 +318,18 @@ function ChoiceCardView(props: {
       }
       return;
     }
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setBusy(true);
+    setFailed(false);
     setPicked(choiceAnswer(option));
     try {
       await props.onChoose(props.card, option);
     } catch {
       setPicked(null);
+      setFailed(true);
     } finally {
+      sendingRef.current = false;
       setBusy(false);
     }
   };
@@ -346,6 +356,23 @@ function ChoiceCardView(props: {
       setBusy(false);
     }
   };
+
+  // Words read on the person's computer come without anything drawn beside them.
+  if (!props.personal && hasPreviews(props.card)) {
+    return (
+      <div data-testid={`bot-choice-card-${props.card.id}`}>
+        <BotPreviewChoice
+          question={props.card.question}
+          options={props.card.options}
+          selected={selected}
+          closed={closed}
+          busy={busy}
+          failed={failed && !locked}
+          onChoose={(option) => void choose(option)}
+        />
+      </div>
+    );
+  }
 
   // Historical answered or closed cards collapse to one clean, scannable row
   // unless explicitly expanded (prevents old choice walls from cluttering chat).

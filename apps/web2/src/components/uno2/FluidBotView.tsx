@@ -60,7 +60,7 @@ import {
   writeBotDraft,
 } from "../../uno2/botStreamState";
 import { takeHomeMessages } from "../../uno2/homeMessageHandoff";
-import { PERSONAL_PLACEHOLDER, PERSONAL_REPLY, repeatsPersonal, seenText } from "../../uno2/personalMessage";
+import { PERSONAL_PLACEHOLDER, repeatsPersonal, seenText } from "../../uno2/personalMessage";
 import {
   dropUnsentMessage,
   isWorthResending,
@@ -132,7 +132,7 @@ import { type BotSettingsPart, BotSettingsSheet } from "./BotSettingsSheet";
 import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botFace, botRoleLine } from "./botProfile.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
-import { ACCESS_CARD } from "./accessCard.logic";
+import { CHAT_UI_CAN } from "./chatUiCan";
 import { BotInterimStatusLine, resolveLiveReplyPresentation } from "./BotInterimStatus";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
@@ -802,7 +802,7 @@ export function FluidBotView(props: {
           text: text ?? preview,
           sent_id: optimistic.id,
           ...(options?.cardId ? { card_id: options.cardId } : {}),
-          ui_can: [CREATE_BOT_CARD, ACCESS_CARD, PERSONAL_REPLY],
+          ui_can: CHAT_UI_CAN,
           ...(personal ? { personal } : {}),
           ...(activePanel ? { active_panel: activePanel } : {}),
         },
@@ -1203,7 +1203,10 @@ export function FluidBotView(props: {
     sseInterim: showLive ? liveReply!.interim : null,
     polledInterim,
   });
-  const showLiveSlot = (showLive || isThinking || polledInterim !== null) && Boolean(botId);
+  // A button pressed with no network: the answer waits for it and goes out by itself.
+  const waitsForNetwork = sendMessage.isPaused || steerTask.isPaused;
+  const showLiveSlot =
+    !waitsForNetwork && (showLive || isThinking || polledInterim !== null) && Boolean(botId);
   const lastKind = rows.at(-1)?.kind;
   const streamed = livePresentation.kind === "streamed" ? livePresentation.text : "";
   // The place of the answer comes together with the person's line: the bot's
@@ -1237,7 +1240,11 @@ export function FluidBotView(props: {
       </div>
     ) : null;
   const liveStatus =
-    streamQuery.isError && displayMessages.length > 0 ? (
+    waitsForNetwork ? (
+      <span role="status" className="truncate" data-testid="bot-waits-for-network">
+        Not sent yet. Goes out when you're online.
+      </span>
+    ) : streamQuery.isError && displayMessages.length > 0 ? (
       <span className="flex min-w-0 items-center gap-1.5" data-testid="bot-stream-refresh-error">
         <span className="truncate">Couldn't refresh messages.</span>
         <TextAction
