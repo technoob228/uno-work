@@ -231,14 +231,14 @@ function WorkTaskRow(props: {
 
   const statusInfo = workTaskStatusLabel(group);
   const runningModel = activeModelOf(task);
-  const modelLabel = runningModel ?? latestModelOf(task);
+  const isBlockedOnNeed = Boolean(effectiveNeedsYou(task));
+  // Show bordered model pill for actively running tasks; finished/waiting tasks stay visually quiet.
+  const quietModel = !runningModel && !isBlockedOnNeed ? latestModelOf(task) : null;
   const headline = taskHeadline(group);
   const deliverables = useMemo(() => resolveDeliverables(group), [group]);
   const hasReport = Boolean(resolveTaskReport(task.report) || task.report);
   const isBurst = parts.length > 0;
-  const burstDone = isBurst
-    ? parts.filter((p) => p.status === "done").length
-    : 0;
+  const burstDone = isBurst ? parts.filter((p) => p.status === "done").length : 0;
 
   return (
     <li className="min-w-0" data-testid={`work-task-row-${task.id}`}>
@@ -277,17 +277,19 @@ function WorkTaskRow(props: {
               <span className="truncate text-[13px] font-medium leading-snug text-foreground">
                 {title}
               </span>
-              {modelLabel ? (
+              {runningModel ? (
                 <span
                   data-testid={`task-row-model-${task.id}`}
-                  className={cn(
-                    "shrink-0 rounded-md border px-1.5 py-px text-[10.5px] font-medium",
-                    runningModel
-                      ? "border-border bg-background text-foreground"
-                      : "border-border/60 bg-muted/40 text-muted-foreground",
-                  )}
+                  className="shrink-0 rounded-md border border-border bg-background px-1.5 py-px text-[10.5px] font-medium text-foreground"
                 >
-                  {modelLabel}
+                  {runningModel}
+                </span>
+              ) : quietModel ? (
+                <span
+                  data-testid={`task-row-model-${task.id}`}
+                  className="shrink-0 text-[10.5px] text-muted-foreground/80"
+                >
+                  {quietModel}
                 </span>
               ) : null}
             </div>
@@ -582,10 +584,10 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
       data-testid="bot-work-panel-tasks"
       className="flex h-full min-h-0 flex-col bg-background"
     >
-      {/* Orchestrator subheader: live models + filter pills + "+ Task" */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2">
+      {/* Compact single-row filter header: never wraps awkwardly on narrow panels */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2">
         <div
-          className="inline-flex items-center rounded-lg border border-border/80 bg-muted/40 p-0.5 text-[11px]"
+          className="inline-flex min-w-0 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5 text-[11px]"
           role="tablist"
           aria-label="Task filter"
         >
@@ -604,7 +606,7 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
               data-testid={`tasks-filter-${id}`}
               onClick={() => setFilter(id)}
               className={cn(
-                "cursor-pointer rounded-md px-2 py-0.5 font-medium tabular-nums transition-colors",
+                "cursor-pointer whitespace-nowrap rounded-md px-2 py-0.5 font-medium tabular-nums transition-colors",
                 filter === id
                   ? "bg-background text-foreground shadow-2xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -615,26 +617,31 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
-          {runningCount > 0 && liveModels.length > 0 ? (
-            <span
-              data-testid="orchestrator-live-models"
-              className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex"
-            >
-              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="max-w-[140px] truncate">{liveModels.join(", ")}</span>
-            </span>
-          ) : null}
-          <TextAction
-            onClick={() => focusBotComposer()}
-            data-testid="work-panel-new-task"
-            className="gap-1 text-xs"
-          >
-            <PlusIcon className="size-3.5" />
-            <span>Task</span>
-          </TextAction>
-        </div>
+        <TextAction
+          onClick={() => focusBotComposer()}
+          data-testid="work-panel-new-task"
+          className="shrink-0 gap-1 text-xs"
+        >
+          <PlusIcon className="size-3.5" />
+          <span>Task</span>
+        </TextAction>
       </div>
+
+      {/* Slim orchestrator live strip: visible only when models are actively running */}
+      {runningCount > 0 && liveModels.length > 0 ? (
+        <div
+          data-testid="orchestrator-live-models"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-3.5 py-1.5 text-[11px] text-muted-foreground"
+        >
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span className="size-1.5 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="shrink-0 font-medium text-foreground/85 tabular-nums">
+              {runningCount} running
+            </span>
+            <span className="truncate">· {liveModels.join(", ")}</span>
+          </span>
+        </div>
+      ) : null}
 
       {/* Scrollable body */}
       <div

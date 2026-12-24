@@ -6,8 +6,9 @@
  *
  * @module components/uno2/PanelComposer
  */
+import { QueryClientContext } from "@tanstack/react-query";
 import { ArrowUpIcon, CheckIcon, FileTextIcon, GlobeIcon, ListChecksIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { botErrorText } from "../../uno2/botErrorText";
@@ -38,8 +39,23 @@ export function PanelComposer(props: {
   readonly onCustomSend?: ((text: string) => Promise<boolean>) | undefined;
   readonly onSent?: (() => void) | undefined;
 }) {
+  const queryClient = useContext(QueryClientContext);
+  if (!queryClient && !props.onCustomSend) return null;
+  return <PanelComposerInner {...props} hasQueryClient={Boolean(queryClient)} />;
+}
+
+function PanelComposerInner(props: {
+  readonly botId: string;
+  readonly botName: string;
+  readonly context: BotActivePanelContext | null;
+  readonly placeholder?: string | undefined;
+  readonly className?: string | undefined;
+  readonly onCustomSend?: ((text: string) => Promise<boolean>) | undefined;
+  readonly onSent?: (() => void) | undefined;
+  readonly hasQueryClient: boolean;
+}) {
   const { botId, botName, context } = props;
-  const { sendMessage } = useBotMutations();
+  const mutations = props.hasQueryClient ? useBotMutations() : null;
   const setTypingInPanel = useBotWorkPanelStore((s) => s.setTypingInPanel);
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
@@ -80,7 +96,8 @@ export function PanelComposer(props: {
         }
         return;
       }
-      await sendMessage.mutateAsync({
+      if (!mutations) return;
+      await mutations.sendMessage.mutateAsync({
         botId,
         input: {
           text: clean,

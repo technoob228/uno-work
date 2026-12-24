@@ -1,7 +1,7 @@
 /**
  * Native right-panel tab for an inline Markdown task report (`taskreport:<botId>:<taskId>`).
- * Opens right beside `Tasks` in the top tab strip (П21), with a calm header
- * linking back to its task and generous Markdown typography.
+ * Opens right beside `Tasks` in the top tab strip (П21), with a calm single-line
+ * meta bar linking back to its task and clean table/Markdown readability.
  *
  * @module components/uno2/TaskReportTabView
  */
@@ -32,10 +32,12 @@ export function TaskReportTabView(props: { readonly file: PreviewFile }) {
       className="flex h-full min-h-0 flex-col overflow-hidden bg-background"
     >
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4 py-2">
-        <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <FileTextIcon className="size-3.5 shrink-0" />
-          <span className="truncate font-medium text-foreground">{file.name}</span>
-          {link ? <span className="hidden truncate sm:inline">· {link.taskTitle}</span> : null}
+          <span className="shrink-0 font-medium text-foreground/85">Task report</span>
+          {link && link.taskTitle !== file.name ? (
+            <span className="truncate">· {link.taskTitle}</span>
+          ) : null}
         </div>
         {parsed ? (
           <TextAction
@@ -43,14 +45,14 @@ export function TaskReportTabView(props: { readonly file: PreviewFile }) {
             data-testid="task-report-open-task"
             className="text-xs"
           >
-            <span>Open task</span>
+            <span>View task</span>
             <ArrowUpRightIcon className="size-3" />
           </TextAction>
         ) : null}
       </div>
 
       <article className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-        <div className="mx-auto max-w-2xl">
+        <div className="mx-auto max-w-2xl [&_table]:w-full [&_table]:border-collapse [&_td]:align-top [&_td]:break-normal [&_td:nth-child(2)]:whitespace-nowrap [&_th]:whitespace-nowrap">
           {file.content.trim() ? (
             <BotMessageContent text={file.content} className="text-sm leading-6" />
           ) : (

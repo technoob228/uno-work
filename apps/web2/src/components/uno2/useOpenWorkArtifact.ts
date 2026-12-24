@@ -8,8 +8,8 @@
  *
  * @module components/uno2/useOpenWorkArtifact
  */
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useCallback, useContext } from "react";
 
 import { botErrorText } from "../../uno2/botErrorText";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
@@ -35,7 +35,7 @@ import { absoluteUrl, openExternal } from "./usePanelOpener";
 
 export function useOpenWorkArtifact() {
   const pane = useOptionalPreviewPane();
-  const queryClient = useQueryClient();
+  const queryClient = useContext(QueryClientContext);
   const linkTabToTask = useBotWorkPanelStore((s) => s.linkTabToTask);
   const setView = useBotWorkPanelStore((s) => s.setView);
   const closeReview = useBotReviewPanelStore((s) => s.closeReview);
@@ -52,11 +52,13 @@ export function useOpenWorkArtifact() {
       if (meta) linkTabToTask(tabId, meta);
 
       try {
-        const doc = await queryClient.fetchQuery({
-          queryKey: uno2QueryKeys.botDoc(botId, docId),
-          queryFn: () => getSharedFluidBotsClient().getDoc(botId, docId),
-          staleTime: 10_000,
-        });
+        const doc = queryClient
+          ? await queryClient.fetchQuery({
+              queryKey: uno2QueryKeys.botDoc(botId, docId),
+              queryFn: () => getSharedFluidBotsClient().getDoc(botId, docId),
+              staleTime: 10_000,
+            })
+          : await getSharedFluidBotsClient().getDoc(botId, docId);
         closeReview();
         pane.openFileForTarget(target, "chat", makeBotDocFile(doc), "person");
         setView(botId, "tab");

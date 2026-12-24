@@ -2,19 +2,19 @@
  * Task detail view inside the right panel's Tasks tab (Variant B).
  *
  * First screen (П4, П11, П20, П21):
- * - Headline / outcome summary
+ * - Headline / outcome summary + integrated "Read report" action when `report` exists
  * - Grouped/direct "Needs you" card (with `detail` + action) or calm "Waiting" card
  * - Prominent 1-click Deliverables (`PR`, `Report`, `Site`, `File`, `Image`)
- * - 1-click "Open report" into a sibling tab when `report` exists
  * - NO steps, NO duration/attempts clutter, NO "Try again" on the first screen
+ * - Unified bottom dock: single sleek PanelComposer (Accept / Stop live cleanly in top bar)
  *
  * Details (П19, collapsed by default):
  * - Runs & resources: models, subscriptions, computers, parts, duration, tokens & cost (never `$0`)
- * - Original request, earlier attempts, step trace, and subtle secondary actions
+ * - Original request, earlier attempts, optional command trace, and subtle secondary actions
  *
  * @module components/uno2/TaskPage
  */
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -37,9 +37,8 @@ import {
   SparklesIcon,
   SquareIcon,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 
-import { cn } from "../../lib/utils";
 import { saveBotArtifactFile, useBotArtifactImageSrc } from "../../uno2/botArtifactImage";
 import { formatRelativeTime } from "../../uno2/botSchedules.logic";
 import { useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
@@ -48,9 +47,12 @@ import { NO_QUESTION } from "../../uno2/questionNumber";
 import {
   canAccept,
   fileLabel,
+  hasProof,
+  linkLabel,
   outcomeLabel,
   resultLead,
   type TaskAppGroup,
+  type TaskOutcome,
   taskOutcome,
   taskTitle,
   textStart,
@@ -89,6 +91,7 @@ import { openExternal } from "./usePanelOpener";
 import { attempt, useTaskPageActions } from "./useTaskApp";
 
 const NOTE_CHARS = 320;
+const LINKS_SHOWN = 3;
 
 function Quiet(props: { readonly children: ReactNode }) {
   return <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">{props.children}</p>;
@@ -149,6 +152,61 @@ function ResultVideo(props: { readonly url: string }) {
   );
 }
 
+/** Legacy research sources list inside OutcomeBlock when no structured deliverables exist. */
+function ResearchLinks(props: {
+  readonly outcome: TaskOutcome;
+  readonly onOpenItem: (item: TaskResultItem) => void;
+}) {
+  const { links, names, state } = props.outcome;
+  const [open, setOpen] = useState(false);
+  if (links.length === 0) return null;
+  const folds = links.length > LINKS_SHOWN && state !== "ready";
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <div className="flex flex-col gap-1.5">
+      {folds ? (
+        <div>
+          <TextAction
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+            data-testid="task-sources-toggle"
+          >
+            <Chevron />
+            Sources · {links.length}
+          </TextAction>
+        </div>
+      ) : null}
+      {(folds && !open ? [] : links).map((url) => {
+        const name = names[url];
+        return (
+          <button
+            key={url}
+            type="button"
+            data-testid="task-proof-link"
+            onClick={() =>
+              props.onOpenItem({ kind: "page", url, name: name ?? linkLabel(url), fileName: "" })
+            }
+            className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border border-border/70 bg-muted/35 px-3 py-2 text-left transition-colors hover:bg-muted/70"
+          >
+            <GlobeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-medium text-foreground">
+                {name ?? linkLabel(url)}
+              </span>
+              {name ? (
+                <span className="block truncate text-xs text-muted-foreground">
+                  {linkLabel(url)}
+                </span>
+              ) : null}
+            </span>
+            <span className="shrink-0 text-xs font-medium text-muted-foreground">Open</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function scrollToChatCard(cardId: string) {
   if (typeof document === "undefined") return;
   const el =
@@ -165,11 +223,12 @@ function NeedsYouBlock(props: {
   readonly group: TaskAppGroup;
   readonly onAnswered: () => void;
 }) {
+  const queryClient = useContext(QueryClientContext);
   const { group } = props;
   const { bot, task } = group;
   const need = effectiveNeedsYou(task);
   const actions = useTaskPageActions(group);
-  const { sendMessage } = useBotMutations();
+  const mutations = queryClient ? useBotMutations() : null;
   const markResolved = useBotWorkPanelStore((s) => s.markNeedsYouResolved);
   const [busy, setBusy] = useState(false);
 
@@ -178,9 +237,10 @@ function NeedsYouBlock(props: {
   const action = need.action;
 
   const pressCard = async (cardId: string, value: string, allow: boolean) => {
+    if (!mutations) return;
     setBusy(true);
     const ok = await attempt("Couldn't send response", () =>
-      sendMessage.mutateAsync({ botId: bot.id, input: { text: value, card_id: cardId } }),
+      mutations.sendMessage.mutateAsync({ botId: bot.id, input: { text: value, card_id: cardId } }),
     );
     setBusy(false);
     if (ok && allow) {
@@ -288,16 +348,11 @@ function WaitingBlock(props: { readonly task: BotTask }) {
 }
 
 function DeliverablesSection(props: {
-  readonly botId: string;
-  readonly task: BotTask;
   readonly deliverables: readonly ResolvedDeliverable[];
-  readonly hasReport: boolean;
-  readonly reportTitle: string | null;
   readonly onOpenDeliverable: (item: ResolvedDeliverable) => void;
-  readonly onOpenReport: () => void;
 }) {
-  const { deliverables, hasReport, reportTitle } = props;
-  if (deliverables.length === 0 && !hasReport) return null;
+  const { deliverables } = props;
+  if (deliverables.length === 0) return null;
 
   return (
     <section aria-label="Deliverables" data-testid="task-deliverables" className="flex flex-col gap-2">
@@ -305,31 +360,9 @@ function DeliverablesSection(props: {
         <h4 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
           Deliverables
         </h4>
-        <span className="text-[11px] tabular-nums text-muted-foreground">
-          {deliverables.length + (hasReport ? 1 : 0)}
-        </span>
+        <span className="text-[11px] tabular-nums text-muted-foreground">{deliverables.length}</span>
       </div>
       <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border/60">
-        {hasReport ? (
-          <button
-            type="button"
-            data-testid="task-open-report-row"
-            onClick={props.onOpenReport}
-            className="flex w-full min-w-0 cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/50"
-          >
-            <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-background text-foreground/80">
-              <FileTextIcon className="size-3.5" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-foreground">
-                {reportTitle ?? "Task report"}
-              </span>
-              <span className="block text-[11px] text-muted-foreground">Report · Opens in tab</span>
-            </span>
-            <span className="shrink-0 text-xs font-medium text-muted-foreground">Open</span>
-          </button>
-        ) : null}
-
         {deliverables.map((item) => {
           const openable = Boolean(item.docId || item.url);
           return (
@@ -350,16 +383,16 @@ function DeliverablesSection(props: {
                 </span>
                 <span className="block truncate text-[11px] text-muted-foreground">
                   {item.kindLabel}
-                  {item.external ? " · Opens in browser" : item.docId || item.url ? " · Opens in tab" : ""}
+                  {item.external
+                    ? " · Opens in browser"
+                    : item.docId || item.url
+                      ? " · Opens in tab"
+                      : ""}
                 </span>
               </span>
               {openable ? (
                 <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-                  {item.external ? (
-                    <ArrowUpRightIcon className="size-3.5" />
-                  ) : (
-                    "Open"
-                  )}
+                  {item.external ? <ArrowUpRightIcon className="size-3.5" /> : "Open"}
                 </span>
               ) : null}
             </button>
@@ -439,21 +472,19 @@ function DetailsPart(props: { readonly title: string; readonly children: ReactNo
   );
 }
 
-function Details(props: {
+function DetailsBodyWithQuery(props: {
   readonly group: TaskAppGroup;
   readonly onRetry: () => void;
   readonly onClose: () => void;
   readonly busy: boolean;
 }) {
   const { task, bot, attempts, parts, outcome } = props.group;
-  const [open, setOpen] = useState(false);
   const computers = useConnectedComputers();
+  const [showTrace, setShowTrace] = useState((task.runs?.length ?? 0) === 0);
 
-  // Fetch full task detail on demand when Details opens (gets complete `runs[]` and `usage_summary`).
   const fullQuery = useQuery({
     queryKey: ["uno2", "bots", bot.id, "task-detail", task.id],
     queryFn: () => getSharedFluidBotsClient().getTask(bot.id, task.id),
-    enabled: open,
     staleTime: 10_000,
     retry: 0,
   });
@@ -469,10 +500,155 @@ function Details(props: {
   const tokensIn = formatTokenCount(summary.totalTokensIn);
   const tokensOut = formatTokenCount(summary.totalTokensOut);
   const totalCost = formatUsageCost(summary.totalCostUsd);
-  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   const single = parts.length === 0;
   const canRetryInDetails =
-    single && !task.closed_at && !effectiveNeedsYou(task) && (outcome.state === "failed" || outcome.state === "no_proof");
+    single &&
+    !task.closed_at &&
+    !effectiveNeedsYou(task) &&
+    (outcome.state === "failed" || outcome.state === "no_proof");
+
+  return (
+    <div className="mt-3 flex flex-col gap-4" data-testid="task-details">
+      {/* P19: Models, Computers, Parts & Resource Usage */}
+      <DetailsPart title="Models, computers & usage">
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="grid grid-cols-2 gap-2.5 border-b border-border/60 bg-muted/25 px-3 py-2.5 text-xs">
+            <div>
+              <span className="block text-[10.5px] text-muted-foreground">Models</span>
+              <span className="mt-0.5 block font-medium text-foreground">
+                {summary.models.length > 0 ? summary.models.join(", ") : "Not recorded"}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[10.5px] text-muted-foreground">Computers</span>
+              <span className="mt-0.5 block font-medium text-foreground">
+                {summary.computers.length > 0
+                  ? summary.computers.map((c) => `${c.name} (${c.kind})`).join(", ")
+                  : "No computer commands"}
+              </span>
+            </div>
+            {tokensIn || tokensOut || totalCost || summary.usedSubscription ? (
+              <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-border/50 pt-2 text-[11.5px] text-muted-foreground">
+                {tokensIn || tokensOut ? (
+                  <span className="tabular-nums">
+                    Tokens: {tokensIn ?? "0"} in · {tokensOut ?? "0"} out
+                  </span>
+                ) : null}
+                {totalCost ? (
+                  <span className="font-medium tabular-nums text-foreground">Spend: {totalCost}</span>
+                ) : summary.usedSubscription ? (
+                  <span>Covered by subscription</span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {runs.length > 0 ? (
+            <ul className="divide-y divide-border/60" data-testid="task-runs-list">
+              {runs.map((run) => (
+                <RunRow key={run.id} run={run} />
+              ))}
+            </ul>
+          ) : (
+            <p className="px-3 py-2.5 text-xs text-muted-foreground">
+              No individual run records reported yet.
+            </p>
+          )}
+        </div>
+      </DetailsPart>
+
+      {asked ? (
+        <DetailsPart title="Original request">
+          <p className="text-[13px] whitespace-pre-wrap break-words text-foreground/90">{asked}</p>
+        </DetailsPart>
+      ) : null}
+
+      {attempts.length > 0 ? (
+        <DetailsPart title="Earlier attempts">
+          <ul className="flex flex-col gap-1.5" data-testid="task-attempts">
+            {attempts.map((earlier) => {
+              const before = taskOutcome(earlier);
+              return (
+                <li key={earlier.id} className="text-xs break-words text-foreground/85">
+                  <span className="text-muted-foreground">
+                    {outcomeLabel(before, true)} · {formatRelativeTime(earlier.updated_at)}
+                  </span>
+                  {before.text ? (
+                    <span className="mt-0.5 block line-clamp-2">{before.text}</span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </DetailsPart>
+      ) : null}
+
+      {parts.length === 0 ? (
+        <div>
+          <TextAction
+            aria-expanded={showTrace}
+            onClick={() => setShowTrace((v) => !v)}
+            className="text-[11px] uppercase tracking-wider"
+          >
+            {showTrace ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            Command log
+          </TextAction>
+          {showTrace ? (
+            <div className="mt-2">
+              <TaskTraceTimeline
+                botId={bot.id}
+                taskId={task.id}
+                active={task.status === "running" || task.status === "queued"}
+                computers={computers}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {canRetryInDetails || (!task.closed_at && outcome.state === "failed") ? (
+        <div className="flex items-center gap-2 border-t border-border/60 pt-2.5">
+          {canRetryInDetails ? (
+            <QuietButton
+              disabled={props.busy}
+              onClick={props.onRetry}
+              data-testid="task-retry-details"
+              className="h-7 px-2.5 text-xs"
+            >
+              <RotateCwIcon className="size-3" />
+              Run again
+            </QuietButton>
+          ) : null}
+          {!task.closed_at ? (
+            <TextAction
+              disabled={props.busy}
+              onClick={props.onClose}
+              data-testid="task-drop"
+              className="px-1.5 text-xs"
+            >
+              Dismiss task
+            </TextAction>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Details(props: {
+  readonly group: TaskAppGroup;
+  readonly onRetry: () => void;
+  readonly onClose: () => void;
+  readonly busy: boolean;
+}) {
+  const queryClient = useContext(QueryClientContext);
+  const { task } = props.group;
+  const [open, setOpen] = useState(false);
+  const summary = useMemo(
+    () => summarizeRuns(task.runs, task.usage_summary),
+    [task.runs, task.usage_summary],
+  );
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
 
   return (
     <section className="border-t border-border/60 pt-3">
@@ -483,130 +659,11 @@ function Details(props: {
       >
         <Chevron />
         Details
-        {runs.length > 0 ? (
-          <span className="font-normal text-muted-foreground">
-            · {summary.models.join(", ") || `${runs.length} runs`}
-          </span>
+        {summary.models.length > 0 ? (
+          <span className="font-normal text-muted-foreground">· {summary.models.join(", ")}</span>
         ) : null}
       </TextAction>
-      {open ? (
-        <div className="mt-3 flex flex-col gap-4" data-testid="task-details">
-          {/* P19: Models, Computers, Parts & Resource Usage */}
-          <DetailsPart title="Models, computers & usage">
-            <div className="overflow-hidden rounded-xl border border-border bg-card">
-              <div className="grid grid-cols-2 gap-2.5 border-b border-border/60 bg-muted/25 px-3 py-2.5 text-xs">
-                <div>
-                  <span className="block text-[10.5px] text-muted-foreground">Models</span>
-                  <span className="mt-0.5 block font-medium text-foreground">
-                    {summary.models.length > 0 ? summary.models.join(", ") : "—"}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[10.5px] text-muted-foreground">Computers</span>
-                  <span className="mt-0.5 block font-medium text-foreground">
-                    {summary.computers.length > 0
-                      ? summary.computers.map((c) => `${c.name} (${c.kind})`).join(", ")
-                      : "No computer commands"}
-                  </span>
-                </div>
-                {tokensIn || tokensOut || totalCost || summary.usedSubscription ? (
-                  <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-border/50 pt-2 text-[11.5px] text-muted-foreground">
-                    {tokensIn || tokensOut ? (
-                      <span className="tabular-nums">
-                        Tokens: {tokensIn ?? "0"} in · {tokensOut ?? "0"} out
-                      </span>
-                    ) : null}
-                    {totalCost ? (
-                      <span className="font-medium tabular-nums text-foreground">
-                        Spend: {totalCost}
-                      </span>
-                    ) : summary.usedSubscription ? (
-                      <span>Covered by subscription</span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              {runs.length > 0 ? (
-                <ul className="divide-y divide-border/60" data-testid="task-runs-list">
-                  {runs.map((run) => (
-                    <RunRow key={run.id} run={run} />
-                  ))}
-                </ul>
-              ) : (
-                <p className="px-3 py-2.5 text-xs text-muted-foreground">
-                  No individual run records reported yet.
-                </p>
-              )}
-            </div>
-          </DetailsPart>
-
-          {asked ? (
-            <DetailsPart title="Original request">
-              <p className="text-[13px] whitespace-pre-wrap break-words text-foreground/90">
-                {asked}
-              </p>
-            </DetailsPart>
-          ) : null}
-
-          {attempts.length > 0 ? (
-            <DetailsPart title="Earlier attempts">
-              <ul className="flex flex-col gap-1.5" data-testid="task-attempts">
-                {attempts.map((earlier) => {
-                  const before = taskOutcome(earlier);
-                  return (
-                    <li key={earlier.id} className="text-xs break-words text-foreground/85">
-                      <span className="text-muted-foreground">
-                        {outcomeLabel(before, true)} · {formatRelativeTime(earlier.updated_at)}
-                      </span>
-                      {before.text ? (
-                        <span className="mt-0.5 block line-clamp-2">{before.text}</span>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            </DetailsPart>
-          ) : null}
-
-          {parts.length === 0 ? (
-            <DetailsPart title="Execution trace">
-              <TaskTraceTimeline
-                botId={bot.id}
-                taskId={task.id}
-                active={task.status === "running" || task.status === "queued"}
-                computers={computers}
-              />
-            </DetailsPart>
-          ) : null}
-
-          {canRetryInDetails || (!task.closed_at && outcome.state === "failed") ? (
-            <div className="flex items-center gap-2 border-t border-border/60 pt-2.5">
-              {canRetryInDetails ? (
-                <QuietButton
-                  disabled={props.busy}
-                  onClick={props.onRetry}
-                  data-testid="task-retry-details"
-                  className="h-7 px-2.5 text-xs"
-                >
-                  <RotateCwIcon className="size-3" />
-                  Run again
-                </QuietButton>
-              ) : null}
-              {!task.closed_at ? (
-                <TextAction
-                  disabled={props.busy}
-                  onClick={props.onClose}
-                  data-testid="task-drop"
-                  className="px-1.5 text-xs"
-                >
-                  Dismiss task
-                </TextAction>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {open && queryClient ? <DetailsBodyWithQuery {...props} /> : null}
     </section>
   );
 }
@@ -691,6 +748,11 @@ export function TaskPage(props: {
   const [viewing, setViewing] = useState<TaskResultItem | null>(null);
   const actions = useTaskPageActions(group);
   const { openDeliverable, openTaskReport } = useOpenWorkArtifact();
+  const setActiveTaskTitle = useBotWorkPanelStore((s) => s.setActiveTaskTitle);
+
+  useEffect(() => {
+    setActiveTaskTitle(bot.id, title);
+  }, [bot.id, setActiveTaskTitle, title]);
 
   const projects = useMemo(
     () => [...new Set([task.project ?? "", ...bot.projects])].filter(Boolean),
@@ -700,13 +762,19 @@ export function TaskPage(props: {
   const ws = workstreamOf(task);
   const statusInfo = workTaskStatusLabel(group);
   const liveModel = activeModelOf(task) ?? latestModelOf(task);
-  const deliverables = useMemo(() => resolveDeliverables(group), [group]);
+  const hasStructuredDeliverables = (task.deliverables?.length ?? 0) > 0;
+  const isResearchAnswer = !hasStructuredDeliverables && (task.only_looked || outcome.state === "answered");
+  const deliverables = useMemo(
+    () => (isResearchAnswer ? [] : resolveDeliverables(group)),
+    [group, isResearchAnswer],
+  );
   const hasReport = Boolean(resolveTaskReport(task.report) || task.report);
   const need = effectiveNeedsYou(task);
   const acceptable = canAccept(group);
 
   const summaryText = task.headline?.trim() || outcome.text || "";
   const { lead, rest } = resultLead(summaryText);
+  const made = hasStructuredDeliverables || hasProof({ ...outcome, links: [] });
 
   const panelContext: BotActivePanelContext = useMemo(
     () => ({
@@ -719,7 +787,7 @@ export function TaskPage(props: {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="task-page">
-      {/* Compact breadcrumb header */}
+      {/* Compact breadcrumb header + calm primary task action */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2">
         {viewing ? (
           <>
@@ -756,16 +824,41 @@ export function TaskPage(props: {
                 </span>
               ) : null}
             </div>
-            {hasReport ? (
-              <QuietButton
-                onClick={() => void openTaskReport(bot.id, task)}
-                data-testid="task-open-report-btn"
-                className="h-7 px-2.5 text-xs"
-              >
-                <FileTextIcon className="size-3" />
-                Open report
-              </QuietButton>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-1.5" data-testid="task-decision">
+              {acceptable ? (
+                <>
+                  <TextAction
+                    disabled={actions.busy}
+                    onClick={() =>
+                      void props.onPark(props.later === null).then((ok) => ok && props.onBack())
+                    }
+                    data-testid="task-later"
+                    className="px-1.5 text-xs"
+                  >
+                    {props.later === "parked" ? "Active" : "Later"}
+                  </TextAction>
+                  <PrimaryButton
+                    disabled={actions.busy}
+                    onClick={() => void actions.close().then((ok) => ok && props.onBack())}
+                    data-testid="task-accept"
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    <CheckIcon className="size-3" />
+                    Accept
+                  </PrimaryButton>
+                </>
+              ) : outcome.state === "working" ? (
+                <QuietButton
+                  disabled={actions.busy}
+                  onClick={() => void actions.stop().then((ok) => ok && props.onBack())}
+                  data-testid="task-stop"
+                  className="h-7 px-2.5 text-xs"
+                >
+                  <SquareIcon className="size-3" />
+                  Stop
+                </QuietButton>
+              ) : null}
+            </div>
           </>
         )}
       </div>
@@ -813,8 +906,14 @@ export function TaskPage(props: {
                 <WaitingBlock task={task} />
               )}
 
-              {/* Outcome headline & summary */}
-              {!need && (lead || rest || outcome.images.length > 0 || outcome.videos.length > 0) ? (
+              {/* Outcome headline, summary, and integrated Report opener */}
+              {!need &&
+              (lead ||
+                rest ||
+                hasReport ||
+                outcome.images.length > 0 ||
+                outcome.videos.length > 0 ||
+                (isResearchAnswer && outcome.links.length > 0)) ? (
                 <section
                   aria-label="Outcome"
                   data-testid="task-outcome"
@@ -828,7 +927,9 @@ export function TaskPage(props: {
                       />
                     </div>
                   ) : null}
-                  {rest ? <Words text={rest} chars={NOTE_CHARS} /> : null}
+                  {rest ? (
+                    <Words text={rest} chars={made ? NOTE_CHARS : Number.POSITIVE_INFINITY} />
+                  ) : null}
                   {outcome.images.map((src) => (
                     <div key={src} data-testid="task-proof-image" className="-my-1">
                       <BotInlineArtifactImage src={src} alt="Task artifact" />
@@ -837,6 +938,29 @@ export function TaskPage(props: {
                   {outcome.videos.map((url) => (
                     <ResultVideo key={url} url={url} />
                   ))}
+                  {isResearchAnswer ? (
+                    <ResearchLinks outcome={outcome} onOpenItem={setViewing} />
+                  ) : null}
+                  {hasReport ? (
+                    <div className="border-t border-border/60 pt-2.5">
+                      <button
+                        type="button"
+                        data-testid="task-open-report-btn"
+                        onClick={() => void openTaskReport(bot.id, task)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2 text-left transition-colors hover:bg-muted/70"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate text-[13px] font-medium text-foreground">
+                            {task.report?.title || "Read full report"}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                          Open in tab
+                        </span>
+                      </button>
+                    </div>
+                  ) : null}
                 </section>
               ) : !need && !task.waiting && outcome.state === "working" ? (
                 <section
@@ -848,15 +972,10 @@ export function TaskPage(props: {
                 </section>
               ) : null}
 
-              {/* Prominent 1-click Deliverables + Report */}
+              {/* Prominent 1-click Deliverables */}
               <DeliverablesSection
-                botId={bot.id}
-                task={task}
                 deliverables={deliverables}
-                hasReport={hasReport}
-                reportTitle={task.report?.title ?? null}
                 onOpenDeliverable={(item) => void openDeliverable(bot.id, task, item)}
-                onOpenReport={() => void openTaskReport(bot.id, task)}
               />
 
               {/* Parallel workers (burst) */}
@@ -876,45 +995,7 @@ export function TaskPage(props: {
         </div>
       )}
 
-      {/* Calm primary action bar (Accept / Stop) + Contextual Panel Composer */}
-      {acceptable || outcome.state === "working" ? (
-        <div
-          className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2"
-          data-testid="task-decision"
-        >
-          {acceptable ? (
-            <div className="flex items-center gap-2">
-              <PrimaryButton
-                disabled={actions.busy}
-                onClick={() => void actions.close().then((ok) => ok && props.onBack())}
-                data-testid="task-accept"
-                className="h-7 px-2.5 text-xs"
-              >
-                <CheckIcon className="size-3" />
-                Accept
-              </PrimaryButton>
-              <TextAction
-                disabled={actions.busy}
-                onClick={() => void props.onPark(props.later === null).then((ok) => ok && props.onBack())}
-                data-testid="task-later"
-              >
-                {props.later === "parked" ? "Back to active" : "Later"}
-              </TextAction>
-            </div>
-          ) : (
-            <QuietButton
-              disabled={actions.busy}
-              onClick={() => void actions.stop().then((ok) => ok && props.onBack())}
-              data-testid="task-stop"
-              className="h-7 px-2.5 text-xs"
-            >
-              <SquareIcon className="size-3" />
-              Stop
-            </QuietButton>
-          )}
-        </div>
-      ) : null}
-
+      {/* Single grounded contextual composer at the bottom */}
       <PanelComposer
         botId={bot.id}
         botName={bot.name}
@@ -924,19 +1005,19 @@ export function TaskPage(props: {
             ? "Write your answer…"
             : `Write to ${bot.name} about “${title}”…`
         }
-        onCustomSend={
-          need?.action?.type === "answer"
-            ? async (text) => {
+        {...(need?.action?.type === "answer"
+          ? {
+              onCustomSend: async (text) => {
                 const sent = await actions.tell(
                   text,
                   need.action && need.action.type === "answer"
-                    ? (need.action.question_id ?? task.question_id)
+                    ? (need.action.question_id ?? task.question_id ?? NO_QUESTION)
                     : NO_QUESTION,
                 );
                 return sent === "sent";
-              }
-            : undefined
-        }
+              },
+            }
+          : {})}
         onSent={() => setViewing(null)}
       />
     </div>

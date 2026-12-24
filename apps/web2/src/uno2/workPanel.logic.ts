@@ -149,10 +149,12 @@ export interface WorkstreamSection {
 
 function taskStatePriority(group: TaskAppGroup): number {
   const { task, outcome } = group;
-  if (effectiveNeedsYou(task)) return 0;
-  if (task.status === "running" && !task.waiting) return 1;
+  // Active running work and ready deliverables come first inside workstreams;
+  // shared permission blockers are already surfaced in the top "Needs you" card.
+  if (task.status === "running" && !task.waiting) return 0;
+  if (outcome.state === "ready" && !task.closed_at) return 1;
   if (task.waiting) return 2;
-  if (outcome.state === "ready" && !task.closed_at) return 3;
+  if (effectiveNeedsYou(task)) return 3;
   if (task.status === "queued") return 4;
   if (outcome.state === "failed" && !task.closed_at) return 5;
   return 6;
@@ -256,7 +258,14 @@ export function taskHeadline(group: TaskAppGroup): string | null {
   const { task, outcome } = group;
   if (task.waiting?.text.trim()) return task.waiting.text.trim();
   const need = effectiveNeedsYou(task);
-  if (need?.text.trim()) return need.text.trim();
+  if (need) {
+    // Avoid repeating the same full permission prompt across every blocked row
+    // when the shared Needs you block already explains it on top.
+    if (need.kind === "access") return "Waiting for computer permission";
+    if (need.kind === "sign_in") return "Waiting for sign-in";
+    if (need.kind === "computer") return "Waiting for computer connection";
+    return need.text.trim();
+  }
   if (task.headline?.trim()) return task.headline.trim();
   return plainHumanTaskLine(outcome.text ?? undefined) ?? null;
 }

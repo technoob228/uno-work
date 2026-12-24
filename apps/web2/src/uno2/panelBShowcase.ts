@@ -30,7 +30,7 @@ export function activePanelBShowcase(): PanelBShowcaseMode | null {
   return null;
 }
 
-const PRICING_REPORT_MD = `# Pricing Page — What Changed
+const PRICING_REPORT_MD = `# Pricing Page: What Changed
 
 Updated the storefront pricing page for holiday pre-orders and seasonal boxes.
 
@@ -206,7 +206,7 @@ export function buildShowcaseTasks(mode: PanelBShowcaseMode, resolvedIds: Readon
         },
       ],
       report: {
-        title: "Holiday pricing page — Report",
+        title: "Holiday pricing report",
         text: PRICING_REPORT_MD,
         updated_at: ago(16),
       },
@@ -255,7 +255,7 @@ export function buildShowcaseTasks(mode: PanelBShowcaseMode, resolvedIds: Readon
       summary: "Waiting for plan reset",
       waiting: {
         reason: "limit",
-        text: "Claude limit reached — resumes automatically at 19:00",
+        text: "Claude limit reached · resumes automatically at 19:00",
         until: new Date(now + 42 * 60_000).toISOString(),
       },
       runs_total: 1,

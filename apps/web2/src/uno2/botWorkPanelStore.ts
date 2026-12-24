@@ -47,12 +47,15 @@ interface BotWorkPanelStoreState {
   readonly tabTaskLinkById: Readonly<Record<string, TabTaskLink>>;
   readonly typingInPanelByBot: Readonly<Record<string, boolean>>;
   readonly pendingNoticeByBot: Readonly<Record<string, PendingAgentTabNotice | null>>;
+  /** Title of the currently open task per bot (for composer context). */
+  readonly activeTaskTitleByBot: Readonly<Record<string, string>>;
   /** Resolved `needs_you.id` keys for immediate optimistic UI feedback. */
   readonly resolvedNeedsYouIds: Readonly<Record<string, boolean>>;
   readonly setView: (botId: string, view: BotPanelView) => void;
   readonly linkTabToTask: (tabId: string, link: TabTaskLink) => void;
   readonly setTypingInPanel: (botId: string, typing: boolean) => void;
   readonly setPendingNotice: (botId: string, notice: PendingAgentTabNotice | null) => void;
+  readonly setActiveTaskTitle: (botId: string, title: string) => void;
   readonly markNeedsYouResolved: (key: string, resolved: boolean) => void;
   readonly reset: () => void;
 }
@@ -62,6 +65,7 @@ export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
   tabTaskLinkById: {},
   typingInPanelByBot: {},
   pendingNoticeByBot: {},
+  activeTaskTitleByBot: {},
   resolvedNeedsYouIds: {},
   setView: (botId, view) =>
     set((state) => ({
@@ -79,6 +83,10 @@ export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
     set((state) => ({
       pendingNoticeByBot: { ...state.pendingNoticeByBot, [botId]: notice },
     })),
+  setActiveTaskTitle: (botId, title) =>
+    set((state) => ({
+      activeTaskTitleByBot: { ...state.activeTaskTitleByBot, [botId]: title },
+    })),
   markNeedsYouResolved: (key, resolved) =>
     set((state) => ({
       resolvedNeedsYouIds: { ...state.resolvedNeedsYouIds, [key]: resolved },
@@ -89,6 +97,7 @@ export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
       tabTaskLinkById: {},
       typingInPanelByBot: {},
       pendingNoticeByBot: {},
+      activeTaskTitleByBot: {},
       resolvedNeedsYouIds: {},
     }),
 }));

@@ -36,6 +36,7 @@ import type {
   BotDocSummary,
   BotMessage,
   BotPanelAction,
+  BotTask,
 } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { isSafeDeliverableUrl, resolveTaskReport } from "../../uno2/workPanel.logic";
@@ -364,6 +365,7 @@ export function useBotWorkspacePanel(input: {
 
   const botPanelView = useBotWorkPanelStore((s) => (botId ? (s.viewByBot[botId] ?? "tasks") : "tasks"));
   const tabTaskLinks = useBotWorkPanelStore((s) => s.tabTaskLinkById);
+  const activeTaskTitle = useBotWorkPanelStore((s) => (botId ? s.activeTaskTitleByBot[botId] : undefined));
   const selectedReviewTask = useBotReviewPanelStore((s) => s.task);
 
   const inBotView = Boolean(target && pane?.currentChatThreadId === target.threadId);
@@ -408,10 +410,21 @@ export function useBotWorkspacePanel(input: {
     if (!open) return null;
     if (botPanelView === "tasks") {
       if (selectedReviewTask && selectedReviewTask.botId === botId) {
+        const cachedTasks = queryClient.getQueryData<readonly BotTask[]>(
+          uno2QueryKeys.botTasks(selectedReviewTask.botId),
+        );
+        const allTasksMap = queryClient.getQueriesData<Record<string, readonly BotTask[]>>({
+          queryKey: uno2QueryKeys.allBotTasks,
+        });
+        const fromBot = cachedTasks?.find((t) => t.id === selectedReviewTask.taskId);
+        const fromAll = allTasksMap
+          .flatMap(([, map]) => map?.[selectedReviewTask.botId] ?? [])
+          .find((t) => t.id === selectedReviewTask.taskId);
+        const resolvedTitle = activeTaskTitle || fromBot?.title || fromAll?.title || "Task";
         return {
           source: "task",
           task_id: selectedReviewTask.taskId,
-          title: "Open task",
+          title: resolvedTitle,
         };
       }
       return null;
@@ -442,11 +455,13 @@ export function useBotWorkspacePanel(input: {
     activeBufferEntry,
     activeBufferKey,
     activeTab,
+    activeTaskTitle,
     botId,
     botPanelView,
     cachedFileContent,
     detachedTabId,
     open,
+    queryClient,
     selectedReviewTask,
     tabTaskLinks,
   ]);
