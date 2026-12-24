@@ -33,8 +33,8 @@ export type AgentPanelDecision = "already_open" | "focus" | "notify";
 /**
  * Decides how to handle a newly arrived agent `panel_action`:
  * - `"already_open"`: that exact doc/tab/task is already visible in front of the person (refresh quietly, no banner).
- * - `"focus"`: panel is idle on the Tasks list (or closed) and nothing is being edited — open and focus it.
- * - `"notify"`: person is typing/editing or reading a different tab — open quietly in background and show an honest notice.
+ * - `"focus"`: the panel is closed or idle on the Tasks list and nothing is being edited: open and focus it.
+ * - `"notify"`: the person is typing, editing, or reading another tab or a task: open quietly in the background and offer it.
  */
 export function decideAgentPanelAction(state: {
   readonly panelOpen: boolean;
@@ -62,6 +62,10 @@ export function decideAgentPanelAction(state: {
     state.activeTaskId === state.incomingTaskId
   ) {
     return "already_open";
+  }
+  // A task's page is read like a tab is.
+  if (state.panelOpen && state.activeView === "tasks" && state.activeTaskId !== null) {
+    return "notify";
   }
   return shouldAutoFocusAgentTab({
     panelOpen: state.panelOpen,

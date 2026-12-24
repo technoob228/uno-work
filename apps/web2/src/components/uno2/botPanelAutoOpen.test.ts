@@ -90,7 +90,22 @@ describe("hasNewWorkspaceChange", () => {
   });
 });
 
-describe("Point 4: decideAgentPanelAction", () => {
+describe("what the bot opens by itself", () => {
+  it("waits as a notice while the person reads a task", () => {
+    expect(
+      decideAgentPanelAction({
+        panelOpen: true,
+        activeView: "tasks",
+        activeTabId: null,
+        activeTaskId: "t1",
+        incomingTabId: "botdoc:scout:doc_launch_plan",
+        incomingTaskId: "t2",
+        userTypingInPanel: false,
+        hasDirtyActiveEditor: false,
+      }),
+    ).toBe("notify");
+  });
+
   it("suppresses the notice when the incoming doc is already open in front of the person", () => {
     expect(
       decideAgentPanelAction({
