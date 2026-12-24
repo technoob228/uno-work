@@ -110,6 +110,11 @@ function asksOf(waiting: readonly TaskAppGroup[]): readonly Ask[] {
   return [...asks.values()];
 }
 
+/** Waits by itself, for a limit or a free computer: nobody has to do a thing. */
+const isPaused = ({ outcome, task, parts }: TaskAppGroup) =>
+  outcome.state === "working" && parts.length === 0 && taskWait(task) !== null;
+const isWorking = (group: TaskAppGroup) => group.outcome.state === "working" && !isPaused(group);
+
 const one = (groups: readonly TaskAppGroup[]) => (groups.length === 1 ? groups[0]!.task.id : null);
 
 /** `4 of 6 parts done` → `4 of 6 done`: the word costs the room of the name. */
@@ -122,9 +127,8 @@ export function describeTaskLine(
   results: readonly TaskAppGroup[] = [],
 ): TaskLine | null {
   const waiting = now.filter(({ outcome }) => outcome.state === "waiting");
-  const open = now.filter(({ outcome }) => outcome.state === "working");
-  const paused = open.filter(({ task, parts }) => parts.length === 0 && taskWait(task));
-  const working = open.filter((group) => !paused.includes(group));
+  const paused = now.filter(isPaused);
+  const working = now.filter(isWorking);
   const also = {
     failed: failures.length > 0 ? `${failures.length} didn't finish` : null,
     ready: results.length > 0 ? `${results.length} ready` : null,
@@ -210,6 +214,16 @@ export function describeTaskLine(
     more: others.length === 0 ? [reason!] : [],
     taskId: one(paused),
   };
+}
+
+/** The sign on the bot's face on top of the chat: the line's own news, else whether it is at work. */
+export function workFaceState(
+  now: readonly TaskAppGroup[],
+  line: TaskLine | null,
+): "rest" | "working" | "needs_you" | "done" {
+  if (line?.tone === "attention") return "needs_you";
+  if (line?.tone === "ready") return "done";
+  return now.some(isWorking) ? "working" : "rest";
 }
 
 // ── What the person has already looked at ────────────────────────────────────

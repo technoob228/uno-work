@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { findTaskGroup, groupTasks } from "../../uno2/taskApp.logic";
 import type { BotMessage, BotProfile, BotTask } from "../../uno2/types";
-import { botRows, endsWithoutWords } from "./botRows.logic";
+import { botRows, endsWithoutWords, rowGap } from "./botRows.logic";
 
 const AT = "2026-12-22T10:00:00Z";
 const bot = { id: "scout", name: "Scout" } as BotProfile;
@@ -95,5 +95,30 @@ describe("tasks that ended in silence", () => {
   it("old ones are history", () => {
     const old = said("system", "", { task_ids: ["words"], created_at: "2026-12-20T10:00:00Z" });
     expect(ends(old)).toEqual([]);
+  });
+});
+
+describe("the room between rows", () => {
+  it("keeps an answer by its question and sets the next question apart", () => {
+    const rows = botRows(
+      [
+        said("user", "How are the orders?"),
+        said("bot", "Six today."),
+        said("bot", "All of them are paid."),
+        said("user", "And tomorrow?"),
+        said("user", "Without the regulars"),
+      ],
+      groupOf,
+      taskById,
+    );
+    expect(rows.map(({ kind }, index) => rowGap(rows[index - 1]?.kind, kind))).toEqual([
+      "none",
+      "answer",
+      "more",
+      "question",
+      "answer",
+    ]);
+    expect(rowGap("bot", "caption")).toBe("aside");
+    expect(rowGap("caption", "bot")).toBe("aside");
   });
 });

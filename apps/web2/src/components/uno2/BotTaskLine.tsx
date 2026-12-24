@@ -4,6 +4,9 @@
  * the very task when the line names one. A failure and a result are news until
  * their row or their page has been on screen, however the panel was opened.
  *
+ * What the line says is worked out in `useTaskLine`: the bot's face on top of
+ * the chat shows the same (`workFaceState`).
+ *
  * @module components/uno2/BotTaskLine
  */
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
@@ -20,6 +23,7 @@ import {
   readSeen,
   rememberSeen,
   type TaskEnd,
+  type TaskLine,
   type TaskNews,
   type TasksOnScreen,
   untoldResults,
@@ -39,17 +43,15 @@ function useSeen(news: TaskNews, botId: string) {
 
 const NO_ENDS: readonly TaskEnd[] = [];
 
-export function BotTaskLine(props: {
+/** What there is to say of the bot's tasks now; null when nothing. */
+export function useTaskLine(props: {
   readonly botId: string;
   /** The bot's tasks in Now: the same rows its list shows. */
   readonly now: readonly TaskAppGroup[];
   /** Finished tasks the chat has no words about (`endsWithoutWords`). */
   readonly ends?: readonly TaskEnd[];
   readonly shown: TasksOnScreen;
-  readonly onOpen: () => void;
-  /** Opens the one task the line names; without it the list opens. */
-  readonly onOpenTask?: (taskId: string) => void;
-}) {
+}): TaskLine | null {
   const { botId, now, shown, ends = NO_ENDS } = props;
   const [seenFailed, rememberFailed] = useSeen("failed", botId);
   const [seenReady, rememberReady] = useSeen("ready", botId);
@@ -87,7 +89,16 @@ export function BotTaskLine(props: {
     return () => window.clearTimeout(timer);
   }, [nextAt]);
 
-  const line = describeTaskLine(now, failures, results);
+  return describeTaskLine(now, failures, results);
+}
+
+export function BotTaskLine(props: {
+  readonly line: TaskLine | null;
+  readonly onOpen: () => void;
+  /** Opens the one task the line names; without it the list opens. */
+  readonly onOpenTask?: (taskId: string) => void;
+}) {
+  const { line } = props;
   if (!line) return null;
   const { taskId } = line;
   const more = line.more.join(" · ");

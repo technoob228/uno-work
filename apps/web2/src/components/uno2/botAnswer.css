@@ -1,0 +1,395 @@
+/* A bot's chat: its own color, its living face and the type of its answers.
+   Outside of any layer, like the shared Markdown's rules (index.css), and one
+   class more specific than those, so the order of the files does not matter. */
+
+.bot-tone {
+  --bot-tone: var(--bot-tone-light, var(--primary));
+}
+
+.dark .bot-tone {
+  --bot-tone: var(--bot-tone-dark, var(--primary));
+}
+
+/* ── The face ─────────────────────────────────────────────────────────────── */
+
+.bot-face {
+  position: relative;
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+}
+
+.bot-face::before,
+.bot-face::after {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+/* Thinks: a ring that breathes. */
+.bot-face[data-state="thinking"]::before {
+  content: "";
+  inset: -0.1875rem;
+  border: 0.125rem solid var(--bot-tone);
+  animation: bot-face-breathe 1.9s ease-in-out infinite;
+}
+
+/* Writes: an arc that runs round the face. */
+.bot-face[data-state="writing"]::before {
+  content: "";
+  inset: -0.25rem;
+  background: conic-gradient(transparent 20%, var(--bot-tone));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 0.15rem), #000 calc(100% - 0.12rem));
+  animation: bot-face-turn 0.95s linear infinite;
+}
+
+/* Works on its own, the conversation is free: a dot goes round without a hurry. */
+.bot-face[data-state="working"]::before {
+  content: "";
+  inset: -0.1875rem;
+  border: 0.09375rem solid color-mix(in srgb, var(--bot-tone) 32%, transparent);
+}
+
+.bot-face[data-state="working"]::after {
+  content: "";
+  inset: -0.34375rem;
+  background: radial-gradient(
+    circle at 50% 0.21875rem,
+    var(--bot-tone) 0.15rem,
+    transparent 0.19rem
+  );
+  animation: bot-face-turn 3.4s linear infinite;
+}
+
+/* Needs the person, or has something ready: a mark that stays until it is seen. */
+.bot-face-mark {
+  position: absolute;
+  right: -0.125rem;
+  bottom: -0.125rem;
+  display: grid;
+  width: 0.625rem;
+  height: 0.625rem;
+  place-items: center;
+  border-radius: 9999px;
+  background: var(--warning);
+  box-shadow: 0 0 0 0.125rem var(--background);
+  animation: bot-face-mark 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bot-face[data-state="done"] .bot-face-mark {
+  width: 0.8125rem;
+  height: 0.8125rem;
+  background: var(--success-foreground);
+  color: var(--background);
+}
+
+.bot-face-mark > svg {
+  width: 0.5625rem;
+  height: 0.5625rem;
+}
+
+@keyframes bot-face-breathe {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes bot-face-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes bot-face-mark {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-face::before,
+  .bot-face::after,
+  .bot-face-mark {
+    animation: none !important;
+  }
+  .bot-face[data-state="thinking"]::before {
+    opacity: 0.6;
+  }
+}
+
+/* ── Where the bot begins to speak ────────────────────────────────────────── */
+
+.bot-turn {
+  position: relative;
+  min-height: 1.75rem;
+}
+
+/* No margin beside the text: the face and the name stand over the answer. */
+.bot-turn-face {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.bot-turn-name {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+@container bot-stream (min-width: 48rem) {
+  .bot-turn-face {
+    position: absolute;
+    top: -0.1rem;
+    left: -2.75rem;
+    margin: 0;
+  }
+  .bot-turn-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* ── The answer ───────────────────────────────────────────────────────────── */
+
+.bot-answer.chat-markdown {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+}
+
+.bot-answer.chat-markdown :is(p, ul, ol, blockquote, pre, table) {
+  margin: 0.8rem 0;
+}
+
+/* A heading belongs to what is under it: more air above than below. */
+.bot-answer.chat-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.5rem 0 0.4rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+}
+
+.bot-answer.chat-markdown h1 {
+  margin: 1.9rem 0 0.6rem;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+}
+
+.bot-answer.chat-markdown h2 {
+  margin: 1.75rem 0 0.5rem;
+  font-size: 1.0938rem;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.bot-answer.chat-markdown :is(h4, h5, h6) {
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+}
+
+.bot-answer.chat-markdown :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: 0;
+}
+
+.bot-answer.chat-markdown > :first-child {
+  margin-top: 0;
+}
+
+.bot-answer.chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+/* Lists: the dots and the numbers are in the bot's color. */
+.bot-answer.chat-markdown ul {
+  padding-left: 1.2rem;
+}
+
+.bot-answer.chat-markdown ol {
+  padding-left: 1.6rem;
+}
+
+.bot-answer.chat-markdown li {
+  padding-left: 0.15rem;
+}
+
+.bot-answer.chat-markdown li + li {
+  margin-top: 0.35rem;
+}
+
+.bot-answer.chat-markdown li::marker {
+  color: var(--bot-tone, currentColor);
+}
+
+.bot-answer.chat-markdown ol > li::marker {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-answer.chat-markdown li > :is(p, ul, ol) {
+  margin: 0.35rem 0;
+}
+
+.bot-answer.chat-markdown li > :first-child {
+  margin-top: 0;
+}
+
+.bot-answer.chat-markdown li > :last-child {
+  margin-bottom: 0;
+}
+
+.bot-answer.chat-markdown .contains-task-list {
+  padding-left: 0;
+  list-style: none;
+}
+
+.bot-answer.chat-markdown li .contains-task-list {
+  padding-left: 1.6rem;
+}
+
+.bot-answer.chat-markdown .task-list-item > input {
+  appearance: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0 0.5rem 0 0;
+  vertical-align: -0.15em;
+  border: 1.5px solid color-mix(in srgb, var(--foreground) 32%, transparent);
+  border-radius: 0.3rem;
+}
+
+.bot-answer.chat-markdown .task-list-item > input:checked {
+  border-color: transparent;
+  background: var(--bot-tone, var(--primary))
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 8.4 2.7 2.6L12 5.4'/%3E%3C/svg%3E")
+    center / 100% no-repeat;
+}
+
+.dark .bot-answer.chat-markdown .task-list-item > input:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23161616' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 8.4 2.7 2.6L12 5.4'/%3E%3C/svg%3E");
+}
+
+/* Somebody's words: a quiet field with a quote mark of the bot's color in it. */
+.bot-answer.chat-markdown blockquote {
+  position: relative;
+  border: 0;
+  border-radius: 0.75rem;
+  background: var(--muted);
+  padding: 0.75rem 1rem 0.75rem 2.625rem;
+  color: var(--foreground);
+}
+
+.bot-answer.chat-markdown blockquote::before {
+  content: "";
+  position: absolute;
+  top: 1rem;
+  left: 0.9375rem;
+  width: 1rem;
+  height: 1rem;
+  background: var(--bot-tone, currentColor);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2zM5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.bot-answer.chat-markdown blockquote > :first-child {
+  margin-top: 0;
+}
+
+.bot-answer.chat-markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.bot-answer.chat-markdown blockquote blockquote {
+  background: none;
+}
+
+/* Tables: one quiet frame, hairlines between the rows, figures in columns. */
+.bot-answer.chat-markdown .overflow-x-auto {
+  margin: 1rem 0;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  scrollbar-width: thin;
+}
+
+.bot-answer.chat-markdown
+  :is(h1, h2, h3, h4, h5, h6)
+  + :is(.overflow-x-auto, .chat-markdown-codeblock) {
+  margin-top: 0.65rem;
+}
+
+.bot-answer.chat-markdown table {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Words are not cut in the middle to make a table fit: it scrolls sideways instead. */
+.bot-answer.chat-markdown :is(th, td) {
+  padding: 0.55rem 0.9rem;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* Figures stand on the right, each in one line. */
+.bot-answer.chat-markdown td[style*="right"] {
+  white-space: nowrap;
+}
+
+.bot-answer.chat-markdown tr > :last-child {
+  padding-right: 0.9rem;
+}
+
+.bot-answer.chat-markdown th {
+  background: var(--muted);
+  font-size: 0.8125rem;
+  vertical-align: bottom;
+}
+
+.bot-answer.chat-markdown tbody td:first-child {
+  font-weight: 500;
+}
+
+@container bot-stream (max-width: 32rem) {
+  .bot-answer.chat-markdown :is(th, td),
+  .bot-answer.chat-markdown tr > :last-child {
+    padding-inline: 0.65rem;
+  }
+}
+
+/* Code */
+.bot-answer.chat-markdown pre {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.85rem 1rem;
+}
+
+.bot-answer.chat-markdown pre code {
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.bot-answer.chat-markdown .chat-markdown-codeblock {
+  margin: 1rem 0;
+}
+
+.bot-answer.chat-markdown .chat-markdown-codeblock pre {
+  margin: 0;
+}
+
+.bot-answer.chat-markdown hr {
+  margin: 1.5rem 0;
+  border-color: var(--border);
+}

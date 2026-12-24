@@ -9,6 +9,7 @@ import {
   readSeen,
   rememberSeen,
   untoldResults,
+  workFaceState,
 } from "./taskLine.logic";
 import { groupTasks } from "./taskApp.logic";
 import type { BotProfile, BotTask } from "./types";
@@ -193,5 +194,25 @@ describe("freshFailures", () => {
     expect([...readSeen("ready", "scout")]).toEqual([]);
     rememberSeen("ready", "scout", new Set(["a", "b"]), [], ["a"]);
     expect([...readSeen("ready", "scout")]).toEqual(["b"]);
+  });
+});
+
+describe("the bot's face on top of the chat", () => {
+  const face = (now: ReturnType<typeof rows>, failures = rows(), results = rows()) =>
+    workFaceState(now, describeTaskLine(now, failures, results));
+
+  it("says the same as the line: at work, needs the person, something is ready, at rest", () => {
+    const running = task("Build", "running");
+    expect(face(rows())).toBe("rest");
+    expect(face(rows(running))).toBe("working");
+    expect(face(rows(running, task("Rollout", "waiting_user")))).toBe("needs_you");
+    expect(face(rows(running), rows(task("Deploy", "failed")))).toBe("needs_you");
+    expect(face(rows(running), rows(), rows(ready("Price page")))).toBe("done");
+  });
+
+  it("is at rest while everything waits for a limit: the person has nothing to do", () => {
+    const waits = task("Build", "running", paused("Claude's limit, I go on at 18:00"));
+    expect(face(rows(waits))).toBe("rest");
+    expect(face(rows(waits, task("Rollout", "running")))).toBe("working");
   });
 });

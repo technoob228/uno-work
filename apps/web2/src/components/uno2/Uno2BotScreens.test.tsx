@@ -50,7 +50,7 @@ const { BotSettingsBody } = await import("./BotSettingsSheet");
 const { NEW_BOT_ACCESS, newBotAccess, NewBotForm } = await import("./BotDialogs");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
 const { TraceSteps, traceStepTitle } = await import("./BotTaskTrace");
-const { BotTaskLine } = await import("./BotTaskLine");
+const { BotTaskLine, useTaskLine } = await import("./BotTaskLine");
 const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./BotMemoryDrawer");
 const { BotMessageContent } = await import("./BotMessageContent");
 const { BotOnboardingSetupCard } = await import("./BotOnboardingSetupCard");
@@ -664,9 +664,13 @@ describe("Task bar and trace", () => {
   const line = (...tasks: BotTask[]) => {
     const groups = groupTasks([{ id: "scout", name: "Scout" } as BotProfile], { scout: tasks });
     const { now } = taskSections(groups, { now: Date.now() });
-    return renderToStaticMarkup(
-      <BotTaskLine botId="scout" now={now} shown={null} onOpen={() => undefined} />,
+    const Line = () => (
+      <BotTaskLine
+        line={useTaskLine({ botId: "scout", now, shown: null })}
+        onOpen={() => undefined}
+      />
     );
+    return renderToStaticMarkup(<Line />);
   };
 
   it("is one line: absent with nothing to say, faint while working, noticeable when a person is needed", () => {

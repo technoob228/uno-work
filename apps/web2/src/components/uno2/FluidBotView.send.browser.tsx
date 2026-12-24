@@ -135,6 +135,45 @@ describe("a sent message", () => {
     expect(answer.element().getBoundingClientRect().top).toBe(before.top);
   });
 
+  it("the answer comes where the bot's face already stands, and nothing moves when it lands", async () => {
+    const said = (seq: number, sender: BotMessage["sender"], text: string) =>
+      ({ id: `m${seq}`, seq, sender, text, created_at: "2026-12-22T01:00:00Z" }) as BotMessage;
+    let talk = [said(1, "bot", "A long answer")];
+    getStream.mockImplementation(async () => ({ messages: talk, active_tasks: [] }));
+    let write = (_: string) => {};
+    let finish = () => {};
+    sendMessage.mockImplementationOnce(
+      (_bot, input, options) =>
+        new Promise((resolve) => {
+          write = (words) => options?.onDelta?.(1, words);
+          finish = () => {
+            talk = [...talk, said(2, "user", input.text), said(3, "bot", "Sent to all of them.")];
+            resolve({ user_message: talk[1], reply: talk[2] } as never);
+          };
+        }),
+    );
+    const screen = await open();
+    await expect.element(screen.getByText("A long answer")).toBeVisible();
+    await userEvent.type(screen.getByTestId("bot-message-input"), "send the letter{Enter}");
+    const live = screen.getByTestId("bot-live-reply");
+    const face = live.getByTestId("bot-face");
+    const topOf = (element: Element) => element.getBoundingClientRect().top;
+    await expect.element(face).toHaveAttribute("data-state", "thinking");
+    const stood = topOf(face.element());
+
+    write("Sent to ");
+    await expect.element(face).toHaveAttribute("data-state", "writing");
+    expect(topOf(face.element())).toBe(stood);
+    const words = topOf(live.getByText("Sent to").element());
+
+    finish();
+    await expect.element(live).not.toBeInTheDocument();
+    const answer = screen.getByTestId("bot-message-m3");
+    await expect.element(answer.getByTestId("bot-face")).toHaveAttribute("data-state", "rest");
+    expect(topOf(answer.getByTestId("bot-face").element())).toBe(stood);
+    expect(topOf(answer.getByText("Sent to all of them.").element())).toBe(words);
+  });
+
   it("finished tasks leave the conversation alone, the line under the box tells, the end stays in view", async () => {
     const at = "2026-12-22T01:00:00Z";
     const said = (seq: number, text: string, more = {}) =>

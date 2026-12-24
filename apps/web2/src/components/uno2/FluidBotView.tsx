@@ -75,6 +75,7 @@ import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBot
 import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { findTaskGroup, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
+import { workFaceState } from "../../uno2/taskLine.logic";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import {
   getSharedFluidBotsClient,
@@ -129,18 +130,19 @@ import { BotComposer, StarterPrompts } from "./BotComposer";
 import { CreateBotDialog } from "./BotDialogs";
 import { type BotSettingsPart, BotSettingsSheet } from "./BotSettingsSheet";
 import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
-import { botRoleLine } from "./botProfile.logic";
+import { botFace, botRoleLine } from "./botProfile.logic";
 import { CREATE_BOT_CARD } from "./preparedBot.logic";
 import { ACCESS_CARD } from "./accessCard.logic";
 import { BotInterimStatusLine, resolveLiveReplyPresentation } from "./BotInterimStatus";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
+import { BotLivingFace, type BotSpeaker, botToneStyle } from "./BotLivingFace";
 import { MessageItem } from "./BotMessageItem";
 import { BotProjectsContext } from "./botProjectsContext";
-import { botRows, endsWithoutWords } from "./botRows.logic";
+import { botRows, endsWithoutWords, rowGap } from "./botRows.logic";
 import { BotSharedBoardPanel } from "./BotSharedBoardPanel";
-import { BotStreamRows } from "./BotStreamRows";
-import { BotTaskLine } from "./BotTaskLine";
+import { BotStreamRows, ROW_GAP } from "./BotStreamRows";
+import { BotTaskLine, useTaskLine } from "./BotTaskLine";
 import type { UnsentActions } from "./BotUserMessage";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import { SummonLiveVisualStrip } from "./SummonLiveVisualStrip";
@@ -325,6 +327,10 @@ export function FluidBotView(props: {
     return bots.find((bot) => bot.id === fallbackId) ?? null;
   }, [bots, props.botId]);
   const botId = activeBot?.id ?? null;
+  const speaker: BotSpeaker | null = useMemo(
+    () => (activeBot ? { name: activeBot.name, face: botFace(activeBot, bots) } : null),
+    [activeBot, bots],
+  );
 
   useEffect(() => {
     if (botId) writeLastBotId(botId);
@@ -1198,26 +1204,35 @@ export function FluidBotView(props: {
     polledInterim,
   });
   const showLiveSlot = (showLive || isThinking || polledInterim !== null) && Boolean(botId);
-  // Only the reply's own words go into the conversation. "Thinking" and what the
-  // bot is doing stand in the quiet line under the message box: coming and
-  // going in the conversation they moved the text being read.
+  const lastKind = rows.at(-1)?.kind;
+  const streamed = livePresentation.kind === "streamed" ? livePresentation.text : "";
+  // The place of the answer comes together with the person's line: the bot's
+  // face, and then the words beside it, so nothing in the conversation moves.
+  // "Thinking" and what the bot is doing are said in the quiet line under the
+  // message box: coming and going here they moved the text being read.
   const liveSlot =
-    showLiveSlot && botId && livePresentation.kind === "streamed" ? (
-      <div key="bot-live-reply" data-testid="bot-live-reply">
+    showLiveSlot && botId && (streamed || lastKind === "person") ? (
+      <div
+        key="bot-live-reply"
+        data-testid="bot-live-reply"
+        className={ROW_GAP[rowGap(lastKind, "bot")]}
+      >
         <MessageItem
           message={{
             seq: Number.MAX_SAFE_INTEGER,
             id: "live-reply",
             sender: "bot",
-            text: livePresentation.text,
+            text: streamed,
             created_at: liveStartedAt ?? new Date().toISOString(),
           }}
           kind="bot"
-          words={livePresentation.text}
+          words={streamed}
           actions={rowActions}
           taskById={taskById}
           openDocId={null}
           botId={botId}
+          speaker={lastKind === "bot" || lastKind === "note" ? null : speaker}
+          live={streamed ? "writing" : "thinking"}
         />
       </div>
     ) : null;
@@ -1256,6 +1271,12 @@ export function FluidBotView(props: {
   // The panel's start page lists the bot's tasks too.
   const listOpen = reviewOpen ? reviewedTask === null : panel.open && !panel.activeTab;
   const shownInPanel = listOpen ? "list" : reviewOpen ? reviewedTask : null;
+  const taskLine = useTaskLine({
+    botId: botId ?? "",
+    now: taskSections.now,
+    ends: taskEnds,
+    shown: shownInPanel,
+  });
   const toggleReviewBoard = () => {
     if (!reviewOpen) return showInPanel(openReview);
     closeReview();
@@ -1394,10 +1415,23 @@ export function FluidBotView(props: {
     </>
   );
 
+  // On top of the chat the face says how the bot's work goes, wherever the person has scrolled to.
+  const headerFace = speaker ? (
+    <BotLivingFace
+      face={speaker.face}
+      state={workFaceState(taskSections.now, taskLine)}
+      title={taskLine?.text}
+    />
+  ) : null;
+
   return (
     <SidebarInset className="relative h-full min-h-0 overflow-hidden bg-background text-foreground">
       {portalCornerActions && cornerNode ? createPortal(topBarCornerActions, cornerNode) : null}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="fluid-bot-view">
+      <div
+        className="bot-tone flex min-h-0 min-w-0 flex-1 flex-col"
+        style={speaker ? botToneStyle(speaker.face) : undefined}
+        data-testid="fluid-bot-view"
+      >
         <Uno2TopBar bordered actions={portalCornerActions ? undefined : topBarCornerActions}>
           {ready && activeBot ? (
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -1407,7 +1441,7 @@ export function FluidBotView(props: {
                     data-testid="bot-header-switcher"
                     className="no-drag inline-flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 pe-2 transition-colors hover:bg-muted data-[popup-open]:bg-muted"
                   >
-                    <BotMonogram name={activeBot.name} bot={activeBot} size="md" />
+                    {headerFace}
                     <span className="truncate text-sm font-semibold text-foreground">
                       {activeBot.name}
                     </span>
@@ -1451,7 +1485,7 @@ export function FluidBotView(props: {
                 </Menu>
               ) : (
                 <div className="flex min-w-0 items-center gap-2">
-                  <BotMonogram name={activeBot.name} bot={activeBot} size="md" />
+                  {headerFace}
                   <h1 className="truncate text-sm font-semibold">{activeBot.name}</h1>
                 </div>
               )}
@@ -1479,7 +1513,7 @@ export function FluidBotView(props: {
           <div
             ref={setScrollEl}
             onScroll={handleStreamScroll}
-            className="scrollbar-hide min-h-0 flex-1 overflow-y-auto"
+            className="scrollbar-hide @container/bot-stream min-h-0 flex-1 overflow-y-auto"
             data-testid="bot-stream"
           >
             <div
@@ -1573,16 +1607,20 @@ export function FluidBotView(props: {
                       </QuietButton>
                     </div>
                   ) : null}
-                  <BotStreamRows
-                    rows={rows}
-                    botId={activeBot.id}
-                    actions={rowActions}
-                    taskById={taskById}
-                    openDocId={panel.openDocId}
-                    botOnboardingStatus={activeBot.onboarding?.status}
-                    leadIns={preservedLeadIns}
-                    unsent={unsent}
-                  />
+                  <div>
+                    <BotStreamRows
+                      rows={rows}
+                      botId={activeBot.id}
+                      actions={rowActions}
+                      taskById={taskById}
+                      openDocId={panel.openDocId}
+                      botOnboardingStatus={activeBot.onboarding?.status}
+                      leadIns={preservedLeadIns}
+                      unsent={unsent}
+                      speaker={speaker}
+                    />
+                    {liveSlot}
+                  </div>
                   {activeBot.onboarding?.status === "in_progress" ? (
                     <BotOnboardingSetupCard
                       bot={activeBot}
@@ -1591,7 +1629,6 @@ export function FluidBotView(props: {
                       onOpenSettings={openSettings}
                     />
                   ) : null}
-                  {liveSlot}
                 </BotProjectsContext.Provider>
               )}
             </div>
@@ -1721,10 +1758,7 @@ export function FluidBotView(props: {
                       panelOpen={panel.open}
                     />
                     <BotTaskLine
-                      botId={activeBot.id}
-                      now={taskSections.now}
-                      ends={taskEnds}
-                      shown={shownInPanel}
+                      line={taskLine}
                       onOpen={() => showInPanel(openReview)}
                       onOpenTask={openTask}
                     />

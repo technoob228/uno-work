@@ -16,6 +16,7 @@ import { REPLY_QUOTE_SOURCE_ATTRIBUTE } from "../chat/ReplySelectionToolbar";
 import { BotCards, type BotPromptSender } from "./BotCards";
 import { BotDigestList } from "./BotDigestList";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
+import { type BotFaceState, type BotSpeaker, BotTurnFace } from "./BotLivingFace";
 import { BotMessageContent, withContentKeys } from "./BotMessageContent";
 import type { BotRow } from "./botRows.logic";
 import { providerLabel } from "./BotTaskTrace";
@@ -58,13 +59,12 @@ function AnswerWords(props: { readonly text: string; readonly own: string | null
   const parts = answerParts(props.text, props.own);
   return (
     <div className="flex flex-col gap-4">
-      {withContentKeys(parts, (part) => (part.kind === "words" ? part.text : part.kind)).map(
-        ({ key, item: part }) =>
-          part.kind === "words" ? (
-            <BotMessageContent key={key} text={withLineBreaks(part.text)} />
-          ) : (
-            <BotWorkNotes key={key} groups={part.groups} />
-          ),
+      {withContentKeys(parts, (part) => part.kind).map(({ key, item: part }) =>
+        part.kind === "words" ? (
+          <BotMessageContent key={key} text={withLineBreaks(part.text)} className="bot-answer" />
+        ) : (
+          <BotWorkNotes key={key} groups={part.groups} />
+        ),
       )}
     </div>
   );
@@ -82,6 +82,10 @@ export function MessageItem(props: {
   readonly botOnboardingStatus?: string | null | undefined;
   /** The person's own line that didn't go out. */
   readonly notSent?: UnsentActions | undefined;
+  /** The bot begins to speak here: its face stands beside the first line. */
+  readonly speaker?: BotSpeaker | null | undefined;
+  /** This answer is on its way: what the bot is doing. */
+  readonly live?: Extract<BotFaceState, "thinking" | "writing"> | undefined;
 }) {
   const { message, actions, kind } = props;
   const navigate = useNavigate();
@@ -140,9 +144,16 @@ export function MessageItem(props: {
     </>
   );
 
+  const face = props.speaker ? <BotTurnFace speaker={props.speaker} state={props.live} /> : null;
+
   if (message.sender === "system") {
     return (
-      <div data-testid={`bot-message-${message.id}`} data-message-id={message.id}>
+      <div
+        className="bot-turn"
+        data-testid={`bot-message-${message.id}`}
+        data-message-id={message.id}
+      >
+        {face}
         {words && kind === "bot" ? (
           <div data-thread-find-text>
             <AnswerWords text={words} own={null} />
@@ -161,10 +172,15 @@ export function MessageItem(props: {
     );
   }
 
-  const footnote = formatMessageFootnote(message);
+  const footnote = props.live ? "" : formatMessageFootnote(message);
   const fallbackLine = messageFallbackLine(message);
   return (
-    <div className="group" data-testid={`bot-message-${message.id}`} data-message-id={message.id}>
+    <div
+      className="group bot-turn"
+      data-testid={`bot-message-${message.id}`}
+      data-message-id={message.id}
+    >
+      {face}
       {words || message.private ? (
         <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }} data-thread-find-text>
           {message.private ? (
@@ -183,8 +199,9 @@ export function MessageItem(props: {
         </p>
       ) : null}
       {extras}
-      {footnote || message.text.trim() ? (
-        <div className="mt-1.5 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+      {footnote || (message.text.trim() && !props.live) ? (
+        // In the gap under the answer, so that an answer nobody points at has no hole below it.
+        <div className="absolute top-full left-0 flex h-7 items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           {footnote ? (
             <p data-testid="bot-message-route" className="text-xs text-muted-foreground">
               {footnote}

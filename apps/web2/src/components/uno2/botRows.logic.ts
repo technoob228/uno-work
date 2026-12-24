@@ -34,6 +34,16 @@ export interface BotRow {
   readonly startsTurn: boolean;
 }
 
+/** The room over a row, by who spoke before it. */
+export type RowGap = "none" | "answer" | "more" | "question" | "aside";
+
+export function rowGap(before: BotRowKind | undefined, kind: BotRowKind): RowGap {
+  if (!before) return "none";
+  if (kind === "caption" || before === "caption") return "aside";
+  if (kind === "person") return before === "person" ? "answer" : "question";
+  return before === "person" ? "answer" : "more";
+}
+
 /** The service's words for a person: without `[Task done] Title:` and the like. */
 function noteWords(message: BotMessage, taskById: ReadonlyMap<string, BotTask>): string {
   const words = dedupeChoiceCardText(message.text, message.cards)

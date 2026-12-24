@@ -18,7 +18,7 @@ const actions = {
   onOpenTask: () => undefined,
 };
 
-function draw(text: string, more: object = {}): string {
+function draw(text: string, more: object = {}, props: object = {}): string {
   const message = {
     seq: 1,
     id: "m1",
@@ -36,6 +36,7 @@ function draw(text: string, more: object = {}): string {
       taskById={new Map()}
       openDocId={null}
       botId="b"
+      {...props}
     />,
   );
 }
@@ -73,5 +74,27 @@ describe("the bot's own words", () => {
   it("keep their line breaks", () => {
     expect(count(draw("Сегодня:\nшесть заказов\nвсе оплачены"), "<br/>")).toBe(2);
     expect(count(draw("```\na\nb\n```"), "<br/>")).toBe(0);
+  });
+});
+
+describe("the bot's face beside an answer", () => {
+  const speaker = { name: "Scout", face: { kind: "avatar", avatar: "tide" } };
+
+  it("stands where the bot begins to speak, with its name for who can't see it", () => {
+    const html = draw("Six orders today.", {}, { speaker });
+    expect(html).toContain('data-testid="bot-face"');
+    expect(html).toContain('data-state="rest"');
+    expect(html).toContain(">Scout</span>");
+    expect(draw("All of them are paid.")).not.toContain("bot-face");
+  });
+
+  it("is there before the words are, and an answer on its way has no time and no Copy yet", () => {
+    const coming = draw("", {}, { speaker, live: "thinking" });
+    expect(coming).toContain('data-state="thinking"');
+    expect(coming).toContain('title="Thinking"');
+    const writing = draw("Six ord", {}, { speaker, live: "writing" });
+    expect(writing).toContain('data-state="writing"');
+    expect(writing).not.toContain("data-copy");
+    expect(writing).not.toContain("bot-message-route");
   });
 });
