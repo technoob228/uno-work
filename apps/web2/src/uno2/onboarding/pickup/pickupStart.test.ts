@@ -12,7 +12,7 @@ import {
   savePickupJob,
 } from "./pickupJob";
 import type { LiveChat, PickupBot, PickupPlan } from "./pickupPlan";
-import { pickupProposal, pickupQuiz, projectsToSync } from "./pickupProposal";
+import { pickupLanguage, pickupProposal, pickupQuiz, projectsToSync } from "./pickupProposal";
 import { handOver, type HandOverResult, type PickupWords } from "./pickupRun";
 import { landingBot, startPickup, type StartPickupInput } from "./pickupStart";
 
@@ -65,6 +65,7 @@ const JOB: PickupJob = {
   id: "press-1",
   at: 1,
   account: "42",
+  lang: "ru",
   handed: false,
   later: [],
   keptChats: [],
@@ -232,7 +233,8 @@ describe("with the setup's own applier", () => {
     const existing = await client.listBots();
     const plan = planFor(existing);
     const said: { botId: string; pickup: PickupWords }[] = [];
-    const quiz = pickupQuiz(plan);
+    const lang = pickupLanguage(plan);
+    const quiz = pickupQuiz(lang);
     const proposal = pickupProposal({
       plan,
       quiz,
@@ -244,9 +246,9 @@ describe("with the setup's own applier", () => {
     });
     const completed = vi.fn(async () => undefined);
     const started = startPickup({
-      job: JOB,
+      job: { ...JOB, lang },
       plan,
-      hello: before.length === 0 ? { brief: "09:00", lang: quiz.lang } : undefined,
+      hello: before.length === 0 ? { brief: "09:00" } : undefined,
       makeBots: (onBots) =>
         applyOnboardingProposal({
           proposal,
@@ -305,7 +307,11 @@ describe("with the setup's own applier", () => {
     expect(said).toEqual([
       {
         botId: shop.id,
-        pickup: { id: "press-1", chats: [{ task_id: "task-a" }, { task_id: "task-b" }] },
+        pickup: {
+          id: "press-1",
+          lang: "ru",
+          chats: [{ task_id: "task-a" }, { task_id: "task-b" }],
+        },
       },
       {
         botId: uno.id,
@@ -346,8 +352,8 @@ describe("with the setup's own applier", () => {
     expect(await client.listSchedules(uno.id)).toEqual([]);
     expect(landed).toBe(shop.id);
     expect(said.map((one) => [one.botId, one.pickup])).toEqual([
-      [shop.id, { id: "press-1", chats: [{ task_id: "task-a" }] }],
-      [uno.id, { id: "press-1", chats: [], team: [{ name: "Shop", chats: 1 }] }],
+      [shop.id, { id: "press-1", lang: "ru", chats: [{ task_id: "task-a" }] }],
+      [uno.id, { id: "press-1", lang: "ru", chats: [], team: [{ name: "Shop", chats: 1 }] }],
     ]);
   });
 });

@@ -215,7 +215,7 @@ export function usePickupSetup(input: {
       const plan = withoutKept(whole, new Set(job.keptChats));
       const existingBots = at.existing;
       const manifests = at.reading.readings.flatMap((one) => one.manifest ?? []);
-      const quiz = pickupQuiz(plan);
+      const quiz = pickupQuiz(job.lang);
       const sources: OnboardingConnectedAiSourceRef[] = at.ai.yourAi.plans.flatMap((one) => {
         const provider = PROVIDER[one.family];
         return one.state === "ready" && provider
@@ -258,7 +258,7 @@ export function usePickupSetup(input: {
       const started = startPickup({
         job,
         plan,
-        hello: mainIsNew ? { brief: MORNING, lang: quiz.lang } : undefined,
+        hello: mainIsNew ? { brief: MORNING } : undefined,
         quiet: options.quiet,
         makeBots: (onBots) =>
           applyOnboardingProposal({
@@ -312,7 +312,7 @@ export function usePickupSetup(input: {
           const had = new Set(existingBots.map((bot) => bot.id));
           const fresh = createdBotIds.filter((id) => !had.has(id));
           if (fresh.length > 0) {
-            void bringSetup({ mainBotId, createdBotIds: fresh, lang: quiz.lang, at });
+            void bringSetup({ mainBotId, createdBotIds: fresh, lang: job.lang, at });
           }
         },
         () => undefined,

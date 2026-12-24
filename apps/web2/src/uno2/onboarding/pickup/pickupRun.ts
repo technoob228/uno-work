@@ -26,7 +26,7 @@ export interface PickupWords {
   readonly later?: readonly string[];
   /** "09:00": the main bot says when its summary comes; with no chats at all it says hello first. */
   readonly brief?: string;
-  /** For a person who hasn't written a word yet. */
+  /** What the person's chats are in: spoken until they write a word to a bot. */
   readonly lang?: "ru" | "en";
 }
 
@@ -57,8 +57,9 @@ export interface HandOverInput {
   readonly bots: readonly GivingBot[];
   /** Names of the computers that didn't answer while reading. */
   readonly later: readonly string[];
-  /** A main bot made by this press: when its summary comes, and what to say it in. */
-  readonly hello?: { readonly brief: string; readonly lang: "ru" | "en" } | undefined;
+  readonly lang: "ru" | "en";
+  /** A main bot made by this press: when its summary comes. */
+  readonly hello?: { readonly brief: string } | undefined;
   /** Chats that join later: only the bots that get them speak, nobody sums up again. */
   readonly quiet?: boolean | undefined;
   readonly deps: HandOverDeps;
@@ -152,7 +153,9 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
       away.push(chat);
       return null;
     }
-    const attached: BotTaskAttachedThread & { readonly pickup_id: string } = {
+    const attached: BotTaskAttachedThread & Pick<PickupWords, "lang"> & {
+      readonly pickup_id: string;
+    } = {
       computer_id: chat.computerId,
       ...(chat.boxId !== undefined ? { box_id: chat.boxId } : {}),
       thread_id: chat.threadId,
@@ -160,6 +163,7 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
       title: chat.title,
       ...(chat.projectTitle ? { project_name: chat.projectTitle } : {}),
       pickup_id: id,
+      lang: input.lang,
     };
     const task = await persistently(
       () =>
@@ -235,7 +239,7 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
     const chats = bot.chats.flatMap((chat) => byChat.get(chat.key) ?? []);
     // What it did get it speaks of, even when the rest didn't come through.
     if (chats.length > 0 || Object.keys(words).length > 0) {
-      await sayFirstWords(deps, bot.botId, { id, chats, ...words });
+      await sayFirstWords(deps, bot.botId, { id, chats, lang: input.lang, ...words });
     }
     if (broken !== null) throw broken;
     input.onTold?.(bot.botId);

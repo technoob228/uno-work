@@ -24,7 +24,7 @@ export interface StartPickupInput {
     onBots: (bots: Made) => void,
   ) => Promise<Made & Pick<ApplyOnboardingProposalResult, "createdBotIds">>;
   readonly giveChats: (
-    input: Pick<HandOverInput, "id" | "bots" | "later" | "hello" | "quiet" | "onGiven" | "onTold">,
+    input: Omit<HandOverInput, "deps">,
   ) => Promise<HandOverResult>;
   readonly hello?: HandOverInput["hello"];
   readonly quiet?: boolean | undefined;
@@ -93,6 +93,7 @@ export function startPickup(input: StartPickupInput): PickupStart {
         id: job.id,
         bots: givingBots(plan, made),
         later: job.later.map((computer) => computer.name),
+        lang: job.lang,
         hello: input.hello,
         quiet: input.quiet,
         onGiven: (chat, botId, given) => {

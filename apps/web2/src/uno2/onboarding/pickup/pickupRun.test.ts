@@ -25,6 +25,9 @@ const chat = (id: string, over: Partial<LiveChat> = {}): LiveChat => ({
   ...over,
 });
 
+/** Every bot hears which press it is and what to speak. */
+const PRESS = { id: "press-1", lang: "ru" } as const;
+
 const bot = (botId: string, chats: readonly LiveChat[], isMain = false): GivingBot => ({
   botId,
   name: botId.toUpperCase(),
@@ -55,7 +58,7 @@ function world(over: Partial<HandOverDeps> = {}) {
     ...over,
   };
   const go = (bots: readonly GivingBot[], hello?: HandOverInput["hello"]) =>
-    handOver({ id: "press-1", bots, later: [], hello, deps });
+    handOver({ ...PRESS, bots, later: [], hello, deps });
   return { said, createTask, steerTask, setHandler, deps, go };
 }
 
@@ -85,6 +88,7 @@ describe("handing chats over", () => {
           title: "Chat ok",
           project_name: "Магазин",
           pickup_id: "press-1",
+          lang: "ru",
         },
       }),
     ]);
@@ -105,7 +109,7 @@ describe("handing chats over", () => {
       {
         botId: "shop",
         pickup: {
-          id: "press-1",
+          ...PRESS,
           chats: [
             { task_id: "task-ok" },
             { task_id: "task-letter", state: "asks", question: "Which address?" },
@@ -114,7 +118,7 @@ describe("handing chats over", () => {
           ],
         },
       },
-      { botId: "uno", pickup: { id: "press-1", chats: [], team: [{ name: "SHOP", chats: 4 }] } },
+      { botId: "uno", pickup: { ...PRESS, chats: [], team: [{ name: "SHOP", chats: 4 }] } },
     ]);
   });
 
@@ -136,7 +140,7 @@ describe("handing chats over", () => {
     // A bot without a chat says nothing; the main one names the computer once.
     expect(said.map((one) => one.botId)).toEqual(["shop", "uno"]);
     expect(said[1]!.pickup).toEqual({
-      id: "press-1",
+      ...PRESS,
       chats: [],
       team: [{ name: "SHOP", chats: 1 }],
       later: ["Studio"],
@@ -181,23 +185,23 @@ describe("handing chats over", () => {
     // A refusal isn't repeated; the rest is done all the same.
     expect(createTask.mock.calls.filter(([botId]) => botId === "gone")).toHaveLength(1);
     expect(said).toEqual([
-      { botId: "shop", pickup: { id: "press-1", chats: [{ task_id: "task-a" }] } },
-      { botId: "uno", pickup: { id: "press-1", chats: [], team: [{ name: "SHOP", chats: 1 }] } },
+      { botId: "shop", pickup: { ...PRESS, chats: [{ task_id: "task-a" }] } },
+      { botId: "uno", pickup: { ...PRESS, chats: [], team: [{ name: "SHOP", chats: 1 }] } },
     ]);
   });
 
   it("chats that join later: only the bots that get them speak", async () => {
     const { said, deps } = world();
     const bots = [bot("shop", [chat("a")]), bot("uno", [], true)];
-    await handOver({ id: "press-2", bots, later: ["Office"], quiet: true, deps });
+    await handOver({ id: "press-2", bots, later: ["Office"], lang: "ru", quiet: true, deps });
     expect(said.map((one) => one.botId)).toEqual(["shop"]);
   });
 
   it("nothing to hand over: the main bot still says when its summary comes", async () => {
     const { said, go } = world();
-    await go([bot("uno", [], true)], { brief: "09:00", lang: "ru" });
+    await go([bot("uno", [], true)], { brief: "09:00" });
     expect(said).toEqual([
-      { botId: "uno", pickup: { id: "press-1", chats: [], brief: "09:00", lang: "ru" } },
+      { botId: "uno", pickup: { ...PRESS, chats: [], brief: "09:00" } },
     ]);
   });
 });

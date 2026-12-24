@@ -23,7 +23,11 @@ import {
 } from "../../../uno2/onboarding/pickup/pickupJob";
 import { putPickupOfferAway } from "../../../uno2/onboarding/pickup/pickupOffer";
 import type { PickupPlan } from "../../../uno2/onboarding/pickup/pickupPlan";
-import { projectKey, projectsToSync } from "../../../uno2/onboarding/pickup/pickupProposal";
+import {
+  pickupLanguage,
+  projectKey,
+  projectsToSync,
+} from "../../../uno2/onboarding/pickup/pickupProposal";
 import { pickupScreen } from "../../../uno2/onboarding/pickup/pickupScreen";
 import type { PickupStart } from "../../../uno2/onboarding/pickup/pickupStart";
 import { useUnoSignIn } from "../../account/useUnoSignIn";
@@ -138,6 +142,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
     putPickupOfferAway();
     const job = newPickupJob({
       account: setup.account,
+      lang: pickupLanguage(now),
       later: setup.reading.later,
       keptChats: choice.chats,
       keptProjects: choice.projects,

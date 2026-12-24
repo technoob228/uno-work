@@ -4,7 +4,7 @@
  * person has. Only the team differs, and nothing is written about the person
  * that they didn't say: no preferences nobody asked them for, no starter plan.
  *
- * Pure, tested in pickupProposal.test.ts.
+ * Pure. Tested in pickupProposal.test.ts, and with the applier in pickupStart.test.ts.
  *
  * @module uno2/onboarding/pickup/pickupProposal
  */
@@ -29,27 +29,31 @@ export const projectKey = (project: Pick<PickupProject, "computerId" | "path">):
 export const projectsToSync = (plan: PickupPlan): readonly PickupProject[] =>
   plan.projects.filter((project) => project.canSync);
 
-/** What the bots talk in: the language of the person's own chats, else of their browser. */
+/** What the bots talk in: the language most of the person's chats are in, else of their browser. */
 export function pickupLanguage(
   plan: PickupPlan,
   browser: string = globalThis.navigator?.language ?? "",
 ): "ru" | "en" {
-  const titles = plan.bots.flatMap((bot) => bot.chats.map((chat) => chat.title));
-  if (titles.length === 0) return /^ru\b/i.test(browser) ? "ru" : "en";
-  const russian = titles.filter((title) => /[а-яё]/i.test(title)).length;
-  return russian * 2 > titles.length ? "ru" : "en";
+  // What they asked for says more than a title: agents like to name a chat in English.
+  const chats = plan.bots.flatMap((bot) =>
+    bot.chats.map((chat) => `${chat.title} ${chat.goal ?? ""}`),
+  );
+  const russian = chats.filter((words) => /[а-яё]/i.test(words)).length;
+  const others = chats.length - russian;
+  if (russian === others) return /^ru\b/i.test(browser) ? "ru" : "en";
+  return russian > others ? "ru" : "en";
 }
 
 /** No question is asked: a short morning summary at nine, said on the screen and by the bot. */
 export const MORNING = "09:00";
 
-export function pickupQuiz(plan: PickupPlan): OnboardingQuizAnswers {
+export function pickupQuiz(lang: "ru" | "en"): OnboardingQuizAnswers {
   return {
     ...createDefaultQuizAnswers(),
     morning_brief_time: MORNING,
     enable_morning_brief: true,
     team_split: "auto",
-    lang: pickupLanguage(plan),
+    lang,
   };
 }
 

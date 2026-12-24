@@ -102,6 +102,7 @@ async function finish(setup: PickupSetup): Promise<void> {
   }
   const next = newPickupJob({
     account: setup.account,
+    lang: job.lang,
     later,
     keptChats: job.keptChats,
     keptProjects: job.keptProjects,
@@ -120,6 +121,7 @@ async function sayUntold(job: PickupJob): Promise<void> {
     await sayFirstWords({ client: { ...client, createTask, handoverImport } }, botId, {
       id: job.id,
       chats,
+      lang: job.lang,
     });
     delete left[botId];
     savePickupJob({ ...job, untold: { ...left } });

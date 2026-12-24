@@ -43,6 +43,8 @@ export interface PickupJob {
   readonly id: string;
   readonly at: number;
   readonly account: string;
+  /** What the person's chats were in together at the press. */
+  readonly lang: "ru" | "en";
   /** False: closed before every chat found then had its bot. */
   readonly handed: boolean;
   /** Computers that didn't answer: their chats join when they are back. */
@@ -94,6 +96,7 @@ export function parsePickupJob(text: string | null, now: number = Date.now()): P
       id,
       at,
       account,
+      lang: raw["lang"] === "ru" ? "ru" : "en",
       handed: raw["handed"] === true,
       later: later.flatMap((one) =>
         typeof one["id"] === "string" && typeof one["name"] === "string"
@@ -149,6 +152,7 @@ export function savePickupJob(
 
 export const newPickupJob = (input: {
   readonly account: string | null;
+  readonly lang: "ru" | "en";
   readonly later: readonly LaterComputer[];
   readonly keptChats: Iterable<string>;
   readonly keptProjects: Iterable<string>;
@@ -157,6 +161,7 @@ export const newPickupJob = (input: {
   at: Date.now(),
   // Nobody's account: it is never gone on with by itself.
   account: input.account ?? "",
+  lang: input.lang,
   handed: false,
   later: input.later,
   keptChats: [...input.keptChats],
