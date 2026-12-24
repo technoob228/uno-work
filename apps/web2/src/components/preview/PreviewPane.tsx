@@ -32,7 +32,11 @@ import {
 import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DEMO } from "../../demo/demoFlag";
-import { flushAllDocumentBuffers } from "../../documentBuffer/documentBufferStore";
+import {
+  flushAllDocumentBuffers,
+  getLiveDocumentContent,
+} from "../../documentBuffer/documentBufferStore";
+import { botDocId } from "../../documentBuffer/draftJournal";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
@@ -52,6 +56,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useSidebar } from "../ui/sidebar";
 import { buildActivePanelContext } from "../uno2/botPanelContext";
 import { BotWorkPanelTasks } from "../uno2/BotWorkPanelTasks";
+import { DeliverablesShelfPanel } from "../uno2/DeliverablesShelfPanel";
 import { PanelComposer } from "../uno2/PanelComposer";
 import { TaskReportTabView } from "../uno2/TaskReportTabView";
 import { tasksOfBot, useTaskApp } from "../uno2/useTaskApp";
@@ -474,6 +479,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const setBotPanelView = useBotWorkPanelStore((s) => s.setView);
   const setSelectedTask = useBotWorkPanelStore((s) => s.setSelectedTask);
   const reviewTask = useBotReviewPanelStore((state) => state.task);
+  const reviewTab = useBotReviewPanelStore((state) => state.tab);
+  const setReviewTab = useBotReviewPanelStore((state) => state.setTab);
+  const proactivity = useFeatureFlag("proactivity");
   const pendingNotice = useBotWorkPanelStore((s) =>
     activeBotId ? (s.pendingNoticeByBot[activeBotId] ?? null) : null,
   );
@@ -491,7 +499,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     return summarizeWorkCounts(own.groups);
   }, [activeBotId, taskAppData]);
 
-  // Demo-only helper to verify 2, 4, and 8 sibling tabs cleanly in visual proofs.
+  // Sample data only: puts up as many tabs as a screenshot needs.
   useEffect(() => {
     if (!DEMO || !isBotThread || !activeBotId || typeof window === "undefined") return;
     const host = window as unknown as {
@@ -536,9 +544,19 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     }
   }, [closeReview, isBotThread, open, reviewOpen]);
 
+  // Tasks asked for in one bot's window say nothing about the next one: it keeps its own view.
+  const prevBotRef = useRef(activeBotId);
+  useEffect(() => {
+    const before = prevBotRef.current;
+    prevBotRef.current = activeBotId;
+    if (before && activeBotId && before !== activeBotId && reviewTask?.botId !== activeBotId) {
+      closeReview();
+    }
+  }, [activeBotId, closeReview, reviewTask]);
+
   // Clicking the header pill or a task link sets `reviewOpen`: switch the pinned Tasks tab active.
   useEffect(() => {
-    if (isBotThread && activeBotId && reviewOpen) {
+    if (isBotThread && activeBotId && reviewOpen && useBotReviewPanelStore.getState().open) {
       if (reviewTask && reviewTask.botId === activeBotId) {
         setSelectedTask(activeBotId, reviewTask);
       }
@@ -691,7 +709,13 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   }, [activeBotId, botPanelView, files.length, isBotThread, setBotPanelView]);
 
   const paneVisible = !suppressed && open && (files.length > 0 || currentChatThreadId !== null);
-  const showBotTasks = paneVisible && isBotThread && !launcherRequested && (reviewOpen || botPanelView === "tasks" || files.length === 0);
+  const showBotTasks =
+    paneVisible &&
+    isBotThread &&
+    !launcherRequested &&
+    (reviewOpen || botPanelView === "tasks" || files.length === 0);
+  // Behind its flag, the shelf of finished things opens over Tasks.
+  const showShelf = showBotTasks && reviewOpen && proactivity && reviewTab === "deliverables";
   const showLauncher =
     !showBotTasks &&
     paneVisible &&
@@ -700,22 +724,20 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const underlyingTab = files.find((f) => f.id === activeFileId) ?? files[0];
   const active = showBotTasks || showLauncher ? undefined : underlyingTab;
 
-  const activeTabComposerContext = useMemo<BotActivePanelContext | null>(() => {
-    if (!isBotThread || !active) return null;
-    const reportRef = parseTaskReportTabId(active.id);
+  /** What the box under a tab writes about; `live`: with the edits not saved yet. */
+  const tabContext = (tab: PreviewFile, live: boolean): BotActivePanelContext | null => {
+    const reportRef = parseTaskReportTabId(tab.id);
     if (reportRef) {
-      return {
-        source: "task",
-        task_id: reportRef.taskId,
-        title: active.name,
-        kind: "report",
-      };
+      return { source: "task", task_id: reportRef.taskId, title: tab.name, kind: "report" };
     }
-    const base = buildActivePanelContext(active);
-    if (!base) return null;
-    const linked = tabTaskLinks[active.id];
-    return linked ? { ...base, task_id: linked.taskId } : base;
-  }, [active, isBotThread, tabTaskLinks]);
+    const written =
+      live && tab.botDoc
+        ? getLiveDocumentContent(botDocId(tab.botDoc.botId, tab.botDoc.docId))
+        : null;
+    const base = buildActivePanelContext(written === null ? tab : { ...tab, content: written });
+    const linked = tabTaskLinks[tab.id];
+    return base && linked ? { ...base, task_id: linked.taskId } : base;
+  };
 
   // ── LRU Keep-Alive Pool (up to 8 non-browser tabs across chats/scopes for <10ms switches) ──
   const liveTabsMap = useMemo(
@@ -962,7 +984,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               {botTasksBadge.working > 0 ? (
                 <span
                   data-testid="panel-tab-tasks-working"
-                  className="inline-flex items-center gap-1 text-[10.5px] tabular-nums text-muted-foreground"
+                  className="inline-flex items-center gap-1 text-2xs tabular-nums text-muted-foreground"
                 >
                   <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
                   {botTasksBadge.working}
@@ -971,7 +993,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               {botTasksBadge.needsYou > 0 ? (
                 <span
                   data-testid="panel-tab-tasks-needs-you"
-                  className="inline-flex items-center gap-1 text-[10.5px] tabular-nums text-amber-600 dark:text-amber-400"
+                  className="inline-flex items-center gap-1 text-2xs tabular-nums text-amber-600 dark:text-amber-400"
                 >
                   <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
                   {botTasksBadge.needsYou}
@@ -1240,7 +1262,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
                 }
                 setPendingNotice(activeBotId, null);
               }}
-              className="cursor-pointer rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+              className="cursor-pointer rounded-md border border-border bg-background px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
             >
               Open
             </button>
@@ -1260,7 +1282,11 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
         data-preview-pane-body="true"
         style={isFocusMode ? { paddingBottom: `var(${CHAT_DOCK_INSET_VAR}, 0px)` } : undefined}
       >
-        {showBotTasks && activeBotId ? <BotWorkPanelTasks botId={activeBotId} /> : null}
+        {showShelf ? (
+          <DeliverablesShelfPanel onCloseOverlay={() => setReviewTab("review")} />
+        ) : showBotTasks && activeBotId ? (
+          <BotWorkPanelTasks key={activeBotId} botId={activeBotId} />
+        ) : null}
         {showLauncher ? (
           <PanelLauncher
             panels={panels}
@@ -1311,7 +1337,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           <PanelComposer
             botId={activeBotId}
             botName={activeBotProfile?.name ?? "Bot"}
-            context={activeTabComposerContext}
+            draftKey={`${activeBotId}|tab:${active.id}`}
+            context={tabContext(active, false)}
+            readContext={() => tabContext(active, true)}
           />
         ) : null}
       </div>
