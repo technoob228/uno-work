@@ -1,0 +1,307 @@
+/**
+ * The right panel of two bots with a fake bot service at the wire: whose words
+ * go where, what a press sends, and what the bot may open while someone works.
+ */
+import "../../index.css";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import type { FluidBotsClient } from "../../uno2/fluidBotsClient";
+import type { BotDoc, BotMessage, BotPanelAction, BotTask } from "../../uno2/types";
+
+const { fetchImpl } = vi.hoisted(() => ({ fetchImpl: vi.fn<typeof fetch>() }));
+vi.mock("../../uno2/fluidBotsClient", async (original) => {
+  const actual = await original<typeof import("../../uno2/fluidBotsClient")>();
+  let client: FluidBotsClient | undefined;
+  return {
+    ...actual,
+    getSharedFluidBotsClient: () =>
+      (client ??= actual.createFluidBotsClient({
+        baseUrl: "https://bots.test",
+        fallbackToDemo: false,
+        fetchImpl,
+      })),
+  };
+});
+
+const { toastManager } = await import("../ui/toast");
+const { SidebarProvider } = await import("../ui/sidebar");
+const { PreviewPane } = await import("./PreviewPane");
+const { PreviewPaneProvider } = await import("./PreviewPaneContext");
+const { useBotWorkspacePanel } = await import("../uno2/useBotWorkspacePanel");
+const { useBotReviewPanelStore } = await import("../../uno2/botReviewPanelStore");
+const { useBotWorkPanelStore } = await import("../../uno2/botWorkPanelStore");
+const { usePanelDrafts } = await import("../../uno2/panelDrafts");
+
+const AT = "2026-12-24T09:00:00Z";
+const task = (bot_id: string, id: string, more: Partial<BotTask>): BotTask =>
+  ({
+    id,
+    bot_id,
+    title: `Task ${id}`,
+    mode: "focused",
+    status: "running",
+    role_tier: "coder",
+    rules: [],
+    summary: "",
+    created_at: AT,
+    updated_at: AT,
+    ...more,
+  }) as BotTask;
+const access = {
+  id: "acc",
+  kind: "access",
+  text: "Allow commands on studio",
+  since: AT,
+  action: { type: "press_card", card_id: "acc", label: "Allow", value: "allow_access" },
+} as const;
+const doc = (id: string): BotDoc => ({
+  id,
+  bot_id: "scout",
+  title: `${id}.md`,
+  kind: "markdown",
+  content: `# ${id}\n\nWords of ${id}.`,
+  version: 1,
+  updated_by: "bot",
+  created_at: AT,
+  updated_at: AT,
+});
+
+let tasks: Record<string, BotTask[]>;
+let posts: { readonly path: string; readonly body: Record<string, unknown> }[];
+/** What the service does with a request before it answers; a status refuses it. */
+let before: (path: string, method: string) => Promise<number | void> | number | void;
+let toasts: string[];
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+  window.localStorage.clear();
+  useBotReviewPanelStore.getState().reset();
+  useBotWorkPanelStore.getState().reset();
+  usePanelDrafts.setState({ drafts: {} });
+  posts = [];
+  toasts = [];
+  before = () => undefined;
+  tasks = {
+    scout: [
+      task("scout", "blocked", { status: "waiting_user", needs_you: access }),
+      task("scout", "done", { status: "done", result: "Live: https://example.com/page" }),
+    ],
+    fern: [task("fern", "other", { status: "waiting_user", needs_you: access })],
+  };
+  vi.spyOn(toastManager, "add").mockImplementation((toast) => {
+    toasts.push(String(toast.title));
+    return "toast";
+  });
+  fetchImpl.mockReset();
+  fetchImpl.mockImplementation(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const method = init?.method ?? "GET";
+    if (method === "POST") posts.push({ path, body: JSON.parse(String(init?.body)) });
+    const status = await before(path, method);
+    if (status) return json({ error: "no" }, status);
+    if (path === "/v1/bots") {
+      const bots = ["scout", "fern"].map((id) => ({ id, name: id, emoji: "", projects: [] }));
+      return json({ bots });
+    }
+    const [, , , bot = "", what, id] = path.split("/");
+    if (what === "tasks" && !id) return json({ tasks: tasks[bot] });
+    if (what === "stream") return json({ messages: [], active_tasks: [] });
+    if (what === "docs" && id) return json({ doc: doc(id) });
+    if (what === "docs") return json({ docs: [] });
+    if (what === "schedules") return json({ schedules: [] });
+    if (what === "messages") {
+      return json({ reply: null, spawned_tasks: [], steered_tasks: [], memory_updates: [] });
+    }
+    return json({ error: "NOT_FOUND" }, 404);
+  });
+});
+
+let say: (action: BotPanelAction) => void;
+let goTo: (bot: string) => void;
+let openPanel: () => void;
+
+function Window() {
+  const [bot, setBot] = useState("scout");
+  const [messages, setMessages] = useState<readonly BotMessage[]>([]);
+  const panel = useBotWorkspacePanel({ botId: bot, environmentId: null, messages });
+  goTo = (next) => {
+    setBot(next);
+    // Each bot has its own panel, closed until it is opened there.
+    window.setTimeout(() => openPanel(), 50);
+  };
+  openPanel = () => panel.setOpen(true);
+  say = (panel_action) =>
+    setMessages((all) => [
+      ...all,
+      {
+        seq: all.length + 1,
+        id: `m${all.length}`,
+        sender: "bot",
+        text: "",
+        created_at: AT,
+        panel_action,
+      },
+    ]);
+  return <span data-testid="chat-context">{panel.activePanel?.title ?? "nothing"}</span>;
+}
+
+function Harness() {
+  const [queries] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
+  return (
+    <QueryClientProvider client={queries}>
+      <PreviewPaneProvider>
+        <SidebarProvider defaultOpen={false}>
+          <main className="flex-1">
+            <Window />
+          </main>
+          <PreviewPane />
+        </SidebarProvider>
+      </PreviewPaneProvider>
+    </QueryClientProvider>
+  );
+}
+
+const show = async () => {
+  const router = createRouter({
+    routeTree: createRootRoute({ component: Harness }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  const screen = await render(<RouterProvider router={router} />);
+  await expect.element(screen.getByTestId("chat-context")).toBeInTheDocument();
+  openPanel();
+  await expect.element(screen.getByTestId("task-row-done")).toBeVisible();
+  return screen;
+};
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const listBox = "panel-composer-input";
+const sent = () => posts.filter(({ path }) => path.endsWith("/messages"));
+
+describe("Allow", () => {
+  it("goes once for a double click, to the bot that asked", async () => {
+    const screen = await show();
+    before = (path) => (path.endsWith("/messages") ? pause(200).then(() => undefined) : undefined);
+    const button = screen.getByTestId("needs-you-allow-acc").element() as HTMLButtonElement;
+    button.click();
+    button.click();
+    await pause(500);
+    expect(sent().map(({ path }) => path)).toEqual(["/v1/bots/scout/messages"]);
+    goTo("fern");
+    await expect.element(screen.getByTestId("needs-you-allow-acc")).toBeEnabled();
+  });
+
+  it("stays with its button when the service failed", async () => {
+    const screen = await show();
+    before = (path) => (path.endsWith("/messages") ? 500 : undefined);
+    await screen.getByTestId("needs-you-allow-acc").click();
+    await expect.poll(() => toasts).toHaveLength(1);
+    await expect.element(screen.getByTestId("needs-you-allow-acc")).toBeEnabled();
+  });
+});
+
+describe("words written in the panel", () => {
+  it("wait for their bot and never show in another's box", async () => {
+    const screen = await show();
+    await screen.getByTestId(listBox).fill("for scout");
+    goTo("fern");
+    await expect.element(screen.getByTestId("task-row-other")).toBeVisible();
+    await expect.element(screen.getByTestId(listBox)).toHaveValue("");
+    goTo("scout");
+    await expect.element(screen.getByTestId(listBox)).toHaveValue("for scout");
+  });
+
+  it("go once, leave the box free, and let the bot answer with a card", async () => {
+    const screen = await show();
+    before = (path) => (path.endsWith("/messages") ? pause(300).then(() => undefined) : undefined);
+    const box = screen.getByTestId(listBox);
+    await box.fill("first");
+    const enter = () =>
+      box
+        .element()
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    enter();
+    enter();
+    await expect.element(box).toHaveValue("");
+    await userEvent.type(box, "second");
+    await pause(500);
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]!.body.ui_can).toContain("access");
+    await expect.element(box).toHaveValue("second");
+  });
+
+  it("come back when they didn't go out", async () => {
+    const screen = await show();
+    before = (path) => (path.endsWith("/messages") ? 503 : undefined);
+    await screen.getByTestId(listBox).fill("important");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => toasts).toHaveLength(1);
+    await expect.element(screen.getByTestId(listBox)).toHaveValue("important");
+  });
+});
+
+describe("what the bot opens by itself", () => {
+  const open = (id: string): BotPanelAction => ({ action: "open", doc_id: id, title: `${id}.md` });
+
+  it("doesn't replace a task being read; the offer opens it", async () => {
+    const screen = await show();
+    await screen.getByTestId("task-row-done").click();
+    say(open("plan"));
+    await screen.getByTestId("panel-agent-notice-open").click();
+    await expect.element(screen.getByText("Words of plan.")).toBeVisible();
+  });
+
+  it("looks at what the person does when the document has loaded, not when it was asked for", async () => {
+    const screen = await show();
+    let load = () => undefined as void;
+    const loaded = new Promise<void>((done) => (load = done));
+    before = (path) => (path.endsWith("/docs/plan") ? loaded : undefined);
+    say(open("plan"));
+    await userEvent.type(screen.getByTestId(listBox), "I am writing");
+    load();
+    await expect.element(screen.getByTestId("panel-agent-open-notice")).toBeVisible();
+    await expect.element(screen.getByTestId(listBox)).toHaveValue("I am writing");
+  });
+
+  it("isn't offered when it couldn't be loaded", async () => {
+    const screen = await show();
+    before = (path) => (path.endsWith("/docs/gone") ? 404 : undefined);
+    say(open("plan"));
+    await expect.element(screen.getByText("Words of plan.")).toBeVisible();
+    await screen.getByTestId("panel-tab-tasks-default").click();
+    await screen.getByTestId("task-row-done").click();
+    say(open("gone"));
+    await pause(500);
+    await expect.element(screen.getByTestId("task-page")).toBeVisible();
+    expect(screen.getByTestId("panel-agent-open-notice").elements()).toHaveLength(0);
+  });
+
+  it("stays open in its bot when Tasks were asked for in another's", async () => {
+    const screen = await show();
+    say(open("plan"));
+    await expect.element(screen.getByText("Words of plan.")).toBeVisible();
+    goTo("fern");
+    await expect.element(screen.getByTestId("task-row-other")).toBeVisible();
+    useBotReviewPanelStore.getState().openReview();
+    await pause(100);
+    goTo("scout");
+    await expect.element(screen.getByText("Words of plan.")).toBeVisible();
+  });
+});
