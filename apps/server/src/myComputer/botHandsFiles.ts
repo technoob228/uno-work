@@ -23,6 +23,7 @@ import path from "node:path";
 
 import { commandLine, macSideRefusal, MAC_SIDE_REFUSALS } from "../chatRequests/macSide.ts";
 import { createSecretRedactor, redactOnboardingText } from "../onboarding/secretRedactor.ts";
+import { inspectArchiveForBot } from "./botHandsArchive.ts";
 import type { BotHandsDeps } from "./botHands.ts";
 import { rootsHere } from "./botLook.ts";
 import type { BotPass } from "./botPass.ts";
@@ -37,16 +38,60 @@ import {
   sensitivePath,
 } from "./trust/pathPolicy.ts";
 import { parseResolverOutput, resolverCommand } from "./trust/resolver.ts";
+import { shQuote } from "./workspaceTools.ts";
 
 const PER_TASK = 4;
 const IN_ALL = 12;
 const ACCESS_CHECK_MS = 10_000;
 const RESOLVER_TIMEOUT_MS = 15_000;
 const RESOLVER_OUTPUT_BYTES = 1024 * 1024;
+const REMOTE_OP_TIMEOUT_MS = 15_000;
+const REMOTE_CLEANUP_TIMEOUT_MS = 5_000;
 const MAX_PATH_CHARS = 4_096;
 /** Whole-file redaction threshold; larger UTF-8 files are redacted in line-aligned batches. */
 const WHOLE_TEXT_REDACT_BYTES = 4 * 1024 * 1024;
 const TEXT_BATCH_BYTES = 2 * 1024 * 1024;
+
+/** Marker in commit/cleanup shell commands so helper test fixtures can recognize them. */
+export const BOT_PUT_COMMIT_MARKER = "__uno_bot_put_commit__";
+export const BOT_PUT_CLEANUP_MARKER = "__uno_bot_put_rm__";
+
+const COMMIT_NO_OVERWRITE_SCRIPT = String.raw`
+tmp=$1; dst=$2
+if [ -L "$dst" ]; then exit 22; fi
+if [ -e "$dst" ]; then
+  if [ ! -f "$dst" ]; then exit 23; fi
+  exit 20
+fi
+if ln -- "$tmp" "$dst" 2>/dev/null; then
+  rm -f -- "$tmp"
+  exit 0
+fi
+if [ -L "$dst" ]; then exit 22; fi
+if [ -e "$dst" ]; then
+  if [ ! -f "$dst" ]; then exit 23; fi
+  exit 20
+fi
+mv -n -- "$tmp" "$dst" 2>/dev/null || exit 21
+if [ -e "$tmp" ]; then exit 20; fi
+`.trim();
+
+const COMMIT_FORCE_SCRIPT = String.raw`
+tmp=$1; dst=$2
+if [ -L "$dst" ]; then exit 22; fi
+if [ -e "$dst" ]; then
+  if [ ! -f "$dst" ]; then exit 23; fi
+  mode=$(stat -c '%a' -- "$dst" 2>/dev/null || true)
+  case "$mode" in
+    [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
+    *) mode=$(stat -f '%Lp' -- "$dst" 2>/dev/null || true) ;;
+  esac
+  case "$mode" in
+    [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) chmod "$mode" "$tmp" || exit 24 ;;
+  esac
+fi
+mv -f -- "$tmp" "$dst"
+`.trim();
 
 /** Extra startup, hook, and autostart locations closed to bot file transfers. */
 const AUTO_RUN_HOME: ReadonlyArray<string> = [
@@ -479,6 +524,9 @@ export function makeBotHandsFiles(deps: BotHandsDeps): BotHandsFiles {
       computer,
       home,
       realHome,
+      expanded,
+      roots,
+      caseInsensitive,
       realTarget,
       shown,
       summary: finalSummary,
@@ -493,6 +541,57 @@ export function makeBotHandsFiles(deps: BotHandsDeps): BotHandsFiles {
         message: string,
       ) => refuse(status, tier, reason, message, finalSummary),
     };
+  };
+
+  /**
+   * Re-resolves the target path and open roots after reading (or right before
+   * committing a write) so any change to the target path during the transfer
+   * causes a refusal rather than releasing or replacing the wrong file.
+   */
+  const verifyResolvedPath = async (
+    ctx: Awaited<ReturnType<typeof prepareTransfer>>,
+    signal: AbortSignal,
+    mode: "read" | "write",
+  ) => {
+    const toCheck =
+      ctx.realTarget === ctx.expanded
+        ? [...ctx.roots, ctx.expanded]
+        : [...ctx.roots, ctx.expanded, ctx.realTarget];
+    const facts = await resolveOnComputer(ctx.computer.id, toCheck, signal);
+    if (facts === null) {
+      return ctx.refuse(
+        403,
+        "blocked",
+        "could not verify file path",
+        "Couldn't verify the file path on this computer, so nothing was completed.",
+      );
+    }
+    const realHome = facts.home;
+    const afterExpanded = facts.real.get(ctx.expanded) ?? null;
+    const afterTarget = facts.real.get(ctx.realTarget) ?? null;
+    const realRoots = ctx.roots
+      .map((root) => facts.real.get(root) ?? null)
+      .filter((root): root is string => root !== null);
+    const matchesPrev =
+      afterExpanded !== null &&
+      afterTarget !== null &&
+      samePath(afterExpanded, ctx.realTarget, ctx.caseInsensitive) &&
+      samePath(afterTarget, ctx.realTarget, ctx.caseInsensitive);
+    const closed = afterTarget === null ? "unresolvable" : closedBotFilePath(afterTarget, realHome);
+    const inside =
+      afterTarget !== null &&
+      realRoots.some((root) => isInside(afterTarget, root, ctx.caseInsensitive)) &&
+      !realRoots.some((root) => samePath(afterTarget, root, ctx.caseInsensitive));
+    if (!matchesPrev || closed !== null || !inside) {
+      return ctx.refuse(
+        403,
+        "blocked",
+        "path changed during transfer",
+        mode === "read"
+          ? "The file path changed during the transfer, so nothing was released."
+          : "The destination path changed before the file could be saved.",
+      );
+    }
   };
 
   const withWatcher = async <T>(
@@ -671,12 +770,23 @@ export function makeBotHandsFiles(deps: BotHandsDeps): BotHandsFiles {
           }
 
           checkAborted();
-          // Final access check right before releasing bytes (catches revocation on the last chunk).
+          // Final access and resolved-path checks before releasing bytes.
           await access(pass, { home: ctx.home });
           const macAfter = await deps.macSide.state(ctx.computer.id).catch(() => null);
           if (macAfter !== null) {
             const offAfter = macSideRefusal(macAfter, ctx.computer.name);
             if (offAfter !== null) throw new FileRefusal(403, offAfter);
+          }
+          await verifyResolvedPath(ctx, signal, "read");
+
+          const archiveRefusal = await inspectArchiveForBot(
+            tempFile,
+            totalBytes,
+            ctx.realHome,
+            closedBotFilePath,
+          );
+          if (archiveRefusal !== null) {
+            return ctx.refuse(403, "blocked", archiveRefusal.reason, archiveRefusal.message);
           }
 
           let finalBytes = totalBytes;
@@ -773,12 +883,38 @@ export function makeBotHandsFiles(deps: BotHandsDeps): BotHandsFiles {
             );
           }
 
+          const targetDir = path.posix.dirname(ctx.realTarget);
+          const tmpName = `.uno-put-${randomBytes(8).toString("hex")}.tmp`;
+          const remoteTmp = targetDir === "/" ? `/${tmpName}` : `${targetDir}/${tmpName}`;
+          let staged = false;
+          const cleanupRemoteTmp = async () => {
+            if (!staged) return;
+            staged = false;
+            const rmCmd = [
+              "/bin/sh",
+              "-c",
+              shQuote('rm -f -- "$1"'),
+              BOT_PUT_CLEANUP_MARKER,
+              shQuote(remoteTmp),
+            ].join(" ");
+            await core
+              .exec({
+                computerId: ctx.computer.id,
+                cmd: rmCmd,
+                quiet: true,
+                timeoutMs: REMOTE_CLEANUP_TIMEOUT_MS,
+                maxOutputBytes: 4_096,
+              })
+              .catch(() => undefined);
+          };
+
           const fh = await fsp.open(input.localFile, "r");
           try {
+            staged = true;
             await core.write(
               {
                 computerId: ctx.computer.id,
-                path: ctx.realTarget,
+                path: remoteTmp,
                 data: Buffer.alloc(0),
                 totalBytes: input.size,
                 nextChunk: async (offset, length) => {
@@ -795,6 +931,72 @@ export function makeBotHandsFiles(deps: BotHandsDeps): BotHandsFiles {
               },
               signal,
             );
+
+            checkAborted();
+            await access(pass, { home: ctx.home });
+            const macAfter = await deps.macSide.state(ctx.computer.id).catch(() => null);
+            if (macAfter !== null) {
+              const offAfter = macSideRefusal(macAfter, ctx.computer.name);
+              if (offAfter !== null) throw new FileRefusal(403, offAfter);
+            }
+            await verifyResolvedPath(ctx, signal, "write");
+
+            const commitCmd = [
+              "/bin/sh",
+              "-c",
+              shQuote(input.force ? COMMIT_FORCE_SCRIPT : COMMIT_NO_OVERWRITE_SCRIPT),
+              BOT_PUT_COMMIT_MARKER,
+              shQuote(remoteTmp),
+              shQuote(ctx.realTarget),
+            ].join(" ");
+            const committed = await core.exec(
+              {
+                computerId: ctx.computer.id,
+                cmd: commitCmd,
+                quiet: true,
+                timeoutMs: REMOTE_OP_TIMEOUT_MS,
+                maxOutputBytes: 4_096,
+              },
+              signal,
+            );
+            if (committed.exitCode === 0) {
+              staged = false;
+            } else if (committed.exitCode === 20) {
+              await cleanupRemoteTmp();
+              return ctx.refuse(
+                409,
+                "chat",
+                "file already exists",
+                `${ctx.shown} already exists on this computer (pass --force to overwrite).`,
+              );
+            } else if (committed.exitCode === 22) {
+              await cleanupRemoteTmp();
+              return ctx.refuse(
+                403,
+                "blocked",
+                "path changed during transfer",
+                "The destination path changed before the file could be saved.",
+              );
+            } else if (committed.exitCode === 23) {
+              await cleanupRemoteTmp();
+              return ctx.refuse(
+                403,
+                "blocked",
+                "target is not a regular file",
+                "Target path is not a regular file.",
+              );
+            } else {
+              await cleanupRemoteTmp();
+              return ctx.refuse(
+                500,
+                "chat",
+                "atomic save failed",
+                "Couldn't finalize the file on this computer.",
+              );
+            }
+          } catch (cause) {
+            await cleanupRemoteTmp();
+            throw cause;
           } finally {
             await fh.close().catch(() => undefined);
           }

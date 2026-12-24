@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
@@ -17,6 +18,7 @@ import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter, HttpServer } from "effect/unstable/http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { BOT_PUT_CLEANUP_MARKER, BOT_PUT_COMMIT_MARKER } from "./botHandsFiles.ts";
 import {
   BOT_HANDS_FILE_PATH,
   BOT_HANDS_PATH,
@@ -142,6 +144,21 @@ beforeEach(async () => {
     if (frame["op"] === "exec") {
       if (isTrustCheck(frame)) {
         answerTrustCheck(frame, reply, fakeHome);
+        return;
+      }
+      if (
+        typeof frame["cmd"] === "string" &&
+        (frame["cmd"].includes(BOT_PUT_COMMIT_MARKER) ||
+          frame["cmd"].includes(BOT_PUT_CLEANUP_MARKER))
+      ) {
+        const res = spawnSync("/bin/sh", ["-c", frame["cmd"]], {
+          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: fakeHome },
+        });
+        reply({ type: "started" });
+        if (res.stdout?.length) {
+          reply({ type: "out", stream: 1, data: res.stdout.toString("base64") });
+        }
+        reply({ type: "exit", code: res.status ?? 1 });
         return;
       }
       execs.push(frame);
