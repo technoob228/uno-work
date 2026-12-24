@@ -94,6 +94,17 @@ const PRICES = task("prices", {
   deliverables: [{ id: "d1", kind: "file", title: "price-list.csv", url: CSV }],
   report: { title: "Pricing page: what was done", updated_at: AT },
 });
+const LETTER = {
+  id: "doc-letter",
+  bot_id: "scout",
+  title: "Holiday letter",
+  kind: "markdown",
+  content: "Dear neighbours, the ovens are on.",
+  version: 1,
+  updated_by: "bot",
+  created_at: AT,
+  updated_at: AT,
+};
 const said = (seq: number, extra: Partial<BotMessage>): BotMessage => ({
   id: `m${seq}`,
   seq,
@@ -141,6 +152,7 @@ beforeEach(async () => {
     if (path.endsWith("/tasks")) return json({ tasks });
     if (path.endsWith("/stream")) return json({ messages, active_tasks: [] });
     if (path.endsWith("/docs")) return json({ docs: [] });
+    if (path.endsWith("/docs/doc-letter")) return json({ doc: LETTER });
     if (path.endsWith("/tasks/prices")) {
       // Only the whole task has the words of its report.
       return json({
@@ -226,6 +238,38 @@ describe("Tasks is the first tab", () => {
     await byId("result-task").click();
     await expect.poll(() => shown("task-page")?.textContent).toContain("The pricing page is ready");
     await expect.element(byId("panel-tasks-tab")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("a document has the same way back in its own bar", async () => {
+    tasks = [
+      task("letter", {
+        title: "Write to the regulars",
+        status: "done",
+        headline: "The letter is ready",
+        report: { title: "Holiday letter", doc_id: LETTER.id, updated_at: AT },
+      }),
+    ];
+    await openPanel();
+    await byId("task-chip-report").click();
+    await expect.element(page.getByText("the ovens are on")).toBeVisible();
+    await byId("bot-doc-bar").getByTestId("result-task").click();
+    await expect.poll(() => shown("task-page")?.textContent).toContain("The letter is ready");
+  });
+
+  it("a picture that didn't load is a row that opens it, not a dead mark", async () => {
+    vi.spyOn(window, "fetch").mockImplementation(async () => json({}, 503));
+    const url = "/v1/artifacts/scout/files/poster.png";
+    tasks = [
+      task("poster", {
+        status: "done",
+        headline: "The poster is ready",
+        deliverables: [{ id: "p", kind: "image", title: "Poster for the window", url }],
+      }),
+    ];
+    await openPanel();
+    await byId("task-row-poster").click();
+    await byId("task-proof-file").click();
+    await expect.element(byId("panel-tasks-tab")).toHaveAttribute("aria-selected", "false");
   });
 });
 

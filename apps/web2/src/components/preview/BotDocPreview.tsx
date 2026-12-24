@@ -24,6 +24,7 @@ import {
   TableIcon,
 } from "lucide-react";
 import {
+  type ReactNode,
   Suspense,
   lazy,
   useCallback,
@@ -192,7 +193,14 @@ function downloadText(name: string, mime: string, text: string): void {
 const BAR_BUTTON =
   "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground";
 
-export function BotDocPathBar({ file }: { file: PreviewFile }) {
+export function BotDocPathBar({
+  file,
+  leading,
+}: {
+  file: PreviewFile;
+  /** Before the name: the way back to where the document came from. */
+  leading?: ReactNode;
+}) {
   const { toggleSourceView } = usePreviewPaneActions();
   const sourceViewFileIds = usePreviewPaneSelector((s) => s.sourceViewFileIds);
   const [copied, setCopied] = useState(false);
@@ -241,6 +249,7 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
       className="flex h-8 shrink-0 items-center gap-1 border-b border-border bg-card px-2 text-xs"
       data-testid="bot-doc-bar"
     >
+      {leading}
       <Icon className="ms-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className="min-w-0 truncate px-1 font-medium text-foreground">{file.name}</span>
       <span className="shrink-0 text-muted-foreground tabular-nums" data-testid="bot-doc-version">

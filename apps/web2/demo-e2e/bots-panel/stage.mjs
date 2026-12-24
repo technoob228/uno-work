@@ -1,7 +1,9 @@
-// Shared by the pictures, the recordings and the checks of the bot's panel: one
+// Shared by the pictures, the films and the checks of the bot's panel: one
 // browser, a stand per scene, a page that is already past the first setup.
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { chromium } from "playwright";
 
@@ -50,9 +52,8 @@ export async function together(jobs, width = 4) {
 }
 
 /**
- * A scene of its own: a stand with its scenario and a page at the bot. `video`: the folder a
- * recording goes to (`finish()` returns its path). `pointer`: draws the mouse, so a recording
- * shows what was pressed.
+ * A scene of its own: a stand with its scenario and a page at the bot. `pointer`: draws the
+ * mouse, so a film shows what was pressed.
  */
 export async function openScene(
   browser,
@@ -64,8 +65,7 @@ export async function openScene(
     height = 900,
     scale = 2,
     theme = "light",
-    video = null,
-    pointer = Boolean(video),
+    pointer = false,
     before = null,
     ready = true,
     clean = true,
@@ -73,11 +73,12 @@ export async function openScene(
 ) {
   const stand = await startStand({ dir, scenario });
   before?.(stand);
+  // The demo's own tab is taken away in a wide window: on a phone its cross has no pointer.
+  const phone = clean && ready && width < 700;
   const context = await browser.newContext({
-    viewport: { width, height },
-    deviceScaleFactor: video ? 1 : scale,
+    viewport: { width: phone ? 1280 : width, height },
+    deviceScaleFactor: scale,
     colorScheme: theme,
-    ...(video ? { recordVideo: { dir: video, size: { width, height } } } : {}),
   });
   // The made-up site and pull request have made-up addresses: they are answered here.
   await context.route(PREVIEW_SITE, (request) =>
@@ -127,7 +128,6 @@ export async function openScene(
   page.setDefaultNavigationTimeout(90_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const openedAt = Date.now();
   await page.goto(stand.page());
   if (ready) {
     // The first setup covers the page once.
@@ -145,19 +145,19 @@ export async function openScene(
     await page.getByTestId("fluid-bot-view").getByText("Scout", { exact: true }).first().waitFor();
     await page.getByTestId("bot-stream").waitFor();
     if (clean) await dropSampleTab(page);
+    if (phone) {
+      await page.setViewportSize({ width, height });
+      await pause(500);
+    }
   }
   return {
     stand,
     context,
     page,
     errors,
-    /** How much of the recording is only the page loading. */
-    lead: () => (Date.now() - openedAt) / 1000,
     async finish() {
-      const path = video ? await page.video().path() : null;
       await context.close();
       await stand.close();
-      return path;
     },
   };
 }
@@ -183,48 +183,65 @@ async function dropSampleTab(page) {
   await page.mouse.move(700, 450);
 }
 
-/** The mouse goes there the way a hand does, then presses. */
-export async function press(page, target, { rest = 350 } = {}) {
-  await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) throw new Error("nothing to press");
-  await page.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 40), { steps: 18 });
-  await pause(rest);
-  await target.click();
-}
-
-/** A recording as mp4: cut from `from` seconds, in the size it was taken. */
-export function toMp4(webm, mp4, { from = 0, length = null } = {}) {
-  mkdirSync(dirname(mp4), { recursive: true });
-  const args = [
-    "-y",
-    "-loglevel",
-    "error",
-    "-ss",
-    String(from),
-    "-i",
-    webm,
-    ...(length ? ["-t", String(length)] : []),
-    "-c:v",
-    "libx264",
-    "-preset",
-    "medium",
-    "-crf",
-    "20",
-    "-pix_fmt",
-    "yuv420p",
-    "-movflags",
-    "+faststart",
-    "-an",
-    mp4,
-  ];
-  return new Promise((done, fail) => {
-    const run = spawn(FFMPEG, args, { stdio: ["ignore", "inherit", "inherit"] });
+const ffmpeg = (args) =>
+  new Promise((done, fail) => {
+    const run = spawn(FFMPEG, ["-y", "-loglevel", "error", ...args], {
+      stdio: ["ignore", "inherit", "inherit"],
+    });
     run.on("error", fail);
-    run.on("exit", (code) =>
-      code === 0 ? (rmSync(webm, { force: true }), done(mp4)) : fail(new Error(`ffmpeg ${code}`)),
-    );
+    run.on("exit", (code) => (code === 0 ? done() : fail(new Error(`ffmpeg ${code}`))));
   });
+
+/** Plays anywhere; small text stays sharp. */
+const H264 = "-c:v libx264 -preset fast -crf 19 -tune animation -movflags +faststart -an".split(
+  " ",
+);
+
+/**
+ * Films the page from now on. Every frame the browser draws is kept as it is, with its time:
+ * the recorder that comes with Playwright blurs small text every few seconds.
+ */
+export async function film(page) {
+  const folder = mkdtempSync(join(tmpdir(), "bots-panel-film-"));
+  const { width, height } = page.viewportSize();
+  const cdp = await page.context().newCDPSession(page);
+  const frames = [];
+  const saving = [];
+  cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
+    const file = join(folder, `${String(frames.length).padStart(5, "0")}.jpg`);
+    frames.push({ file, at: metadata.timestamp });
+    saving.push(writeFile(file, Buffer.from(data, "base64")));
+    cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => undefined);
+  });
+  const startedAt = Date.now() / 1000;
+  await cdp.send("Page.startScreencast", {
+    format: "jpeg",
+    quality: 92,
+    maxWidth: width * 2,
+    maxHeight: height * 2,
+    everyNthFrame: 1,
+  });
+  return {
+    seconds: () => Date.now() / 1000 - startedAt,
+    /** Ends the film. A frame stays until the next one: nothing moved between them. */
+    async cut(mp4, { wide = 1920 } = {}) {
+      const end = Date.now() / 1000;
+      await cdp.send("Page.stopScreencast").catch(() => undefined);
+      await Promise.all(saving);
+      if (frames.length === 0) throw new Error("nothing was filmed");
+      const list = join(folder, "frames.txt");
+      const lines = frames.map(({ file, at }, index) => {
+        const until = frames[index + 1]?.at ?? end;
+        return `file '${file}'\nduration ${Math.max(0.001, until - at).toFixed(4)}`;
+      });
+      writeFileSync(list, `${lines.join("\n")}\nfile '${frames.at(-1).file}'\n`);
+      mkdirSync(dirname(mp4), { recursive: true });
+      const picture = `fps=30,scale=${wide}:-2:flags=lanczos,format=yuv420p`;
+      await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-vf", picture, ...H264, mp4]);
+      rmSync(folder, { recursive: true, force: true });
+      return mp4;
+    },
+  };
 }
 
 export const shot = (page, dir, name) => page.screenshot({ path: join(dir, `${name}.png`) });

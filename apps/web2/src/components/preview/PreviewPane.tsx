@@ -47,7 +47,7 @@ import { BotTasksTab } from "../uno2/tasks/BotTasksTab";
 import { PANEL_ATTENTION_HANDLERS } from "../uno2/tasks/panelAttention";
 import { PanelNews } from "../uno2/tasks/PanelNews";
 import { TabComposer } from "../uno2/tasks/TabComposer";
-import { TaskResultBar, TaskResultTab } from "../uno2/tasks/TaskResultTab";
+import { TabTaskLink, TaskResultBar, TaskResultTab } from "../uno2/tasks/TaskResultTab";
 import { TasksTabButton } from "../uno2/tasks/TasksTabButton";
 import { isTaskResultTab } from "../uno2/tasks/taskTabs";
 import { useTasksTab } from "../uno2/tasks/useTasksTab";
@@ -1053,7 +1053,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       !isFilesTab(active) &&
       !active.cloudFile ? (
         isBotDocTab(active) ? (
-          <BotDocPathBar file={active} />
+          <BotDocPathBar file={active} leading={<TabTaskLink tab={active} short />} />
         ) : isTaskResultTab(active) ? (
           <TaskResultBar tab={active} />
         ) : (

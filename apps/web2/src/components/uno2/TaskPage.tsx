@@ -27,7 +27,6 @@ import { formatRelativeTime } from "../../uno2/botSchedules.logic";
 import { NO_QUESTION } from "../../uno2/questionNumber";
 import {
   canAccept,
-  fileLabel,
   groupLabel,
   linkLabel,
   singleGroup,
@@ -111,16 +110,35 @@ const NO_WORDS: Readonly<Partial<Record<TaskAppGroup["outcome"]["state"], string
   working: "The result will show up here.",
 };
 
-function ResultVideo(props: { readonly artifact: TaskArtifact; readonly url: string }) {
-  const { src, error } = useBotArtifactImageSrc(props.url);
-  if (error) return <Quiet>The video didn't load: {fileLabel(props.url)}</Quiet>;
+interface ResultMediaProps {
+  readonly artifact: TaskArtifact;
+  readonly url: string;
+  readonly onOpen: (artifact: TaskArtifact) => void;
+}
+
+/** One that didn't load is still a thing to open: in its own tab it can be tried again. */
+function ResultPicture(props: ResultMediaProps) {
+  const { artifact, url, onOpen } = props;
+  const { error } = useBotArtifactImageSrc(url);
+  if (error) return <ArtifactList artifacts={[artifact]} onOpen={onOpen} />;
+  return (
+    <div data-testid="task-proof-image" className="-my-2">
+      <BotInlineArtifactImage src={url} alt={artifact.title} />
+    </div>
+  );
+}
+
+function ResultVideo(props: ResultMediaProps) {
+  const { artifact, url, onOpen } = props;
+  const { src, error } = useBotArtifactImageSrc(url);
+  if (error) return <ArtifactList artifacts={[artifact]} onOpen={onOpen} />;
   return (
     <video
       src={src ?? undefined}
       controls
       playsInline
       preload="metadata"
-      aria-label={`Video: ${props.artifact.title}`}
+      aria-label={`Video: ${artifact.title}`}
       data-testid="task-proof-video"
       className="aspect-video w-full rounded-xl border border-border bg-muted"
     />
@@ -215,15 +233,13 @@ function Outcome(props: {
       ) : (
         <ArtifactList artifacts={things} noteOf={addressNote} onOpen={onOpen} />
       )}
-      {pictures.map((artifact) =>
-        artifact.target?.type !== "file" ? null : artifact.kind === "video" ? (
-          <ResultVideo key={artifact.id} artifact={artifact} url={artifact.target.url} />
-        ) : (
-          <div key={artifact.id} data-testid="task-proof-image" className="-my-2">
-            <BotInlineArtifactImage src={artifact.target.url} alt={artifact.title} />
-          </div>
-        ),
-      )}
+      {pictures.map((artifact) => {
+        if (artifact.target?.type !== "file") return null;
+        const Media = artifact.kind === "video" ? ResultVideo : ResultPicture;
+        return (
+          <Media key={artifact.id} artifact={artifact} url={artifact.target.url} onOpen={onOpen} />
+        );
+      })}
       {made ? words : null}
     </section>
   );

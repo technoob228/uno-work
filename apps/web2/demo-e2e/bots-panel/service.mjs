@@ -333,6 +333,7 @@ export async function startStand({ dir, scenario = "main", port = 0, stepMs = 45
     if (url.pathname.startsWith("/v1/")) {
       // A dev server on another port of this machine asks too.
       response.setHeader("access-control-allow-origin", request.headers.origin ?? "*");
+      response.setHeader("access-control-allow-credentials", "true");
       response.setHeader(
         "access-control-allow-headers",
         "*, authorization, content-type, x-uno-account",
