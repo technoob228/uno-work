@@ -7,6 +7,7 @@
  */
 import { useNavigate } from "@tanstack/react-router";
 
+import { answerParts, ownWords, withLineBreaks } from "../../uno2/botAnswerText";
 import { messageDigest, wordsBesideDigest } from "../../uno2/botTaskSignals";
 import { seenText } from "../../uno2/personalMessage";
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
@@ -15,10 +16,11 @@ import { REPLY_QUOTE_SOURCE_ATTRIBUTE } from "../chat/ReplySelectionToolbar";
 import { BotCards, type BotPromptSender } from "./BotCards";
 import { BotDigestList } from "./BotDigestList";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
-import { BotMessageContent } from "./BotMessageContent";
+import { BotMessageContent, withContentKeys } from "./BotMessageContent";
 import type { BotRow } from "./botRows.logic";
 import { providerLabel } from "./BotTaskTrace";
 import { formatTime, type UnsentActions, UserMessageBubble } from "./BotUserMessage";
+import { BotWorkNotes } from "./BotWorkNotes";
 import { PersonalText } from "./PersonalText";
 
 /** What a row can ask of the chat; the same functions for every row (`useStableActions`). */
@@ -49,6 +51,23 @@ export function messageFallbackLine(msg: Pick<BotMessage, "route">): string | nu
   return until
     ? `Answered by Uno AI · your plan is resting until ${until}`
     : "Answered by Uno AI · your plan couldn't answer";
+}
+
+/** The bot's answer as it is read; Copy gives the text as it came. */
+function AnswerWords(props: { readonly text: string; readonly own: string | null }) {
+  const parts = answerParts(props.text, props.own);
+  return (
+    <div className="flex flex-col gap-4">
+      {withContentKeys(parts, (part) => (part.kind === "words" ? part.text : part.kind)).map(
+        ({ key, item: part }) =>
+          part.kind === "words" ? (
+            <BotMessageContent key={key} text={withLineBreaks(part.text)} />
+          ) : (
+            <BotWorkNotes key={key} groups={part.groups} />
+          ),
+      )}
+    </div>
+  );
 }
 
 export function MessageItem(props: {
@@ -126,7 +145,7 @@ export function MessageItem(props: {
       <div data-testid={`bot-message-${message.id}`} data-message-id={message.id}>
         {words && kind === "bot" ? (
           <div data-thread-find-text>
-            <BotMessageContent text={words} />
+            <AnswerWords text={words} own={null} />
           </div>
         ) : null}
         {words && kind === "note" ? (
@@ -151,7 +170,7 @@ export function MessageItem(props: {
           {message.private ? (
             <PersonalText text={message.private.text} />
           ) : (
-            <BotMessageContent text={words} />
+            <AnswerWords text={words} own={ownWords(message)} />
           )}
         </div>
       ) : null}

@@ -282,9 +282,7 @@ function thirty() {
       long,
       over ? (index % 4 === 3 ? "failed" : "done") : "running",
       over ? 20 - index : 2,
-      {
-        ...(over && index % 4 !== 3 ? { summary: `Проверено: checks/${index + 1}.md` } : {}),
-      },
+      over && index % 4 !== 3 ? { summary: `Проверено: checks/${index + 1}.md` } : {},
     );
   });
   user(40, "Проверь всё перед открытием");
