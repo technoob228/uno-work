@@ -22,7 +22,7 @@ const URL_CREDENTIALS_RE = /\b([a-z][a-z0-9+.-]{1,20}:\/\/)([^:@\s/]*):([^@\s/]+
 const PROVIDER_TOKEN_RE = new RegExp(
   [
     // Uno internal tokens
-    String.raw`\b(?:unollm_|uno_(?:usr|agt|box|gpu|gpc|gps|gpa|cmp)_|unor_)[A-Za-z0-9_-]{12,}`,
+    String.raw`\b(?:unollm_|unomac_|uno_(?:usr|agt|box|gpu|gpc|gps|gpa|cmp)_|unor_)[A-Za-z0-9_-]{12,}`,
     // Anthropic / OpenAI / OpenRouter / Stripe
     String.raw`\b(?:sk-ant-|sk-or-v1-|sk-proj-|sk-svcacct-|sk-admin-|sk-live-|sk-test-|sk-[A-Za-z0-9]{20,})[A-Za-z0-9_-]*`,
     String.raw`\b(?:sk_live_|sk_test_|rk_live_|rk_test_|pk_live_|pk_test_)[A-Za-z0-9_-]{10,}`,
@@ -185,6 +185,194 @@ function looksLikeHighEntropySecret(token: string): boolean {
   return shannonEntropy(token) >= 3.8;
 }
 
+const SPLIT_TOKEN_CHAR_RE = /[A-Za-z0-9._+/=-]/;
+
+const SPLIT_PROVIDER_TOKEN_RE = new RegExp(
+  [
+    String.raw`(?:unollm_|unomac_|uno_(?:usr|agt|box|gpu|gpc|gps|gpa|cmp)_|unor_)[A-Za-z0-9_-]{12,}`,
+    String.raw`(?:sk-ant-|sk-or-v1-|sk-proj-|sk-svcacct-|sk-admin-|sk-live-|sk-test-)[A-Za-z0-9_-]{12,}`,
+    String.raw`(?:sk_live_|sk_test_|rk_live_|rk_test_|pk_live_|pk_test_)[A-Za-z0-9_-]{10,}`,
+    String.raw`SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}`,
+    String.raw`(?:ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_]{16,}`,
+    String.raw`gl(?:pat|dt|rt|ptt|cbt|oas)-[A-Za-z0-9_-]{16,}`,
+    String.raw`xox[baprs]-[A-Za-z0-9-]{10,}`,
+    String.raw`AIza[0-9A-Za-z_-]{30,}`,
+    String.raw`(?:AKIA|ASIA)[0-9A-Z]{16}`,
+    String.raw`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`,
+    String.raw`(?:hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{24,})`,
+  ].join("|"),
+  "g",
+);
+
+const SPLIT_PROVIDER_EXACT_RE = new RegExp(`^(?:${SPLIT_PROVIDER_TOKEN_RE.source})$`);
+const PLAIN_WORD_RE = /^[a-z]{1,12}$/;
+const WORD_CHAR_RE = /[A-Za-z0-9_]/;
+
+function fixedSplitTokenLength(token: string): number | null {
+  if (token.startsWith("unomac_")) return 50;
+  if (token.startsWith("AKIA") || token.startsWith("ASIA")) return 20;
+  return null;
+}
+
+/**
+ * Redacts structured tokens that were wrapped across line breaks (including
+ * shell line continuations `\\\n`), without swallowing unrelated following lines.
+ */
+export function redactSplitSecrets(input: string): RedactionResult {
+  if (!input.includes("\n")) return { text: input, redactedCount: 0 };
+
+  const chars: Array<string> = [];
+  const origPos: Array<number> = [];
+  const brokeBefore: Array<boolean> = [];
+
+  for (let i = 0; i < input.length; ) {
+    const ch = input[i]!;
+    let nlLen = 0;
+    if (ch === "\\" && input[i + 1] === "\r" && input[i + 2] === "\n") nlLen = 3;
+    else if (ch === "\\" && input[i + 1] === "\n") nlLen = 2;
+    else if (ch === "\r" && input[i + 1] === "\n") nlLen = 2;
+    else if (ch === "\n") nlLen = 1;
+
+    if (nlLen > 0) {
+      const prev = chars.at(-1);
+      if (prev === undefined || !SPLIT_TOKEN_CHAR_RE.test(prev)) {
+        chars.push("\n");
+        origPos.push(i);
+        brokeBefore.push(false);
+        i += nlLen;
+        continue;
+      }
+      let nextIdx = i + nlLen;
+      while (nextIdx < input.length) {
+        if (input[nextIdx] === "\\" && input[nextIdx + 1] === "\r" && input[nextIdx + 2] === "\n") {
+          nextIdx += 3;
+        } else if (input[nextIdx] === "\\" && input[nextIdx + 1] === "\n") {
+          nextIdx += 2;
+        } else if (input[nextIdx] === "\r" && input[nextIdx + 1] === "\n") {
+          nextIdx += 2;
+        } else if (input[nextIdx] === "\n") {
+          nextIdx += 1;
+        } else {
+          break;
+        }
+      }
+      const next = nextIdx < input.length ? input[nextIdx] : undefined;
+      if (next !== undefined && SPLIT_TOKEN_CHAR_RE.test(next)) {
+        chars.push(next);
+        origPos.push(nextIdx);
+        brokeBefore.push(true);
+        i = nextIdx + 1;
+        continue;
+      }
+      chars.push("\n");
+      origPos.push(i);
+      brokeBefore.push(false);
+      i = nextIdx;
+      continue;
+    }
+
+    chars.push(ch);
+    origPos.push(i);
+    brokeBefore.push(false);
+    i += 1;
+  }
+
+  const joined = chars.join("");
+  const ranges: Array<readonly [number, number]> = [];
+  SPLIT_PROVIDER_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SPLIT_PROVIDER_TOKEN_RE.exec(joined)) !== null) {
+    const start = match.index;
+    const rawEnd = start + match[0].length;
+    if (start > 0 && !brokeBefore[start] && WORD_CHAR_RE.test(joined[start - 1]!)) {
+      continue;
+    }
+    const breaks: Array<number> = [];
+    for (let j = start + 1; j < rawEnd; j += 1) {
+      if (brokeBefore[j]) breaks.push(j);
+    }
+    if (breaks.length === 0) continue;
+
+    let end = rawEnd;
+    const fixedLen = fixedSplitTokenLength(match[0]);
+    if (fixedLen !== null && end - start > fixedLen) {
+      const target = start + fixedLen;
+      if (breaks.includes(target)) {
+        end = target;
+      } else {
+        const atOrAfter = breaks.find((b) => b >= target);
+        if (atOrAfter !== undefined) end = atOrAfter;
+      }
+    }
+
+    // Stop before a newline that starts a brand-new provider token.
+    for (const b of breaks) {
+      if (b >= end) break;
+      const prefix = joined.slice(start, b);
+      if (SPLIT_PROVIDER_EXACT_RE.test(prefix)) {
+        const rest = joined.slice(b, end);
+        SPLIT_PROVIDER_EXACT_RE.lastIndex = 0;
+        if (
+          /^(?:unollm_|unomac_|uno_(?:usr|agt|box|gpu|gpc|gps|gpa|cmp)_|unor_|sk-ant-|sk-or-v1-|sk-proj-|sk-svcacct-|sk-admin-|sk-live-|sk-test-|sk_live_|sk_test_|rk_live_|rk_test_|pk_live_|pk_test_|SG\.|ghp_|gho_|ghs_|ghu_|github_pat_|gl(?:pat|dt|rt|ptt|cbt|oas)-|xox[baprs]-|AIza|AKIA|ASIA|eyJ|hf_|npm_|pypi-)/.test(
+            rest,
+          )
+        ) {
+          end = b;
+          break;
+        }
+      }
+    }
+
+    while (breaks.length > 0) {
+      const lastBreak = breaks.at(-1)!;
+      if (lastBreak >= end) {
+        breaks.pop();
+        continue;
+      }
+      const prefix = joined.slice(start, lastBreak);
+      if (!SPLIT_PROVIDER_EXACT_RE.test(prefix)) break;
+      const tailChunk = joined.slice(lastBreak, end);
+      const afterOrig = origPos[end - 1]! + 1;
+      const nextChar = input[afterOrig];
+      const followedBySpace = nextChar === " " || nextChar === "\t";
+      if (followedBySpace || PLAIN_WORD_RE.test(tailChunk)) {
+        end = lastBreak;
+        breaks.pop();
+        continue;
+      }
+      break;
+    }
+
+    if (end < rawEnd) {
+      SPLIT_PROVIDER_TOKEN_RE.lastIndex = end;
+    }
+
+    let stillSplit = false;
+    for (let j = start + 1; j < end; j += 1) {
+      if (brokeBefore[j]) {
+        stillSplit = true;
+        break;
+      }
+    }
+    if (!stillSplit) continue;
+
+    ranges.push([origPos[start]!, origPos[end - 1]! + 1]);
+  }
+
+  if (ranges.length === 0) return { text: input, redactedCount: 0 };
+
+  let out = "";
+  let cursor = 0;
+  for (const [from, to] of ranges) {
+    if (from < cursor) continue;
+    out += input.slice(cursor, from);
+    out += REDACTED;
+    cursor = to;
+  }
+  out += input.slice(cursor);
+  return { text: out, redactedCount: ranges.length };
+}
+
 export interface RedactionResult {
   readonly text: string;
   readonly redactedCount: number;
@@ -204,6 +392,12 @@ export function redactOnboardingText(input: string): RedactionResult {
     count += 1;
     return REDACTED;
   });
+
+  const splitRes = redactSplitSecrets(out);
+  if (splitRes.redactedCount > 0) {
+    count += splitRes.redactedCount;
+    out = splitRes.text;
+  }
 
   out = out.replace(URL_CREDENTIALS_RE, (_match, scheme: string) => {
     count += 1;

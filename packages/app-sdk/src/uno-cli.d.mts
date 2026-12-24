@@ -4,6 +4,7 @@ export declare const MCP_PATH: string;
 export declare const GUIDE_PATH: string;
 export declare const CALL_TIMEOUT_MS: number;
 export declare const TRANSFER_TIMEOUT_MS: number;
+export declare const NOT_OVER: number;
 export declare const USAGE: string;
 export declare const UNO_API_CLI_HINT: string;
 
@@ -24,6 +25,7 @@ export type Plan =
     }
   | { kind: "drive-ls"; folder: string; json: boolean }
   | { kind: "guide"; topic: string }
+  | { kind: "mac"; stdin: boolean; body: Record<string, unknown> }
   /** Git projects in the person's Uno cloud (git-remote-uno.mjs). */
   | { kind: "project-ls"; json: boolean }
   | { kind: "project-sync"; dir: string; name: string | null }
@@ -37,6 +39,7 @@ export interface Where {
 }
 
 export declare function planCommand(argv: string[], where: Where): Plan;
+export declare function macOutcome(answer: unknown): { out: string; err: string; code: number };
 export declare function absolutePath(raw: string, where: Where): string;
 
 export declare class UnoCliError extends Error {}

@@ -57,6 +57,7 @@ import { networkRouteLayers } from "./network/http.ts";
 import { NetworkServiceLive } from "./network/NetworkService.ts";
 import { assistantMoveRouteLayers } from "./assistants/assistantMoveHttp.ts";
 import { onboardingRouteLayers } from "./onboarding/http.ts";
+import { botHandsRouteLayer } from "./myComputer/botHandsHttp.ts";
 import { computerTicketRouteLayer } from "./myComputer/ticketHttp.ts";
 import { AutomationEventLoopLive } from "./automations/eventLoop.ts";
 import { AssistantDraftServiceLive } from "./setupTools/AssistantDraftService.ts";
@@ -893,6 +894,8 @@ export const makeRoutesLayer = Layer.mergeAll(
   ...onboardingRouteLayers,
   // The console knocks with a one-time ticket: a bot reads on the person's computer.
   computerTicketRouteLayer,
+  // …and the executor of its task works there, with the pass of that task.
+  botHandsRouteLayer,
 ).pipe(
   Layer.provide(browserApiCorsLayer),
   // Provided last, so built first: the outermost global middleware. A request

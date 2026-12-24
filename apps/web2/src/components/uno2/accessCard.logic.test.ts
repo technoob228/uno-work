@@ -4,6 +4,7 @@ import { AccountHttpError } from "../../account/unoAccount";
 import type { BotChoiceCard } from "../../uno2/types";
 import type { WorkComputerPolicyRecord } from "../../uno2/workComputersPolicy";
 import {
+  ACCESS_TEXT,
   accessCardAsk,
   foldersAfter,
   openOwnComputer,
@@ -170,5 +171,27 @@ describe("folders a card may open", () => {
       "changed",
     );
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe("ACCESS_TEXT honesty", () => {
+  it("states honestly in ru and en that commands run without asking, keys stay closed, access can be closed anytime, and folders do not wall commands", () => {
+    expect(ACCESS_TEXT.ru.openSummary).toContain("команды без вопросов");
+    expect(ACCESS_TEXT.ru.openSummary).toContain("не ограничены ими");
+    expect(ACCESS_TEXT.ru.openSummary).toContain("закрыть в любой момент");
+    expect(ACCESS_TEXT.ru.alwaysClosed).toContain("Пароли");
+    expect(ACCESS_TEXT.ru.alwaysClosed).toContain("связка ключей");
+    expect(ACCESS_TEXT.ru.alwaysClosed).toContain("SSH-ключи");
+    expect(ACCESS_TEXT.ru.alwaysClosed).toContain(".env");
+    expect(ACCESS_TEXT.ru.alwaysClosed).not.toContain("всё вне этих папок");
+
+    expect(ACCESS_TEXT.en.openSummary).toContain("run commands there without asking");
+    expect(ACCESS_TEXT.en.openSummary).toContain("aren't limited to them");
+    expect(ACCESS_TEXT.en.openSummary).toContain("close access anytime");
+    expect(ACCESS_TEXT.en.alwaysClosed).toContain("Passwords");
+    expect(ACCESS_TEXT.en.alwaysClosed).toContain("Keychain");
+    expect(ACCESS_TEXT.en.alwaysClosed).toContain("SSH keys");
+    expect(ACCESS_TEXT.en.alwaysClosed).toContain(".env");
+    expect(ACCESS_TEXT.en.alwaysClosed).not.toContain("everything outside these folders");
   });
 });

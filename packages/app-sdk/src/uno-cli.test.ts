@@ -2,7 +2,7 @@
  * `uno` CLI: argv → which `uno-work` tool with which arguments (pure), the
  * bridge call's error handling against a fake daemon, and the printed text.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,12 +14,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   CALL_TIMEOUT_MS,
+  NOT_OVER,
   TRANSFER_TIMEOUT_MS,
   UNO_API_CLI_HINT,
   UnoCliError,
   bridgeFromEnv,
   callTool,
   findOtherUno,
+  macOutcome,
   planCommand,
   renderListing,
   renderResult,
@@ -341,5 +343,175 @@ describe("output", () => {
         { paths: ["/home/me/x.txt"], folder: "Tmp" },
       ),
     ).toBe("Saved 1 file(s), 10 B, to Uno Drive Tmp/\n  Tmp/x.txt");
+  });
+});
+
+describe("uno mac", () => {
+  const cli = fileURLToPath(new URL("./uno-cli.mjs", import.meta.url));
+  const pass = `unomac_${"a".repeat(43)}`;
+
+  it("plans run, stdin, --wait and --stop, and rejects bad usage", () => {
+    expect(planCommand(["mac", "--pass", pass, "git status"], where)).toEqual({
+      kind: "mac",
+      stdin: false,
+      body: { pass, command: "git status" },
+    });
+    expect(
+      planCommand(["mac", "--pass", pass, "--cwd", "~/projects", "--timeout", "120", "ls"], where),
+    ).toEqual({
+      kind: "mac",
+      stdin: false,
+      body: { pass, command: "ls", cwd: "~/projects", timeoutS: 120 },
+    });
+    expect(planCommand(["mac", "--pass", pass, "-"], where)).toEqual({
+      kind: "mac",
+      stdin: true,
+      body: { pass, command: "-" },
+    });
+    expect(planCommand(["mac", "--pass", pass, "--wait", "AbCdEf123456"], where)).toEqual({
+      kind: "mac",
+      stdin: false,
+      body: { pass, wait: "AbCdEf123456" },
+    });
+    expect(planCommand(["mac", "--pass", pass, "--stop", "AbCdEf123456"], where)).toEqual({
+      kind: "mac",
+      stdin: false,
+      body: { pass, stop: "AbCdEf123456" },
+    });
+
+    for (const argv of [
+      ["mac"],
+      ["mac", "git status"],
+      ["mac", "--pass", pass],
+      ["mac", "--pass", pass, "a", "b"],
+      ["mac", "--pass", pass, "--wait", "id1", "--stop", "id2"],
+      ["mac", "--pass", pass, "--wait", "id1", "extra"],
+      ["mac", "--pass", pass, "--wait", "id1", "--cwd", "~/p"],
+      ["mac", "--pass", pass, "--timeout", "0", "ls"],
+    ]) {
+      expect(planCommand(argv, where), argv.join(" ")).toMatchObject({ kind: "usage-error" });
+    }
+  });
+
+  it("maps daemon answers to shell output and exit codes", () => {
+    expect(
+      macOutcome({ state: "done", exitCode: 0, output: "hi", cutBytes: 0, timedOut: false }),
+    ).toEqual({
+      out: "hi\n",
+      err: "",
+      code: 0,
+    });
+    expect(
+      macOutcome({ state: "done", exitCode: 2, output: "fail\n", cutBytes: 100, timedOut: false }),
+    ).toEqual({
+      out: "fail\n",
+      err: "uno: 100 bytes in the middle were cut.\n",
+      code: 2,
+    });
+    expect(
+      macOutcome({ state: "done", exitCode: null, output: "", cutBytes: 0, timedOut: true }),
+    ).toEqual({
+      out: "",
+      err: "uno: it ran out of time and was stopped (--timeout SEC, 1800 at most).\n",
+      code: 124,
+    });
+    expect(macOutcome({ state: "waiting", id: "AbCdEf123456" })).toEqual({
+      out: "",
+      err: "uno: it still runs there. Don't start it again: uno mac --pass <the same> --wait AbCdEf123456\n",
+      code: NOT_OVER,
+    });
+    expect(NOT_OVER).toBe(75);
+    expect(macOutcome({ state: "stopped" })).toEqual({ out: "Stopped.\n", err: "", code: 0 });
+    expect(macOutcome({ state: "refused", message: "Closed." })).toEqual({
+      out: "",
+      err: "uno: Closed.\n",
+      code: 126,
+    });
+  });
+
+  it("runs against a local daemon with --wait, --stop, stdin, daemon.json and exit codes", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    let nextReply: { status: number; body: unknown } = {
+      status: 200,
+      body: { state: "done", exitCode: 0, output: "ok\n", cutBytes: 0, timedOut: false },
+    };
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => (raw += chunk));
+      req.on("end", () => {
+        seen.push(JSON.parse(raw) as Record<string, unknown>);
+        res.writeHead(nextReply.status, { "content-type": "application/json" });
+        res.end(JSON.stringify(nextReply.body));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "uno-mac-home-"));
+    fs.mkdirSync(path.join(home, ".uno", "sdk"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".uno", "sdk", "daemon.json"), JSON.stringify({ url }));
+
+    try {
+      const execMac = (args: string[], input?: string) =>
+        new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+          const child = spawn(process.execPath, [cli, "mac", ...args], {
+            env: { HOME: home, PATH: process.env.PATH ?? "" },
+          });
+          let stdout = "";
+          let stderr = "";
+          child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+          child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+          child.on("close", (status) => resolve({ status, stdout, stderr }));
+          if (input !== undefined) child.stdin.write(input);
+          child.stdin.end();
+        });
+
+      // Normal command via daemon.json (no UNO_WORK_BRIDGE_URL)
+      const ok = await execMac(["--pass", pass, "git status"]);
+      expect(ok.status).toBe(0);
+      expect(ok.stdout).toBe("ok\n");
+      expect(seen.at(-1)).toEqual({ pass, command: "git status" });
+
+      // Stdin command with non-zero exit code
+      nextReply = {
+        status: 200,
+        body: { state: "done", exitCode: 3, output: "nope", cutBytes: 0, timedOut: false },
+      };
+      const stdinRes = await execMac(["--pass", pass, "-"], "echo from-stdin");
+      expect(stdinRes.status).toBe(3);
+      expect(stdinRes.stdout).toBe("nope\n");
+      expect(seen.at(-1)).toEqual({ pass, command: "echo from-stdin" });
+
+      // Still running → exit 75 with --wait hint
+      nextReply = { status: 200, body: { state: "waiting", id: "JobId1234567" } };
+      const waiting = await execMac(["--pass", pass, "sleep 60"]);
+      expect(waiting.status).toBe(75);
+      expect(waiting.stderr).toContain("--wait JobId1234567");
+
+      // --wait → done (exit 0)
+      nextReply = {
+        status: 200,
+        body: { state: "done", exitCode: 0, output: "finished\n", cutBytes: 0, timedOut: false },
+      };
+      const waited = await execMac(["--pass", pass, "--wait", "JobId1234567"]);
+      expect(waited.status).toBe(0);
+      expect(waited.stdout).toBe("finished\n");
+      expect(seen.at(-1)).toEqual({ pass, wait: "JobId1234567" });
+
+      // --stop → stopped (exit 0)
+      nextReply = { status: 200, body: { state: "stopped" } };
+      const stopped = await execMac(["--pass", pass, "--stop", "JobId1234567"]);
+      expect(stopped.status).toBe(0);
+      expect(stopped.stdout).toBe("Stopped.\n");
+      expect(seen.at(-1)).toEqual({ pass, stop: "JobId1234567" });
+
+      // Refused → exit 126
+      nextReply = { status: 403, body: { state: "refused", message: "No pass." } };
+      const refused = await execMac(["--pass", pass, "ls"]);
+      expect(refused.status).toBe(126);
+      expect(refused.stderr).toContain("No pass.");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });

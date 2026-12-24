@@ -901,6 +901,7 @@ export const makeAppSdkService = (
         installSdkFiles(home, {
           settingsPath: config.settingsPath,
           consoleUrl: controlPlaneBaseUrl(),
+          ...(config.port > 0 ? { url: `http://127.0.0.1:${config.port}` } : {}),
         }),
       ).pipe(
         Effect.catchCause((cause) =>

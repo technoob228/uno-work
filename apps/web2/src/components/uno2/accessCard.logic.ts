@@ -174,13 +174,15 @@ export const ACCESS_TEXT = {
   ru: {
     openQuestion: (bot: string, name: string) => `Открыть боту «${bot}» компьютер «${name}»?`,
     unverifiedOpenQuestion: (bot: string) => `Открыть боту «${bot}» этот компьютер?`,
+    openSummary:
+      "Бот сможет выполнять там команды без вопросов. Они запускаются в этих папках, но не ограничены ими. Доступ можно закрыть в любой момент в Настройках.",
     wrongBot: "Эта просьба не от этого бота.",
     cantVerify: "Не удалось загрузить список компьютеров. Открой доступ позже или в Настройках.",
     said: "Для просьбы",
     folders: "Папки",
     typeFolder: "Какую папку открыть",
     closed: "Останется закрытым",
-    alwaysClosed: "Пароли, SSH-ключи, файлы .env, Docker и всё вне этих папок",
+    alwaysClosed: "Пароли, связка ключей, SSH-ключи, файлы .env, Docker и SSH на другие серверы",
     others: "Увидят и",
     checking: "Проверяю…",
     allow: "Разрешить",
@@ -209,13 +211,15 @@ export const ACCESS_TEXT = {
   en: {
     openQuestion: (bot: string, name: string) => `Open the computer “${name}” to “${bot}”?`,
     unverifiedOpenQuestion: (bot: string) => `Open your computer to “${bot}”?`,
+    openSummary:
+      "The bot can run commands there without asking. They start in these folders but aren't limited to them. You can close access anytime in Settings.",
     wrongBot: "This request is not from this bot.",
     cantVerify: "Couldn't load your computers. Try again later or open it in Settings.",
     said: "For",
     folders: "Folders",
     typeFolder: "Which folder to open",
     closed: "Stays closed",
-    alwaysClosed: "Passwords, SSH keys, .env files, Docker and everything outside these folders",
+    alwaysClosed: "Passwords, Keychain, SSH keys, .env files, Docker and SSH to other servers",
     others: "Also seen by",
     checking: "Checking…",
     allow: "Allow",

@@ -68,9 +68,13 @@ describe("AccessCard", () => {
     const out = html(card({ need: "own_computer", folders: ["~/work"], said: "Read my notes" }));
     expect(out).toContain("Read my notes");
     expect(out).toContain("Open the computer “Laptop” to “Garden”?");
+    expect(out).toContain("run commands on this computer without asking");
+    expect(out).toContain("close access anytime");
     expect(out).toContain("~/docs, ~/work");
     expect(out).toContain("Money");
     expect(out).toContain("SSH keys");
+    expect(out).toContain("Keychain");
+    expect(out).not.toContain("everything outside these folders");
     expect(out).not.toContain("own words");
     expect(out).not.toContain("Free money");
     expect(out).not.toContain("access-card-folder");

@@ -8,6 +8,7 @@
  *
  * @module myComputer/activitySummary
  */
+import { redactSplitSecrets } from "../onboarding/secretRedactor.ts";
 import { REDACTED, redactSecretsInText } from "../secretRedaction.ts";
 
 export const SUMMARY_MAX_CHARS = 200;
@@ -27,7 +28,8 @@ const CONTEXT_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s/@]+(@)/gi, `$1${REDACTED}$2`],
   // A JWT.
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, REDACTED],
-  // Other key formats that are worth a line: AWS, Slack, GitLab, OpenAI-style.
+  // Bot passes and other key formats that are worth a line: AWS, Slack, GitLab, OpenAI-style.
+  [/\bunomac_[A-Za-z0-9_-]{12,}/g, REDACTED],
   [/\bAKIA[0-9A-Z]{16}\b/g, REDACTED],
   [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, REDACTED],
   [/\bglpat-[A-Za-z0-9_-]{16,}/g, REDACTED],
@@ -37,7 +39,8 @@ const CONTEXT_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 export function maskSecrets(text: string): string {
-  let next = redactSecretsInText(text);
+  let next = redactSplitSecrets(text).text;
+  next = redactSecretsInText(next);
   for (const [pattern, replacement] of CONTEXT_PATTERNS) {
     next = next.replace(pattern, replacement);
   }

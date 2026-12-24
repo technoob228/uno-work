@@ -217,7 +217,11 @@ export function AccessCard(props: {
             : text.unverifiedOpenQuestion(botName)
           : text.signInQuestion(ask.computerName)}
       </p>
-      {ownComputer ? null : (
+      {ownComputer ? (
+        <p className="mt-0.5 break-words text-[0.8125rem] text-muted-foreground">
+          {text.openSummary}
+        </p>
+      ) : (
         <p className="mt-0.5 break-words text-[0.8125rem] text-muted-foreground">
           {text.signInWhy(botName)}
           {props.onOpenAiSettings ? null : ` ${text.signInWhere}`}

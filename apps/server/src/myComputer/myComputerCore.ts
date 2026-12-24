@@ -217,6 +217,8 @@ export interface ComputerMeta {
   readonly signedFrames: boolean;
   /** The helper trusts this cloud computer's key; null: unknown, old helper. */
   readonly trustsThisBox: boolean | null;
+  /** The person's switch for bots and the folders open to them. Absent: a console from before it. */
+  readonly bots?: { readonly on: boolean; readonly folders: ReadonlyArray<string> } | undefined;
 }
 
 /** Account-wide parts of the console's list. */
@@ -364,6 +366,12 @@ export function parseComputersMeta(body: unknown): ComputersMeta {
         mode: entry.mode === "full" || entry.mode === "tool" ? entry.mode : null,
         signedFrames: entry.signedFrames === true,
         trustsThisBox: typeof entry.trustsThisBox === "boolean" ? entry.trustsThisBox : null,
+        bots: {
+          on: entry.botExecEnabled === true,
+          folders: Array.isArray(entry.botAllowedFolders)
+            ? entry.botAllowedFolders.filter((folder) => typeof folder === "string")
+            : [],
+        },
       });
     }
   }

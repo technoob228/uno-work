@@ -47,6 +47,8 @@ const EXECUTABLES = new Set([UNO_CLI_BIN, GIT_REMOTE_UNO_BIN]);
 export interface SdkDaemonPointer {
   readonly settingsPath: string;
   readonly consoleUrl: string;
+  /** This daemon on this computer, for `uno mac` outside a chat. */
+  readonly url?: string | undefined;
 }
 
 export const SDK_JS_PACKAGE_JSON = `${JSON.stringify(

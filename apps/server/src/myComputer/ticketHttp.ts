@@ -31,7 +31,7 @@ export const COMPUTER_TICKET_PATH = "/api/internal/my-computer/ticket";
 const TICKET = /^[A-Za-z0-9_-]{43}$/;
 const COMPUTER_ID = /^[1-9]\d{0,18}$/;
 const BOT_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
-const ACTS: ReadonlySet<string> = new Set(["list", "read", "chats", "chat", "run"]);
+const ACTS: ReadonlySet<string> = new Set(["list", "read", "chats", "chat", "run", "work"]);
 /** Knocks at once and per minute: a program that guesses must not load the console. */
 const CONSOLE_LIMIT = { atOnce: 8, perMinute: 120 };
 /** Everyone the console certainly isn't, together: their knocks never use up the console's. */
@@ -86,7 +86,7 @@ export function parseJob(
   ) {
     return null;
   }
-  const { command } = raw;
+  const { command, botName } = raw;
   const timeoutS = whole(raw["timeoutS"]);
   if (
     act === "run" &&
@@ -111,6 +111,7 @@ export function parseJob(
     limit,
     since,
     ...(act === "run" ? { command: command as string, timeoutS: timeoutS! } : {}),
+    ...(typeof botName === "string" ? { botName: botName.trim().slice(0, 80) } : {}),
     withinMs: within > 0 ? Math.min(within, ANSWER_WITHIN_MS) : ANSWER_WITHIN_MS,
   };
 }

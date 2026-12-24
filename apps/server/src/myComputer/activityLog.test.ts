@@ -61,6 +61,25 @@ describe("masking", () => {
       expect(maskSecrets(command)).toBe(command);
     }
   });
+
+  it("masks bot passes and newline-split secrets in journal summaries", () => {
+    const lettersOnlyPass = `unomac_${"aBcDeFgHiJkLmNoPqRsTuVwXyZaBcDeFgHiJkLmNoPq"}`;
+    const maskedSingle = summarize(`echo ${lettersOnlyPass} done`);
+    expect(maskedSingle).not.toContain("aBcDeFgHiJ");
+    expect(maskedSingle).toContain("[redacted]");
+    expect(maskedSingle).toContain("done");
+
+    const splitPass = `echo "${lettersOnlyPass.slice(0, 15)}\n${lettersOnlyPass.slice(15)}"\nhello`;
+    const maskedSplit = summarize(splitPass);
+    expect(maskedSplit).not.toContain(lettersOnlyPass.slice(15, 30));
+    expect(maskedSplit).toContain("[redacted]");
+    expect(maskedSplit).toContain("hello");
+
+    const splitKey = "echo 'ghp_Ab12Cd34\nEf56Gh78Ij90Kl12Mn34Op56Qr78'\nok";
+    const maskedKey = summarize(splitKey);
+    expect(maskedKey).not.toContain("Ef56Gh78");
+    expect(maskedKey).toContain("ok");
+  });
 });
 
 describe("the summary line", () => {

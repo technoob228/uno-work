@@ -2,7 +2,8 @@
  * A bot reads on the person's computer: one job the console handed over for a
  * ticket (`ticketHttp.ts`), done with the helper's `look` and nothing else.
  * `run` is a command the helper locks in a sandbox of the system: the same
- * folders, no writing, no network.
+ * folders, no writing, no network. `work` runs nothing: it hands out the pass
+ * with which the executor of the bot's task works there (`botHands.ts`).
  *
  * Who may ask was checked by the console (owner, bot, the switch, folders).
  * Here the job is checked once more against what THIS computer was told in
@@ -16,6 +17,7 @@
  * @module myComputer/botLook
  */
 import { createSecretRedactor } from "../onboarding/secretRedactor.ts";
+import { botPassesOf } from "./botPass.ts";
 import { MAX_DATA_CHUNK_BYTES } from "./channel.ts";
 import { claudeSessionId } from "./import/chatPaths.ts";
 import {
@@ -35,7 +37,7 @@ import { notReadableByBots, type BotReads } from "./closedToBots.ts";
 import { expandHome, isInside, normalizePosix } from "./trust/pathPolicy.ts";
 import type { TrustStore } from "./trust/trustStore.ts";
 
-export type LookAct = "list" | "read" | "chats" | "chat" | "run";
+export type LookAct = "list" | "read" | "chats" | "chat" | "run" | "work";
 
 export interface LookJob {
   readonly computerId: string;
@@ -49,6 +51,8 @@ export interface LookJob {
   /** `run`: the command and how long it may take, seconds (0: the usual). */
   readonly command?: string;
   readonly timeoutS?: number;
+  /** `work`: how the person's cards call the bot. */
+  readonly botName?: string;
 }
 
 export type LookOutcome =
@@ -392,11 +396,37 @@ async function readWholeFile(
 }
 
 async function doJob(
+  core: MyComputerCore,
   look: Look,
   roots: ReadonlyArray<string>,
   job: Work,
+  home: string,
+  caseInsensitive: boolean,
 ): Promise<Record<string, unknown>> {
   switch (job.act) {
+    case "work": {
+      const current = await core.status();
+      const bots = current.enabled ? core.meta()?.computers.get(job.computerId)?.bots : undefined;
+      if (bots === undefined || !bots.on || bots.folders.length === 0) {
+        throw new LookRefusal("bots_closed", "The person closed this computer to bots.");
+      }
+      const passRoots = rootsHere(roots, bots.folders, home, caseInsensitive);
+      if (passRoots.length === 0) {
+        throw new LookRefusal(
+          "folder_closed_here",
+          "This folder isn't open to bots on this computer.",
+        );
+      }
+      // The helper finds the folder there and judges where it really is.
+      await look({ act: "list", roots: passRoots, path: job.path });
+      const { pass, expiresAt } = await botPassesOf(core).make({
+        botId: job.botId,
+        botName: job.botName || job.botId,
+        computerId: job.computerId,
+        folders: passRoots,
+      });
+      return { pass, expiresAt, folder: job.path, folders: passRoots };
+    }
     case "list": {
       const answer = await look({ act: "list", roots, path: job.path, since: job.since });
       const found = entriesOf(answer);
@@ -476,6 +506,7 @@ const SUMMARY: Readonly<Record<LookAct, string>> = {
   chats: "Looked through the chats in",
   chat: "Read a chat:",
   run: "Ran a command in",
+  work: "Began a task in",
 };
 
 /** The journal shows what ran: the person reads it, so without keys. */
@@ -546,7 +577,7 @@ export async function runLookJob(
     }
     const chats = job.act === "chats" || job.act === "chat";
     const closed = notReadableByBots(
-      readsWhat(chats, job.act === "chats" || job.act === "list" || job.act === "run"),
+      readsWhat(chats, ["chats", "list", "run", "work"].includes(job.act)),
       target,
       home,
     );
@@ -563,7 +594,14 @@ export async function runLookJob(
         // "Stop all agents" may have come between the first check and here.
         if (await stoppedByOwner(trust)) throw STOPPED();
         const checked = checkedLook(look, allowed, home, caseInsensitive, chats);
-        return doJob(checked, allowed, { ...job, path: target, asked: job.path });
+        return doJob(
+          core,
+          checked,
+          job.act === "work" ? roots : allowed,
+          { ...job, path: target, asked: job.path },
+          home,
+          caseInsensitive,
+        );
       },
       signal,
     );

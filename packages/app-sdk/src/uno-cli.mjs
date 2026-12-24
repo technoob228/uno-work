@@ -14,6 +14,7 @@ import {
   constants as fsConstants,
   accessSync,
   openSync,
+  readFileSync,
   readSync,
   realpathSync,
   statSync,
@@ -59,6 +60,9 @@ export const USAGE = `uno — Uno Work from the shell (this computer and Uno Dri
   uno project sync [dir] [--name N]      Keep this folder in the Uno cloud (git or not; .env and keys never go)
   uno project get <name> [dir]           Get it on this computer (~/projects/<name>); again = sync
   uno project ls [--json]                Projects in the Uno cloud
+  uno mac --pass P "<command>"           Run it on the person's own computer (a bot's task gets its pass with the work);
+      [--cwd DIR] [--timeout SEC]        "-" reads the command from stdin; exit 75: not over yet
+  uno mac --pass P --wait ID             Wait on for such a command; --stop ID stops it
   uno guide [topic]                      How-to for Uno Work (storage, apps, app-sdk, ...)
   uno help
 
@@ -169,6 +173,7 @@ function positiveInt(/** @type {string | true | undefined} */ raw, /** @type {st
  *       render: Render, timeoutMs: number, mayAsk: boolean }
  *   | { kind: "drive-ls", folder: string, json: boolean }
  *   | { kind: "guide", topic: string }
+ *   | { kind: "mac", stdin: boolean, body: Record<string, unknown> }
  *   | { kind: "project-ls", json: boolean }
  *   | { kind: "project-sync", dir: string, name: string | null, json?: boolean }
  *   | { kind: "project-get", name: string, dir: string, json?: boolean }
@@ -191,7 +196,7 @@ export function planCommand(argv, where) {
 }
 
 /** First words this command answers itself; any other goes to the Uno API CLI. */
-const OWN_COMMANDS = new Set(["status", "cleanup", "drive", "guide", "project"]);
+const OWN_COMMANDS = new Set(["status", "cleanup", "drive", "guide", "project", "mac"]);
 
 /** @returns {Plan} */
 function plan(/** @type {string[]} */ argv, /** @type {{ cwd: string, home: string }} */ where) {
@@ -228,6 +233,8 @@ function plan(/** @type {string[]} */ argv, /** @type {{ cwd: string, home: stri
         mayAsk: !!flags.apply,
       });
     }
+    case "mac":
+      return planMac(rest);
     case "guide": {
       const { positionals } = splitArgs(rest, []);
       if (positionals.length > 1) throw new UsageError("Usage: uno guide [topic]");
@@ -425,7 +432,7 @@ function request(input) {
       {
         method: input.method,
         headers: {
-          authorization: `Bearer ${input.token}`,
+          ...(input.token ? { authorization: `Bearer ${input.token}` } : {}),
           accept: "application/json, text/plain, text/markdown",
           ...(payload === undefined
             ? {}
@@ -454,6 +461,121 @@ function request(input) {
     if (payload !== undefined) req.write(payload);
     req.end();
   });
+}
+
+/**
+ * @returns {Plan}
+ */
+function planMac(/** @type {string[]} */ rest) {
+  const { flags, positionals } = splitArgs(rest, [
+    { name: "pass", value: true },
+    { name: "cwd", value: true },
+    { name: "timeout", value: true },
+    { name: "wait", value: true },
+    { name: "stop", value: true },
+  ]);
+  const usage = new UsageError(
+    'Usage: uno mac --pass P "<command>" [--cwd DIR] [--timeout SEC] | uno mac --pass P --wait ID | --stop ID',
+  );
+  if (typeof flags.pass !== "string" || !flags.pass.trim()) throw usage;
+  const pass = flags.pass;
+  if (flags.wait !== undefined && flags.stop !== undefined) throw usage;
+  const back = flags.wait ?? flags.stop;
+  if (back !== undefined) {
+    if (
+      typeof back !== "string" ||
+      !back.trim() ||
+      positionals.length > 0 ||
+      flags.cwd !== undefined ||
+      flags.timeout !== undefined
+    ) {
+      throw usage;
+    }
+    return {
+      kind: "mac",
+      stdin: false,
+      body: { pass, ...(flags.wait === undefined ? { stop: back } : { wait: back }) },
+    };
+  }
+  if (positionals.length !== 1) throw usage;
+  const timeoutS = positiveInt(flags.timeout, "--timeout");
+  return {
+    kind: "mac",
+    stdin: positionals[0] === "-",
+    body: {
+      pass,
+      command: positionals[0],
+      ...(typeof flags.cwd === "string" ? { cwd: flags.cwd } : {}),
+      ...(timeoutS === undefined ? {} : { timeoutS }),
+    },
+  };
+}
+
+const MAC_PATH = "/api/internal/my-computer/bot";
+/** As `timeout` says it: the command goes on, come back for its end. */
+export const NOT_OVER = 75;
+
+/** @param {Record<string, unknown>} body @param {{ env: NodeJS.ProcessEnv, home: string }} ctx */
+async function onTheirComputer(body, ctx) {
+  let url = ctx.env.UNO_WORK_BRIDGE_URL?.trim();
+  if (!url) {
+    // A bot's executor is no chat: Uno Work leaves its address here.
+    try {
+      url = JSON.parse(readFileSync(path.join(ctx.home, ".uno", "sdk", "daemon.json"), "utf8")).url;
+    } catch {
+      // Said below.
+    }
+  }
+  if (typeof url !== "string" || !url) {
+    throw new UnoCliError("Uno Work on this computer is too old for this, or isn't running.");
+  }
+  const reply = await request({
+    url: `${url.replace(/\/+$/, "")}${MAC_PATH}`,
+    method: "POST",
+    token: "",
+    body,
+    timeoutMs: 3 * 60_000,
+  });
+  try {
+    return JSON.parse(reply.text);
+  } catch {
+    throw new UnoCliError(
+      reply.status === 404
+        ? "Uno Work on this computer is too old for this."
+        : `Uno Work answered ${reply.status}.`,
+    );
+  }
+}
+
+/**
+ * What the shell sees: the command's own output and exit code.
+ * @param {any} answer
+ * @returns {{ out: string, err: string, code: number }}
+ */
+export function macOutcome(answer) {
+  if (answer?.state === "done") {
+    const output = String(answer.output ?? "");
+    const notes = [
+      ...(answer.cutBytes > 0 ? [`uno: ${answer.cutBytes} bytes in the middle were cut.`] : []),
+      ...(answer.timedOut
+        ? ["uno: it ran out of time and was stopped (--timeout SEC, 1800 at most)."]
+        : []),
+    ];
+    return {
+      out: output === "" || output.endsWith("\n") ? output : `${output}\n`,
+      err: notes.map((note) => `${note}\n`).join(""),
+      code: answer.timedOut ? 124 : typeof answer.exitCode === "number" ? answer.exitCode : 1,
+    };
+  }
+  if (answer?.state === "waiting") {
+    return {
+      out: "",
+      err: `uno: it still runs there. Don't start it again: uno mac --pass <the same> --wait ${answer.id}\n`,
+      code: NOT_OVER,
+    };
+  }
+  if (answer?.state === "stopped") return { out: "Stopped.\n", err: "", code: 0 };
+  return { out: "", err: `uno: ${answer?.message ?? "It didn't work."}\n`, code: 126 };
 }
 
 /** @param {NodeJS.ProcessEnv} env */
@@ -1009,6 +1131,23 @@ export async function run(argv, options = {}) {
     } catch (error) {
       if (!(error instanceof UnoCliError || error instanceof UnoGitError)) throw error;
       process.stderr.write(`uno: ${error.message}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+  if (planned.kind === "mac") {
+    try {
+      const body = planned.stdin
+        ? { ...planned.body, command: readFileSync(0, "utf8") }
+        : planned.body;
+      const said = macOutcome(
+        await onTheirComputer(body, { env, home: options.home ?? homedir() }),
+      );
+      process.stdout.write(said.out);
+      process.stderr.write(said.err);
+      process.exitCode = said.code;
+    } catch (error) {
+      process.stderr.write(`uno: ${error instanceof Error ? error.message : String(error)}\n`);
       process.exitCode = 1;
     }
     return;

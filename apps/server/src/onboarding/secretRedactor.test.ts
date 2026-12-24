@@ -212,4 +212,31 @@ describe("secretRedactor", () => {
     expect(isSensitiveFileName("README.md")).toBe(false);
     expect(isSensitiveFileName("package.json")).toBe(false);
   });
+
+  it("masks provider tokens and bot passes split across line breaks while preserving following text", () => {
+    const passA = `unomac_${"AbCdEfGhIjKlMnOpQrStUvWxYz01234567890123456"}`;
+    const splitPass = `${passA.slice(0, 14)}\n${passA.slice(14, 30)}\n${passA.slice(30)}\nhello world`;
+    const passRes = redactOnboardingText(splitPass);
+    expect(passRes.text).toBe("[redacted]\nhello world");
+
+    const splitPrefix = `${passA.slice(0, 3)}\n${passA.slice(3)}\nok`;
+    expect(redactOnboardingText(splitPrefix).text).toBe("[redacted]\nok");
+
+    const splitAnthropic = "sk-ant-api03-a1B2c3D4\ne5F6g7H8i9J0k1L2m3N4\nhello world";
+    const antRes = redactOnboardingText(splitAnthropic);
+    expect(antRes.text).not.toContain("a1B2c3D4");
+    expect(antRes.text).not.toContain("e5F6g7H8");
+    expect(antRes.text).toContain("hello world");
+
+    const splitGh = "ghp_Ab12Cd34\nEf56Gh78Ij90Kl12Mn34Op56Qr78\ndone";
+    const ghRes = redactOnboardingText(splitGh);
+    expect(ghRes.text).not.toContain("Ef56Gh78");
+    expect(ghRes.text).toContain("done");
+
+    const splitJwt =
+      "eyJhbGciOiJIUzI1NiJ9.\neyJzdWIiOiIxMjM0NTY3ODkwIn0.\ndozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\nok";
+    const jwtRes = redactOnboardingText(splitJwt);
+    expect(jwtRes.text).not.toContain("dozjgNryP4J3");
+    expect(jwtRes.text).toContain("ok");
+  });
 });
