@@ -247,9 +247,9 @@ export function BotThinkingIndicator(props: { readonly startedAt: string }) {
       role="status"
     >
       <span className="inline-flex shrink-0 items-center gap-[3px]" aria-hidden>
-        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse" />
-        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse [animation-delay:200ms]" />
-        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse [animation-delay:400ms]" />
+        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse motion-reduce:animate-none" />
+        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse motion-reduce:animate-none [animation-delay:200ms]" />
+        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse motion-reduce:animate-none [animation-delay:400ms]" />
       </span>
       <span className="tabular-nums">
         Thinking · <BotWorkingTimer startedAt={props.startedAt} />

@@ -166,6 +166,9 @@ const server = http.createServer(async (request, response) => {
       return send(200, { ok: true });
     }
     if (down) return request.socket.destroy();
+    // Somebody else's account: any key but the one of the demo.
+    if ((request.headers["x-bot-api-key"] ?? "demo") !== "demo")
+      return send(401, { error: "UNAUTHORIZED" });
 
     if (path === "/v1/bots")
       return send(200, { bots: [...bots.values()].map((bot) => bot.profile) });
