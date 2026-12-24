@@ -1,11 +1,10 @@
 /**
- * Per-bot right panel state for Variant B:
- * - Default view is always `"tasks"` (pinned first tab next to artifact/report tabs)
- * - Maps opened artifact/report tabs back to their originating `task_id`
- * - Tracks whether the person is actively typing/reading in the panel so bot
- *   `panel_action` opens quietly in the background without stealing focus
- * - Holds transient background-open notices (`Scout opened "Pricing report" [Open]`)
- * - Tracks resolved showcase approvals in demo mode
+ * What a bot's right panel shows, per bot:
+ * - Tasks or one of the tabs beside it, and the task open in Tasks
+ * - which task an open report or document belongs to
+ * - whether the person writes in the panel right now, so that what the bot
+ *   shows on its own waits as a notice instead of taking the screen
+ * - what was pressed in Needs you and is on its way
  *
  * @module uno2/botWorkPanelStore
  */
@@ -52,8 +51,10 @@ interface BotWorkPanelStoreState {
   readonly pendingNoticeByBot: Readonly<Record<string, PendingAgentTabNotice | null>>;
   /** Title of the currently open task per bot (for composer context). */
   readonly activeTaskTitleByBot: Readonly<Record<string, string>>;
-  /** Resolved `needs_you.id` keys for immediate optimistic UI feedback. */
+  /** Needs answered in the sample data, where no service takes the answer. */
   readonly resolvedNeedsYouIds: Readonly<Record<string, boolean>>;
+  /** Buttons of Needs you that were pressed, by need: on the way, or taken by the bot. */
+  readonly pressedNeeds: Readonly<Record<string, "sending" | "sent">>;
   readonly setView: (botId: string, view: BotPanelView) => void;
   readonly setSelectedTask: (botId: string, task: TaskLocation | null) => void;
   readonly linkTabToTask: (tabId: string, link: TabTaskLink) => void;
@@ -61,10 +62,13 @@ interface BotWorkPanelStoreState {
   readonly setPendingNotice: (botId: string, notice: PendingAgentTabNotice | null) => void;
   readonly setActiveTaskTitle: (botId: string, title: string) => void;
   readonly markNeedsYouResolved: (key: string, resolved: boolean) => void;
+  /** False when that need already has a press on its way: a double click sends once. */
+  readonly pressNeed: (key: string) => boolean;
+  readonly settleNeed: (key: string, taken: boolean) => void;
   readonly reset: () => void;
 }
 
-export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
+export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set, get) => ({
   viewByBot: {},
   selectedTaskByBot: {},
   tabTaskLinkById: {},
@@ -72,6 +76,7 @@ export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
   pendingNoticeByBot: {},
   activeTaskTitleByBot: {},
   resolvedNeedsYouIds: {},
+  pressedNeeds: {},
   setView: (botId, view) =>
     set((state) => ({
       viewByBot: { ...state.viewByBot, [botId]: view },
@@ -100,6 +105,16 @@ export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
     set((state) => ({
       resolvedNeedsYouIds: { ...state.resolvedNeedsYouIds, [key]: resolved },
     })),
+  pressNeed: (key) => {
+    if (get().pressedNeeds[key]) return false;
+    set((state) => ({ pressedNeeds: { ...state.pressedNeeds, [key]: "sending" } }));
+    return true;
+  },
+  settleNeed: (key, taken) =>
+    set((state) => {
+      const { [key]: _before, ...others } = state.pressedNeeds;
+      return { pressedNeeds: taken ? { ...others, [key]: "sent" } : others };
+    }),
   reset: () =>
     set({
       viewByBot: {},
@@ -109,5 +124,6 @@ export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
       pendingNoticeByBot: {},
       activeTaskTitleByBot: {},
       resolvedNeedsYouIds: {},
+      pressedNeeds: {},
     }),
 }));

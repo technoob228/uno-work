@@ -1,16 +1,7 @@
 /**
- * Task detail view inside the right panel's Tasks tab (Variant B).
- *
- * First screen (П4, П11, П20, П21):
- * - Headline / outcome summary + integrated "Read report" action when `report` exists
- * - Grouped/direct "Needs you" card (with `detail` + action) or calm "Waiting" card
- * - Prominent 1-click Deliverables (`PR`, `Report`, `Site`, `File`, `Image`)
- * - NO steps, NO duration/attempts clutter, NO "Try again" on the first screen
- * - Unified bottom dock: single sleek PanelComposer (Accept / Stop live cleanly in top bar)
- *
- * Details (П19, collapsed by default):
- * - Runs & resources: models, subscriptions, computers, parts, duration, tokens & cost (never `$0`)
- * - Original request, earlier attempts, optional command trace, and subtle secondary actions
+ * One task inside Tasks of the right panel. First what came of it, what was made
+ * and what is needed from the person; how it was done (models, computers, parts,
+ * spend, the log, another try) is folded in Details.
  *
  * @module components/uno2/TaskPage
  */
@@ -31,7 +22,6 @@ import {
   GlobeIcon,
   ImageIcon,
   LaptopIcon,
-  MessageSquareIcon,
   RotateCwIcon,
   ServerIcon,
   SparklesIcon,
@@ -51,44 +41,48 @@ import {
   linkLabel,
   outcomeLabel,
   resultLead,
+  singleGroup,
   type TaskAppGroup,
   type TaskOutcome,
   taskOutcome,
   taskTitle,
   textStart,
 } from "../../uno2/taskApp.logic";
-import type { BotActivePanelContext, BotTask, TaskRun } from "../../uno2/types";
+import type { BotActivePanelContext, BotTask, TaskNeedsYou, TaskRun } from "../../uno2/types";
 import { useConnectedComputers } from "../../uno2/useUno2Computers";
-import { useBotMutations } from "../../uno2/useUno2Data";
 import {
   activeModelOf,
+  askingTaskOf,
   computerKindLabel,
   effectiveNeedsYou,
   formatRunDuration,
   formatRunModel,
   formatTokenCount,
   formatUsageCost,
+  groupNeed,
   latestModelOf,
+  madeByTask,
   OTHER_WORKSTREAM_ID,
   resolveDeliverables,
   type ResolvedDeliverable,
   resolveTaskReport,
+  resultWords,
   summarizeRuns,
   workstreamOf,
   workTaskStatusLabel,
 } from "../../uno2/workPanel.logic";
 import { toastManager } from "../ui/toast";
 import { BotInlineArtifactImage } from "./BotArtifactImage";
-import { choiceAnswer } from "./BotCards";
 import { BotMessageContent } from "./BotMessageContent";
 import { TaskTraceTimeline } from "./BotTaskTrace";
 import { BotProjectsContext } from "./botProjectsContext";
+import { NeedsYouActions } from "./NeedsYouActions";
 import { PanelComposer } from "./PanelComposer";
 import { type TaskResultItem, TaskResultView } from "./TaskResultView";
-import { PrimaryButton, QuietButton, StatusDot, TextAction } from "./uno2Layout";
+import { PrimaryButton, QuietButton, StatusDot, TextAction, UNO2_SECTION_BODY_CLASS } from "./uno2Layout";
 import { useOpenWorkArtifact } from "./useOpenWorkArtifact";
 import { openExternal } from "./usePanelOpener";
-import { attempt, useTaskPageActions } from "./useTaskApp";
+import { useTaskPageActions } from "./useTaskApp";
 
 const NOTE_CHARS = 320;
 const LINKS_SHOWN = 3;
@@ -190,7 +184,7 @@ function ResearchLinks(props: {
           >
             <GlobeIcon className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-foreground">
+              <span className="block truncate text-[0.8125rem] font-medium text-foreground">
                 {name ?? linkLabel(url)}
               </span>
               {name ? (
@@ -207,48 +201,12 @@ function ResearchLinks(props: {
   );
 }
 
-function scrollToChatCard(cardId: string) {
-  if (typeof document === "undefined") return;
-  const el =
-    document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(cardId)}"]`) ??
-    document.querySelector<HTMLElement>(`[data-testid*="${CSS.escape(cardId)}"]`);
-  if (el) {
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    el.classList.add("ring-2", "ring-primary/50");
-    window.setTimeout(() => el.classList.remove("ring-2", "ring-primary/50"), 1800);
-  }
-}
-
 function NeedsYouBlock(props: {
   readonly group: TaskAppGroup;
-  readonly onAnswered: () => void;
+  readonly task: BotTask;
+  readonly need: TaskNeedsYou;
 }) {
-  const queryClient = useContext(QueryClientContext);
-  const { group } = props;
-  const { bot, task } = group;
-  const need = effectiveNeedsYou(task);
-  const actions = useTaskPageActions(group);
-  const mutations = queryClient ? useBotMutations() : null;
-  const markResolved = useBotWorkPanelStore((s) => s.markNeedsYouResolved);
-  const [busy, setBusy] = useState(false);
-
-  if (!need) return null;
-
-  const action = need.action;
-
-  const pressCard = async (cardId: string, value: string, allow: boolean) => {
-    if (!mutations) return;
-    setBusy(true);
-    const ok = await attempt("Couldn't send response", () =>
-      mutations.sendMessage.mutateAsync({ botId: bot.id, input: { text: value, card_id: cardId } }),
-    );
-    setBusy(false);
-    if (ok && allow) {
-      markResolved(`${bot.id}:${need.id}`, true);
-      props.onAnswered();
-    }
-  };
-
+  const { group, task, need } = props;
   return (
     <section
       aria-label="Needs you"
@@ -260,69 +218,20 @@ function NeedsYouBlock(props: {
           <StatusDot tone="attention" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+          <p className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
             Needs you
           </p>
-          <p className="mt-0.5 text-sm font-medium leading-snug text-foreground">{need.text}</p>
+          <p className="mt-0.5 text-sm leading-snug font-medium break-words text-foreground">
+            {need.text}
+          </p>
           {need.detail ? (
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{need.detail}</p>
+            <p className="mt-1 text-xs leading-relaxed break-words text-muted-foreground">
+              {need.detail}
+            </p>
           ) : null}
         </div>
       </div>
-
-      {action?.type === "press_card" ? (
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <PrimaryButton
-            disabled={busy}
-            data-testid="task-needs-you-allow"
-            onClick={() => void pressCard(action.card_id, action.value, true)}
-          >
-            {action.label}
-          </PrimaryButton>
-          {action.decline ? (
-            <QuietButton
-              disabled={busy}
-              data-testid="task-needs-you-decline"
-              onClick={() => void pressCard(action.card_id, action.decline!.value, false)}
-            >
-              {action.decline.label}
-            </QuietButton>
-          ) : null}
-        </div>
-      ) : action?.type === "show_card" ? (
-        <div>
-          <PrimaryButton
-            data-testid="task-needs-you-show-card"
-            onClick={() => scrollToChatCard(action.card_id)}
-          >
-            <MessageSquareIcon />
-            {action.label}
-          </PrimaryButton>
-        </div>
-      ) : action?.type === "answer" && (action.options?.length ?? 0) > 0 ? (
-        <div className="flex flex-col gap-1.5" data-testid="task-options">
-          {action.options!.map((option) => (
-            <QuietButton
-              key={option.label}
-              disabled={actions.busy}
-              title={option.description}
-              onClick={() =>
-                void actions
-                  .tell(choiceAnswer(option), action.question_id ?? task.question_id ?? NO_QUESTION)
-                  .then((sent) => {
-                    if (sent === "sent") props.onAnswered();
-                  })
-              }
-              className="h-auto min-h-8 justify-between py-1.5 text-left whitespace-normal"
-            >
-              <span>{option.label}</span>
-              {option.recommended ? (
-                <span className="text-[11px] font-normal text-muted-foreground">Recommended</span>
-              ) : null}
-            </QuietButton>
-          ))}
-        </div>
-      ) : null}
+      <NeedsYouActions bot={group.bot} task={task} need={need} />
     </section>
   );
 }
@@ -338,7 +247,7 @@ function WaitingBlock(props: { readonly task: BotTask }) {
     >
       <ClockIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-medium text-foreground">{waiting.text}</p>
+        <p className="text-[0.8125rem] font-medium text-foreground">{waiting.text}</p>
         <p className="mt-0.5 text-xs text-muted-foreground">
           Resumes automatically. Nothing needed from you.
         </p>
@@ -357,12 +266,12 @@ function DeliverablesSection(props: {
   return (
     <section aria-label="Deliverables" data-testid="task-deliverables" className="flex flex-col gap-2">
       <div className="flex items-center justify-between px-0.5">
-        <h4 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+        <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
           Deliverables
         </h4>
-        <span className="text-[11px] tabular-nums text-muted-foreground">{deliverables.length}</span>
+        <span className="text-2xs tabular-nums text-muted-foreground">{deliverables.length}</span>
       </div>
-      <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border/60">
+      <div className={UNO2_SECTION_BODY_CLASS}>
         {deliverables.map((item) => {
           const openable = Boolean(item.docId || item.url);
           return (
@@ -378,10 +287,10 @@ function DeliverablesSection(props: {
                 <DeliverableKindIcon kind={item.kind} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium text-foreground">
+                <span className="block truncate text-[0.8125rem] font-medium text-foreground">
                   {item.title}
                 </span>
-                <span className="block truncate text-[11px] text-muted-foreground">
+                <span className="block truncate text-2xs text-muted-foreground">
                   {item.kindLabel}
                   {item.external
                     ? " · Opens in browser"
@@ -424,17 +333,17 @@ function RunRow(props: { readonly run: TaskRun }) {
           <StatusDot tone={statusTone} />
           <span className="truncate font-medium text-foreground">{model}</span>
           {run.subscription ? (
-            <span className="truncate text-[11px] text-muted-foreground">
+            <span className="truncate text-2xs text-muted-foreground">
               · {run.subscription.label}
             </span>
           ) : null}
         </div>
         {duration ? (
-          <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">{duration}</span>
+          <span className="shrink-0 tabular-nums text-2xs text-muted-foreground">{duration}</span>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground">
         {run.part ? <span className="text-foreground/80">{run.part}</span> : null}
         {run.computer ? (
           <span className="inline-flex items-center gap-1">
@@ -456,7 +365,7 @@ function RunRow(props: { readonly run: TaskRun }) {
         {cost ? <span className="font-medium tabular-nums text-foreground/80">{cost}</span> : null}
       </div>
 
-      {run.note ? <p className="mt-0.5 text-[11.5px] text-muted-foreground">{run.note}</p> : null}
+      {run.note ? <p className="mt-0.5 text-2xs text-muted-foreground">{run.note}</p> : null}
     </li>
   );
 }
@@ -464,7 +373,7 @@ function RunRow(props: { readonly run: TaskRun }) {
 function DetailsPart(props: { readonly title: string; readonly children: ReactNode }) {
   return (
     <div>
-      <h4 className="mb-1.5 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+      <h4 className="mb-1.5 text-2xs font-medium tracking-wider text-muted-foreground uppercase">
         {props.title}
       </h4>
       {props.children}
@@ -491,10 +400,7 @@ function DetailsBodyWithQuery(props: {
 
   const detailTask = fullQuery.data?.task ?? task;
   const runs = detailTask.runs ?? task.runs ?? [];
-  const summary = useMemo(
-    () => summarizeRuns(runs, detailTask.usage_summary ?? task.usage_summary),
-    [detailTask.usage_summary, runs, task.usage_summary],
-  );
+  const summary = summarizeRuns(runs, detailTask.usage_summary ?? task.usage_summary);
 
   const asked = task.wish?.trim() || task.goal?.trim() || "";
   const tokensIn = formatTokenCount(summary.totalTokensIn);
@@ -504,23 +410,22 @@ function DetailsBodyWithQuery(props: {
   const canRetryInDetails =
     single &&
     !task.closed_at &&
-    !effectiveNeedsYou(task) &&
+    groupNeed(props.group) === null &&
     (outcome.state === "failed" || outcome.state === "no_proof");
 
   return (
     <div className="mt-3 flex flex-col gap-4" data-testid="task-details">
-      {/* P19: Models, Computers, Parts & Resource Usage */}
       <DetailsPart title="Models, computers & usage">
         <div className="overflow-hidden rounded-xl border border-border bg-card">
           <div className="grid grid-cols-2 gap-2.5 border-b border-border/60 bg-muted/25 px-3 py-2.5 text-xs">
             <div>
-              <span className="block text-[10.5px] text-muted-foreground">Models</span>
+              <span className="block text-2xs text-muted-foreground">Models</span>
               <span className="mt-0.5 block font-medium text-foreground">
                 {summary.models.length > 0 ? summary.models.join(", ") : "Not recorded"}
               </span>
             </div>
             <div>
-              <span className="block text-[10.5px] text-muted-foreground">Computers</span>
+              <span className="block text-2xs text-muted-foreground">Computers</span>
               <span className="mt-0.5 block font-medium text-foreground">
                 {summary.computers.length > 0
                   ? summary.computers.map((c) => `${c.name} (${c.kind})`).join(", ")
@@ -528,7 +433,7 @@ function DetailsBodyWithQuery(props: {
               </span>
             </div>
             {tokensIn || tokensOut || totalCost || summary.usedSubscription ? (
-              <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-border/50 pt-2 text-[11.5px] text-muted-foreground">
+              <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-border/50 pt-2 text-2xs text-muted-foreground">
                 {tokensIn || tokensOut ? (
                   <span className="tabular-nums">
                     Tokens: {tokensIn ?? "0"} in · {tokensOut ?? "0"} out
@@ -559,7 +464,7 @@ function DetailsBodyWithQuery(props: {
 
       {asked ? (
         <DetailsPart title="Original request">
-          <p className="text-[13px] whitespace-pre-wrap break-words text-foreground/90">{asked}</p>
+          <p className="text-[0.8125rem] whitespace-pre-wrap break-words text-foreground/90">{asked}</p>
         </DetailsPart>
       ) : null}
 
@@ -588,7 +493,7 @@ function DetailsBodyWithQuery(props: {
           <TextAction
             aria-expanded={showTrace}
             onClick={() => setShowTrace((v) => !v)}
-            className="text-[11px] uppercase tracking-wider"
+            className="text-2xs uppercase tracking-wider"
           >
             {showTrace ? <ChevronDownIcon /> : <ChevronRightIcon />}
             Command log
@@ -675,13 +580,13 @@ function PartsList(props: {
   return (
     <section aria-label="Workers" className="flex flex-col gap-2">
       <div className="flex items-center justify-between px-0.5">
-        <h4 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+        <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
           Workers
         </h4>
-        <span className="text-[11px] tabular-nums text-muted-foreground">{props.parts.length}</span>
+        <span className="text-2xs tabular-nums text-muted-foreground">{props.parts.length}</span>
       </div>
       <ul
-        className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border/60"
+        className={UNO2_SECTION_BODY_CLASS}
         data-testid="task-parts"
       >
         {props.parts.map((part) => {
@@ -704,7 +609,7 @@ function PartsList(props: {
               >
                 <StatusDot tone={tone} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-foreground">
+                  <span className="block truncate text-[0.8125rem] font-medium text-foreground">
                     {lastRun?.part || taskTitle(part)}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
@@ -713,12 +618,12 @@ function PartsList(props: {
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
                   {model ? (
-                    <span className="rounded-md border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+                    <span className="rounded-md border border-border/80 bg-muted/40 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
                       {model}
                     </span>
                   ) : null}
                   {duration ? (
-                    <span className="text-[11px] tabular-nums text-muted-foreground">
+                    <span className="text-2xs tabular-nums text-muted-foreground">
                       {duration}
                     </span>
                   ) : null}
@@ -762,18 +667,23 @@ export function TaskPage(props: {
   const ws = workstreamOf(task);
   const statusInfo = workTaskStatusLabel(group);
   const liveModel = activeModelOf(task) ?? latestModelOf(task);
-  const hasStructuredDeliverables = (task.deliverables?.length ?? 0) > 0;
+  const hasStructuredDeliverables = madeByTask(group).length > 0;
   const isResearchAnswer = !hasStructuredDeliverables && (task.only_looked || outcome.state === "answered");
   const deliverables = useMemo(
     () => (isResearchAnswer ? [] : resolveDeliverables(group)),
     [group, isResearchAnswer],
   );
   const hasReport = Boolean(resolveTaskReport(task.report) || task.report);
-  const need = effectiveNeedsYou(task);
+  // Of a parallel job the part that asked, not the job's first part.
+  const askingTask = askingTaskOf(group);
+  const need = askingTask ? effectiveNeedsYou(askingTask) : null;
+  const askingActions = useTaskPageActions(askingTask ? singleGroup(bot, askingTask) : group);
+  const answering = need?.action?.type === "answer";
   const acceptable = canAccept(group);
 
-  const summaryText = task.headline?.trim() || outcome.text || "";
-  const { lead, rest } = resultLead(summaryText);
+  // A parallel job speaks for all its parts, not with the headline of one.
+  const { lead, rest } =
+    group.parts.length > 0 ? resultLead(outcome.text ?? "") : resultWords(task);
   const made = hasStructuredDeliverables || hasProof({ ...outcome, links: [] });
 
   const panelContext: BotActivePanelContext = useMemo(
@@ -787,7 +697,6 @@ export function TaskPage(props: {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="task-page">
-      {/* Compact breadcrumb header + calm primary task action */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2">
         {viewing ? (
           <>
@@ -819,7 +728,7 @@ export function TaskPage(props: {
                 {props.backLabel}
               </TextAction>
               {ws.id !== OTHER_WORKSTREAM_ID ? (
-                <span className="truncate rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                <span className="truncate rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-2xs text-muted-foreground">
                   {ws.title}
                 </span>
               ) : null}
@@ -868,9 +777,8 @@ export function TaskPage(props: {
       ) : (
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-4">
           <div className="mx-auto flex max-w-2xl flex-col gap-4">
-            {/* Clean title & live status (no attempts / steps / timestamps clutter) */}
             <header className="flex flex-col gap-1.5">
-              <h3 className="text-[15px] leading-snug font-semibold break-words text-foreground">
+              <h3 className="text-[0.9375rem] leading-snug font-semibold break-words text-foreground">
                 {title}
               </h3>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -889,7 +797,7 @@ export function TaskPage(props: {
                 {liveModel ? (
                   <span
                     data-testid="task-active-model"
-                    className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[11px] font-medium text-foreground/80"
+                    className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-muted/40 px-1.5 py-0.5 text-2xs font-medium text-foreground/80"
                   >
                     <CpuIcon className="size-3 text-muted-foreground" />
                     {liveModel}
@@ -899,14 +807,13 @@ export function TaskPage(props: {
             </header>
 
             <BotProjectsContext.Provider value={projects}>
-              {/* Needs you (if blocked on user) OR Calm Waiting (limit/queue) */}
-              {need ? (
-                <NeedsYouBlock group={group} onAnswered={() => setViewing(null)} />
+              {need && askingTask ? (
+                <NeedsYouBlock group={group} task={askingTask} need={need} />
               ) : (
                 <WaitingBlock task={task} />
               )}
 
-              {/* Outcome headline, summary, and integrated Report opener */}
+              {/* What came of it, with the report one click away */}
               {!need &&
               (lead ||
                 rest ||
@@ -951,7 +858,7 @@ export function TaskPage(props: {
                       >
                         <span className="flex min-w-0 items-center gap-2">
                           <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="truncate text-[13px] font-medium text-foreground">
+                          <span className="truncate text-[0.8125rem] font-medium text-foreground">
                             {task.report?.title || "Read full report"}
                           </span>
                         </span>
@@ -965,25 +872,22 @@ export function TaskPage(props: {
               ) : !need && !task.waiting && outcome.state === "working" ? (
                 <section
                   data-testid="task-outcome"
-                  className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3.5 py-3 text-[13px] text-muted-foreground"
+                  className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3.5 py-3 text-[0.8125rem] text-muted-foreground"
                 >
                   <SparklesIcon className="size-4 shrink-0" />
                   <span>Working on it. Results and deliverables will appear here.</span>
                 </section>
               ) : null}
 
-              {/* Prominent 1-click Deliverables */}
               <DeliverablesSection
                 deliverables={deliverables}
                 onOpenDeliverable={(item) => void openDeliverable(bot.id, task, item)}
               />
 
-              {/* Parallel workers (burst) */}
               {group.parts.length > 0 ? (
                 <PartsList parts={group.parts} onOpenPart={props.onOpenPart} />
               ) : null}
 
-              {/* Details (models, computers, runs, usage, trace) */}
               <Details
                 group={group}
                 busy={actions.busy}
@@ -995,29 +899,20 @@ export function TaskPage(props: {
         </div>
       )}
 
-      {/* Single grounded contextual composer at the bottom */}
       <PanelComposer
         botId={bot.id}
         botName={bot.name}
+        draftKey={`${bot.id}|task:${task.id}`}
+        inputTestId="task-feedback"
         context={panelContext}
-        placeholder={
+        placeholder={answering ? "Write your answer…" : `Ask ${bot.name} to adjust or follow up…`}
+        answering={answering}
+        question={
           need?.action?.type === "answer"
-            ? "Write your answer…"
-            : `Ask ${bot.name} to adjust or follow up…`
+            ? (need.action.question_id ?? askingTask?.question_id)
+            : NO_QUESTION
         }
-        {...(need?.action?.type === "answer"
-          ? {
-              onCustomSend: async (text) => {
-                const sent = await actions.tell(
-                  text,
-                  need.action && need.action.type === "answer"
-                    ? (need.action.question_id ?? task.question_id ?? NO_QUESTION)
-                    : NO_QUESTION,
-                );
-                return sent === "sent";
-              },
-            }
-          : {})}
+        onAnswer={(text, question) => askingActions.tell(text, question)}
         onSent={() => setViewing(null)}
       />
     </div>

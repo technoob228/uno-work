@@ -5,6 +5,9 @@ import { groupTasks, summarizeWorkCounts, taskPillLabel } from "./taskApp.logic"
 import type { BotProfile, BotTask } from "./types";
 import {
   activeModelOf,
+  askingTaskOf,
+  effectiveNeedsYou,
+  formatRunModel,
   formatUsageCost,
   groupActiveModel,
   groupByWorkstream,
@@ -13,6 +16,7 @@ import {
   OTHER_WORKSTREAM_ID,
   resolveDeliverables,
   resolveTaskReport,
+  resultWords,
   summarizeRuns,
   workTaskStatusLabel,
 } from "./workPanel.logic";
@@ -228,7 +232,7 @@ describe("workPanel.logic", () => {
     expect(groupActiveModel(burstGroup)).toBe("Opus 5.6");
   });
 
-  it("Point 1: never loses a user question alongside a shared access blocker or inside a burst", () => {
+  it("never loses a user question alongside a shared access blocker or inside a burst", () => {
     const sharedAccess = {
       id: "access-studio-7f",
       kind: "access" as const,
@@ -271,7 +275,7 @@ describe("workPanel.logic", () => {
     );
   });
 
-  it("Point 2: single source of truth for working and for-you counts across header pill and panel", () => {
+  it("single source of truth for working and for-you counts across header pill and panel", () => {
     const sharedAccess = {
       id: "access-studio-7f",
       kind: "access" as const,
@@ -310,5 +314,70 @@ describe("workPanel.logic", () => {
     expect(counts).toEqual({ working: 2, needsYou: 2 });
     expect(taskPillLabel(groups)).toBe("2 working · 2 for you");
     expect(groupNeedsYou(groups)).toHaveLength(counts.needsYou);
+  });
+
+  it("answers go to the part of a parallel job that asked, and every such part counts", () => {
+    const need = {
+      id: "q",
+      kind: "answer" as const,
+      text: "Which payment methods?",
+      since: "2026-12-24T19:00:00Z",
+      action: { type: "answer" as const, question_id: "card_2" },
+    };
+    const part = (n: number, extra: Partial<BotTask>) =>
+      task(`p${n}`, { burst_id: "b", burst_index: n, burst_total: 3, ...extra });
+    const groups = groupTasks([bot], {
+      scout: [
+        part(1, { status: "done", result: "Live: https://example.com" }),
+        part(2, { status: "waiting_user", needs_you: need }),
+        part(3, { status: "waiting_user", needs_you: need }),
+      ],
+    });
+    const [cluster] = groupNeedsYou(groups);
+    expect(cluster!.tasks.map((t) => t.id)).toEqual(["p2", "p3"]);
+    expect(cluster!.count).toBe(2);
+    expect(askingTaskOf(groups[0]!)!.id).toBe("p2");
+    expect(workTaskStatusLabel(groups[0]!).label).toBe("Needs you");
+    expect(groupByWorkstream(groups)[0]!.needsYouCount).toBe(1);
+  });
+
+  it("a parallel job shows what all its parts made", () => {
+    const made = (n: number) =>
+      task(`p${n}`, {
+        status: "done",
+        burst_id: "b",
+        burst_index: n,
+        deliverables: [{ id: "d", kind: "file", title: `File ${n}`, doc_id: `doc${n}` }],
+      });
+    const [group] = groupTasks([bot], { scout: [made(1), made(2)] });
+    const items = resolveDeliverables(group!);
+    expect(items.map((item) => item.title)).toEqual(["File 1", "File 2"]);
+    expect(new Set(items.map((item) => item.id)).size).toBe(2);
+  });
+
+  it("the next question of the same task is another need; a closed task needs nothing", () => {
+    const asking = (question_id: string) =>
+      effectiveNeedsYou(task("t", { status: "waiting_user", waiting_question: "?", question_id }));
+    expect(asking("card_1")!.id).not.toBe(asking("card_2")!.id);
+    const need = { id: "n", kind: "access" as const, text: "Allow", since: "2026-12-24T19:00:00Z" };
+    const closed = task("c", { needs_you: need, closed_at: "2026-12-24T19:01:00Z" });
+    expect(effectiveNeedsYou(closed)).toBeNull();
+  });
+
+  it("the headline goes first and doesn't hide the rest of the result", () => {
+    const done = task("d", { status: "done", headline: "The page is ready." });
+    const result = "The page is ready.\n\nRegulars pay 12, the box is 29.";
+    expect(resultWords({ ...done, result })).toEqual({
+      lead: "The page is ready.",
+      rest: "Regulars pay 12, the box is 29.",
+    });
+    expect(resultWords({ ...done, result: "Regulars pay 12." }).rest).toBe("Regulars pay 12.");
+    expect(resultWords({ ...done, result: "The page is ready." }).rest).toBe("");
+    expect(resultWords(task("r", { headline: "Counting bags" })).rest).toBe("");
+  });
+
+  it("names Gemini models the way people know them", () => {
+    expect(formatRunModel("gemini-4-neon-xhigh")).toBe("Gemini 4 Neon");
+    expect(formatRunModel("google/gemini-3-flash")).toBe("Gemini 3 Flash");
   });
 });

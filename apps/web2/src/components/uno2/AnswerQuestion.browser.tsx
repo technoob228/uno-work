@@ -435,13 +435,13 @@ it("a task open beside the chat asks what the chat asks", async () => {
       <OpenTask />
     </>,
   );
-  await expect.element(screen.getByTestId("task-outcome")).toHaveTextContent("Send the letter?");
+  await expect.element(screen.getByTestId("task-needs-you")).toHaveTextContent("Send the letter?");
   await expect.poll(() => queries.isFetching()).toBe(0);
   // Waiting before, waiting now: only the question is another one.
   task = { ...task, ...asks("And to the partners?", "card_2") };
   await queries.invalidateQueries({ queryKey: uno2QueryKeys.botStream("scout") });
   await expect
-    .element(screen.getByTestId("task-outcome"), { timeout: 2500 })
+    .element(screen.getByTestId("task-needs-you"), { timeout: 2500 })
     .toHaveTextContent("And to the partners?");
 });
 

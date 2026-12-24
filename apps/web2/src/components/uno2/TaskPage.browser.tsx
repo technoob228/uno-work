@@ -104,6 +104,7 @@ describe("a finished task", () => {
   it("keeps pages it made in sight, however many", async () => {
     const pages = [1, 2, 3, 4].map((n) => `Page ${n}: https://shop-${n}.uno4.me`).join("\n");
     await show({ only_looked: false, summary: `Four pages are live.\n\n${pages}` });
-    await expect.poll(() => links()).toHaveLength(4);
+    const made = () => document.querySelectorAll('[data-testid^="task-deliverable-"]');
+    await expect.poll(() => made()).toHaveLength(4);
   });
 });

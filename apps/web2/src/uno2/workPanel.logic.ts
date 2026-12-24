@@ -1,5 +1,5 @@
 /**
- * Pure domain logic for the right work panel (Variant B):
+ * Pure domain logic for a bot's right work panel:
  * - Workstream grouping (stable by `workstream.id`, "Other" last)
  * - `needs_you` deduplication & clustering by `needs_you.id`
  * - Calm `waiting` handling (never leaks into Needs you)
@@ -14,7 +14,13 @@
  */
 import { friendlyModelLabel } from "../components/uno2/BotTaskTrace";
 import { plainHumanTaskLine } from "./humanTasksApi";
-import { fileLabel, linkLabel, type TaskAppGroup } from "./taskApp.logic";
+import {
+  fileLabel,
+  linkLabel,
+  resultLead,
+  type TaskAppGroup,
+  taskOutcome,
+} from "./taskApp.logic";
 import type {
   BotProfile,
   BotTask,
@@ -63,21 +69,23 @@ export interface NeedsYouCluster {
   readonly id: string;
   readonly needsYou: TaskNeedsYou;
   readonly bot: BotProfile;
-  readonly groups: readonly TaskAppGroup[];
+  /** The tasks that stand on it: of a parallel job, the very parts that asked. */
+  readonly tasks: readonly BotTask[];
   readonly count: number;
 }
 
 /** Synthesize a calm `NeedsYou` for legacy `waiting_user` tasks lacking `needs_you`. */
 export function effectiveNeedsYou(task: BotTask): TaskNeedsYou | null {
-  if (task.waiting) return null;
+  if (task.waiting || task.closed_at) return null;
   if (task.needs_you) return task.needs_you;
-  if (task.status === "waiting_user" && !task.closed_at) {
+  if (task.status === "waiting_user") {
     const text =
       plainHumanTaskLine(task.waiting_question) ??
       plainHumanTaskLine(task.summary) ??
       "Needs your answer to continue";
     return {
-      id: `legacy:${task.bot_id}:${task.id}`,
+      // The next question of the same task is another need.
+      id: ["legacy", task.bot_id, task.id, task.question_id].filter(Boolean).join(":"),
       kind: "answer",
       text,
       since: task.updated_at,
@@ -91,54 +99,57 @@ export function effectiveNeedsYou(task: BotTask): TaskNeedsYou | null {
   return null;
 }
 
+/** The task of a group that waits for the person: of a parallel job, the part that asked. */
+export function askingTaskOf(group: TaskAppGroup): BotTask | null {
+  const candidates = group.parts.length > 0 ? group.parts : [group.task];
+  return candidates.find((task) => effectiveNeedsYou(task) !== null) ?? null;
+}
+
+/** What the group needs from the person, whichever part of it asked. */
+export function groupNeed(group: TaskAppGroup): TaskNeedsYou | null {
+  const task = askingTaskOf(group);
+  return task ? effectiveNeedsYou(task) : null;
+}
+
 /**
  * Groups all open tasks needing the person strictly by `needs_you.id`.
  * Eight tasks waiting for the same permission become ONE cluster with count 8.
- * Scans both top-level tasks and parallel burst parts so no user question is
- * ever lost. Tasks with `waiting` (limit/queue/computer) never enter Needs you.
+ * Parts of parallel jobs count one by one, so no question is ever lost and an
+ * answer goes to the part that asked. Tasks with `waiting` never enter it.
  */
 export function groupNeedsYou(groups: readonly TaskAppGroup[]): readonly NeedsYouCluster[] {
   const byId = new Map<
     string,
-    {
-      readonly needsYou: TaskNeedsYou;
-      readonly bot: BotProfile;
-      readonly groups: TaskAppGroup[];
-    }
+    { readonly needsYou: TaskNeedsYou; readonly bot: BotProfile; readonly tasks: BotTask[] }
   >();
 
   for (const group of groups) {
-    const candidates = group.parts.length > 0 ? group.parts : [group.task];
-    for (const candidate of candidates) {
-      if (candidate.closed_at) continue;
-      const need = effectiveNeedsYou(candidate);
+    for (const task of group.parts.length > 0 ? group.parts : [group.task]) {
+      const need = effectiveNeedsYou(task);
       if (!need) continue;
       const key = `${group.bot.id}:${need.id}`;
       const existing = byId.get(key);
-      if (existing) {
-        if (!existing.groups.includes(group)) existing.groups.push(group);
-      } else {
-        byId.set(key, { needsYou: need, bot: group.bot, groups: [group] });
-      }
+      if (existing) existing.tasks.push(task);
+      else byId.set(key, { needsYou: need, bot: group.bot, tasks: [task] });
     }
   }
 
+  // Access / sign-in blockers first, then answers; newest first within.
+  const rank = (kind: string) =>
+    kind === "access" || kind === "sign_in" || kind === "computer" ? 0 : 1;
   return [...byId.values()]
-    .map((entry) => ({
-      id: entry.needsYou.id,
-      needsYou: entry.needsYou,
-      bot: entry.bot,
-      groups: entry.groups,
-      count: entry.groups.length,
+    .map(({ needsYou, bot, tasks }) => ({
+      id: needsYou.id,
+      needsYou,
+      bot,
+      tasks,
+      count: tasks.length,
     }))
-    .toSorted((a, b) => {
-      // Access / sign-in blockers first, then answers; newest first within.
-      const rank = (k: string) => (k === "access" || k === "sign_in" || k === "computer" ? 0 : 1);
-      return (
+    .toSorted(
+      (a, b) =>
         rank(a.needsYou.kind) - rank(b.needsYou.kind) ||
-        Date.parse(b.needsYou.since) - Date.parse(a.needsYou.since)
-      );
-    });
+        Date.parse(b.needsYou.since) - Date.parse(a.needsYou.since),
+    );
 }
 
 export interface WorkstreamSection {
@@ -166,7 +177,7 @@ function taskStatePriority(group: TaskAppGroup): number {
   if (isGroupRunning(group)) return 0;
   if (outcome.state === "ready" && !task.closed_at) return 1;
   if (task.waiting) return 2;
-  if (effectiveNeedsYou(task)) return 3;
+  if (groupNeed(group)) return 3;
   if (outcome.state === "failed" && !task.closed_at) return 4;
   return 5;
 }
@@ -197,7 +208,7 @@ export function groupByWorkstream(groups: readonly TaskAppGroup[]): readonly Wor
     let waitingCount = 0;
     let readyCount = 0;
     for (const g of sorted) {
-      if (effectiveNeedsYou(g.task)) needsYouCount += 1;
+      if (groupNeed(g)) needsYouCount += 1;
       else if (g.task.waiting) waitingCount += 1;
       else if (isGroupRunning(g)) runningCount += 1;
       else if (g.outcome.state === "ready" && !g.task.closed_at) readyCount += 1;
@@ -237,6 +248,11 @@ export function formatRunModel(raw: string | undefined): string | null {
   const text = raw?.trim() ?? "";
   if (!text) return null;
   const tail = text.includes("/") ? text.slice(text.lastIndexOf("/") + 1) : text;
+  // `gemini-4-neon-xhigh`: the name people know it by, not only the family.
+  const named = tail.match(/^gemini[-_ ]?(\d+(?:\.\d+)?)[-_ ]?(neon|carbon|hydrogen)/i);
+  if (named) {
+    return `Gemini ${named[1]} ${named[2]!.charAt(0).toUpperCase()}${named[2]!.slice(1).toLowerCase()}`;
+  }
   const sonnet = tail.match(/sonnet[-_ ]?(\d+)[.-](\d+)/i);
   if (sonnet) return `Sonnet ${sonnet[1]}.${sonnet[2]}`;
   const haiku = tail.match(/haiku[-_ ]?(\d+)[.-](\d+)/i);
@@ -285,7 +301,7 @@ export function latestModelOf(task: Pick<BotTask, "runs">): string | null {
 export function taskHeadline(group: TaskAppGroup): string | null {
   const { task, outcome } = group;
   if (task.waiting?.text.trim()) return task.waiting.text.trim();
-  const need = effectiveNeedsYou(task);
+  const need = groupNeed(group);
   if (need) {
     // Avoid repeating the same full permission prompt across every blocked row
     // when the shared Needs you block already explains it on top.
@@ -298,13 +314,13 @@ export function taskHeadline(group: TaskAppGroup): string | null {
   return plainHumanTaskLine(outcome.text ?? undefined) ?? null;
 }
 
-/** Human status label for Variant B rows & cards (calm, zero jargon). */
+/** Status of a row or a page in a word or two (calm, zero jargon). */
 export function workTaskStatusLabel(group: TaskAppGroup): {
   readonly label: string;
   readonly tone: "working" | "needs_you" | "waiting" | "done" | "failed" | "off";
 } {
   const { task, outcome } = group;
-  if (effectiveNeedsYou(task)) {
+  if (groupNeed(group)) {
     return { label: "Needs you", tone: "needs_you" };
   }
   if (task.waiting) {
@@ -356,15 +372,23 @@ function normalizeDeliverableKind(kind: string): ResolvedDeliverable["kind"] {
   return "other";
 }
 
+/** What the task handed over; a parallel job hands over what all its parts did. */
+export function madeByTask(group: TaskAppGroup): readonly TaskDeliverable[] {
+  if (group.parts.length === 0) return group.task.deliverables ?? [];
+  return group.parts.flatMap((part) =>
+    (part.deliverables ?? []).map((item) => ({ ...item, id: `${part.id}:${item.id}` })),
+  );
+}
+
 /**
  * Resolves deliverables for a task: prefers structured `deliverables[]`
  * (validating `https:` or `/v1/...` and preferring `doc_id` over `url` when
  * both exist), falling back cleanly to legacy `artifact_urls`/outcome links.
  */
 export function resolveDeliverables(group: TaskAppGroup): readonly ResolvedDeliverable[] {
-  const { task, outcome } = group;
-  const structured = task.deliverables;
-  if (structured && structured.length > 0) {
+  const { outcome } = group;
+  const structured = madeByTask(group);
+  if (structured.length > 0) {
     const out: ResolvedDeliverable[] = [];
     for (const item of structured) {
       const docId = item.doc_id?.trim() || undefined;
@@ -574,4 +598,18 @@ export function summarizeRuns(
     totalCostUsd: finalCost,
     usedSubscription,
   };
+}
+
+/**
+ * The words of a finished task: its one-line headline first, then all it said.
+ * The headline sums the result up, it doesn't replace it.
+ */
+export function resultWords(task: BotTask): { readonly lead: string; readonly rest: string } {
+  const { headline, ...own } = task;
+  const lead = headline?.trim() ?? "";
+  const said = taskOutcome(own).text?.trim() ?? "";
+  if (!lead) return resultLead(said);
+  if (task.status !== "done" && task.status !== "failed") return { lead, rest: "" };
+  const rest = said.startsWith(lead) ? said.slice(lead.length).trim() : said;
+  return { lead, rest };
 }
