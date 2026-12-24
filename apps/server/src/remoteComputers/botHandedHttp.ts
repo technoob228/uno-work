@@ -72,6 +72,8 @@ export const BOT_EVENT_ERROR_MAX_CHARS = 1_000;
 export const BOT_EVENT_TIMEOUT_MS = 10_000;
 export const BOT_PULL_EVERY_MS = 3_000;
 export const BOT_PULL_PAUSED_EVERY_MS = 15_000;
+/** `reason` of a release: the bot has told the person how the work ended, nobody has asked for the chat. */
+export const BOT_FINISHED = "finished";
 
 export type BotHandedFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -586,6 +588,24 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
           },
           { origin },
         );
+        // Its work is over and the bot has told of it: Done, as the person would press it. A chat
+        // that can't be done with (they have just written there) is simply on their list again.
+        if (req.reason === BOT_FINISHED) {
+          yield* deps.engine
+            .dispatch(
+              {
+                type: "thread.settle",
+                commandId: CommandId.make(`bot-handed:settle:${newId()}`),
+                threadId,
+              },
+              { origin },
+            )
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logDebug("bot-handed: a finished chat stays on the list", { cause }),
+              ),
+            );
+        }
         return {
           status: 200,
           body: {

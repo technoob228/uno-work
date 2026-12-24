@@ -555,6 +555,7 @@ describe("X5 · Reverse channel makeBotHandedHost invariants", () => {
   function setupHost(
     shellOverrides: Partial<OrchestrationThreadShell> = {},
     activities: ReadonlyArray<OrchestrationThreadActivity> = [],
+    refuse: (command: OrchestrationCommand) => Effect.Effect<never> | null = () => null,
   ) {
     const dispatched: Array<{
       readonly command: OrchestrationCommand;
@@ -567,6 +568,7 @@ describe("X5 · Reverse channel makeBotHandedHost invariants", () => {
     const host = makeBotHandedHost({
       engine: {
         dispatch: (command, opts) =>
+          refuse(command) ??
           Effect.sync(() => {
             dispatched.push({ command, origin: opts?.origin });
             return { sequence: dispatched.length };
@@ -640,6 +642,37 @@ describe("X5 · Reverse channel makeBotHandedHost invariants", () => {
       handler: null,
       reason: "bot-released",
     });
+  });
+
+  it("a chat let go as finished is Done, one given back to the person is on their list", async () => {
+    const finished = setupHost();
+    const done = await Effect.runPromise(
+      finished.host.reply(THREAD_ID, { bot_id: BOT_ID, action: "release", reason: "finished" }),
+    );
+    expect(done.status).toBe(200);
+    expect(finished.dispatched.map((one) => one.command.type)).toEqual([
+      "thread.handler.set",
+      "thread.settle",
+    ]);
+    expect(finished.dispatched[1]?.command).toMatchObject({ threadId: THREAD_ID });
+    expect(finished.dispatched[1]?.origin?.kind).toBe("system");
+
+    const back = setupHost();
+    await Effect.runPromise(
+      back.host.reply(THREAD_ID, { bot_id: BOT_ID, action: "release", reason: "They asked for it" }),
+    );
+    expect(back.dispatched.map((one) => one.command.type)).toEqual(["thread.handler.set"]);
+  });
+
+  it("a finished chat that can't be done with is let go all the same", async () => {
+    const { host, dispatched } = setupHost({}, [], (command) =>
+      command.type === "thread.settle" ? Effect.die("is working and cannot be settled") : null,
+    );
+    const res = await Effect.runPromise(
+      host.reply(THREAD_ID, { bot_id: BOT_ID, action: "release", reason: "finished" }),
+    );
+    expect(res).toMatchObject({ status: 200, body: { ok: true, action: "release" } });
+    expect(dispatched.map((one) => one.command.type)).toEqual(["thread.handler.set"]);
   });
 
   it("rejects answer_user_input with 403 approval_human_only when pending approval exists", async () => {
