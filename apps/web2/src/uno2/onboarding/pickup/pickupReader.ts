@@ -9,6 +9,7 @@
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 
+import { readEnvironmentApi } from "../../../environmentApi";
 import type { ConnectedComputer } from "../../types";
 import { onboardingEnvironmentKind } from "../connectedEnvironments";
 import { collectHandoverInventories } from "../handoverInventoryClient";
@@ -33,6 +34,10 @@ export interface PickupReaderIo {
   readonly readFolders: (
     computer: ReadComputer & { readonly environmentId: string },
   ) => Promise<OnboardingScanManifestV1 | undefined>;
+  /** Ids of the older projects it would ask the person about. */
+  readonly readUndecided: (
+    computer: ReadComputer & { readonly environmentId: string },
+  ) => Promise<readonly string[]>;
 }
 
 export interface PickupReaderState {
@@ -49,7 +54,7 @@ export const SETTLE_MS = 700;
 /** With something to show, the slow ones are waited for this much longer. */
 export const SLOW_ONES_MS = 3_000;
 export const MAX_WAIT_MS = 9_000;
-/** The folders only add names and what may be synced: the chats don't wait for them longer. */
+/** The rest only adds names and what may be synced: the chats don't wait for it longer. */
 export const FOLDERS_WAIT_MS = 3_000;
 const CHATS_TIMEOUT_MS = 12_000;
 
@@ -87,13 +92,18 @@ export const LIVE_PICKUP_IO: PickupReaderIo = {
     );
     return outcome.manifest;
   },
+  readUndecided: async ({ environmentId }) => {
+    const status = await readEnvironmentApi(environmentId as EnvironmentId)?.projectSync.status();
+    // About the too big ones it asks by itself, with their size.
+    return status?.askKind === "big" ? [] : (status?.askAbout ?? []).map((one) => one.projectId);
+  },
 };
 
 interface Entry {
   readonly computer: ReadComputer & { readonly environmentId: string };
   answer: HandoverInventoryResponse | NoReading | null;
   folders: OnboardingScanManifestV1 | undefined;
-  foldersIn: boolean;
+  undecided: readonly string[] | undefined;
 }
 
 const EMPTY: PickupReaderState = { ready: false, readings: [], later: [], outdated: [] };
@@ -172,23 +182,23 @@ export class PickupReader {
   }
 
   #read(computer: Entry["computer"]): void {
-    const entry: Entry = { computer, answer: null, folders: undefined, foldersIn: false };
+    const entry: Entry = { computer, answer: null, folders: undefined, undecided: undefined };
     this.#entries.set(computer.environmentId, entry);
-    const folders = this.#io
-      .readFolders(computer)
-      .catch(() => undefined)
-      .then((manifest) => {
-        entry.folders = manifest;
-        entry.foldersIn = true;
-        if (entry.answer !== null) this.#settle();
-      });
+    const join = (known: Partial<Pick<Entry, "folders" | "undecided">>) => {
+      Object.assign(entry, known);
+      if (entry.answer !== null) this.#settle();
+    };
+    const rest = Promise.all([
+      this.#io.readFolders(computer).then((folders) => join({ folders }), () => undefined),
+      this.#io.readUndecided(computer).then((undecided) => join({ undecided }), () => undefined),
+    ]);
     void this.#io
       .readChats(computer)
       .catch(() => "silent" as const)
       .then(async (answer) => {
-        if (typeof answer === "object" && !entry.foldersIn) {
+        if (typeof answer === "object") {
           await Promise.race([
-            folders,
+            rest,
             new Promise((resolve) => setTimeout(resolve, FOLDERS_WAIT_MS)),
           ]);
         }
@@ -217,7 +227,7 @@ export class PickupReader {
       }
     }
     const answered = [...this.#entries.values()];
-    const readings = answered.flatMap(({ computer, answer, folders }): PickupReading[] =>
+    const readings = answered.flatMap(({ computer, answer, folders, undecided }): PickupReading[] =>
       typeof answer === "object" && answer !== null
         ? [
             {
@@ -229,6 +239,7 @@ export class PickupReader {
               },
               inventory: answer,
               ...(folders ? { manifest: folders } : {}),
+              ...(undecided?.length ? { undecided } : {}),
             },
           ]
         : [],

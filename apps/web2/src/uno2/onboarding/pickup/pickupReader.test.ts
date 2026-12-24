@@ -36,6 +36,7 @@ function world() {
     readFolders: vi.fn<PickupReaderIo["readFolders"]>(
       (one) => new Promise((resolve) => folders.set(one.name, resolve)),
     ),
+    readUndecided: vi.fn<PickupReaderIo["readUndecided"]>(async () => []),
   };
   const reader = new PickupReader(io);
   reader.subscribe(() => undefined);
@@ -157,6 +158,23 @@ describe("reading the computers", () => {
     folders.get("a")!(FOLDERS);
     await vi.advanceTimersByTimeAsync(0);
     expect(reader.snapshot().readings[0]!.manifest).toBe(FOLDERS);
+  });
+
+  it("the older projects it would ask about come with the chats, or a little later", async () => {
+    const { reader, answer, io } = world();
+    let tell!: (ids: readonly string[]) => void;
+    io.readUndecided.mockImplementation((one) =>
+      one.name === "a" ? Promise.resolve(["p1"]) : new Promise((resolve) => (tell = resolve)),
+    );
+    reader.see([computer("a"), computer("b")]);
+    await answer("a", inventory("a"));
+    await answer("b", inventory("b"));
+    await vi.advanceTimersByTimeAsync(FOLDERS_WAIT_MS);
+    const undecided = () => reader.snapshot().readings.map((one) => one.undecided);
+    expect(undecided()).toEqual([["p1"], undefined]);
+    tell(["p2"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(undecided()).toEqual([["p1"], ["p2"]]);
   });
 
   it("read once more before the press; what doesn't answer now stays as it was read", async () => {

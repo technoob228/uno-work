@@ -51,6 +51,8 @@ export interface PickupReading {
   readonly inventory: HandoverInventoryResponse;
   /** Its folders, when the scan answered: their cloud names and what may be synced. */
   readonly manifest?: OnboardingScanManifestV1 | undefined;
+  /** Ids of its older projects nobody has decided about: in the cloud too, or only here. */
+  readonly undecided?: readonly string[] | undefined;
 }
 
 /**
@@ -88,8 +90,6 @@ export interface PickupProject {
   readonly computerId: string;
   readonly path: string;
   readonly canSync: boolean;
-  /** The person worked in it this month or has a live chat there. */
-  readonly active: boolean;
 }
 
 export interface PickupBot {
@@ -159,8 +159,11 @@ export function aliveAs(
 }
 
 interface Folder {
+  /** The same for every spelling of its path. */
+  readonly key: string;
   readonly slug: string;
   readonly title: string;
+  readonly canSync: boolean;
 }
 
 /** What a computer calls its folders, by path. */
@@ -172,7 +175,7 @@ function folderNames(reading: PickupReading): (path: string) => Folder | null {
     onboardingProjectComparisonPath(normalizeOnboardingProjectPath(path, home) || path, where);
   const homeKey = home ? keyOf(home) : null;
   const known = new Map(
-    (manifest?.projects ?? []).map((project) => [keyOf(project.path), project.slug] as const),
+    (manifest?.projects ?? []).map((project) => [keyOf(project.path), project] as const),
   );
   return (path) => {
     const key = keyOf(path);
@@ -180,7 +183,13 @@ function folderNames(reading: PickupReading): (path: string) => Folder | null {
     if (!key || key === homeKey) return null;
     const folder = path.split(/[\\/]/).filter(Boolean).at(-1);
     if (!folder) return null;
-    return { slug: known.get(key) ?? toCanonicalProjectId(folder), title: folder };
+    const scanned = known.get(key);
+    return {
+      key,
+      slug: scanned?.slug ?? toCanonicalProjectId(folder),
+      title: folder,
+      canSync: scanned?.auto_sync_eligible ?? true,
+    };
   };
 }
 
@@ -247,8 +256,11 @@ export function planPickup(input: {
   const monthly = new Map<string, number>();
   let plansWaiting = 0;
 
-  for (const { computer, inventory, manifest, ...rest } of readings) {
-    const nameOf = folderNames({ computer, inventory, manifest, ...rest });
+  for (const reading of readings) {
+    const { computer, inventory, manifest } = reading;
+    const nameOf = folderNames(reading);
+    const add = ({ key, slug, canSync }: Folder, title: string, path: string) =>
+      folders.set(`${computer.id}:${key}`, { slug, title, computerId: computer.id, path, canSync });
     const boxId = inventory.computer.box_id ?? computer.boxId;
     const computerId =
       inventory.computer.computer_id ??
@@ -261,14 +273,7 @@ export function planPickup(input: {
       if (!folder || project.session_count_30d <= 0) continue;
       const own = projectOf(folder, project.name, "", project.git_remote ?? undefined);
       monthly.set(own.key, (monthly.get(own.key) ?? 0) + project.session_count_30d);
-      folders.set(`${computer.id}:${project.path}`, {
-        slug: folder.slug,
-        title: project.name,
-        computerId: computer.id,
-        path: project.path,
-        canSync: project.auto_sync_eligible,
-        active: true,
-      });
+      add(folder, project.name, project.path);
     }
 
     for (const thread of inventory.threads) {
@@ -281,18 +286,7 @@ export function planPickup(input: {
       const project = folder
         ? projectOf(folder, title, thread.last_active_at, thread.git_remote)
         : null;
-      if (folder) {
-        const place = `${computer.id}:${path}`;
-        const known = folders.get(place);
-        folders.set(place, {
-          slug: folder.slug,
-          title,
-          computerId: computer.id,
-          path,
-          canSync: known?.canSync ?? eligible(manifest, path) ?? true,
-          active: true,
-        });
-      }
+      if (folder) add(folder, title, path);
       chats.push({
         project,
         chat: {
@@ -312,6 +306,12 @@ export function planPickup(input: {
           lastActiveAt: thread.last_active_at,
         },
       });
+    }
+
+    // The entry's line decides about these too: no second question after the press.
+    for (const { id, name, path } of inventory.projects) {
+      const folder = id && reading.undecided?.includes(id) ? nameOf(path) : null;
+      if (folder && !folders.has(`${computer.id}:${folder.key}`)) add(folder, name, path);
     }
   }
 
@@ -424,8 +424,4 @@ export function planPickup(input: {
     projects: [...folders.values()].toSorted((a, b) => place(a) - place(b)),
     plansWaiting,
   };
-}
-
-function eligible(manifest: OnboardingScanManifestV1 | undefined, path: string): boolean | undefined {
-  return manifest?.projects.find((project) => project.path === path)?.auto_sync_eligible;
 }

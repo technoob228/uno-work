@@ -34,32 +34,51 @@ export interface SyncProjectsInput {
 /** Titles of the projects that didn't start: they stay on their computer for now. */
 export async function syncPickupProjects(input: SyncProjectsInput): Promise<readonly string[]> {
   const { deps } = input;
-  const stuck: string[] = [];
-  const environments = new Set(
-    input.projects.flatMap((project) => input.environmentOf(project.computerId) ?? []),
+  const knownId = (project: PickupProject) =>
+    deps.findLocalProjectIdByPath(project.path, project.computerId);
+  const kept = input.projects.filter((project) => input.kept.has(projectKey(project)));
+  const going = input.projects.filter((project) => !input.kept.has(projectKey(project)));
+
+  // Projects sync by themselves: one that stays has to be told so, before anything goes.
+  await Promise.all(
+    kept.map(async (project) => {
+      const environmentId = input.environmentOf(project.computerId);
+      const projectId = knownId(project);
+      if (!environmentId || !projectId) return;
+      await input
+        .syncApi(environmentId)
+        ?.setEnabled({ projectId, enabled: false })
+        .catch(() => undefined);
+    }),
   );
-  // "Keep your projects on all your computers?" has just been answered here. Not for the
-  // projects that are too big to go unasked: that question stands.
+
+  // A computer asks about its older projects ("Keep your projects on all your computers?").
+  // When the entry has covered them all, its own yes starts them one after another, with no
+  // window needed. The question about the too big ones stands.
+  const goingIds = new Set(going.map(knownId));
+  const answered = new Set<string>();
+  const environments = new Set(going.flatMap((one) => input.environmentOf(one.computerId) ?? []));
   await Promise.all(
     [...environments].map(async (environmentId) => {
       const api = input.syncApi(environmentId);
       const status = await api?.status().catch(() => null);
-      if (!api || !status?.askAbout?.length || status.askKind === "big") return;
-      await api.answerOld({ turnOn: false }).catch(() => undefined);
+      const asked = status?.askKind === "big" ? [] : (status?.askAbout ?? []);
+      if (!api || asked.length === 0 || !asked.every((one) => goingIds.has(one.projectId))) return;
+      const said = await api.answerOld({ turnOn: true }).then(
+        () => true,
+        () => false,
+      );
+      if (said) for (const one of asked) answered.add(one.projectId);
     }),
   );
+
+  const stuck: string[] = [];
   await Promise.all(
-    input.projects.map(async (project) => {
-      const environmentId = input.environmentOf(project.computerId);
-      const goes = !input.kept.has(projectKey(project));
+    going.map(async (project) => {
+      const known = knownId(project);
+      if (known && answered.has(known)) return;
       try {
-        if (!environmentId) throw new Error("Its computer is away");
-        const known = deps.findLocalProjectIdByPath(project.path, project.computerId);
-        if (!goes) {
-          // Projects sync by themselves: one that stays has to be told so.
-          if (known) await input.syncApi(environmentId)?.setEnabled({ projectId: known, enabled: false });
-          return;
-        }
+        if (!input.environmentOf(project.computerId)) throw new Error("Its computer is away");
         const projectId =
           known ??
           (await deps.createLocalProject({
@@ -71,7 +90,7 @@ export async function syncPickupProjects(input: SyncProjectsInput): Promise<read
           throw new Error("Its computer didn't take it");
         }
       } catch {
-        if (goes) stuck.push(project.title);
+        stuck.push(project.title);
       }
     }),
   );

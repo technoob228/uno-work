@@ -49,7 +49,6 @@ const planOf = (bots: readonly PickupBot[]): PickupPlan => ({
       computerId: "cloud",
       path: "/home/ann/work/shop",
       canSync: true,
-      active: true,
     },
     {
       slug: "video",
@@ -57,7 +56,6 @@ const planOf = (bots: readonly PickupBot[]): PickupPlan => ({
       computerId: "cloud",
       path: "/home/ann/work/video",
       canSync: false,
-      active: true,
     },
   ],
   plansWaiting: 0,

@@ -11,7 +11,6 @@ const project = (slug: string, over: Partial<PickupProject> = {}): PickupProject
   computerId: "cloud",
   path: `/w/${slug}`,
   canSync: true,
-  active: true,
   ...over,
 });
 
@@ -19,7 +18,7 @@ function world(status: Partial<ProjectSyncSnapshot> = {}) {
   const api = {
     status: vi.fn(async () => ({ projects: [], elsewhere: [], ...status }) as unknown as ProjectSyncSnapshot),
     setEnabled: vi.fn(async () => undefined),
-    answerOld: vi.fn(async () => undefined),
+    answerOld: vi.fn(async (_answer: { readonly turnOn: boolean }) => undefined),
   };
   const deps = {
     findLocalProjectIdByPath: vi.fn((path: string) =>
@@ -63,17 +62,40 @@ describe("the projects of the entry", () => {
     expect((await go(all)).toSorted()).toEqual(["course", "far", "shop"]);
   });
 
-  it("the older question about projects is answered with it, the one about big ones is not", async () => {
-    const ask = [{ projectId: "p1", title: "old" }] as unknown as ProjectSyncSnapshot["askAbout"];
-    const older = world({ askAbout: ask });
-    await older.go([project("shop"), project("course")]);
-    expect(older.api.answerOld).toHaveBeenCalledTimes(1);
-    expect(older.api.answerOld).toHaveBeenCalledWith({ turnOn: false });
-    const big = world({ askAbout: ask, askKind: "big" });
-    await big.go([project("shop")]);
-    expect(big.api.answerOld).not.toHaveBeenCalled();
-    const none = world();
-    await none.go([project("shop")]);
-    expect(none.api.answerOld).not.toHaveBeenCalled();
+  describe("a computer that asks about its older projects", () => {
+    const ask = (...titles: readonly string[]) =>
+      titles.map((title) => ({ projectId: `id:/w/${title}`, title })) as unknown as NonNullable<
+        ProjectSyncSnapshot["askAbout"]
+      >;
+
+    it("hears yes when the entry covered them all: it starts them itself", async () => {
+      const { api, deps, go } = world({ askAbout: ask("old", "older") });
+      const kept = project("mine");
+      await go([project("shop"), project("old"), project("older"), kept], [kept]);
+      expect(api.answerOld.mock.calls).toEqual([[{ turnOn: true }]]);
+      expect(deps.enableProjectSync.mock.calls.map(([id]) => id)).toEqual(["id:/w/shop"]);
+      // The one that stays was decided before the yes, so the yes isn't about it.
+      expect(api.setEnabled.mock.invocationCallOrder[0]).toBeLessThan(
+        api.answerOld.mock.invocationCallOrder[0]!,
+      );
+    });
+
+    it("asks on about those the entry didn't name", async () => {
+      const { api, deps, go } = world({ askAbout: ask("old", "unseen") });
+      await go([project("shop"), project("old")]);
+      expect(api.answerOld).not.toHaveBeenCalled();
+      expect(deps.enableProjectSync).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks on about the too big ones, and one that can't hear gets them one by one", async () => {
+      const big = world({ askAbout: ask("shop"), askKind: "big" });
+      await big.go([project("shop")]);
+      expect(big.api.answerOld).not.toHaveBeenCalled();
+      expect(big.deps.enableProjectSync).toHaveBeenCalledTimes(1);
+      const deaf = world({ askAbout: ask("shop") });
+      deaf.api.answerOld.mockRejectedValue(new Error("offline"));
+      await expect(deaf.go([project("shop")])).resolves.toEqual([]);
+      expect(deaf.deps.enableProjectSync).toHaveBeenCalledTimes(1);
+    });
   });
 });

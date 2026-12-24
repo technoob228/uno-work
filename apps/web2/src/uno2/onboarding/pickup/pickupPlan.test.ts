@@ -294,6 +294,37 @@ describe("which bot takes them", () => {
     expect(result.projects.map((project) => project.slug)).toEqual(["shop", "notes"]);
   });
 
+  it("older projects the computer would ask about are in the line too, once each and last", () => {
+    const base = reading([thread({ status: "running" })], { projects: [{ slug: "acme-shop" }] });
+    const older = (id: string, path: string) => ({ id, name: id, path, is_uno_project: true });
+    const result = plan([
+      {
+        ...base,
+        inventory: {
+          ...base.inventory,
+          projects: [
+            older("p-shop", "/home/ann/work/shop/"),
+            older("p-blog", "/home/ann/projects/blog"),
+            older("p-decided", "/home/ann/projects/decided"),
+          ],
+        },
+        undecided: ["p-shop", "p-blog", "gone"],
+      },
+    ]);
+    expect(result.projects).toEqual([
+      expect.objectContaining({ slug: "acme-shop", path: "/home/ann/work/shop" }),
+      {
+        slug: "blog",
+        title: "p-blog",
+        computerId: "cloud",
+        path: "/home/ann/projects/blog",
+        canSync: true,
+      },
+    ]);
+    // They make no bot of their own: nobody works there now.
+    expect(result.bots.map((bot) => bot.name)).toEqual(["Shop", "Uno"]);
+  });
+
   it("the scan's cloud name wins: the bot sees the project under the name it is synced by", () => {
     const result = plan([
       reading([thread({ status: "running", workspace_root: "/home/ann/work/Магазин" })], {
