@@ -272,6 +272,10 @@
       "types": "./src/turnErrorRetry.ts",
       "import": "./src/turnErrorRetry.ts"
     },
+    "./chatStandstill": {
+      "types": "./src/chatStandstill.ts",
+      "import": "./src/chatStandstill.ts"
+    },
     "./planLimitRules": {
       "types": "./src/planLimitRules.ts",
       "import": "./src/planLimitRules.ts"

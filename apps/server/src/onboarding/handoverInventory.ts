@@ -29,6 +29,7 @@ import {
   type OrchestrationLatestTurn,
   type OrchestrationSession,
 } from "@t3tools/contracts";
+import { chatStandstill } from "@t3tools/shared/chatStandstill";
 import { parsePendingForYouState, pendingForYouView } from "@t3tools/shared/pendingForYou";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -130,6 +131,12 @@ export interface HandoverInventoryThread {
   readonly pull_requests?: ReadonlyArray<HandoverInventoryThreadPullRequest>;
   readonly excerpt_bytes: number;
   readonly deep_included: boolean;
+  /** Another chat's agent started it and the person never wrote there: it is that chat's work. */
+  readonly by_agent?: boolean;
+  /** Why it stands still, when it does (`@t3tools/shared/chatStandstill`), read from the whole of its last answer. */
+  readonly stopped?: "limit" | "error" | "unanswered";
+  readonly asks?: string;
+  readonly offer?: boolean;
 }
 
 export interface HandoverInventoryAssistant {
@@ -557,6 +564,8 @@ interface ThreadSqlRow {
   readonly pullRequestsJson: string | null;
   readonly agentsClosedAt: string | null;
   readonly assistantRole: string | null;
+  readonly startedBy: string | null;
+  readonly latestPersonMessageAt: string | null;
   readonly sourceJson: string | null;
   readonly handlerJson: string | null;
   readonly pendingForYouJson: string | null;
@@ -932,6 +941,9 @@ interface EvaluatedThreadCandidate {
   readonly compacted: boolean;
   readonly lastActiveAt: string;
   readonly priorityBucket: number;
+  readonly lastError: string | null;
+  /** The person stopped its last turn. */
+  readonly interrupted: boolean;
 }
 
 /**
@@ -1083,6 +1095,8 @@ export const collectHandoverInventory = (
             pull_requests_json AS "pullRequestsJson",
             agents_closed_at AS "agentsClosedAt",
             assistant_role AS "assistantRole",
+            started_by AS "startedBy",
+            latest_person_message_at AS "latestPersonMessageAt",
             source_json AS "sourceJson",
             handler_json AS "handlerJson",
             pending_for_you_json AS "pendingForYouJson",
@@ -1265,6 +1279,8 @@ export const collectHandoverInventory = (
           compacted,
           lastActiveAt,
           priorityBucket,
+          lastError: sessionRow?.lastError ?? null,
+          interrupted: latestTurnRow?.state === "interrupted",
         });
       }
 
@@ -1378,6 +1394,16 @@ export const collectHandoverInventory = (
               redactor,
             })
           : { excerptBytes: 0 };
+        const last = lastMessagesByThread.get(row.threadId)?.at(-1);
+        const standstill = deepIncluded
+          ? chatStandstill({
+              status: candidate.status,
+              lastError: candidate.lastError,
+              stoppedByPerson: candidate.interrupted,
+              last,
+            })
+          : {};
+        const asks = standstill.asks ? redactor.redact(standstill.asks) : undefined;
 
         threads.push({
           thread_id: row.threadId,
@@ -1409,6 +1435,12 @@ export const collectHandoverInventory = (
           ...(pullRequests !== undefined ? { pull_requests: pullRequests } : {}),
           excerpt_bytes: excerpt.excerptBytes,
           deep_included: deepIncluded,
+          ...(row.startedBy === "agent" && row.latestPersonMessageAt === null
+            ? { by_agent: true }
+            : {}),
+          ...(standstill.stopped !== undefined ? { stopped: standstill.stopped } : {}),
+          ...(asks !== undefined ? { asks } : {}),
+          ...(standstill.offer === true ? { offer: true } : {}),
         });
       }
     }
