@@ -85,7 +85,9 @@ const stopPointer = (event: PointerEvent) => event.stopPropagation();
  * KeyboardSensor (e.g. a sortable sidebar section), which would otherwise
  * preventDefault() and hijack keyboard activation.
  */
-export function stopActivationKeyPropagation(event: Pick<KeyboardEvent, "key" | "stopPropagation">) {
+export function stopActivationKeyPropagation(
+  event: Pick<KeyboardEvent, "key" | "stopPropagation">,
+) {
   if (event.key === "Enter" || event.key === " ") {
     event.stopPropagation();
   }
@@ -154,15 +156,18 @@ export const CLOSED_HOVER_CLICK_POPOVER: HoverClickPopoverState = {
 /**
  * Pure transition for a popover that opens on hover and locks open on click
  * (even after Base UI's 500 ms patient-click window). A second click, Escape,
- * or an outside press closes it.
+ * or an outside press closes it. While another pin's popover is locked open
+ * (`otherLocked`), hovering this one doesn't take its place; a click does.
  */
 export function transitionHoverClickPopover(
   state: HoverClickPopoverState,
   nextOpen: boolean,
   reason: string | undefined,
+  otherLocked = false,
 ): { readonly next: HoverClickPopoverState; readonly cancel: boolean } {
   if (reason === "trigger-hover") {
     if (nextOpen) {
+      if (otherLocked) return { next: state, cancel: true };
       return state.open
         ? { next: state, cancel: false }
         : { next: { open: true, pinned: false }, cancel: false };
@@ -185,7 +190,10 @@ export function transitionHoverClickPopover(
 }
 
 /** Only one pinned-widget popover stays open at a time when sweeping across rows. */
-let closeActiveWidgetPopover: (() => void) | null = null;
+let activeWidgetPopover: {
+  readonly close: () => void;
+  readonly isLocked: () => boolean;
+} | null = null;
 
 export function useHoverClickPopover() {
   const [state, setState] = useState<HoverClickPopoverState>(CLOSED_HOVER_CLICK_POPOVER);
@@ -193,14 +201,14 @@ export function useHoverClickPopover() {
   stateRef.current = state;
 
   const close = useCallback(() => {
-    if (closeActiveWidgetPopover === close) closeActiveWidgetPopover = null;
+    if (activeWidgetPopover?.close === close) activeWidgetPopover = null;
     stateRef.current = CLOSED_HOVER_CLICK_POPOVER;
     setState(CLOSED_HOVER_CLICK_POPOVER);
   }, []);
 
   useEffect(
     () => () => {
-      if (closeActiveWidgetPopover === close) closeActiveWidgetPopover = null;
+      if (activeWidgetPopover?.close === close) activeWidgetPopover = null;
     },
     [close],
   );
@@ -210,19 +218,19 @@ export function useHoverClickPopover() {
       nextOpen: boolean,
       eventDetails?: { readonly reason?: string; readonly cancel?: () => void },
     ) => {
+      const other = activeWidgetPopover?.close === close ? null : activeWidgetPopover;
       const { next, cancel } = transitionHoverClickPopover(
         stateRef.current,
         nextOpen,
         eventDetails?.reason,
+        other?.isLocked() ?? false,
       );
       if (cancel) eventDetails?.cancel?.();
       if (next.open && !stateRef.current.open) {
-        if (closeActiveWidgetPopover && closeActiveWidgetPopover !== close) {
-          closeActiveWidgetPopover();
-        }
-        closeActiveWidgetPopover = close;
-      } else if (!next.open && closeActiveWidgetPopover === close) {
-        closeActiveWidgetPopover = null;
+        other?.close();
+        activeWidgetPopover = { close, isLocked: () => stateRef.current.pinned };
+      } else if (!next.open && activeWidgetPopover?.close === close) {
+        activeWidgetPopover = null;
       }
       stateRef.current = next;
       setState(next);

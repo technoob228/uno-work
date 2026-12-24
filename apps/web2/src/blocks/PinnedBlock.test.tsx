@@ -139,6 +139,15 @@ describe("transitionHoverClickPopover", () => {
     });
   });
 
+  it("leaves another pin's click-locked popover alone on hover, and takes its place on click", () => {
+    expect(
+      transitionHoverClickPopover(CLOSED_HOVER_CLICK_POPOVER, true, "trigger-hover", true),
+    ).toEqual({ next: CLOSED_HOVER_CLICK_POPOVER, cancel: true });
+    expect(
+      transitionHoverClickPopover(CLOSED_HOVER_CLICK_POPOVER, true, "trigger-press", true),
+    ).toEqual({ next: { open: true, pinned: true }, cancel: false });
+  });
+
   it("opens and pins on direct click or keyboard activation from closed state", () => {
     expect(transitionHoverClickPopover(CLOSED_HOVER_CLICK_POPOVER, true, "trigger-press")).toEqual({
       next: { open: true, pinned: true },
