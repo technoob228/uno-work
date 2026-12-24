@@ -8,6 +8,7 @@ import {
   headlineOf,
   isOpenTask,
   isPullRequest,
+  knowsTaskOnScreen,
   mainRun,
   modelMaker,
   modelName,
@@ -16,6 +17,7 @@ import {
   oneLine,
   openableAddress,
   pauseOf,
+  pullRequestNumber,
   reportSource,
   runsOf,
   spendOf,
@@ -121,6 +123,9 @@ describe("openableAddress: what may open", () => {
     expect(isPullRequest("https://github.com/example/shop/pulls")).toBe(false);
     expect(isPullRequest("http://github.com/example/shop/pull/12")).toBe(false);
     expect(isPullRequest("not an address")).toBe(false);
+    expect(pullRequestNumber("https://github.com/example/shop/pull/12#discussion")).toBe("12");
+    expect(pullRequestNumber("https://bitbucket.org/example/shop/pull-requests/7")).toBe("7");
+    expect(pullRequestNumber("https://github.com/example/shop/issues/12")).toBeNull();
     expect(fileNameOf("/v1/artifacts/scout/files/%E0%A4%A.csv")).toBe("%E0%A4%A.csv");
     expect(fileNameOf("/v1/artifacts/")).toBe("File");
   });
@@ -142,6 +147,18 @@ describe("words", () => {
     expect(isOpenTask(sent({ status: "hibernating" }))).toBe(true);
     expect(isOpenTask(task({ status: "done" }))).toBe(false);
     expect(isOpenTask(task({ closed_at: AT }))).toBe(false);
+  });
+});
+
+describe("knowsTaskOnScreen: whether the bot hears which task the words are about", () => {
+  it("a service with any of the new fields does, an older one doesn't", () => {
+    expect(knowsTaskOnScreen([])).toBe(false);
+    expect(knowsTaskOnScreen([task({ status: "waiting_user", waiting_question: "?" })])).toBe(
+      false,
+    );
+    expect(knowsTaskOnScreen([task(), task({ headline: "Ready" })])).toBe(true);
+    // Empty is an answer too: an older service sends no field at all.
+    expect(knowsTaskOnScreen([task({ deliverables: [] })])).toBe(true);
   });
 });
 

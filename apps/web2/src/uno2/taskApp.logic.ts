@@ -14,6 +14,7 @@ import {
   isKnownStatus,
   needLabel,
   needOf,
+  type Pause,
   pauseOf,
 } from "./taskWork.logic";
 import type { BotProfile, BotTask } from "./types";
@@ -332,21 +333,6 @@ export function textStart(text: string, chars: number): string | null {
   return `${start.replace(/\s+\S*$/, "")}…`;
 }
 
-/** What exactly "Accept" accepts, in one line. */
-export function acceptLine(outcome: TaskOutcome): string {
-  const named = (list: readonly string[], one: string) =>
-    list.length === 0 ? null : list.length === 1 ? one : `${one}s`;
-  const parts = [
-    named(outcome.links, "page"),
-    named(outcome.images, "picture"),
-    named(outcome.videos, "video"),
-    named(outcome.files, "file"),
-  ].filter((part) => part !== null);
-  // With nothing stored to open, it is a file the words name.
-  const what = parts.length > 0 ? parts.join(", ").replace(/, ([^,]*)$/, " and $1") : "file";
-  return `You're accepting the ${what} above. The task then moves to Done.`;
-}
-
 /** "Accept" is offered only when there is a result to look at. */
 export function canAccept(group: TaskAppGroup): boolean {
   return group.outcome.state === "ready" && !group.task.closed_at;
@@ -621,10 +607,20 @@ export function fileLabel(url: string): string {
   return decoded(url.split(/[?#]/, 1)[0]!).split("/").at(-1) || "File";
 }
 
+/** Why it stands until its time. A job in parts stands only when none of them goes on. */
+export function groupPause(group: TaskAppGroup): Pause | null {
+  if (group.outcome.state !== "working") return null;
+  const tasks = group.parts.length > 0 ? group.parts : [group.task];
+  const pauses = tasks
+    .filter((task) => taskOutcome(task).state === "working")
+    .map((task) => pauseOf(task));
+  return pauses.includes(null) ? null : (pauses[0] ?? null);
+}
+
 /** The state of a row or a page, in a few words. */
 export function groupLabel(group: TaskAppGroup, closed: boolean): string {
   const { task, outcome } = group;
-  const pause = outcome.state === "working" ? pauseOf(task) : null;
+  const pause = groupPause(group);
   if (pause) return pause.label;
   const again = tryingAgain(group);
   if (again) return again.fell ? "Trying again" : "Fixing it";
@@ -679,11 +675,13 @@ export function needCount(groups: readonly TaskAppGroup[]): number {
 export function taskPillLabel(now: readonly TaskAppGroup[]): string | null {
   const count = (states: readonly TaskOutcomeState[]) =>
     now.filter((group) => states.includes(group.outcome.state)).length;
-  const working = count(["working"]);
+  const paused = now.filter((group) => groupPause(group) !== null).length;
+  const working = count(["working"]) - paused;
   const needs = needCount(now);
   const toLookAt = count(["ready", "failed"]);
   const parts = [
-    working > 0 ? `${working} working` : null,
+    // What stands until its time is no work going on; it is said when nothing else goes on.
+    working > 0 ? `${working} working` : paused > 0 ? `${paused} paused` : null,
     needs > 0
       ? `${needs} ${needs === 1 ? "needs" : "need"} you`
       : toLookAt > 0

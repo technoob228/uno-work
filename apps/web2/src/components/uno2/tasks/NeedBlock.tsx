@@ -13,11 +13,12 @@ import type { NeedRow } from "../../../uno2/taskBoard.logic";
 import type { Need, NeedStep } from "../../../uno2/taskWork.logic";
 import type { BotTask } from "../../../uno2/types";
 import { ChoiceOptions, choiceAnswer, pressedAmong } from "../BotCards";
-import { FeedbackBox } from "../FeedbackBox";
 import { BotMonogram, PrimaryButton, QuietButton, TextAction } from "../uno2Layout";
 import { useTaskPageActions } from "../useTaskApp";
 import { useNeedPress } from "./needPress";
+import { WordsBox } from "./PanelComposer";
 import { useShowCard } from "./showCard";
+import { draftKey, draftOf, useTasksTabStore } from "./tasksTabStore";
 
 function PressStep(props: {
   readonly botId: string;
@@ -92,15 +93,16 @@ function AnswerStep(props: {
         />
       ) : null}
       {box === "none" ? null : (
-        <div className="w-full">
-          <FeedbackBox
-            placeholder="Your answer…"
-            busy={actions.busy}
-            autoFocus={box === "asked"}
-            question={step.questionId}
-            onSend={actions.tell}
-          />
-        </div>
+        // The same words wait in the box of its card.
+        <WordsBox
+          about={draftKey.task(group.bot.id, group.task.id)}
+          placeholder="Your answer…"
+          busy={actions.busy}
+          autoFocus={box === "asked"}
+          question={step.questionId}
+          intoChat={false}
+          onSend={actions.tell}
+        />
       )}
     </div>
   );
@@ -174,9 +176,12 @@ export function NeedBlock(props: {
   const { bot, need, tasks } = props.row;
   const { step } = need;
   const inCard = props.place === "card";
-  const [ownWords, setOwnWords] = useState(false);
   const choice = step.type === "answer" && step.options.length > 0;
   const { group, task } = tasks[0]!;
+  // Words begun before are in sight again with their box.
+  const [ownWords, setOwnWords] = useState(
+    () => draftOf(useTasksTabStore.getState(), draftKey.task(bot.id, task.id)).text !== "",
+  );
   // One part of a parallel job asks: the answer is for that part.
   const asking = group.parts.length > 0 ? singleGroup(bot, task) : group;
   return (

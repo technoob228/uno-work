@@ -11,6 +11,7 @@
  */
 import {
   askingTasks,
+  groupPause,
   hasProof,
   linkLabel,
   outcomeTone,
@@ -28,7 +29,6 @@ import {
   needOf,
   oneLine,
   openableAddress,
-  pauseOf,
   type RunLine,
   type TaskArtifact,
 } from "./taskWork.logic";
@@ -117,14 +117,16 @@ export function workStreams(groups: readonly TaskAppGroup[]): readonly WorkStrea
     : [...streams.values()];
 }
 
-/** `2 working · 1 ready`: where a direction stands. */
+/**
+ * `2 working · 1 ready`: where a direction stands. Its tasks that wait for the
+ * person count too: they themselves are in Needs you, not under the direction.
+ */
 export function streamSummary(groups: readonly TaskAppGroup[]): string {
   const count = (test: (group: TaskAppGroup) => boolean) => groups.filter(test).length;
-  const paused = count(
-    (group) => group.outcome.state === "working" && pauseOf(group.task) !== null,
-  );
+  const paused = count((group) => groupPause(group) !== null);
   return [
     [count(({ outcome }) => outcome.state === "working") - paused, "working"],
+    [count(({ outcome }) => outcome.state === "waiting"), "waiting"],
     [paused, "paused"],
     [count(({ outcome }) => outcome.state === "ready"), "ready"],
     [count(({ outcome }) => outcome.state === "failed"), "didn't finish"],
@@ -144,7 +146,7 @@ export function workMark(group: TaskAppGroup): WorkMark {
     case "waiting":
       return "needs";
     case "working":
-      return pauseOf(group.task) ? "paused" : "working";
+      return groupPause(group) ? "paused" : "working";
     case "failed":
       return "failed";
     default:
@@ -168,7 +170,7 @@ export function rowModel(group: TaskAppGroup): RowModel | null {
   return {
     name: run.model,
     maker: run.maker,
-    now: run.state === "running" && group.outcome.state === "working" && !pauseOf(group.task),
+    now: run.state === "running" && group.outcome.state === "working" && !groupPause(group),
   };
 }
 

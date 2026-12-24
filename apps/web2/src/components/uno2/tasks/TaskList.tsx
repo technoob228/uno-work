@@ -22,9 +22,12 @@ const DONE_SHOWN = 30;
 function Heading(props: { readonly children: ReactNode; readonly aside?: string }) {
   return (
     <div className="flex min-w-0 items-baseline justify-between gap-3 px-2 pb-1">
-      <h4 className="min-w-0 truncate text-xs font-medium text-foreground">{props.children}</h4>
+      {/* A long name gives way first, but never whole: it says what the numbers are about. */}
+      <h4 className="min-w-24 truncate text-xs font-medium text-foreground">{props.children}</h4>
       {props.aside ? (
-        <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">{props.aside}</span>
+        <span className="max-w-[70%] shrink-0 truncate text-2xs text-muted-foreground tabular-nums">
+          {props.aside}
+        </span>
       ) : null}
     </div>
   );

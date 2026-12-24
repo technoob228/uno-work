@@ -22,6 +22,7 @@ import { DeliverablesShelfPanel } from "../DeliverablesShelfPanel";
 import { TaskPage } from "../TaskPage";
 import { TextAction } from "../uno2Layout";
 import { tasksOfBot, useParkTask, useTaskApp } from "../useTaskApp";
+import { PanelNews } from "./PanelNews";
 import { TaskList } from "./TaskList";
 import { useOpenArtifact } from "./useOpenArtifact";
 
@@ -60,6 +61,8 @@ export function BotTasksTab(props: {
   readonly botId: string;
   /** The card on screen, or the one Tasks comes back to; null: the list. */
   readonly card: TaskLocation | null;
+  /** On screen; otherwise it waits under another tab. */
+  readonly shown: boolean;
   /** The chat folded over a full-screen panel has a box of its own. */
   readonly composer: boolean;
   /** To the chat, where it isn't beside: a phone, another bot's task. */
@@ -77,6 +80,7 @@ export function BotTasksTab(props: {
   const shelf = useDeliverablesShelf({ reviewed: false, limit: 50 }, { enabled: proactivity });
   const [insidePart, setInsidePart] = useState(false);
 
+  const news = props.shown ? <PanelNews botId={botId} /> : null;
   const found = card ? findTaskGroup(data.groups, card.botId, card.taskId, data) : null;
   if (card && found) {
     // A part of a parallel job opens as its own card; Back leads to the job.
@@ -97,6 +101,7 @@ export function BotTasksTab(props: {
         }
         needs={needRows(data.sections.now.filter(({ bot }) => bot.id === group.bot.id))}
         composer={props.composer}
+        news={news}
         onBack={() => {
           if (part) {
             setInsidePart(false);
@@ -162,6 +167,7 @@ export function BotTasksTab(props: {
           }
         />
       )}
+      <div className="relative shrink-0">{news}</div>
     </>
   );
 }

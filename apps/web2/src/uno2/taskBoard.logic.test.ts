@@ -4,9 +4,11 @@ import { askingTasks, groupLabel, groupTasks, needCount, taskPillLabel } from ".
 import {
   artifactsOf,
   cardWords,
+  makerOf,
   namedRuns,
   needRows,
   rowLine,
+  rowMakers,
   rowModel,
   streamSummary,
   workMark,
@@ -202,7 +204,10 @@ describe("workStreams: the work by its directions", () => {
         ),
       ),
     ).toBe("2 working · 1 paused · 1 ready · 1 didn't finish");
-    expect(streamSummary(groups(asks("a", allow("x"))))).toBe("");
+    // What waits for the person is in Needs you; its direction still counts it.
+    expect(streamSummary(groups(asks("a", allow("x")), asks("b", allow("x")), task("c")))).toBe(
+      "1 working · 2 waiting",
+    );
   });
 });
 
@@ -225,6 +230,20 @@ describe("one row", () => {
       task("p2", { ...part, status: "done", runs: [run({ status: "done" })] }),
     );
     expect(rowModel(group!)).toMatchObject({ name: "Neon", now: true });
+  });
+
+  it("of a parallel job: a picture for each maker, those nobody knows left out", () => {
+    const part = { burst_id: "b", burst_title: "Checks" };
+    const job = (...models: (string | null)[]) =>
+      groups(
+        ...models.map((model, index) =>
+          task(`p${index}`, { ...part, ...(model ? { runs: [run({ model })] } : {}) }),
+        ),
+      )[0]!;
+    expect(rowMakers(job("claude-opus-5-6", "gemini-4-neon", "claude-fable-5"))).toHaveLength(2);
+    expect(new Set(rowMakers(job("claude-opus-5-6", null)))).toEqual(new Set(["claude"]));
+    expect(rowMakers(job(null, null))).toEqual([null]);
+    expect(rowMakers(only({ runs: [run({ model: "gpt-6-sol" })] }))).toEqual(["openai"]);
   });
 
   it("marks where the work stands", () => {
@@ -292,7 +311,12 @@ describe("one card", () => {
       task("p1", { ...part, report, deliverables: [site] }),
       task("p2", { ...part, report, deliverables: [site] }),
     );
-    expect(artifactsOf(group!).map(({ id }) => id)).toEqual(["p1:d", "p1:report", "p2:report"]);
+    const things = artifactsOf(group!);
+    expect(things.map(({ id }) => id)).toEqual(["p1:d", "p1:report", "p2:report"]);
+    // Each opens as the work of its own part: the report asked for is that part's.
+    expect(things.map((thing) => makerOf(group!, thing).id)).toEqual(["p1", "p1", "p2"]);
+    const single = only({ status: "done", report });
+    expect(makerOf(single, artifactsOf(single)[0]!).id).toBe("t");
   });
 
   it("says the outcome once", () => {

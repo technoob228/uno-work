@@ -392,6 +392,8 @@ export function TaskPage(props: {
   readonly needs?: readonly NeedRow[];
   /** False: another box for messages is right there. */
   readonly composer?: boolean;
+  /** A passing word over the lower edge, above the box. */
+  readonly news?: ReactNode;
 }) {
   const { group } = props;
   const { task, bot, outcome, title, parts } = group;
@@ -539,16 +541,19 @@ export function TaskPage(props: {
         </div>
       )}
 
-      {props.composer === false || (!single && !intoChat) ? null : (
-        <PanelComposer
-          about={draftKey.task(bot.id, task.id)}
-          placeholder={question ? "Your answer…" : PLACEHOLDER[state]}
-          busy={actions.busy}
-          question={question?.step.type === "answer" ? question.step.questionId : NO_QUESTION}
-          intoChat={intoChat}
-          onSend={send}
-        />
-      )}
+      <div className="relative shrink-0">
+        {props.news}
+        {props.composer === false || (!single && !intoChat) ? null : (
+          <PanelComposer
+            about={draftKey.task(bot.id, task.id)}
+            placeholder={question ? "Your answer…" : PLACEHOLDER[state]}
+            busy={actions.busy}
+            question={question?.step.type === "answer" ? question.step.questionId : NO_QUESTION}
+            intoChat={intoChat}
+            onSend={send}
+          />
+        )}
+      </div>
     </div>
   );
 }

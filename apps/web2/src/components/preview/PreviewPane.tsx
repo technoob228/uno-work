@@ -1076,6 +1076,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               key={tasksTab.botId}
               botId={tasksTab.botId}
               card={tasksTab.card}
+              shown={showTasks}
               composer={!isFocusMode}
               onOpenChat={sheet ? () => setOpen(false) : undefined}
             />
@@ -1115,10 +1116,18 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           );
         })}
         <BrowserViews activeId={active?.id ?? null} />
-        {tasksTab.botId !== null && paneVisible ? <PanelNews botId={tasksTab.botId} /> : null}
       </div>
-      {tasksTab.botId !== null && paneVisible && active && !isFocusMode ? (
-        <TabComposer key={active.id} botId={tasksTab.botId} tab={active} />
+      {tasksTab.botId !== null && paneVisible && !showTasks ? (
+        <div
+          className="relative shrink-0"
+          // In full screen the chat is folded over the lower edge, with a box of its own.
+          style={isFocusMode ? { bottom: `var(${CHAT_DOCK_INSET_VAR}, 0px)` } : undefined}
+        >
+          <PanelNews botId={tasksTab.botId} />
+          {active && !isFocusMode ? (
+            <TabComposer key={active.id} botId={tasksTab.botId} tab={active} />
+          ) : null}
+        </div>
       ) : null}
     </aside>
   );

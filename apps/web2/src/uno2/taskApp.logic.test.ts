@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  acceptLine,
   canAccept,
   failureReason,
   fileLabel,
@@ -71,7 +70,6 @@ describe("taskOutcome: what came out of a task", () => {
       files: ["/v1/artifacts/uno/files/price%20list.csv"],
     });
     expect(fileLabel(outcome.files[0]!)).toBe("price list.csv");
-    expect(acceptLine(outcome)).toContain("the page, picture and file above");
   });
 
   it("an answer in words was read in the chat: nothing to accept", () => {
@@ -84,7 +82,6 @@ describe("taskOutcome: what came out of a task", () => {
   it("a file the words only name is a result too", () => {
     const outcome = taskOutcome(task("a", "done", { result: "Письмо готово: shop/letter.md." }));
     expect(outcome.state).toBe("ready");
-    expect(acceptLine(outcome)).toContain("the file above");
     const words = "Версия 2.0 вышла вчера, см. п. 3.md5 нет.";
     expect(taskOutcome(task("a", "done", { result: words })).state).toBe("answered");
   });
@@ -356,6 +353,19 @@ describe("taskPillLabel", () => {
     expect(label(task("page", "done", PAGE))).toBe("1 to look at");
     expect(label(task("words", "done", { result: "Three chats today." }))).toBeNull();
     expect(label(task("a", "running"), task("b", "failed"))).toBe("1 working · 1 to look at");
+  });
+
+  it("work that stands until its time isn't going on", () => {
+    const waiting = { reason: "limit", text: "Claude is at its limit" } as const;
+    expect(label(task("a", "running"), task("b", "queued", { waiting }))).toBe("1 working");
+    expect(label(task("b", "queued", { waiting }))).toBe("1 paused");
+    // A job in parts goes on while any of its parts does.
+    const part = { burst_id: "b", burst_title: "Two checks" };
+    const parts = [task("p1", "queued", { ...part, waiting }), task("p2", "running", part)];
+    expect(label(...parts)).toBe("1 working");
+    expect(groupLabel(groups(...parts)[0]!, false)).toBe("Working on it");
+    const [stands] = groups(task("p1", "queued", { ...part, waiting }), task("p2", "failed", part));
+    expect(groupLabel(stands!, false)).toBe("Waits for the limit");
   });
 
   it("what the bot can't do without the person goes before a result to look at", () => {

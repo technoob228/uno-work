@@ -1,7 +1,8 @@
 /**
  * The bot opened something while the person was busy with something else on the
- * right: a word about it over the lower edge, one press away. It covers nothing
- * for long and moves nothing.
+ * right: a word about it over the lower edge, one press away. It stands above
+ * the box for words, or at the edge where there is none (its place is a
+ * `relative` line there), covers nothing for long and moves nothing.
  *
  * @module components/uno2/tasks/PanelNews
  */
@@ -36,7 +37,7 @@ export function PanelNews(props: { readonly botId: string }) {
     else useBotReviewPanelStore.getState().openTask({ botId, taskId: news.show.taskId });
   };
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center px-3">
+    <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-1.5 flex justify-center px-3">
       <div
         role="status"
         data-testid="panel-news"

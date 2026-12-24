@@ -93,7 +93,7 @@ export function useOpenForBot(
       if (shown.type === "card") {
         const key = cardKey(shown.taskId);
         if (step(key) === "beside") {
-          rememberCard(botId, shown.taskId);
+          // Only the word about it leads there: Tasks comes back as the person left it.
           tellPanelNews(botId, { title: shown.title, show: shown });
           return;
         }

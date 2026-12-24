@@ -1,0 +1,535 @@
+// Tries to break the bot's panel: no network, nothing to show, thirty tasks,
+// very long names, an older bot service, states and addresses nobody knows,
+// things the bot opens while the person types or reads. Each check has a page
+// and a stand of its own.
+//   node demo-e2e/bots-panel/check.mjs <build-dir> [out-dir for pictures] [names…]
+import { mkdirSync } from "node:fs";
+
+import { PREVIEW_SITE } from "./scenarios.mjs";
+import { launch, openScene, pause, shot, together } from "./stage.mjs";
+
+const [, , dir, out, ...only] = process.argv;
+if (out) mkdirSync(out, { recursive: true });
+const browser = await launch();
+
+const is = (fact, words) => {
+  if (!fact) throw new Error(words);
+};
+const until = async (test, words, ms = 9_000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await test()) return;
+    if (Date.now() > end) throw new Error(words);
+    await pause(100);
+  }
+};
+
+const id = (page, name) => page.locator(`[data-testid="${name}"]:visible`);
+const panel = (page) => page.locator("aside").first();
+const words = async (page) => (await panel(page).innerText()).replace(/\s+/g, " ");
+const openPanel = async (page) => {
+  await page.getByTestId("toggle-bot-panel").click();
+  await id(page, "panel-tasks-tab").waitFor();
+  await pause(400);
+};
+const picture = async (page, name) => (out ? shot(page, out, name) : undefined);
+
+/** What sticks out of the panel, unless a line with "…" cuts it on purpose. */
+const sticksOut = (page) =>
+  page.evaluate(() => {
+    const aside = document.querySelector("aside");
+    const edge = aside.getBoundingClientRect().right + 1;
+    const cut = (node) => {
+      for (let up = node; up && up !== aside; up = up.parentElement) {
+        const { textOverflow, overflowX } = getComputedStyle(up);
+        if (textOverflow === "ellipsis" || overflowX === "auto") return true;
+      }
+      return false;
+    };
+    return [...aside.querySelectorAll("*")]
+      .filter((node) => node.checkVisibility?.() !== false)
+      .filter((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.right > edge && !cut(node);
+      })
+      .slice(0, 4)
+      .map((node) => `${node.tagName}.${String(node.className).slice(0, 60)}`);
+  });
+
+/** Words of a broken field on the screen. */
+const NONSENSE = /undefined|\bnull\b|NaN|\[object|\$0(?:\.00)?\b|Invalid Date/;
+const sane = async (page, where) => {
+  const text = await words(page);
+  is(!NONSENSE.test(text), `${where}: ${NONSENSE.exec(text)?.[0]} on the screen`);
+  is(!/—/.test(text), `${where}: a long dash`);
+  is(!/\b(thread|executor|timeout|HTTP \d+)\b/i.test(text), `${where}: words of machines`);
+};
+
+const checks = {
+  async empty(scene) {
+    const { page } = scene;
+    await openPanel(page);
+    is((await words(page)).includes("Nothing is going on"), "no word about an empty list");
+    is((await id(page, "panel-tasks-count").count()) === 0, "a number at an empty list");
+    await sane(page, "empty");
+    await picture(page, "empty");
+  },
+
+  async noNetwork(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await id(page, "task-row-t_prices").waitFor();
+    stand.failing.all = "down";
+    await pause(6_000);
+    is((await id(page, "task-row-t_prices").count()) === 1, "the rows went with the network");
+    // A press that didn't go out says so and comes back.
+    await id(page, "need-press").click();
+    await id(page, "need-pressed").waitFor();
+    await until(async () => (await id(page, "need-press").count()) === 1, "Allow didn't come back");
+    await id(page, "task-row-t_prices").click();
+    await id(page, "task-feedback").fill("Add the photos");
+    await id(page, "task-feedback-send").click();
+    await until(
+      async () => (await id(page, "task-feedback").inputValue()) === "Add the photos",
+      "the words are lost",
+    );
+    await sane(page, "no network");
+    await picture(page, "no-network");
+    delete stand.failing.all;
+    await id(page, "task-feedback-send").click();
+    await until(
+      () => stand.requests.some(({ body }) => body?.text === "Add the photos"),
+      "not sent when the network is back",
+    );
+  },
+
+  async neverLoaded(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await until(
+      async () => (await words(page)).includes("Couldn't load the tasks"),
+      "no word about tasks that didn't load",
+      25_000,
+    );
+    await sane(page, "never loaded");
+    await picture(page, "never-loaded");
+    delete stand.failing.tasks;
+    await id(page, "task-row-t_prices").waitFor({ timeout: 40_000 });
+  },
+
+  async anotherAccount(scene) {
+    const { page } = scene;
+    await openPanel(page);
+    await until(
+      async () => /Couldn't load the tasks|Sign in to Uno/.test(await words(page)),
+      "no word about tasks of another account",
+      25_000,
+    );
+    is((await page.locator('[data-testid^="task-row-"]').count()) === 0, "somebody else's tasks");
+    await sane(page, "another account");
+    await picture(page, "another-account");
+  },
+
+  async reportDidntLoad(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    stand.failing.detail = 500;
+    await id(page, "task-row-t_vat").click();
+    // The card stands on what the list knows.
+    is((await words(page)).includes("1 284.50 to pay by 20 January"), "an empty card");
+    await id(page, "task-report").click();
+    await until(
+      async () => (await words(page)).includes("Couldn't load the report"),
+      "no word about the report",
+      15_000,
+    );
+    await picture(page, "report-failed");
+    delete stand.failing.detail;
+    await id(page, "result-again").click();
+    await page.getByText("Two receipts have no VAT number").waitFor();
+    await sane(page, "report");
+  },
+
+  async fileDidntLoad(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    stand.failing.files = 500;
+    await id(page, "task-chip-file").first().click();
+    await until(
+      async () => (await words(page)).includes("Couldn't open this file"),
+      "no word about the file",
+      15_000,
+    );
+    await picture(page, "file-failed");
+    delete stand.failing.files;
+    await id(page, "result-again").click();
+    await page.getByText("Almond croissant").first().waitFor();
+  },
+
+  async thirty(scene) {
+    const { page } = scene;
+    await openPanel(page);
+    const rows = page.locator('aside [data-testid^="task-row-"]');
+    await until(async () => (await rows.count()) >= 20, "not all of the tasks");
+    const needs = await id(page, "tasks-needs-you").locator("li").count();
+    is(
+      Number(await id(page, "panel-tasks-count").innerText()) === needs,
+      "the number on the tab isn't the number of rows",
+    );
+    is((await sticksOut(page)).length === 0, `sticks out: ${await sticksOut(page)}`);
+    await picture(page, "thirty");
+    const started = Date.now();
+    await rows.last().scrollIntoViewIfNeeded();
+    await rows.last().click();
+    await id(page, "task-page").waitFor();
+    is(Date.now() - started < 1_500, `a card in ${Date.now() - started} ms`);
+    await sane(page, "thirty");
+  },
+
+  async longNames(scene) {
+    const { page } = scene;
+    for (const [width, name] of [
+      [1440, "wide"],
+      [1100, "narrow"],
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      if ((await id(page, "panel-tasks-tab").count()) === 0) await openPanel(page);
+      await pause(500);
+      is((await sticksOut(page)).length === 0, `${name} list: ${await sticksOut(page)}`);
+      await picture(page, `long-${name}-list`);
+      await id(page, "task-row-t_prices").click();
+      await id(page, "task-details-toggle").click();
+      await pause(400);
+      is((await sticksOut(page)).length === 0, `${name} card: ${await sticksOut(page)}`);
+      await picture(page, `long-${name}-card`);
+      await id(page, "task-proof-file").first().click();
+      await pause(700);
+      is((await sticksOut(page)).length === 0, `${name} file: ${await sticksOut(page)}`);
+      await id(page, "panel-tasks-tab").click();
+      await id(page, "task-back").click();
+    }
+    await sane(page, "long names");
+  },
+
+  async longNamesOnAPhone(scene) {
+    const { page } = scene;
+    await openPanel(page);
+    is((await sticksOut(page)).length === 0, `list: ${await sticksOut(page)}`);
+    await picture(page, "long-phone-list");
+    await id(page, "task-row-t_prices").click();
+    await pause(400);
+    is((await sticksOut(page)).length === 0, `card: ${await sticksOut(page)}`);
+    await picture(page, "long-phone-card");
+  },
+
+  async olderService(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await sane(page, "older service, list");
+    is((await id(page, "tasks-needs-you").locator("li").count()) >= 1, "its questions are lost");
+    await picture(page, "older-list");
+    await id(page, "task-row-t_prices").click();
+    is((await id(page, "task-artifacts").locator("li").count()) >= 3, "what its words name");
+    await id(page, "task-details-toggle").click();
+    await pause(500);
+    await sane(page, "older service, card");
+    await picture(page, "older-card");
+    await id(page, "task-feedback").fill("Add the photos");
+    await id(page, "task-feedback-send").click();
+    // It knows nothing of "about this task": the words go to the task itself.
+    await until(
+      () => stand.requests.some(({ path }) => /\/tasks\/t_prices\/(reject|steer)$/.test(path)),
+      "the words didn't reach the task",
+    );
+  },
+
+  async unknownThings(scene) {
+    const { page } = scene;
+    await openPanel(page);
+    await sane(page, "odd list");
+    const need = id(page, "need-n_odd");
+    is((await need.innerText()).includes("Think of a number"), "the words of an unknown need");
+    is(!(await need.innerText()).includes("Send the thought"), "a button nobody knows");
+    is((await id(page, "task-row-o_status").count()) === 1, "a task in an unknown state is lost");
+    await id(page, "task-row-o_links").click();
+    const rows = id(page, "task-artifacts").locator("li");
+    const openable = await rows.evaluateAll((all) =>
+      all.filter((row) => row.querySelector("button, a")).map((row) => row.innerText),
+    );
+    is(openable.length === 2, `may open: ${openable.join(", ")}`);
+    const hrefs = await page.evaluate(() =>
+      [...document.querySelectorAll("a[href], iframe[src]")].map(
+        (node) => node.getAttribute("href") ?? node.getAttribute("src"),
+      ),
+    );
+    is(!hrefs.some((href) => /^(?:javascript|data|http):/i.test(href)), `a bad address: ${hrefs}`);
+    is((await page.title()) !== "pwned", "a script from an address ran");
+    // The page of a report opens in a frame that can't reach the app.
+    await id(page, "task-back").click();
+    await id(page, "task-row-o_page").click();
+    await id(page, "task-report").click();
+    const frame = page.locator(`aside iframe[src="${PREVIEW_SITE}"]:visible`);
+    await frame.waitFor();
+    is((await frame.getAttribute("sandbox")) !== null, "a page without a sandbox");
+  },
+
+  async badOpens(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    const tabs = () => page.locator("aside [data-preview-tab]").count();
+    const before = await tabs();
+    for (const action of [
+      { action: "open", title: "Script", url: "javascript:alert(1)" },
+      { action: "open", title: "Plain", url: "http://insecure.example/page" },
+      { action: "open", title: "Out", url: "/v1/../admin" },
+      { action: "dance", title: "Report", doc_id: "doc_prices" },
+      { action: "open", kind: "hologram", title: "Nothing" },
+      { action: "open", kind: "report", title: "Nobody's report" },
+      { title: "Nothing at all" },
+    ]) {
+      stand.push({ text: `Look: ${action.title}`, panel_action: action });
+    }
+    await page.getByText("Look: Nothing at all").waitFor();
+    await pause(500);
+    is((await tabs()) === before, "something opened that must not");
+    // A task the list doesn't have, and a doc that is gone, break nothing either.
+    stand.push({
+      text: "Look: gone",
+      panel_action: { action: "open", kind: "task", title: "Gone", task_id: "t_gone" },
+    });
+    await until(
+      async () => /isn't in the list any more/.test(await words(page)),
+      "nothing said about a task that is gone",
+    );
+    await id(page, "task-back").click();
+    await id(page, "task-list").waitFor();
+    stand.push({
+      text: "Look: a lost doc",
+      panel_action: { action: "open", title: "Lost", doc_id: "doc_gone" },
+    });
+    await page.getByText("Look: a lost doc").waitFor();
+    await pause(800);
+    is((await id(page, "task-list").count()) === 1, "a lost doc took the list away");
+  },
+
+  async typingInTheChat(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await id(page, "task-row-t_vat").click();
+    const box = page.getByTestId("bot-message-input");
+    await box.click();
+    await page.keyboard.type("And what about the", { delay: 25 });
+    stand.push({
+      text: "The report is ready.",
+      panel_action: {
+        action: "open",
+        kind: "report",
+        title: "Pricing page: what was done",
+        task_id: "t_prices",
+        doc_id: "doc_prices",
+      },
+    });
+    await id(page, "panel-news").waitFor();
+    is((await words(page)).includes("VAT for November"), "the card was pushed away");
+    await page.keyboard.type(" flowers", { delay: 25 });
+    is((await box.inputValue()) === "And what about the flowers", "the cursor was taken");
+    await picture(page, "typing-beside");
+    await id(page, "panel-news-show").click();
+    await page.getByText("Look at it").first().waitFor();
+    is((await id(page, "panel-news").count()) === 0, "still offers what is open");
+  },
+
+  async readingAReport(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await id(page, "task-chip-report").first().click();
+    const report = page.getByText("Checked", { exact: true }).last();
+    await report.waitFor();
+    const box = await panel(page).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + 400);
+    await page.mouse.wheel(0, 260);
+    await pause(400);
+    const at = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("aside *")]
+          .filter((node) => node.scrollTop > 0 && node.checkVisibility())
+          .map((node) => node.scrollTop)
+          .join(),
+      );
+    const before = await at();
+    stand.push({
+      text: "The menu photos moved on.",
+      panel_action: { action: "open", kind: "task", title: "Menu photos", task_id: "t_photos" },
+    });
+    await id(page, "panel-news").waitFor();
+    is((await at()) === before, "the page moved under the person");
+    await id(page, "panel-news-show").click();
+    await until(async () => (await words(page)).includes("Cropping photo"), "the card didn't open");
+  },
+
+  async closedPanelStaysClosed(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await page.getByTestId("toggle-bot-panel").click();
+    await pause(400);
+    for (const action of [
+      { kind: "task", title: "Pricing page", task_id: "t_prices" },
+      { kind: "report", title: "Report", task_id: "t_prices", doc_id: "doc_prices" },
+    ]) {
+      stand.push({ text: `Look: ${action.kind}`, panel_action: { action: "open", ...action } });
+      await page.getByText(`Look: ${action.kind}`).waitFor();
+      await pause(500);
+      is(
+        (await panel(page).getAttribute("aria-hidden")) === "true",
+        `opened over the person's word: ${action.kind}`,
+      );
+    }
+  },
+
+  async onAPhone(scene) {
+    const { page, stand } = scene;
+    stand.push({
+      text: "Look at the report",
+      panel_action: {
+        action: "open",
+        kind: "report",
+        title: "Report",
+        task_id: "t_prices",
+        doc_id: "doc_prices",
+      },
+    });
+    await page.getByText("Look at the report").waitFor();
+    await pause(700);
+    is((await panel(page).getAttribute("aria-hidden")) === "true", "the chat got covered");
+    // From a line in the chat to the card, words from there, and back.
+    await page.getByTestId("task-report-t_prices").click();
+    await id(page, "task-page").waitFor();
+    await id(page, "task-feedback").fill("Add the photos");
+    await id(page, "task-feedback-send").click();
+    await page.getByText("Back to chat", { exact: true }).last().click();
+    await page.getByText("Add the photos").first().waitFor();
+  },
+
+  async leaveAndComeBack(scene) {
+    const { page } = scene;
+    await openPanel(page);
+    await id(page, "task-row-t_prices").click();
+    await id(page, "task-feedback").fill("Half a sentence");
+    await page.evaluate(() => void (location.hash = "#/"));
+    await page.getByTestId("fluid-bot-view").waitFor({ state: "detached" });
+    is((await panel(page).getAttribute("aria-hidden")) === "true", "the bot's panel on Home");
+    await page.evaluate(() => void (location.hash = "#/bots/scout"));
+    await id(page, "task-page").waitFor();
+    is((await words(page)).includes("Pricing page"), "another card");
+    is(
+      (await id(page, "task-feedback").inputValue()) === "Half a sentence",
+      "the words written before are lost",
+    );
+  },
+
+  async fullScreen(scene) {
+    const { page } = scene;
+    await openPanel(page);
+    await id(page, "task-row-t_prices").click();
+    await page.getByRole("button", { name: "Full screen" }).click();
+    await pause(700);
+    // The chat folded over the panel has a box of its own: two would argue.
+    is((await id(page, "panel-composer").count()) === 0, "two boxes to write in");
+    await picture(page, "full-screen");
+    await page.keyboard.press("Escape");
+    await pause(500);
+  },
+
+  async pressedTwice(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    is(
+      (await id(page, "tasks-needs-you").locator("li").count()) === 1,
+      "eight tasks with one need aren't one row",
+    );
+    is((await words(page)).includes("8 tasks wait for this"), "not said how many wait");
+    is(!/try again/i.test(await words(page)), "Try again at a task that only waits");
+    await picture(page, "eight");
+    await id(page, "need-press").dblclick();
+    await pause(1_200);
+    const sent = stand.requests.filter(({ body }) => body?.text === "allow_access");
+    is(sent.length === 1, `sent ${sent.length} times`);
+    is(sent[0].body.card_id === "access-a_1", "not the card's own press");
+    await until(
+      async () => (await id(page, "tasks-needs-you").count()) === 0,
+      "still asks after the press",
+      15_000,
+    );
+    is((await words(page)).includes("working"), "they don't go on");
+    await picture(page, "eight-after");
+  },
+
+  async wordsInTheList(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await id(page, "need-own-words").click();
+    await id(page, "task-feedback").fill("Neither: write about");
+    // To the card and back: the same words are in its box.
+    await id(page, "need-ask-card_7").getByTestId("need-task").click();
+    is(
+      (await id(page, "task-feedback").inputValue()) === "Neither: write about",
+      "the words stayed in the list",
+    );
+    await id(page, "task-back").click();
+    is(
+      (await id(page, "task-feedback").inputValue()) === "Neither: write about",
+      "the words stayed in the card",
+    );
+    await id(page, "task-feedback").fill("Neither: write about the first snow");
+    await page.keyboard.press("Enter");
+    await until(
+      () => stand.requests.some(({ path }) => path.endsWith("/t_letter/steer")),
+      "unsent",
+    );
+    const { body } = stand.requests.find(({ path }) => path.endsWith("/t_letter/steer"));
+    is(body.question_id === "card_7", `answers ${body.question_id}`);
+  },
+};
+
+const SCENE = {
+  empty: { scenario: "empty" },
+  neverLoaded: { before: ({ failing }) => (failing.tasks = 500), ready: "loose" },
+  anotherAccount: { before: ({ failing }) => (failing.tasks = 403), ready: "loose" },
+  thirty: { scenario: "thirty" },
+  longNames: { scenario: "long" },
+  longNamesOnAPhone: { scenario: "long", width: 390, height: 844, clean: false },
+  olderService: { scenario: "old" },
+  unknownThings: { scenario: "odd" },
+  onAPhone: { width: 390, height: 844, clean: false },
+  pressedTwice: { scenario: "eight" },
+};
+
+const started = Date.now();
+const failed = await together(
+  Object.fromEntries(
+    Object.entries(checks)
+      .filter(([name]) => only.length === 0 || only.includes(name))
+      .map(([name, act]) => [
+        name,
+        async () => {
+          const scene = await openScene(browser, { dir, scale: 1, ...SCENE[name] });
+          try {
+            await act(scene);
+            is(scene.errors.length === 0, `the page broke: ${scene.errors[0]}`);
+          } catch (error) {
+            if (out) await shot(scene.page, out, `FAIL-${name}`).catch(() => undefined);
+            throw error;
+          } finally {
+            await scene.finish();
+          }
+        },
+      ]),
+  ),
+  4,
+);
+const count = only.length || Object.keys(checks).length;
+console.log(
+  `${count - failed.length} of ${count} hold, ${((Date.now() - started) / 1000).toFixed(0)} s`,
+);
+await browser.close();
+process.exit(failed.length ? 1 : 0);
