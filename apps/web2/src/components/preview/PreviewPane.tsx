@@ -124,7 +124,7 @@ const SCOPE_ICON: Record<PreviewTabScope, typeof FolderIcon | null> = {
 };
 
 const PREVIEW_WIDTH_STORAGE_KEY = "preview_pane_width";
-const DEFAULT_PREVIEW_WIDTH = 24 * 16;
+const DEFAULT_PREVIEW_WIDTH = 32 * 16;
 const MIN_PREVIEW_WIDTH = 22 * 16;
 
 function readStoredWidth(): number {

@@ -1,13 +1,13 @@
 /**
  * Full-width horizontal tab strip for a bot's right panel (Variant B, Point 5).
  *
- * Unlike `PanelTabStrip` (which draws Chrome-style scope boxes and folds
- * inactive tabs into icon-only stubs early), this strip uses 100% of the
- * remaining width beside the pinned `Tasks` tab:
- * - 1–3 tabs expand generously up to 220px so full titles stay readable
- * - 4+ tabs share width smoothly down to a legible 104px floor, then scroll horizontally
- * - Every title truncates cleanly with CSS ellipsis (`truncate`) and exposes
- *   the full title in a tooltip (`title`)
+ * Uses 100% of the remaining width beside the pinned `Tasks` tab:
+ * - 1–2 tabs expand across the full strip (`flex-1 basis-0`) with clean `truncate` ellipsis
+ * - 3–4 tabs share width down to a legible 96px floor, then scroll smoothly
+ * - 5–8+ tabs hold a legible 108px minimum width with smooth horizontal scroll,
+ *   always scrolling the active tab cleanly into view (`max-w-full` prevents edge clipping)
+ * - Inactive tabs hide `×` until hover (`hidden group-hover:grid`) so zero width is wasted
+ * - Every tab exposes its full title in a tooltip (`title`)
  *
  * @module components/preview/BotPanelTabStrip
  */
@@ -35,18 +35,17 @@ export function BotPanelTabStrip(props: {
     const strip = stripRef.current;
     if (!strip || !activeId) return;
     const el = strip.querySelector(`[data-preview-tab="${CSS.escape(activeId)}"]`);
-    el?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    el?.scrollIntoView({ inline: "end", block: "nearest" });
   }, [activeId, files.length]);
 
   if (files.length === 0) return null;
 
-  // Give tabs generous room when few are open; keep a legible minimum floor when 4-8+ are open.
   const sizingClass =
     files.length <= 2
-      ? "min-w-0 max-w-[240px] flex-1 basis-0"
+      ? "min-w-0 max-w-full flex-1 basis-0"
       : files.length <= 4
-        ? "min-w-[92px] max-w-[180px] flex-1 basis-0"
-        : "min-w-[104px] max-w-[164px] shrink-0";
+        ? "min-w-[96px] max-w-[168px] flex-1 basis-0"
+        : "min-w-[108px] max-w-[160px] shrink-0";
 
   return (
     <div
@@ -60,17 +59,17 @@ export function BotPanelTabStrip(props: {
         const isReport = Boolean(parseTaskReportTabId(file.id));
         const Icon = isReport ? FileTextIcon : (kindIcon[file.kind] ?? FileTextIcon);
         const isActive = file.id === activeId;
-        const fullTitle = `${file.name}${isReport ? " (Task report)" : ` (${kindLabel[file.kind]})`}`;
+        const fullTitle = `${file.name} (${isReport ? "Task report" : kindLabel[file.kind]})`;
         return (
           <div
             key={file.id}
             data-preview-tab={file.id}
             title={fullTitle}
             className={cn(
-              "group relative flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
+              "group relative flex h-7 max-w-full items-center gap-1 rounded-md border px-2 text-xs transition-colors",
               sizingClass,
               isActive
-                ? "border-border/80 bg-accent text-accent-foreground font-medium"
+                ? "border-border/80 bg-accent font-medium text-accent-foreground"
                 : "border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
             )}
           >
@@ -94,8 +93,8 @@ export function BotPanelTabStrip(props: {
                 closeFile(file.id);
               }}
               className={cn(
-                "shrink-0 cursor-pointer rounded p-0.5 transition-opacity hover:bg-muted",
-                isActive ? "opacity-70 hover:opacity-100" : "opacity-0 group-hover:opacity-75 hover:!opacity-100",
+                "shrink-0 cursor-pointer place-items-center rounded p-0.5 hover:bg-muted",
+                isActive ? "grid opacity-75 hover:opacity-100" : "hidden group-hover:grid opacity-75 hover:opacity-100",
               )}
             >
               <XIcon className="size-3" />
