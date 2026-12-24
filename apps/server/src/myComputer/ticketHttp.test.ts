@@ -797,9 +797,9 @@ describe("the pieces", () => {
     expect(helperRootsFor([HOME, "/Users"], `${HOME}/notes.txt`, "read", HOME, true)).toEqual([
       "/Users",
     ]);
-    expect(helperRootsFor([HOME, `${HOME}/Downloads`], `${HOME}/Downloads/a.pdf`, "read", HOME, true)).toEqual([
-      `${HOME}/Downloads`,
-    ]);
+    expect(
+      helperRootsFor([HOME, `${HOME}/Downloads`], `${HOME}/Downloads/a.pdf`, "read", HOME, true),
+    ).toEqual([`${HOME}/Downloads`]);
   });
 
   it("wholeText: no half characters, no binary", () => {
