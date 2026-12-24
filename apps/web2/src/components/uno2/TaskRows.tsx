@@ -64,7 +64,7 @@ export function TaskRow(props: {
                 {title}
               </span>
               {runningModel ? (
-                <span className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">
+                <span className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-1.5 py-px text-2xs font-medium text-muted-foreground">
                   {runningModel}
                 </span>
               ) : null}

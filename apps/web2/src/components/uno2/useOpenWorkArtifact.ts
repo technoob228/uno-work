@@ -1,6 +1,6 @@
 /**
- * 1-click opener for task deliverables and task reports into tabs right beside
- * `Tasks` in the right panel (П11, П20, П21).
+ * Opens what a task made and its report in tabs beside `Tasks` in the right
+ * panel, one click each.
  *
  * Strictly validates URLs (`https:` or `/v1/...`), resolves reports in exact
  * contract order (`doc_id` -> `url` -> `text`), and links opened tabs back to
@@ -110,8 +110,13 @@ export function useOpenWorkArtifact() {
         try {
           const detail = await getSharedFluidBotsClient().getTask(botId, task.id);
           resolved = resolveTaskReport(detail.task.report);
-        } catch {
-          // fall through
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: "Couldn't open the report",
+            description: botErrorText(error),
+          });
+          return;
         }
       }
       if (!resolved) {

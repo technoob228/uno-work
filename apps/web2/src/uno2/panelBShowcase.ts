@@ -81,7 +81,7 @@ function makeAccessWaitingTask(id: string, title: string, wsId: string, wsTitle:
       kind: "access",
       text: "Allow running commands on “studio”",
       detail:
-        "The bot runs on your subscription in the cloud and executes commands and file edits on this computer.",
+        "The bot runs on your subscription in the cloud and runs commands and edits files on studio.",
       since: ts,
       action: {
         type: "press_card",

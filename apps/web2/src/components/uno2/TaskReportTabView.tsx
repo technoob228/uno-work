@@ -1,7 +1,6 @@
 /**
- * Native right-panel tab for an inline Markdown task report (`taskreport:<botId>:<taskId>`).
- * Opens right beside `Tasks` in the top tab strip (П21), with a calm single-line
- * meta bar linking back to its task and clean table/Markdown readability.
+ * A task's report written as text, in a tab of its own beside `Tasks`
+ * (`taskreport:<botId>:<taskId>`), with one line leading back to the task.
  *
  * @module components/uno2/TaskReportTabView
  */

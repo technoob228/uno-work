@@ -149,7 +149,7 @@ export function TaskReportCard(props: {
         <span className="flex min-w-0 items-center justify-between gap-2">
           <span className="truncate text-sm font-medium text-foreground">{title}</span>
           {model ? (
-            <span className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-1.5 py-px text-2xs font-medium text-muted-foreground">
               {model}
             </span>
           ) : null}

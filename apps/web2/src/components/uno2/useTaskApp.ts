@@ -75,7 +75,7 @@ export function useTaskApp(enabled = true): TaskAppData {
 
   const effectiveTasksByBot = useMemo(() => {
     if (!showcaseMode) return tasks.data;
-    const base: Record<string, readonly BotTask[]> = { ...(tasks.data ?? {}) };
+    const base: Record<string, readonly BotTask[]> = { ...tasks.data };
     base["scout"] = buildShowcaseTasks(showcaseMode, resolvedNeedsYouIds);
     return base;
   }, [resolvedNeedsYouIds, showcaseMode, tasks.data]);
