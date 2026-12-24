@@ -1689,6 +1689,7 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
           readonly status?: string;
           readonly lastError?: string;
           readonly turn?: string;
+          readonly card?: boolean;
         } = {},
       ) =>
         Effect.gen(function* () {
@@ -1701,6 +1702,7 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
             ...(more.startedBy !== undefined ? { startedBy: more.startedBy } : {}),
             ...(more.byPerson === false ? {} : { latestPersonMessageAt: isoAgo(0.5) }),
             ...(more.turn !== undefined ? { latestTurnId: `turn-${id}` } : {}),
+            ...(more.card === true ? { pendingForYouJson: openPendingForYouJson() } : {}),
           });
           yield* Effect.forEach(messages, ([role, text], index) =>
             insertMessage({
@@ -1737,6 +1739,15 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
         ["user", "Fix the icon"],
         ["assistant", "The icon is fixed. Want me to update the other sizes too?"],
       ]);
+      // A card nobody answered is the question, whatever the answer ends with.
+      yield* chat(
+        "card",
+        [
+          ["user", "Put the page online"],
+          ["assistant", "The page is ready. Want me to write the post too?"],
+        ],
+        { card: true },
+      );
       yield* chat("limit", [
         ["user", "Sort the photos"],
         ["assistant", "You've hit your usage limit · resets 3pm"],
@@ -1789,6 +1800,7 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
       expect(said).toEqual({
         asks: { asks: "Which address do we send from?" },
         offers: { asks: "Want me to update the other sizes too?", offer: true },
+        card: { asks: "Approve deploy?" },
         limit: { stopped: "limit" },
         broken: { stopped: "error" },
         unanswered: { stopped: "unanswered" },

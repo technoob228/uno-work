@@ -66,6 +66,7 @@ const run = <A>(
               bot === undefined
                 ? Layer.empty
                 : Layer.mock(AssistantPushService)({
+                    enabled: true,
                     reportsOutcomeOf: () => Effect.succeed(false),
                     botAsksFor: () => Effect.sync(() => bot.leads),
                     botUnreached: Stream.fromPubSub(bot.unreached),

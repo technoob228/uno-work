@@ -93,6 +93,14 @@ export interface HandoverInventoryThread {
   readonly excerpt_bytes: number;
   /** False when `max_deep_chats` cap was exceeded and only titles/metadata were included. */
   readonly deep_included: boolean;
+  /** Another chat's agent started it and the person never wrote there: it is that chat's work. */
+  readonly by_agent?: boolean | undefined;
+  /** Why it stands still, when it does (`@t3tools/shared/chatStandstill`). */
+  readonly stopped?: "limit" | "error" | "unanswered" | undefined;
+  /** What it asks the person: its last question, or its card nobody answered. */
+  readonly asks?: string | undefined;
+  /** The question only offers more: the work asked for is done. */
+  readonly offer?: boolean | undefined;
 }
 
 export interface HandoverInventoryAssistant {
@@ -154,6 +162,8 @@ export interface HandoverInventoryAudit {
 
 export interface HandoverInventoryResponse {
   readonly schema_version: 1;
+  /** Chats say why they stand still; an older computer's excerpts have to tell it. */
+  readonly tells_standstill?: true | undefined;
   readonly collected_at: string;
   readonly computer: HandoverInventoryComputer;
   readonly projects: readonly HandoverInventoryProject[];

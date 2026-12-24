@@ -133,7 +133,7 @@ export interface HandoverInventoryThread {
   readonly deep_included: boolean;
   /** Another chat's agent started it and the person never wrote there: it is that chat's work. */
   readonly by_agent?: boolean;
-  /** Why it stands still, when it does (`@t3tools/shared/chatStandstill`), read from the whole of its last answer. */
+  /** Why it stands still, when it does (`@t3tools/shared/chatStandstill`), read from the whole of its last answer and its waiting card. */
   readonly stopped?: "limit" | "error" | "unanswered";
   readonly asks?: string;
   readonly offer?: boolean;
@@ -197,6 +197,8 @@ export interface HandoverInventoryAudit {
 
 export interface HandoverInventoryResponse {
   readonly schema_version: 1;
+  /** Chats say why they stand still; without it the reader works it out from the excerpts. */
+  readonly tells_standstill?: true;
   readonly collected_at: string;
   readonly computer: HandoverInventoryComputer;
   readonly projects: ReadonlyArray<HandoverInventoryProject>;
@@ -734,11 +736,10 @@ function parsePullRequests(
   return out.length > 0 ? out : undefined;
 }
 
-function hasOpenPendingForYou(raw: string | null): boolean {
+const pendingForYouItems = (raw: string | null) => {
   const state = parsePendingForYouState(raw);
-  if (state === null) return false;
-  return pendingForYouView(state).items.length > 0;
-}
+  return state === null ? [] : pendingForYouView(state).items;
+};
 
 function maxIsoString(...values: ReadonlyArray<string | null | undefined>): string {
   let best = "";
@@ -934,6 +935,8 @@ interface EvaluatedThreadCandidate {
   readonly pendingUserInputCount: number;
   readonly hasActionablePlan: boolean;
   readonly pendingForYou: boolean;
+  /** What its newest card without an answer asks. */
+  readonly cardTitle: string | undefined;
   readonly rawGoal: string | null;
   readonly isActiveOrWaiting: boolean;
   readonly agentsClosed: boolean;
@@ -1197,7 +1200,8 @@ export const collectHandoverInventory = (
         const pendingApprovalCount = Math.max(0, Number(row.pendingApprovalCount ?? 0));
         const pendingUserInputCount = Math.max(0, Number(row.pendingUserInputCount ?? 0));
         const hasActionablePlan = Number(row.hasActionableProposedPlan ?? 0) > 0;
-        const pendingForYou = hasOpenPendingForYou(row.pendingForYouJson);
+        const waitingForYou = pendingForYouItems(row.pendingForYouJson);
+        const pendingForYou = waitingForYou.length > 0;
         const rawGoal = activeGoalByThread.get(row.threadId) ?? null;
         const hasActiveGoal = rawGoal !== null;
 
@@ -1272,6 +1276,9 @@ export const collectHandoverInventory = (
           pendingUserInputCount,
           hasActionablePlan,
           pendingForYou,
+          cardTitle: waitingForYou
+            .filter((item) => item.kind === "card")
+            .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.title,
           rawGoal,
           isActiveOrWaiting,
           agentsClosed,
@@ -1403,7 +1410,13 @@ export const collectHandoverInventory = (
               last,
             })
           : {};
-        const asks = standstill.asks ? redactor.redact(standstill.asks) : undefined;
+        // A card in the chat asks too: its title stands for the question.
+        const card =
+          standstill.stopped === undefined && candidate.status === "idle"
+            ? candidate.cardTitle
+            : undefined;
+        const question = card !== undefined && standstill.offer === true ? card : (standstill.asks ?? card);
+        const asks = question ? redactor.redact(question) : undefined;
 
         threads.push({
           thread_id: row.threadId,
@@ -1440,7 +1453,7 @@ export const collectHandoverInventory = (
             : {}),
           ...(standstill.stopped !== undefined ? { stopped: standstill.stopped } : {}),
           ...(asks !== undefined ? { asks } : {}),
-          ...(standstill.offer === true ? { offer: true } : {}),
+          ...(standstill.offer === true && card === undefined ? { offer: true } : {}),
         });
       }
     }
@@ -1553,6 +1566,7 @@ export const collectHandoverInventory = (
 
     return {
       schema_version: 1,
+      tells_standstill: true,
       collected_at: new Date(nowMs).toISOString(),
       computer,
       projects,
