@@ -170,6 +170,14 @@ export interface ApplyOnboardingProposalInput {
   readonly keepBotIds?: ReadonlySet<string> | undefined;
   /** What new bots may use, as shown to the person. Without it they get temporary cloud computers only. */
   readonly computers?: SetupComputers | undefined;
+  /** The bots say their first words themselves: no starter doc and no welcome card. */
+  readonly withoutGreeting?: boolean | undefined;
+  /** As soon as every bot is there; memory, schedules and the layout go on after it. */
+  readonly onBots?:
+    | ((
+        bots: Pick<ApplyOnboardingProposalResult, "mainBotId" | "botIdByTempId">,
+      ) => void)
+    | undefined;
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
   readonly deps?: OnboardingApplyDeps;
 }
@@ -1190,6 +1198,7 @@ export async function applyOnboardingProposal(
     }
     extendedBotIds.push(bot.id);
   }
+  input.onBots?.({ mainBotId, botIdByTempId: { ...botIdByTempId } });
 
   // ── Step 3: Seed Memory & Quiet Starter Schedules (journal-tracked) ──────
   report("memory_schedules", "Saving memory and schedules…", 2);
@@ -1266,6 +1275,12 @@ export async function applyOnboardingProposal(
         journal = markBotStepCompleted(journal, proposalKey, "schedules");
         await persistJournal();
       }
+    }
+  }
+
+  if (input.withoutGreeting === true && mainBotOwned) {
+    for (const step of ["docs", "welcome"] as const) {
+      journal = markBotStepCompleted(journal, mainProposalKey, step);
     }
   }
 

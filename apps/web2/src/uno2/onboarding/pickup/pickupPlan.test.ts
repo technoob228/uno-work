@@ -117,7 +117,8 @@ describe("which chats are alive", () => {
     expect(alive({ status: "waiting", pending_approval_count: 1 })).toEqual({ reason: "allow" });
     expect(alive({ status: "waiting", pending_user_input_count: 1 })).toEqual({ reason: "answer" });
     expect(alive({ status: "error", stopped: "limit" })).toEqual({ reason: "stopped" });
-    expect(alive({ stopped: "unanswered" })).toEqual({ reason: "stopped" });
+    // Its computer tells the bot of a failure; nobody tells of a request left without an answer.
+    expect(alive({ stopped: "unanswered" })).toEqual({ reason: "stopped", dropped: true });
     expect(alive({ asks: "Which address?" })).toEqual({ reason: "asks", question: "Which address?" });
   });
 
@@ -154,9 +155,9 @@ describe("which chats are alive", () => {
       reason: "asks",
       question: "Which address do we send from?",
     });
-    expect(alive(last("assistant", "You've hit your usage limit · resets 3pm"), false)).toEqual({
-      reason: "stopped",
-    });
+    const limit = last("assistant", "You've hit your usage limit · resets 3pm");
+    expect(alive(limit, false)).toEqual({ reason: "stopped", dropped: true });
+    expect(alive({ ...limit, status: "error" }, false)).toEqual({ reason: "stopped" });
     // The person may have stopped it: an older computer doesn't say.
     expect(alive(last("user", "And the footer?"), false)).toBeNull();
   });

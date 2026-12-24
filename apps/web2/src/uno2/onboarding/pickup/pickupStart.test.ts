@@ -1,0 +1,357 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { BotTask } from "../../types";
+import { createDemoFluidBotsStore } from "../../fluidBotsDemo";
+import { applyOnboardingProposal, buildInitialReviewSelections } from "../onboardingApply";
+import {
+  hasPickupJob,
+  isLaterComputer,
+  type PickupJob,
+  readPickupJob,
+  savePickupJob,
+} from "./pickupJob";
+import type { LiveChat, PickupBot, PickupPlan } from "./pickupPlan";
+import { pickupProposal, pickupQuiz, projectsToSync } from "./pickupProposal";
+import { handOver, type HandOverResult, type PickupWords } from "./pickupRun";
+import { landingBot, startPickup, type StartPickupInput } from "./pickupStart";
+
+const chat = (id: string, over: Partial<LiveChat> = {}): LiveChat => ({
+  key: `env-1:${id}`,
+  environmentId: "env-1",
+  computerId: "computer:7",
+  boxId: 7,
+  computerName: "Cloud",
+  threadId: id,
+  title: `Чат ${id}`,
+  project: "shop",
+  projectTitle: "Магазин",
+  reason: "working",
+  lastActiveAt: "2026-12-24T10:00:00.000Z",
+  ...over,
+});
+const bot = (key: string, over: Partial<PickupBot> = {}): PickupBot => ({
+  key,
+  botId: null,
+  isMain: key === "main",
+  name: key === "main" ? "Uno" : "Магазин",
+  emoji: "avatar:dawn",
+  projects: key === "main" ? [] : ["shop"],
+  chats: [],
+  ...over,
+});
+const planOf = (bots: readonly PickupBot[]): PickupPlan => ({
+  bots,
+  projects: [
+    {
+      slug: "shop",
+      title: "Магазин",
+      computerId: "cloud",
+      path: "/home/ann/work/shop",
+      canSync: true,
+      active: true,
+    },
+    {
+      slug: "video",
+      title: "video",
+      computerId: "cloud",
+      path: "/home/ann/work/video",
+      canSync: false,
+      active: true,
+    },
+  ],
+  plansWaiting: 0,
+});
+const PLAN = planOf([bot("project:shop", { chats: [chat("a"), chat("b")] }), bot("main")]);
+const JOB: PickupJob = {
+  id: "press-1",
+  at: 1,
+  account: "42",
+  handed: false,
+  later: [],
+  keptChats: [],
+  keptProjects: [],
+};
+const nothing: HandOverResult = { given: [], away: [], stayed: [] };
+
+function start(over: Partial<StartPickupInput> = {}) {
+  const saved: (PickupJob | null)[] = [];
+  const started = startPickup({
+    job: JOB,
+    plan: PLAN,
+    makeBots: async (onBots) => {
+      const made = { mainBotId: "uno", botIdByTempId: { "project:shop": "shop" } };
+      onBots(made);
+      return { ...made, createdBotIds: ["uno", "shop"] };
+    },
+    giveChats: async (input) => {
+      for (const one of input.bots) input.onTold?.(one.botId);
+      return nothing;
+    },
+    save: (job) => saved.push(job),
+    ...over,
+  });
+  return { ...started, saved };
+}
+
+describe("one press", () => {
+  it("opens the bot that needs the person as soon as it has spoken; the rest goes on behind", async () => {
+    let finish: (result: HandOverResult) => void = () => undefined;
+    let endBots: () => void = () => undefined;
+    const { landed, done, saved } = start({
+      makeBots: async (onBots) => {
+        const made = { mainBotId: "uno", botIdByTempId: { "project:shop": "shop" } };
+        onBots(made);
+        await new Promise<void>((resolve) => (endBots = resolve));
+        return { ...made, createdBotIds: ["uno", "shop"] };
+      },
+      giveChats: (input) => {
+        expect(input.bots.map((one) => [one.botId, one.chats.length, one.isMain])).toEqual([
+          ["shop", 2, false],
+          ["uno", 0, true],
+        ]);
+        input.onTold?.("shop");
+        return new Promise((resolve) => (finish = resolve));
+      },
+    });
+    await expect(landed).resolves.toBe("shop");
+    // Memory, schedules and the other bots are still going: the press is kept.
+    expect(saved.at(-1)).toMatchObject({ handed: false });
+    finish(nothing);
+    endBots();
+    await expect(done).resolves.toMatchObject({ mainBotId: "uno" });
+    expect(saved.at(-1)).toMatchObject({ handed: true, later: [] });
+  });
+
+  it("closed half way: what a bot has and hasn't said is kept", async () => {
+    const { saved, done } = start({
+      giveChats: async (input) => {
+        input.onGiven?.(PLAN.bots[0]!.chats[0]!, "shop", { task_id: "t1", state: "dropped" });
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await expect(done).rejects.toThrow("Failed to fetch");
+    expect(saved.at(-1)).toMatchObject({
+      handed: false,
+      untold: { shop: [{ task_id: "t1", state: "dropped" }] },
+    });
+  });
+
+  it("a computer that fell silent meanwhile is remembered next to those that were asleep", async () => {
+    const { saved, done } = start({
+      job: { ...JOB, later: [{ id: "row-9", boxId: 9, name: "Office" }] },
+      giveChats: async () => ({
+        given: [],
+        stayed: [],
+        away: [
+          chat("a", { environmentId: "env-2", boxId: 8, computerName: "Studio" }),
+          chat("b", { environmentId: "env-2", boxId: 8, computerName: "Studio" }),
+          chat("c", { environmentId: "env-9", boxId: 9, computerName: "Office" }),
+        ],
+      }),
+    });
+    await done;
+    expect(saved.at(-1)!.later).toEqual([
+      { id: "row-9", boxId: 9, name: "Office" },
+      { id: "env-2", boxId: 8, name: "Studio" },
+    ]);
+  });
+
+  it("no bots, no press: the screen hears why", async () => {
+    const { landed, done } = start({
+      makeBots: async () => {
+        throw new Error("Couldn't load your bots. Try again.");
+      },
+    });
+    await expect(landed).rejects.toThrow("Couldn't load your bots");
+    await expect(done).rejects.toThrow();
+  });
+
+  it("a bot that wasn't made after all leaves its chats to the main one", async () => {
+    const giveChats = vi.fn(async (_input: Parameters<StartPickupInput["giveChats"]>[0]) => nothing);
+    const { landed, done } = start({
+      makeBots: async (onBots) => {
+        onBots({ mainBotId: "uno", botIdByTempId: {} });
+        return { mainBotId: "uno", botIdByTempId: {}, createdBotIds: ["uno"] };
+      },
+      giveChats,
+    });
+    await done;
+    expect(giveChats.mock.calls[0]![0].bots).toEqual([
+      expect.objectContaining({ botId: "uno", isMain: true, chats: PLAN.bots[0]!.chats }),
+    ]);
+    await expect(landed).resolves.toBe("uno");
+  });
+
+  it("where it lands: the first bot with chats, else the main one", () => {
+    expect(landingBot(PLAN).key).toBe("project:shop");
+    expect(landingBot(planOf([bot("project:shop"), bot("main")])).key).toBe("main");
+  });
+});
+
+describe("the press that is kept", () => {
+  const store = () => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => void data.set(key, value),
+      removeItem: (key: string) => void data.delete(key),
+    };
+  };
+
+  it("comes back to the account that pressed, for a week, until nothing is left", () => {
+    const box = store();
+    const job = { ...JOB, at: 1_000, untold: { shop: [{ task_id: "t1" }] } };
+    savePickupJob(job, box);
+    expect(readPickupJob("42", box, 2_000)).toEqual(job);
+    expect(readPickupJob("43", box, 2_000)).toBeNull();
+    expect(readPickupJob(null, box, 2_000)).toBeNull();
+    expect(hasPickupJob(box, 2_000)).toBe(true);
+    expect(hasPickupJob(box, 8 * 86_400_000)).toBe(false);
+    savePickupJob({ ...job, handed: true, later: [{ id: "x", name: "Studio" }] }, box);
+    expect(readPickupJob("42", box, 2_000)?.later).toHaveLength(1);
+    savePickupJob({ ...job, handed: true }, box);
+    expect(hasPickupJob(box, 2_000)).toBe(false);
+  });
+
+  it("knows a cloud computer that slept by its number", () => {
+    const later = { id: "box:9", boxId: 9, name: "Office" };
+    expect(isLaterComputer(later, { id: "env-9", environmentId: "env-9", boxId: 9 })).toBe(true);
+    expect(isLaterComputer(later, { id: "env-8", environmentId: "env-8", boxId: 8 })).toBe(false);
+    expect(isLaterComputer({ id: "env-1", name: "Mac" }, { id: "env-1" })).toBe(true);
+  });
+});
+
+describe("with the setup's own applier", () => {
+  async function press(
+    planFor: (bots: readonly { readonly id: string; readonly name: string }[]) => PickupPlan,
+    before: readonly { readonly name: string; readonly projects: readonly string[] }[] = [],
+  ) {
+    const client = createDemoFluidBotsStore();
+    for (const seeded of await client.listBots()) await client.deleteBot(seeded.id);
+    for (const one of before) await client.createBot({ ...one, role: one.name });
+    const existing = await client.listBots();
+    const plan = planFor(existing);
+    const said: { botId: string; pickup: PickupWords }[] = [];
+    const quiz = pickupQuiz(plan);
+    const proposal = pickupProposal({
+      plan,
+      quiz,
+      manifests: [],
+      connectedAiSources: [],
+      connectedEnvironments: [{ id: "cloud", label: "Cloud", kind: "cloud_vm", box_id: 7 }],
+      connectedConnectors: ["github", "gmail"],
+      existingBots: existing,
+    });
+    const completed = vi.fn(async () => undefined);
+    const started = startPickup({
+      job: JOB,
+      plan,
+      hello: before.length === 0 ? { brief: "09:00", lang: quiz.lang } : undefined,
+      makeBots: (onBots) =>
+        applyOnboardingProposal({
+          proposal,
+          selections: buildInitialReviewSelections(proposal),
+          quiz,
+          keepBotIds: new Set(existing.map((one) => one.id)),
+          computers: { own: [], cloudHands: ["computer:7"] },
+          withoutGreeting: true,
+          onBots,
+          deps: {
+            botsClient: client,
+            completeOnboardingSettings: completed,
+            refreshUi: async () => undefined,
+          },
+        }),
+      giveChats: (input) =>
+        handOver({
+          ...input,
+          deps: {
+            client: {
+              steerTask: client.steerTask,
+              createTask: async (_botId, task) =>
+                ({ id: `task-${task.attached_thread!.thread_id}` }) as BotTask,
+              handoverImport: async (botId, body) => {
+                said.push({ botId, pickup: (body as { pickup: PickupWords }).pickup });
+                return { ok: true };
+              },
+            },
+            setHandler: async () => true,
+            online: () => true,
+          },
+        }),
+      save: () => undefined,
+    });
+    const landed = await started.landed;
+    await started.done;
+    return { client, existing, landed, said, proposal, completed };
+  }
+
+  it("a new person: a bot for the project and Uno, in their language, with no starter plan", async () => {
+    const { client, landed, said, completed, proposal } = await press(() => PLAN);
+    const bots = await client.listBots();
+    expect(bots.map((one) => one.name).toSorted()).toEqual(["Uno", "Магазин"]);
+    const shop = bots.find((one) => one.name === "Магазин")!;
+    const uno = bots.find((one) => one.name === "Uno")!;
+    expect(landed).toBe(shop.id);
+    expect(shop).toMatchObject({
+      projects: ["shop"],
+      allowed_computers: ["ephemeral", "computer:7"],
+      connectors: ["github"],
+    });
+    expect(uno).toMatchObject({ projects: ["shop", "video"], connectors: ["github", "gmail"] });
+    expect(proposal.bots).toHaveLength(2);
+    expect(await client.listDocs(uno.id)).toEqual([]);
+    expect((await client.listSchedules(uno.id)).map((one) => one.name)).toEqual(["Morning Brief"]);
+    expect(said).toEqual([
+      {
+        botId: shop.id,
+        pickup: { id: "press-1", chats: [{ task_id: "task-a" }, { task_id: "task-b" }] },
+      },
+      {
+        botId: uno.id,
+        pickup: {
+          id: "press-1",
+          chats: [],
+          team: [{ name: "Магазин", chats: 2 }],
+          brief: "09:00",
+          lang: "ru",
+        },
+      },
+    ]);
+    expect(completed).toHaveBeenCalledTimes(1);
+  });
+
+  it("bots the person has: no second team, only the project they lacked is added", async () => {
+    const { client, landed, said } = await press(
+      (bots) =>
+        planOf([
+          bot("bot:shop", {
+            botId: bots.find((one) => one.name === "Shop")!.id,
+            name: "Shop",
+            chats: [chat("a")],
+          }),
+          bot("main", { botId: bots.find((one) => one.name === "Uno")!.id }),
+        ]),
+      [
+        { name: "Uno", projects: ["notes"] },
+        { name: "Shop", projects: ["old-shop"] },
+      ],
+    );
+    const bots = await client.listBots();
+    const shop = bots.find((one) => one.name === "Shop")!;
+    const uno = bots.find((one) => one.name === "Uno")!;
+    expect(bots).toHaveLength(2);
+    expect(shop.projects).toEqual(["old-shop", "shop"]);
+    expect(uno.projects).toEqual(["notes"]);
+    expect(await client.listSchedules(uno.id)).toEqual([]);
+    expect(landed).toBe(shop.id);
+    expect(said.map((one) => [one.botId, one.pickup])).toEqual([
+      [shop.id, { id: "press-1", chats: [{ task_id: "task-a" }] }],
+      [uno.id, { id: "press-1", chats: [], team: [{ name: "Shop", chats: 1 }] }],
+    ]);
+  });
+});
+
+it("projects that can't be synced are left where they are", () => {
+  expect(projectsToSync(PLAN).map((project) => project.slug)).toEqual(["shop"]);
+});

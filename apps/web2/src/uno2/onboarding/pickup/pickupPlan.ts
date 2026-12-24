@@ -73,6 +73,8 @@ export interface LiveChat {
   readonly projectTitle: string | null;
   readonly reason: LiveReason;
   readonly question?: string | undefined;
+  /** Stopped, and its computer has nothing to report about it: the bot has to send it on. */
+  readonly dropped?: true | undefined;
   /** What it was asked to do, for the bot. */
   readonly goal?: string | undefined;
   readonly lastActiveAt: string;
@@ -121,7 +123,7 @@ const ageMs = (iso: string, now: number): number => {
   return Number.isFinite(at) ? now - at : Number.POSITIVE_INFINITY;
 };
 
-type Alive = Pick<LiveChat, "reason" | "question">;
+type Alive = Pick<LiveChat, "reason" | "question" | "dropped">;
 
 /** Null: finished, or somebody already looks after it. "plan": waits for the person's Implement. */
 export function aliveAs(
@@ -147,7 +149,10 @@ export function aliveAs(
     : chatStandstill({ status: thread.status, last: thread.last_messages?.at(-1) });
   // An older computer doesn't say that the person stopped it themselves: left alone then.
   if (said.stopped && (tellsStandstill || said.stopped !== "unanswered")) {
-    return { reason: "stopped" };
+    // A failure is reported to the bot by the computer itself, and by an older one unless
+    // the agent took it for an answer.
+    const reported = said.stopped !== "unanswered" && (tellsStandstill || thread.status === "error");
+    return { reason: "stopped", ...(reported ? {} : { dropped: true }) };
   }
   if (!said.asks || (said.offer === true && age > OFFER_DAYS * DAY_MS)) return null;
   return { reason: "asks", question: said.asks };
