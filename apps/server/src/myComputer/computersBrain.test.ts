@@ -119,11 +119,13 @@ describe("the console's extra fields", () => {
       mode: "full",
       signedFrames: true,
       trustsThisBox: false,
+      bots: { on: false, folders: [] },
     });
     expect(meta.computers.get("c2")).toEqual({
       mode: null,
       signedFrames: false,
       trustsThisBox: null,
+      bots: { on: false, folders: [] },
     });
     const status = parseComputers(body);
     expect(status.lifecycle).toBe(true);
