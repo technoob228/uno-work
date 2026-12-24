@@ -41,7 +41,7 @@ export function startDemoDictation(
 
 export function answerDictationRpc(
   tag: string,
-  body: { readonly cancel?: unknown },
+  body: Readonly<Record<string, unknown>>,
   emit: (event: UnoTranscribeStreamEvent) => void,
 ): unknown {
   switch (tag) {
@@ -49,7 +49,7 @@ export function answerDictationRpc(
       return {};
     case WS_METHODS.unoTranscribeStreamStop:
       hush();
-      if (body.cancel === true) return {};
+      if (body["cancel"] === true) return {};
       setTimeout(() => {
         if (breaks() && !failed) {
           emit({ type: "error", reason: "gateway", message: "closed", fallbackToBatch: true });

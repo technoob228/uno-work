@@ -44,18 +44,16 @@ import {
   isSpokenStop,
   routeSpokenPhrase,
 } from "../../appCommands/spokenPhrase";
-import { isDictationSupported, useDictation } from "../../hooks/useDictation";
+import { isDictationSupported } from "../../hooks/useDictation";
 import { useLiveDictationDraft } from "../../hooks/useLiveDictationDraft";
 import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
 import { cn, randomUUID } from "../../lib/utils";
 import { realRawMediaWriterDeps } from "../../mediaCapture/rawMediaRuntime";
 import { appendVoiceRecordingsToPrompt } from "../../mediaCapture/voiceRecording";
 import { VoiceRecordingChips } from "../../mediaCapture/VoiceRecordingChips";
-import {
-  EMPTY_VOICE_CLIPS,
-  ensureVoiceRecordingRuntime,
-  useVoiceRecordingStore,
-} from "../../mediaCapture/voiceRecordingStore";
+import { EMPTY_VOICE_CLIPS, useVoiceRecordingStore } from "../../mediaCapture/voiceRecordingStore";
+import { saveVoiceMessage, voiceMessageClips } from "../../mediaCapture/heldVoice";
+import { useComposerDictation } from "../../mediaCapture/useComposerDictation";
 import { holdReloadUntil } from "../../reloadHold";
 import { botErrorText } from "../../uno2/botErrorText";
 import {
@@ -92,7 +90,7 @@ import {
   useComposerDropStore,
 } from "../chat/chatDrop";
 import { filesForChat } from "../files2/moveByDrag";
-import { DictationRetryChip, showDictationError } from "../chat/DictationRetry";
+import { showDictationError } from "../chat/DictationRetry";
 import { toastManager } from "../ui/toast";
 import { useComposerEyes } from "./useComposerEyes";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
@@ -427,26 +425,25 @@ export function BotComposer(props: {
     },
   });
 
-  const dictation = useDictation({
+  const voiceTarget = {
+    threadKey: recordingKey,
+    environmentId: effectiveEnvId,
+    projectCwd: props.projectCwd ?? null,
+  };
+  const dictation = useComposerDictation({
+    box: recordingKey,
+    text: props.draft,
+    saveTo: voiceTarget,
     captureDraft: captureDictationDraft,
     onLiveStart: liveWords.start,
     onLiveUpdate: liveWords.show,
     onLiveCancel: liveWords.drop,
-    onRecordedClip: (clip) => {
-      ensureVoiceRecordingRuntime();
-      void useVoiceRecordingStore.getState().recordClip({
-        threadKey: recordingKey,
-        environmentId: effectiveEnvId,
-        projectCwd: props.projectCwd ?? null,
-        clip,
-      });
-    },
     onTranscript: (words, captured) => {
       // "Стоп." stops what the bot is doing; with nothing running it is a reply to the bot.
       if (isSpokenStop(words) && onVoiceStopRef.current?.() === true) {
         liveWords.drop();
         takeHotkeyAutoSendRef.current();
-        return;
+        return false;
       }
       // "Сделай документ про…", "открой документ…", "закрой панель": done now, not typed.
       // Everything else («Файлы.», «Отмени.», «Сохрани.») is said to the bot.
@@ -460,7 +457,7 @@ export function BotComposer(props: {
       ) {
         liveWords.drop();
         takeHotkeyAutoSendRef.current();
-        return;
+        return false;
       }
       if (liveWords.settle(words)) {
         // The box may already hold these very words: nothing changes for the effect below to see.
@@ -521,6 +518,7 @@ export function BotComposer(props: {
     images.length > 0 ||
     quotes.length > 0 ||
     voiceClips.length > 0 ||
+    voiceMessageClips(props.draft, dictation.held) > 0 ||
     recording !== null;
   // Never block Enter / follow-up sends while a previous turn is in flight: the
   // backend queues concurrent sends via Single-Flight 202.
@@ -568,9 +566,11 @@ export function BotComposer(props: {
     // What the recording showed goes as pictures: its text alone isn't the screen.
     const frames =
       takenRecording && effectiveEnvId ? recordingFrameAttachments(takenRecording.item) : [];
+    saveVoiceMessage(recordingKey, words, voiceTarget);
     // Clips still being written wait under a key of their own, out of the box.
     const voiceStore = useVoiceRecordingStore.getState();
-    const voiceKey = voiceClips.length > 0 ? `sending:${randomUUID()}` : null;
+    const sentClips = voiceStore.items[recordingKey]?.length ?? 0;
+    const voiceKey = sentClips > 0 ? `sending:${randomUUID()}` : null;
     if (voiceKey) voiceStore.moveTo(recordingKey, voiceKey);
     const voice: { taken: ReturnType<typeof voiceStore.take> | null } = { taken: null };
 
@@ -614,7 +614,7 @@ export function BotComposer(props: {
         ? {
             preview: previewWithFiles(compose([], []), {
               saving: sentImages,
-              voiceClips: voiceClips.length,
+              voiceClips: sentClips,
             }),
             typed: words,
             text: queue.add(prepare),
@@ -979,9 +979,6 @@ export function BotComposer(props: {
             )}
           </button>
         ) : null}
-        {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
-          <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
-        ) : null}
         {recordingSupported ? (
           <RecordButton
             threadKey={recordingKey}
@@ -991,6 +988,7 @@ export function BotComposer(props: {
             disabled={!effectiveEnvId}
           />
         ) : null}
+        {dictation.voiceControls()}
         <button
           type="submit"
           aria-label={props.busy && !canSend ? "Sending" : "Send"}

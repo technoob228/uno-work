@@ -208,8 +208,8 @@ import { formatProviderSkillDisplayName } from "../../providerSkillPresentation"
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { readLocalApi } from "../../localApi";
-import { isDictationSupported, useDictation } from "../../hooks/useDictation";
-import { DictationRetryChip, showDictationError } from "./DictationRetry";
+import { isDictationSupported } from "../../hooks/useDictation";
+import { showDictationError } from "./DictationRetry";
 import {
   type DictationDraft,
   type DictationLiveAnchor,
@@ -219,11 +219,15 @@ import {
   startLiveDictation,
 } from "../../hooks/dictationDraft";
 import { VoiceRecordingChips } from "../../mediaCapture/VoiceRecordingChips";
+import { EMPTY_VOICE_CLIPS, useVoiceRecordingStore } from "../../mediaCapture/voiceRecordingStore";
 import {
-  EMPTY_VOICE_CLIPS,
-  ensureVoiceRecordingRuntime,
-  useVoiceRecordingStore,
-} from "../../mediaCapture/voiceRecordingStore";
+  heldVoiceOf,
+  isUnheard,
+  NO_HELD_VOICE,
+  useHeldVoice,
+  voiceMessageClips,
+} from "../../mediaCapture/heldVoice";
+import { useComposerDictation } from "../../mediaCapture/useComposerDictation";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { homeRecordingPrefill, recordingGoesNow } from "../../screenRecording/homeRecording";
@@ -1268,6 +1272,13 @@ export const ChatComposer = memo(
     );
     const activeThreadIdRef = useRef(activeThreadId);
     activeThreadIdRef.current = activeThreadId;
+    // Speech that never became words is a message by itself when nothing is typed.
+    const composerVoiceMessage = useHeldVoice((state) =>
+      voiceMessageClips(
+        prompt,
+        (activeThreadId ? state.boxes[activeThreadId] : undefined) ?? NO_HELD_VOICE,
+      ),
+    );
     const composerSendState = useMemo(
       () =>
         deriveComposerSendState({
@@ -1277,7 +1288,8 @@ export const ChatComposer = memo(
             composerVideos.length +
             composerFiles.length +
             composerQuotes.length +
-            composerVoiceClips.length,
+            composerVoiceClips.length +
+            composerVoiceMessage,
           terminalContexts: composerTerminalContexts,
         }),
       [
@@ -1287,6 +1299,7 @@ export const ChatComposer = memo(
         composerTerminalContexts,
         composerVideos.length,
         composerVoiceClips.length,
+        composerVoiceMessage,
         prompt,
       ],
     );
@@ -2086,18 +2099,12 @@ export const ChatComposer = memo(
     );
 
     const dictationSupported = isDictationSupported();
-    const dictation = useDictation({
-      onRecordedClip: (clip) => {
-        const targetKey = activeThreadIdRef.current;
-        if (!targetKey) return;
-        ensureVoiceRecordingRuntime();
-        void useVoiceRecordingStore.getState().recordClip({
-          threadKey: targetKey,
-          environmentId,
-          projectCwd: gitCwd,
-          clip,
-        });
-      },
+    const dictation = useComposerDictation({
+      box: activeThreadId,
+      text: prompt,
+      saveTo: activeThreadId
+        ? { threadKey: activeThreadId, environmentId, projectCwd: gitCwd }
+        : null,
       onTranscript: insertDictationTranscript,
       captureDraft: captureDictationDraft,
       onLiveStart: handleDictationLiveStart,
@@ -2105,10 +2112,6 @@ export const ChatComposer = memo(
       onLiveCancel: handleDictationLiveCancel,
       onError: showDictationError,
     });
-    const dictationRetryChip =
-      dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
-        <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
-      ) : null;
     const toggleDictation = useCallback(() => {
       if (dictation.state === "recording") {
         dictation.stop();
@@ -3022,7 +3025,8 @@ export const ChatComposer = memo(
         leftBehind:
           composerVideos.length > 0 ||
           useScreenRecordingStore.getState().items[activeThreadId] !== undefined ||
-          (useVoiceRecordingStore.getState().items[activeThreadId]?.length ?? 0) > 0
+          (useVoiceRecordingStore.getState().items[activeThreadId]?.length ?? 0) > 0 ||
+          heldVoiceOf(activeThreadId).some(isUnheard)
             ? "Videos and recordings stay in this chat."
             : null,
         onRestore: (entry) => restoreStashedEntryRef.current(entry),
@@ -3451,8 +3455,6 @@ export const ChatComposer = memo(
                 <TooltipPopup side="top">{dictationTooltip}</TooltipPopup>
               </Tooltip>
             ) : null}
-            {dictationRetryChip}
-
             {recordingSupported ? (
               <RecordButton
                 threadKey={activeThreadId}
@@ -3461,6 +3463,7 @@ export const ChatComposer = memo(
                 compact={inDock}
               />
             ) : null}
+            {dictation.voiceControls({ compact: true })}
 
             {inDock ? null : focusPromptInput}
 
@@ -4286,7 +4289,6 @@ export const ChatComposer = memo(
                       <TooltipPopup side="top">{dictationTooltip}</TooltipPopup>
                     </Tooltip>
                   ) : null}
-                  {dictationRetryChip}
                   {recordingSupported ? (
                     <RecordButton
                       threadKey={activeThreadId}
@@ -4294,6 +4296,7 @@ export const ChatComposer = memo(
                       projectCwd={gitCwd}
                     />
                   ) : null}
+                  {dictation.voiceControls({ compact: isComposerFooterCompact })}
                   {assistantEngine ? (
                     <AssistantModelPicker
                       environmentId={environmentId}

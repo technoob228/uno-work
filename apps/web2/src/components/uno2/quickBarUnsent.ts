@@ -15,7 +15,7 @@ import type { BotActivePanelContext, RecordBotMessageItem } from "../../uno2/typ
 /** One message to a bot, whole: it can be sent again without putting it together anew. */
 export interface QuickMessage {
   readonly botId: string;
-  /** What goes out, the clip of a spoken phrase included. */
+  /** What goes out. */
   readonly text: string;
   /** This message's own mark. */
   readonly sentId: string;

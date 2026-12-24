@@ -53,6 +53,19 @@ describe("VoiceRecordingChips and VoiceRecordingMessagePills", () => {
     expect(html).toContain("Saved to Recordings");
   });
 
+  it("shows takes saved together as one chip that isn't done before all of them are", () => {
+    const html = renderToStaticMarkup(
+      <VoiceRecordingChips
+        threadKey="t1"
+        clips={[sampleDraft(), sampleDraft({ id: "v2", status: "syncing-drive" })]}
+      />,
+    );
+    expect(html.match(/data-testid="voice-recording-chip"/g)).toHaveLength(1);
+    expect(html).toContain("2 recordings");
+    expect(html).toContain("1:24");
+    expect(html).toContain('data-status="syncing-drive"');
+  });
+
   it("renders sent voice pills cleanly without dumping raw XML", () => {
     const payload = appendVoiceRecordingsToPrompt("Please edit this take", [
       {
