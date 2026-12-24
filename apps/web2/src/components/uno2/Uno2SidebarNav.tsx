@@ -75,7 +75,11 @@ import {
 } from "react";
 
 import { BotDocSidebarBlock } from "../../blocks/BotDocBlocks";
-import { PinnedWidgetPopover, widgetIdOfPin } from "../../blocks/PinnedBlock";
+import {
+  PinnedWidgetPopover,
+  stopActivationKeyPropagation,
+  widgetIdOfPin,
+} from "../../blocks/PinnedBlock";
 import { PinnedItemIcon } from "../../blocks/PinnedItemIcon";
 import {
   BlockCatalog,
@@ -499,6 +503,7 @@ function TopBarPinnedApps(props: {
                 <PopoverTrigger
                   aria-label="More pinned apps"
                   data-testid="uno2-top-apps-more"
+                  onKeyDown={stopActivationKeyPropagation}
                   className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground"
                 />
               }

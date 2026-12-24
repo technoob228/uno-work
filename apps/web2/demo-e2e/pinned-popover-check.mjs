@@ -17,6 +17,10 @@ const app = (id, app_id, label, more = {}) => ({
 });
 const LIMITS = app("w1", "uno-widget:plan-limits", "AI plan limits");
 const SPEND = app("w2", "uno-widget:ai-spend", "Uno AI");
+const APPS = [1, 2, 3, 4].map((n) =>
+  app(`a${n}`, `app${n}`, `App ${n}`, { url: `https://a${n}.example.com/` }),
+);
+
 const server = await serve();
 const browser = await launch();
 
@@ -134,6 +138,18 @@ const checks = {
       return seen;
     });
     return moves.length > 1 ? `it moved ${moves.length - 1} times in 30 frames` : null;
+  },
+  async "Enter opens the top bar's More, where the other pinned widgets are"() {
+    const page = await openHome([...APPS, LIMITS]);
+    await page.getByTestId("uno2-top-apps-more").focus();
+    await page.keyboard.press("Enter");
+    const list = page.getByTestId("uno2-top-apps-more-list");
+    return (await list.waitFor({ timeout: 1_500 }).then(
+      () => true,
+      () => false,
+    ))
+      ? null
+      : "nothing opened";
   },
 };
 
