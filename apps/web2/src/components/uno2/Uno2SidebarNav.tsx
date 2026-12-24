@@ -76,6 +76,12 @@ import {
 
 import { BotDocSidebarBlock } from "../../blocks/BotDocBlocks";
 import {
+  PinnedWidgetPopover,
+  stopActivationKeyPropagation,
+  widgetIdOfPin,
+} from "../../blocks/PinnedBlock";
+import { PinnedItemIcon } from "../../blocks/PinnedItemIcon";
+import {
   BlockCatalog,
   CustomViewSidebarBlock,
   NeedsYouSidebarBlock,
@@ -433,6 +439,33 @@ function TopBarPinnedApps(props: {
     <>
       <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border/80" />
       {inline.map((pin) => {
+        const widgetId = widgetIdOfPin(pin);
+        if (widgetId) {
+          return (
+            <PinnedWidgetPopover
+              key={pin.id}
+              item={pin}
+              widgetId={widgetId}
+              side="bottom"
+              align="start"
+              sideOffset={8}
+              trigger={
+                <button
+                  type="button"
+                  aria-label={pin.label}
+                  data-testid={`uno2-top-app-${pin.id}`}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    void showContextMenu(pin, { x: event.clientX, y: event.clientY });
+                  }}
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground"
+                >
+                  <PinnedItemIcon kind={pin.kind} appId={pin.app_id} className="size-4" />
+                </button>
+              }
+            />
+          );
+        }
         const matched = matchConnectedApp(pin, apps);
         return (
           <Tooltip key={pin.id}>
@@ -470,6 +503,7 @@ function TopBarPinnedApps(props: {
                 <PopoverTrigger
                   aria-label="More pinned apps"
                   data-testid="uno2-top-apps-more"
+                  onKeyDown={stopActivationKeyPropagation}
                   className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground"
                 />
               }
@@ -481,25 +515,51 @@ function TopBarPinnedApps(props: {
           <PopoverPopup side="bottom" align="start" className="w-56 p-1.5">
             <div className="flex flex-col gap-0.5" data-testid="uno2-top-apps-more-list">
               {overflow.map((pin) => {
-                const matched = matchConnectedApp(pin, apps);
+                const widgetId = widgetIdOfPin(pin);
+                const matched = widgetId ? null : matchConnectedApp(pin, apps);
                 return (
                   <div key={pin.id} className="group/top-pin flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        onOpen(pin);
-                      }}
-                      className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-foreground transition-colors hover:bg-accent"
-                    >
-                      <ProgramIcon
-                        name={pin.label}
-                        icon={matched?.app.icon ?? null}
-                        iconImage={matched?.app.iconImage ?? null}
-                        className="size-5 rounded-[6px] text-2xs shadow-none ring-0"
+                    {widgetId ? (
+                      <PinnedWidgetPopover
+                        item={pin}
+                        widgetId={widgetId}
+                        side="right"
+                        align="start"
+                        sideOffset={8}
+                        trigger={
+                          <button
+                            type="button"
+                            aria-label={pin.label}
+                            data-testid={`uno2-top-app-more-${pin.id}`}
+                            className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-foreground transition-colors hover:bg-accent data-[popup-open]:bg-accent"
+                          >
+                            <PinnedItemIcon
+                              kind={pin.kind}
+                              appId={pin.app_id}
+                              className="size-4 shrink-0 text-muted-foreground"
+                            />
+                            <span className="min-w-0 flex-1 truncate">{pin.label}</span>
+                          </button>
+                        }
                       />
-                      <span className="min-w-0 flex-1 truncate">{pin.label}</span>
-                    </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          onOpen(pin);
+                        }}
+                        className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-foreground transition-colors hover:bg-accent"
+                      >
+                        <ProgramIcon
+                          name={pin.label}
+                          icon={matched?.app.icon ?? null}
+                          iconImage={matched?.app.iconImage ?? null}
+                          className="size-5 rounded-[6px] text-2xs shadow-none ring-0"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{pin.label}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={`Unpin ${pin.label}`}

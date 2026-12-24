@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { memo, type ReactNode, useMemo } from "react";
 
+import { PinnedWidgetPopover, widgetIdOfPin } from "../../blocks/PinnedBlock";
 import { PinnedItemIcon } from "../../blocks/PinnedItemIcon";
 import { partitionSidebarApps } from "../../blocks/SidebarBlocks";
 import { liveAppUrl, useConnectedMachineApps, type WidgetApp } from "../../blocks/catalog";
@@ -293,6 +294,29 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           <>
             <span aria-hidden className="my-1 h-px w-6 shrink-0 bg-border" />
             {pinnedItems.map((pin) => {
+              const widgetId = widgetIdOfPin(pin);
+              if (widgetId) {
+                return (
+                  <PinnedWidgetPopover
+                    key={pin.id}
+                    item={pin}
+                    widgetId={widgetId}
+                    side="right"
+                    align="start"
+                    sideOffset={10}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label={pin.label}
+                        data-testid={`uno2-rail-pin-${pin.id}`}
+                        className="relative grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground [&_svg]:size-[18px]"
+                      >
+                        <PinnedItemIcon kind={pin.kind} appId={pin.app_id} className="size-[18px]" />
+                      </button>
+                    }
+                  />
+                );
+              }
               const isWidgetPin = Boolean(
                 pin.kind === "app" &&
                   pin.app_id &&

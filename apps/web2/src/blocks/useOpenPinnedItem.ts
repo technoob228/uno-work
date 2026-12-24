@@ -28,6 +28,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useRef } from "react";
 
+import { isPinnableHomeWidget } from "../components/computer/home/homeModel";
 import { basename, dirname } from "../components/files/fileTypes";
 import { usePanelFilesStore } from "../components/files/filesPanelTab";
 import {
@@ -273,16 +274,9 @@ export function useOpenPinnedItem(): (item: PinnedItem) => void {
       }
       case "app": {
         const widgetId = item.app_id ? pinnedWidgetId({ kind: "app", target: item.app_id }) : null;
-        if (widgetId === "plan-limits" || widgetId === "ai-spend") {
-          void current.navigate({ to: "/settings/ai" });
-          return;
-        }
-        if (widgetId === "cloud") {
-          void current.navigate({ to: "/files", search: { place: "drive" } });
-          return;
-        }
-        if (widgetId === "sites") {
-          void current.navigate({ to: "/apps" });
+        // Built-in widgets (plan limits, Uno AI, Cloud, Sites) open in a hover/click
+        // popover beside the pin instead of navigating away to Settings or another page.
+        if (isPinnableHomeWidget(widgetId)) {
           return;
         }
         const url = pinnedAppUrl(current.apps, item);

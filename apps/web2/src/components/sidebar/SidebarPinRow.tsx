@@ -12,6 +12,11 @@ import type { EnvironmentId, UnoMachineApp, UnoPin } from "@t3tools/contracts";
 import { ArrowUpRightIcon, MoreHorizontalIcon, PinOffIcon } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import {
+  WIDGET_HOVER_CLOSE_DELAY_MS,
+  WIDGET_HOVER_OPEN_DELAY_MS,
+  useHoverClickPopover,
+} from "../../blocks/PinnedBlock";
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
@@ -123,7 +128,7 @@ const PinButton = memo(function PinButton({ item }: { item: UnoPin }) {
   const openPin = useOpenPin();
   const active = usePinActive(item);
   const { environmentId, widgetId, app, hasCard } = usePinCard(item);
-  const [open, setOpen] = useState(false);
+  const popover = useHoverClickPopover();
   const { isMobile, setOpenMobile } = useSidebar();
 
   const showMenu = async (position: { x: number; y: number }) => {
@@ -155,26 +160,38 @@ const PinButton = memo(function PinButton({ item }: { item: UnoPin }) {
     );
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip disabled={open}>
-        <TooltipTrigger render={<PopoverTrigger {...shared} />}>
-          <PinIcon item={item} />
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">{item.title}</TooltipPopup>
-      </Tooltip>
-      <PopoverPopup side="bottom" align="start" className="w-[min(24rem,calc(100vw-1.5rem))]">
+    <Popover open={popover.open} onOpenChange={popover.onOpenChange}>
+      <PopoverTrigger
+        openOnHover
+        delay={WIDGET_HOVER_OPEN_DELAY_MS}
+        closeDelay={WIDGET_HOVER_CLOSE_DELAY_MS}
+        {...shared}
+      >
+        <PinIcon item={item} />
+      </PopoverTrigger>
+      <PopoverPopup
+        side="bottom"
+        align="start"
+        className="w-[min(24rem,calc(100vw-1.5rem))]"
+        data-pinned-open={popover.pinned ? "true" : "false"}
+        onClickCapture={(event) => {
+          if (event.target instanceof Element && event.target.closest("a[href]")) {
+            popover.close();
+          }
+        }}
+      >
         <PinCard
           item={item}
           app={app}
           environmentId={environmentId}
           widgetId={widgetId}
           onOpen={() => {
-            setOpen(false);
+            popover.close();
             if (isMobile) setOpenMobile(false);
             openPin(item);
           }}
           onUnpin={() => {
-            setOpen(false);
+            popover.close();
             unpin(item.id);
           }}
         />
