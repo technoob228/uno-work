@@ -11,7 +11,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -147,6 +147,11 @@ function Window() {
     window.setTimeout(() => openPanel(), 50);
   };
   openPanel = () => panel.setOpen(true);
+  // As the bot's window does: Tasks asked for open the panel.
+  const tasksAsked = useBotReviewPanelStore((state) => state.open);
+  useEffect(() => {
+    if (tasksAsked && !panel.open) panel.setOpen(true);
+  }, [panel, tasksAsked]);
   say = (panel_action) =>
     setMessages((all) => [
       ...all,
@@ -217,6 +222,15 @@ describe("Allow", () => {
   });
 });
 
+it("closes when it was opened for Tasks", async () => {
+  const screen = await show();
+  useBotReviewPanelStore.getState().openReview();
+  await pause(100);
+  await screen.getByRole("button", { name: "Close panel" }).click();
+  await pause(300);
+  expect(document.querySelector("aside")!.getAttribute("aria-hidden")).toBe("true");
+});
+
 describe("words written in the panel", () => {
   it("wait for their bot and never show in another's box", async () => {
     const screen = await show();
@@ -245,6 +259,17 @@ describe("words written in the panel", () => {
     expect(sent()).toHaveLength(1);
     expect(sent()[0]!.body.ui_can).toContain("access");
     await expect.element(box).toHaveValue("second");
+  });
+
+  it("stay whole when they begin like those on their way", async () => {
+    const screen = await show();
+    before = (path) => (path.endsWith("/messages") ? pause(1500).then(() => undefined) : undefined);
+    const box = screen.getByTestId(listBox);
+    await box.fill("ok");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.type(box, "ok, and the photos");
+    await expect.element(screen.getByText("Sent to scout")).toBeVisible();
+    await expect.element(box).toHaveValue("ok, and the photos");
   });
 
   it("come back when they didn't go out", async () => {
