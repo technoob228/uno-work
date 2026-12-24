@@ -123,26 +123,25 @@ export function buildShowcaseTasks(mode: PanelBShowcaseMode, resolvedIds: Readon
     makeAccessWaitingTask("tsk_acc_6", "Rotate staging webhook secret", "project:infra", "Infrastructure", 11),
     makeAccessWaitingTask("tsk_acc_7", "Prune stale preview deploys", "project:infra", "Infrastructure", 12),
     makeAccessWaitingTask("tsk_acc_8", "Export bakery catalog backup", "project:infra", "Infrastructure", 14),
-  ].map((task) =>
-    accessAllowed
-      ? {
-          ...task,
-          status: "running" as const,
-          headline: "Resumed on studio after your approval",
-          needs_you: undefined,
-          runs: [
-            {
-              id: `run_live_${task.id}`,
-              status: "running" as const,
-              model: "claude-opus-5-6",
-              subscription: { id: "aisrc_claude", label: "Claude Max" },
-              computer: { id: "142", name: "studio", kind: "cloud" as const },
-              started_at: ago(0),
-            },
-          ],
-        }
-      : task,
-  );
+  ].map((task): BotTask => {
+    if (!accessAllowed) return task;
+    const { needs_you: _cleared, ...rest } = task;
+    return {
+      ...rest,
+      status: "running",
+      headline: "Resumed on studio after your approval",
+      runs: [
+        {
+          id: `run_live_${task.id}`,
+          status: "running",
+          model: "claude-opus-5-6",
+          subscription: { id: "aisrc_claude", label: "Claude Max" },
+          computer: { id: "142", name: "studio", kind: "cloud" },
+          started_at: ago(0),
+        },
+      ],
+    };
+  });
 
   const core: BotTask[] = [
     // 1. Done task with rich deliverables, report.text, and multi-run resource breakdown

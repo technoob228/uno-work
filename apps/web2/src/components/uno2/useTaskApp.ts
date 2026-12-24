@@ -11,9 +11,11 @@ import { useMemo } from "react";
 import type { AnswerSent } from "../../uno2/answerDraft";
 import { botErrorText } from "../../uno2/botErrorText";
 import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
+import { useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
 import { useHumanTaskActions } from "../../uno2/humanTasksApi";
 import { useLater, useLaterActions } from "../../uno2/laterApi";
 import { addLater, type LaterItem, laterMessage } from "../../uno2/laterList.logic";
+import { activePanelBShowcase, buildShowcaseTasks } from "../../uno2/panelBShowcase";
 import { questionOver } from "../../uno2/questionNumber";
 import { useBurstActions } from "../../uno2/sharedBoardApi";
 import {
@@ -68,7 +70,17 @@ export function useTaskApp(enabled = true): TaskAppData {
   const tasks = useAllBotTasksMap(bots);
   const laterQuery = useLater(bots);
   const schedulesQuery = useAllBotSchedules(bots);
-  const groups = useMemo(() => groupTasks(bots, tasks.data), [bots, tasks.data]);
+  const resolvedNeedsYouIds = useBotWorkPanelStore((s) => s.resolvedNeedsYouIds);
+  const showcaseMode = activePanelBShowcase();
+
+  const effectiveTasksByBot = useMemo(() => {
+    if (!showcaseMode) return tasks.data;
+    const base: Record<string, readonly BotTask[]> = { ...(tasks.data ?? {}) };
+    base["scout"] = buildShowcaseTasks(showcaseMode, resolvedNeedsYouIds);
+    return base;
+  }, [resolvedNeedsYouIds, showcaseMode, tasks.data]);
+
+  const groups = useMemo(() => groupTasks(bots, effectiveTasksByBot), [bots, effectiveTasksByBot]);
   const byBot = laterQuery.data?.byBot;
   const scheduleGroups = schedulesQuery.data;
   return useMemo(() => {
@@ -86,7 +98,7 @@ export function useTaskApp(enabled = true): TaskAppData {
     return {
       bots,
       groups,
-      tasksByBot: tasks.data,
+      tasksByBot: effectiveTasksByBot,
       sections: taskSections(groups, { now, parked }),
       parked,
       later: open
@@ -94,7 +106,7 @@ export function useTaskApp(enabled = true): TaskAppData {
         .toSorted((a, b) => b.item.at.localeCompare(a.item.at)),
       schedules,
       loading: tasks.isLoading || botsQuery.isLoading,
-      failed: tasks.isError || botsQuery.isError,
+      failed: showcaseMode === "panel-b-offline" || tasks.isError || botsQuery.isError,
       signInNeeded: botsQuery.signInNeeded && bots.length === 0,
       laterFailed: laterQuery.isError || laterQuery.data?.failed === true,
     };
@@ -104,11 +116,12 @@ export function useTaskApp(enabled = true): TaskAppData {
     botsQuery.isLoading,
     botsQuery.signInNeeded,
     byBot,
+    effectiveTasksByBot,
     groups,
     laterQuery.data?.failed,
     laterQuery.isError,
     scheduleGroups,
-    tasks.data,
+    showcaseMode,
     tasks.isError,
     tasks.isLoading,
   ]);

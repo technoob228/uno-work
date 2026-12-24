@@ -22,6 +22,7 @@ import { formatRelativeTime, scheduleSubtitle } from "../../uno2/botSchedules.lo
 import { plainHumanTaskLine } from "../../uno2/humanTasksApi";
 import { groupLabel, outcomeTone, shortTitle, type TaskAppGroup } from "../../uno2/taskApp.logic";
 import { useBotScheduleMutations } from "../../uno2/useUno2Data";
+import { activeModelOf, taskHeadline } from "../../uno2/workPanel.logic";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { FeedbackBox } from "./FeedbackBox";
@@ -43,7 +44,8 @@ export function TaskRow(props: {
   readonly children?: ReactNode;
 }) {
   const { bot, task, title, outcome, updatedMs } = props.group;
-  const line = plainHumanTaskLine(outcome.text ?? undefined);
+  const line = taskHeadline(props.group) ?? plainHumanTaskLine(outcome.text ?? undefined);
+  const runningModel = activeModelOf(task);
   return (
     <li className="min-w-0">
       <div className="flex min-w-0 items-start gap-1">
@@ -57,8 +59,15 @@ export function TaskRow(props: {
         >
           {props.hideBot ? null : <BotMonogram name={bot.name} bot={bot} className="mt-px" />}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[0.8125rem] leading-snug font-medium text-foreground">
-              {title}
+            <span className="flex min-w-0 items-center justify-between gap-2">
+              <span className="truncate text-[0.8125rem] leading-snug font-medium text-foreground">
+                {title}
+              </span>
+              {runningModel ? (
+                <span className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">
+                  {runningModel}
+                </span>
+              ) : null}
             </span>
             {line && !props.closed ? (
               <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
