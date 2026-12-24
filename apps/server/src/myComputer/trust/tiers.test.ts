@@ -801,3 +801,82 @@ describe("a line that doesn't parse, with something serious in it", () => {
     expect(tier(`echo "the deploy's done`)).toBe("ask");
   });
 });
+
+describe("deploy and cloud CLIs: reading runs, changing still asks (24.12)", () => {
+  cases("free", [
+    "wrangler pages deployment list --project-name=uno4-dev",
+    "wrangler pages deployment list --project-name=uno4-dev 2>&1 | grep -E Production | head -3 | cut -c1-140",
+    "npx wrangler pages deployment list --project-name x",
+    "wrangler whoami",
+    "wrangler --version",
+    "wrangler pages project list",
+    "wrangler deployments list",
+    "wrangler tail my-worker --format pretty",
+    "wrangler kv namespace list",
+    "wrangler secret list",
+    "wrangler d1 list",
+    "vercel ls",
+    "vercel inspect https://x.vercel.app",
+    "vercel logs https://x.vercel.app",
+    "vercel env ls",
+    "netlify status",
+    "fly status -a app",
+    "flyctl logs -a app",
+    "fly secrets list",
+    "heroku logs --tail -a app",
+    "railway status",
+    "firebase projects:list",
+    "aws sts get-caller-identity",
+    "gcloud config list",
+    "wrangler whoami && vercel ls && fly status",
+  ]);
+  cases("always", [
+    "wrangler deploy",
+    "wrangler pages deploy dist --project-name=uno4-dev",
+    "wrangler pages deployment delete abc",
+    "wrangler rollback",
+    "wrangler versions deploy",
+    "wrangler secret put TOKEN",
+    "wrangler kv key get k --namespace-id x",
+    "wrangler d1 execute db --command 'DELETE FROM users'",
+    "wrangler r2 object get b/k",
+    "wrangler login",
+    "wrangler pages",
+    "wrangler $SUB deployment list",
+    "wrangler -v deploy",
+    "vercel",
+    "vercel --prod",
+    "vercel ls --prod && vercel --prod",
+    "vercel env pull",
+    "vercel rm my-app",
+    "netlify deploy --prod",
+    "netlify env:list",
+    "fly deploy",
+    "fly secrets set X=1",
+    "fly ssh console",
+    "heroku config -a app",
+    "heroku apps:destroy app",
+    "railway variables",
+    "railway up",
+    "firebase deploy",
+    "aws s3 rm s3://b/k",
+    "aws secretsmanager get-secret-value --secret-id x",
+    "gcloud auth print-access-token",
+    "wrangler pages deployment list; wrangler pages deploy dist",
+    "wrangler pages deployment list && rm -rf ~/projects",
+    "echo $(wrangler pages deploy dist)",
+    "wrangler pages deployment list | sh",
+  ]);
+  cases("chat", [
+    // Reading Cloudflare, then removing a temp folder: one Allow covers the chat.
+    "wrangler pages deployment list --project-name=uno4-dev 2>&1 | grep -E Production | head -3 | cut -c1-140; rm -rf /tmp/uno4-site-1224",
+  ]);
+  it("a local path on the line is judged as reading it", () => {
+    expect(tier("wrangler pages deployment list --config ~/.ssh/id_ed25519")).toBe("always");
+    expect(tier("wrangler pages deployment list --config=~/.ssh/id_ed25519")).toBe("always");
+    expect(tier("wrangler pages deployment list --config ./wrangler.toml")).toBe("free");
+  });
+  it("writing its output somewhere is judged as writing", () => {
+    expect(tier("wrangler pages deployment list > ~/.ssh/authorized_keys")).toBe("always");
+  });
+});

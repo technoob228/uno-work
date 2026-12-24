@@ -461,6 +461,165 @@ const ALWAYS_PROGRAMS: Record<string, string> = {
   srm: "destroying files",
 };
 
+/**
+ * What deploy and cloud CLIs do without changing anything: lists, status, who
+ * is signed in, logs. Misha 24.12: an Allow "whatever the chat's mode" for
+ * `wrangler pages deployment list` is noise. Exact subcommands only, right
+ * after the program's name and said out in full; anything else — a deploy,
+ * publish, delete, rollback, sign-in, an unknown subcommand — keeps its rule.
+ * Left out on purpose: reads that print a secret's value (`heroku config`,
+ * `railway variables`, `netlify env:list`, `vercel env pull`,
+ * `wrangler kv key get`, `gcloud auth print-access-token`, `aws ssm …`), reads
+ * of stored data (`wrangler d1 execute`, `r2 object get`) and anything that
+ * opens the person's browser. A line with another part still takes the
+ * highest tier of its parts (`higher`).
+ */
+const CLOUD_READS: Record<
+  string,
+  { readonly name: string; readonly reads: ReadonlyArray<string> }
+> = {
+  wrangler: {
+    name: "Cloudflare",
+    reads: [
+      "whoami",
+      "pages project list",
+      "pages deployment list",
+      "pages deployment tail",
+      "pages secret list",
+      "deployments list",
+      "deployments status",
+      "deployments view",
+      "versions list",
+      "versions view",
+      "tail",
+      "kv namespace list",
+      "kv key list",
+      "kv:namespace list",
+      "kv:key list",
+      "d1 list",
+      "d1 info",
+      "d1 migrations list",
+      "r2 bucket list",
+      "secret list",
+      "queues list",
+    ],
+  },
+  vercel: {
+    name: "Vercel",
+    reads: [
+      "whoami",
+      "ls",
+      "list",
+      "inspect",
+      "logs",
+      "project ls",
+      "project list",
+      "projects ls",
+      "projects list",
+      "domains ls",
+      "dns ls",
+      "alias ls",
+      "certs ls",
+      "env ls",
+      "teams ls",
+      "teams list",
+    ],
+  },
+  netlify: {
+    name: "Netlify",
+    reads: ["status", "sites:list", "logs", "logs:deploy", "logs:function"],
+  },
+  fly: {
+    name: "Fly",
+    reads: [
+      "status",
+      "logs",
+      "releases",
+      "apps list",
+      "machine list",
+      "machines list",
+      "machine status",
+      "secrets list",
+      "auth whoami",
+      "regions list",
+      "volumes list",
+      "ips list",
+      "checks list",
+      "scale show",
+      "config show",
+      "image show",
+    ],
+  },
+  heroku: {
+    name: "Heroku",
+    reads: [
+      "apps",
+      "apps:info",
+      "info",
+      "ps",
+      "logs",
+      "releases",
+      "releases:info",
+      "auth:whoami",
+      "whoami",
+      "status",
+      "domains",
+      "addons",
+    ],
+  },
+  railway: { name: "Railway", reads: ["status", "logs", "whoami", "list"] },
+  firebase: {
+    name: "Firebase",
+    reads: [
+      "projects:list",
+      "apps:list",
+      "hosting:channel:list",
+      "functions:list",
+      "functions:log",
+      "login:list",
+    ],
+  },
+  aws: { name: "AWS", reads: ["sts get-caller-identity", "s3 ls"] },
+  gcloud: { name: "Google Cloud", reads: ["config list", "auth list", "projects list"] },
+};
+const CLOUD_VERSION = new Set(["--version", "-v", "version"]);
+
+/**
+ * `wrangler pages deployment list`, `vercel ls`: reading the account, nothing
+ * more. A local path on the line (`--config ~/.ssh/x`) is judged as reading it.
+ */
+function cloudReadTier(
+  key: string,
+  args: ReadonlyArray<Word>,
+  state: State,
+  ctx: TierContext,
+): TierResult | null {
+  const cli = CLOUD_READS[key === "flyctl" ? "fly" : key];
+  if (cli === undefined) return null;
+  if (args.length === 1 && !args[0]!.dynamic && CLOUD_VERSION.has(args[0]!.text)) return FREE;
+  const reads = cli.reads.some((read) => {
+    const words = read.split(" ");
+    return (
+      args.length >= words.length &&
+      words.every((word, index) => {
+        const arg = args[index]!;
+        return !arg.dynamic && !arg.glob && !arg.brace && arg.text === word;
+      })
+    );
+  });
+  if (!reads) return null;
+  let result = r("free", `reading ${cli.name}`);
+  for (const arg of args) {
+    if (arg.text.startsWith("-") && !arg.text.includes("=")) continue;
+    // `--config=~/x`: the shell may leave `~` as it is; judged as home anyway.
+    const after = arg.text.startsWith("-") ? arg.text.slice(arg.text.indexOf("=") + 1) : arg.text;
+    const value = /^~(\/|$)/.test(after) ? `${ctx.home}${after.slice(1)}` : after;
+    if (/^[~./]/.test(value) || arg.dynamic)
+      result = higher(result, pathTier({ ...arg, text: value }, "read", state, ctx));
+  }
+  return result;
+}
+
 /** Ask every time (except in full access): they run code or reach far. */
 const ASK_PROGRAMS: Record<string, string> = {
   curl: "a network request",
@@ -1121,6 +1280,8 @@ function programTier(
   if (key === "exec" && args.length > 0) return programTier(args, piped, state, ctx, depth);
   if (key === "xargs") return notEveryday(xargsTier(args, state, ctx, depth));
 
+  const cloudRead = cloudReadTier(key, args, state, ctx);
+  if (cloudRead !== null) return cloudRead;
   if (key in ALWAYS_PROGRAMS) return r("always", ALWAYS_PROGRAMS[key]!);
   if (INTERPRETERS.has(key)) return interpreterTier(key, args, piped, state, ctx, depth);
   if (BROWSER_PROGRAMS.has(key)) return browserTier(args, state, ctx);
@@ -2634,7 +2795,6 @@ function specificTier(
     case "wrangler": {
       const sub = args[0]?.text;
       if (sub === "dev") return higher(r("chat", "wrangler dev"), where());
-      if (sub === "whoami" || sub === "--version") return FREE;
       return r("always", `wrangler ${sub ?? ""} (Cloudflare)`.trim());
     }
     case "firebase": {
