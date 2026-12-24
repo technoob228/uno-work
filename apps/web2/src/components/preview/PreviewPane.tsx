@@ -42,7 +42,7 @@ import { ownStorage } from "../../uno2/ownStorage";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import type { BotActivePanelContext } from "../../uno2/types";
 import { useFluidBots } from "../../uno2/useUno2Data";
-import { groupNeedsYou } from "../../uno2/workPanel.logic";
+import { groupNeedsYou, workTaskStatusLabel } from "../../uno2/workPanel.logic";
 import { CHAT_DOCK_INSET_VAR } from "../chat/chatDock.logic";
 import { previewFileHasCodeEditor } from "../codeEditor/codeEditorPolicy";
 import { usePanelFilesStore } from "../files/filesPanelTab";
@@ -485,9 +485,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     if (!activeBotId) return { attention: false, count: 0 };
     const own = tasksOfBot(taskAppData, activeBotId);
     const needs = groupNeedsYou(own.groups).length;
-    const working = own.groups.filter(
-      (g) => !g.task.waiting && (g.task.status === "running" || g.task.status === "queued"),
-    ).length;
+    const working = own.groups.filter((g) => workTaskStatusLabel(g).tone === "working").length;
     return { attention: needs > 0, count: needs + working };
   }, [activeBotId, taskAppData]);
 
@@ -904,7 +902,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
                 setBotPanelView(activeBotId, "tasks");
               }}
               className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors",
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
                 showBotTasks
                   ? "bg-accent text-accent-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",

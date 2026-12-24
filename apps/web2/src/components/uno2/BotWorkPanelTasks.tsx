@@ -45,6 +45,7 @@ import {
   activeModelOf,
   effectiveNeedsYou,
   formatRunDuration,
+  groupActiveModel,
   groupByWorkstream,
   groupNeedsYou,
   latestModelOf,
@@ -230,7 +231,7 @@ function WorkTaskRow(props: {
   const [workersOpen, setWorkersOpen] = useState(false);
 
   const statusInfo = workTaskStatusLabel(group);
-  const runningModel = activeModelOf(task);
+  const runningModel = groupActiveModel(group);
   const isBlockedOnNeed = Boolean(effectiveNeedsYou(task));
   // Show bordered model pill for actively running tasks; finished/waiting tasks stay visually quiet.
   const quietModel = !runningModel && !isBlockedOnNeed ? latestModelOf(task) : null;
@@ -508,6 +509,7 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
         if (g.task.closed_at) return false;
         if (effectiveNeedsYou(g.task)) return true;
         if (g.task.waiting) return true;
+        if (workTaskStatusLabel(g).tone === "working") return true;
         if (g.task.status === "running" || g.task.status === "queued") return true;
         return g.outcome.state === "ready" || g.outcome.state === "failed";
       }),
@@ -546,9 +548,7 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
 
   const runningCount = useMemo(
     () =>
-      data.groups.filter(
-        (g) => !g.task.waiting && (g.task.status === "running" || g.task.status === "queued"),
-      ).length,
+      data.groups.filter((g) => workTaskStatusLabel(g).tone === "working").length,
     [data.groups],
   );
 

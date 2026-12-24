@@ -147,17 +147,24 @@ export interface WorkstreamSection {
   readonly readyCount: number;
 }
 
+function isGroupRunning(group: TaskAppGroup): boolean {
+  if (group.task.waiting) return false;
+  if (group.parts.length > 0) {
+    return group.parts.some((p) => !p.waiting && (p.status === "running" || p.status === "queued"));
+  }
+  return group.task.status === "running" || group.task.status === "queued";
+}
+
 function taskStatePriority(group: TaskAppGroup): number {
   const { task, outcome } = group;
   // Active running work and ready deliverables come first inside workstreams;
   // shared permission blockers are already surfaced in the top "Needs you" card.
-  if (task.status === "running" && !task.waiting) return 0;
+  if (isGroupRunning(group)) return 0;
   if (outcome.state === "ready" && !task.closed_at) return 1;
   if (task.waiting) return 2;
   if (effectiveNeedsYou(task)) return 3;
-  if (task.status === "queued") return 4;
-  if (outcome.state === "failed" && !task.closed_at) return 5;
-  return 6;
+  if (outcome.state === "failed" && !task.closed_at) return 4;
+  return 5;
 }
 
 /**
@@ -188,7 +195,7 @@ export function groupByWorkstream(groups: readonly TaskAppGroup[]): readonly Wor
     for (const g of sorted) {
       if (effectiveNeedsYou(g.task)) needsYouCount += 1;
       else if (g.task.waiting) waitingCount += 1;
-      else if (g.task.status === "running" || g.task.status === "queued") runningCount += 1;
+      else if (isGroupRunning(g)) runningCount += 1;
       else if (g.outcome.state === "ready" && !g.task.closed_at) readyCount += 1;
     }
     sections.push({
@@ -205,10 +212,16 @@ export function groupByWorkstream(groups: readonly TaskAppGroup[]): readonly Wor
   return sections.toSorted((a, b) => {
     if (a.id === OTHER_WORKSTREAM_ID && b.id !== OTHER_WORKSTREAM_ID) return 1;
     if (b.id === OTHER_WORKSTREAM_ID && a.id !== OTHER_WORKSTREAM_ID) return -1;
-    const aActive = a.runningCount + a.needsYouCount + a.waitingCount + a.readyCount;
-    const bActive = b.runningCount + b.needsYouCount + b.waitingCount + b.readyCount;
-    if (aActive > 0 && bActive === 0) return -1;
-    if (bActive > 0 && aActive === 0) return 1;
+    // Live running workstreams first, then workstreams with ready deliverables or waiting work,
+    // then permission-only workstreams (already shown in the top Needs you card), then finished.
+    const tier = (s: WorkstreamSection) => {
+      if (s.runningCount > 0) return 0;
+      if (s.readyCount > 0 || s.waitingCount > 0) return 1;
+      if (s.needsYouCount > 0) return 2;
+      return 3;
+    };
+    const diff = tier(a) - tier(b);
+    if (diff !== 0) return diff;
     const aLatest = a.groups[0]?.updatedMs ?? 0;
     const bLatest = b.groups[0]?.updatedMs ?? 0;
     return bLatest - aLatest;
@@ -242,6 +255,17 @@ export function activeModelOf(task: Pick<BotTask, "runs" | "status">): string | 
   for (let i = runs.length - 1; i >= 0; i -= 1) {
     const run = runs[i]!;
     if (run.status === "running") return formatRunModel(run.model);
+  }
+  return null;
+}
+
+/** Active running model(s) of a task group, checking parallel burst workers too. */
+export function groupActiveModel(group: TaskAppGroup): string | null {
+  const direct = activeModelOf(group.task);
+  if (direct) return direct;
+  for (const part of group.parts) {
+    const m = activeModelOf(part);
+    if (m) return m;
   }
   return null;
 }
@@ -282,7 +306,7 @@ export function workTaskStatusLabel(group: TaskAppGroup): {
   if (task.waiting) {
     return { label: "Waiting", tone: "waiting" };
   }
-  if (task.status === "running") {
+  if (isGroupRunning(group)) {
     return { label: "Working", tone: "working" };
   }
   if (task.status === "queued") {

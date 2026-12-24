@@ -6,6 +6,7 @@ import type { BotProfile, BotTask } from "./types";
 import {
   activeModelOf,
   formatUsageCost,
+  groupActiveModel,
   groupByWorkstream,
   groupNeedsYou,
   isSafeDeliverableUrl,
@@ -13,6 +14,7 @@ import {
   resolveDeliverables,
   resolveTaskReport,
   summarizeRuns,
+  workTaskStatusLabel,
 } from "./workPanel.logic";
 
 const bot = { id: "scout", name: "Scout", emoji: "🧭" } as BotProfile;
@@ -183,5 +185,46 @@ describe("workPanel.logic", () => {
         hasDirtyActiveEditor: false,
       }),
     ).toBe(false);
+  });
+
+  it("detects running burst workers and sorts live/ready workstreams ahead of permission-only ones", () => {
+    const sharedNeed = {
+      id: "acc-1",
+      kind: "access" as const,
+      text: "Allow studio",
+      since: "2026-12-24T18:10:00Z",
+    };
+    const groups = groupTasks([bot], {
+      scout: [
+        task("blocked", {
+          status: "waiting_user",
+          needs_you: sharedNeed,
+          workstream: { id: "ws:infra", title: "Infra" },
+          updated_at: "2026-12-24T18:20:00Z",
+        }),
+        task("b1", {
+          status: "done",
+          burst_id: "b_audit",
+          burst_title: "Storefront audit",
+          burst_index: 1,
+          workstream: { id: "ws:orders", title: "Orders" },
+          updated_at: "2026-12-24T18:05:00Z",
+        }),
+        task("b2", {
+          status: "running",
+          burst_id: "b_audit",
+          burst_title: "Storefront audit",
+          burst_index: 2,
+          workstream: { id: "ws:orders", title: "Orders" },
+          runs: [{ id: "rb2", status: "running", model: "claude-opus-5-6", started_at: "2026-12-24T18:06:00Z" }],
+          updated_at: "2026-12-24T18:06:00Z",
+        }),
+      ],
+    });
+    const sections = groupByWorkstream(groups);
+    expect(sections.map((s) => s.id)).toEqual(["ws:orders", "ws:infra"]);
+    const burstGroup = sections[0]!.groups[0]!;
+    expect(workTaskStatusLabel(burstGroup).tone).toBe("working");
+    expect(groupActiveModel(burstGroup)).toBe("Opus 5.6");
   });
 });

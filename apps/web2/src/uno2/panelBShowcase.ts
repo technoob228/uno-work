@@ -417,6 +417,7 @@ export function buildShowcaseTasks(mode: PanelBShowcaseMode, resolvedIds: Readon
     ];
     for (let i = 1; i <= 20; i += 1) {
       const ws = streams[i % streams.length];
+      const isRunning = i % 5 === 0;
       extra.push({
         id: `tsk_stress_${i}`,
         bot_id: "scout",
@@ -424,24 +425,25 @@ export function buildShowcaseTasks(mode: PanelBShowcaseMode, resolvedIds: Readon
           i % 4 === 0
             ? `Very long storefront task title #${i} verifying clean truncation without breaking the right panel layout`
             : `Storefront follow-up check #${i}`,
-        headline:
-          i % 3 === 0
+        headline: isRunning
+          ? "Running responsive visual diff across breakpoints."
+          : i % 3 === 0
             ? "Checked responsive spacing, delivery cutoffs, and webhook retries across all regions."
             : "Completed cleanly with no regressions.",
         ...(ws ? { workstream: ws } : {}),
         mode: "focused",
-        status: i % 5 === 0 ? "running" : "done",
+        status: isRunning ? "running" : "done",
         role_tier: i % 2 === 0 ? "deep" : "coder",
         rules: [],
-        summary: "Completed cleanly",
-        ...(i % 5 !== 0 ? { closed_at: ago(60 + i * 5) } : {}),
+        summary: isRunning ? "Running responsive visual diff" : "Completed cleanly",
+        ...(!isRunning ? { closed_at: ago(60 + i * 5) } : {}),
         runs: [
           {
             id: `run_s_${i}`,
-            status: i % 5 === 0 ? "running" : "done",
+            status: isRunning ? "running" : "done",
             model: i % 2 === 0 ? "claude-opus-5-6" : "gemini-3-pro",
             started_at: ago(70 + i * 5),
-            ...(i % 5 !== 0 ? { ended_at: ago(65 + i * 5) } : {}),
+            ...(!isRunning ? { ended_at: ago(65 + i * 5) } : {}),
           },
         ],
         created_at: ago(80 + i * 5),

@@ -1003,7 +1003,7 @@ export function TaskPage(props: {
         placeholder={
           need?.action?.type === "answer"
             ? "Write your answer…"
-            : `Write to ${bot.name} about “${title}”…`
+            : `Ask ${bot.name} to adjust or follow up…`
         }
         {...(need?.action?.type === "answer"
           ? {

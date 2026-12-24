@@ -120,7 +120,7 @@ function PanelComposerInner(props: {
 
   const placeholder =
     props.placeholder ??
-    (attached ? `Write to ${botName} about “${attached.title}”…` : `Message ${botName}…`);
+    (attached ? `Ask ${botName} to update or explain…` : `Message ${botName}…`);
 
   return (
     <div
