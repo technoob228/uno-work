@@ -877,3 +877,81 @@ describe("botHands: secret guard hardening and normal dev workflow", () => {
     expect(macAfterRefusal).not.toContain(botPassToken);
   });
 });
+
+describe("botHands: whole-home globs and recursive search boundaries", () => {
+  it.each([
+    "cat ~/*/.env",
+    "cat ~/p*/x/id_rsa",
+    "cat ~/.s*/id_rsa",
+    "cat */.aws/credentials",
+    "cat ~/.s*",
+    "cat ~/L*/Keychains/x",
+    "cat ~/projects/demo/.e*",
+    "cat *.pem",
+    "cat id_*",
+  ])("blocks closed glob pattern at home: %s", (command) => {
+    const scan = scanBotCommandSecrets(command, "/Users/x", "/Users/x");
+    expect(scan.blocked).not.toBeNull();
+  });
+
+  it.each([
+    "grep -r BEGIN .",
+    "grep -rn x ~",
+    "rg --hidden token ~",
+    "rg -uu x ~",
+    "rg -. x",
+    "grep -R x /Users",
+    "git grep --no-index x ~",
+    "ag --hidden",
+    "find ~ -type f -exec grep token {} +",
+    "find . | xargs cat",
+    "find . | head -n 5 | xargs cat",
+    "tar czf - .",
+  ])("blocks recursive content search from home or ancestor: %s", (command) => {
+    const scan = scanBotCommandSecrets(command, "/Users/x", "/Users/x");
+    expect(scan.blocked).not.toBeNull();
+  });
+
+  it("includes helpful folder hint when refusing broad recursive search from home", async () => {
+    openComputer({ botAllowedFolders: ["~"] });
+    const hands = makeHands();
+    const pass = makePass({ folders: [fakeHome], folder: fakeHome });
+    for (const command of ["grep -r BEGIN .", "rg --hidden token ~", "find . | xargs cat"]) {
+      const res = await hands.run(pass, { command, cwd: fakeHome }, 5_000);
+      expect(res, command).toMatchObject({ state: "refused" });
+      expect(res.state === "refused" ? res.message : "").toMatch(/~\/Downloads.*~\/Documents/i);
+    }
+    expect(execs).toEqual([]);
+  });
+
+  it("blocks recursive search through a symlink pointing to home", async () => {
+    openComputer({ botAllowedFolders: ["~"] });
+    symlinkSync(fakeHome, path.join(fakeHome, "projects", "a", "up-home"));
+    const hands = makeHands();
+    const pass = makePass({ folders: [fakeHome], folder: `${fakeHome}/projects/a` });
+    const res = await hands.run(
+      pass,
+      { command: "grep -r BEGIN ~/projects/a/up-home", cwd: `${fakeHome}/projects/a` },
+      5_000,
+    );
+    expect(res).toMatchObject({ state: "refused" });
+    expect(res.state === "refused" ? res.message : "").toMatch(/specific folder/i);
+    expect(execs).toEqual([]);
+  });
+
+  it.each([
+    ["ls *.pdf", "/Users/x"],
+    ["cat src/*.ts", "/Users/x/projects/demo"],
+    ["cat docs/*.md", "/Users/x/projects/demo"],
+    ["grep -r x ~/projects/demo", "/Users/x"],
+    ["grep -r KEY .", "/Users/x/projects/demo"],
+    ["rg x", "/Users/x/projects/demo"],
+    ["find ~/Downloads -name '*.pdf'", "/Users/x"],
+    ["find . -name '*.pdf'", "/Users/x"],
+    ["ls -la ~", "/Users/x"],
+  ])("allows normal glob and folder-scoped command: %s (cwd=%s)", (command, cwd) => {
+    const scan = scanBotCommandSecrets(command, cwd, "/Users/x");
+    expect(scan.blocked).toBeNull();
+    expect(scan.catastrophic).toBeNull();
+  });
+});

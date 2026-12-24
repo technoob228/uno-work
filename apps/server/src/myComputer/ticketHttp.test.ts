@@ -10,7 +10,7 @@ import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter, HttpServer } from "effect/unstable/http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { rootsHere, wholeText } from "./botLook.ts";
+import { helperRootsFor, rootsHere, wholeText } from "./botLook.ts";
 import {
   computerRow,
   startFakeConsole,
@@ -787,6 +787,19 @@ describe("the pieces", () => {
         true,
       ),
     ).toEqual(["/Users/Андрей/projects"]);
+  });
+
+  it("helperRootsFor checks other matching roots before returning null for whole-home", () => {
+    // Whole-home alone for a root-level file returns null (name_a_folder).
+    expect(helperRootsFor([HOME], `${HOME}/notes.txt`, "read", HOME, true)).toBeNull();
+    expect(helperRootsFor([HOME], HOME, "list", HOME, true)).toBeNull();
+    // Another matching root alongside whole-home is still returned instead of returning null early.
+    expect(helperRootsFor([HOME, "/Users"], `${HOME}/notes.txt`, "read", HOME, true)).toEqual([
+      "/Users",
+    ]);
+    expect(helperRootsFor([HOME, `${HOME}/Downloads`], `${HOME}/Downloads/a.pdf`, "read", HOME, true)).toEqual([
+      `${HOME}/Downloads`,
+    ]);
   });
 
   it("wholeText: no half characters, no binary", () => {

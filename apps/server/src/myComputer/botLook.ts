@@ -190,17 +190,22 @@ export function helperRootsFor(
 ): Array<string> | null {
   const normHome = normalizePosix(home).normalize("NFC");
   const out = new Set<string>();
+  let hasWholeHome = false;
   for (const root of roots) {
-    if (!samePath(root, normHome, caseInsensitive)) {
-      out.add(root);
+    if (samePath(root, normHome, caseInsensitive)) {
+      hasWholeHome = true;
       continue;
     }
-    if (!isInside(normTarget, normHome, caseInsensitive)) continue;
+    if (isInside(normTarget, root, caseInsensitive)) {
+      out.add(root);
+    }
+  }
+  if (hasWholeHome && isInside(normTarget, normHome, caseInsensitive)) {
     const rel = normTarget.slice(normHome.length).replace(/^\/+/, "");
     const parts = rel ? rel.split("/") : [];
-    if (parts.length === 0) return null;
-    if (parts.length === 1 && (act === "read" || act === "chat")) return null;
-    out.add(`${normHome}/${parts[0]}`);
+    if (parts.length >= 2 || (parts.length === 1 && act !== "read" && act !== "chat")) {
+      out.add(`${normHome}/${parts[0]}`);
+    }
   }
   return out.size > 0 ? [...out] : null;
 }
