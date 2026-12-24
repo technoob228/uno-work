@@ -312,6 +312,8 @@ export interface MyComputerCore {
   }) => Promise<void>;
   /** Agents' calls running there now (exec, read, write, list). */
   readonly running: () => number;
+  /** Update outdated online helpers whose channels are idle; returns how many started. */
+  readonly updateHelpers: () => Promise<number>;
   /** Stop every running call ("Stop all agents"): how many were stopped. */
   readonly abortAll: () => number;
   readonly closeAll: () => void;
@@ -638,6 +640,7 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
   };
 
   // ── Helper updates: through the tunnel, when its channel is idle ──────
+  const nowMs = () => options.now?.().getTime() ?? Date.now();
   const updateTriedAt = new Map<string, number>();
   const updateHelperIfOld = (computerId: string, channel: ComputerChannel): boolean => {
     const meta = lastMeta?.value;
@@ -645,9 +648,9 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
     const computer = lastStatus?.computers.find((entry) => entry.id === computerId);
     if (latest === null || computer === undefined || !computer.online) return false;
     if (computer.helperVersion === null || computer.helperVersion === latest) return false;
-    const tried = updateTriedAt.get(computerId) ?? 0;
-    if (Date.now() - tried < HELPER_UPDATE_EVERY_MS) return false;
-    updateTriedAt.set(computerId, Date.now());
+    const tried = updateTriedAt.get(computerId);
+    if (tried !== undefined && nowMs() - tried < HELPER_UPDATE_EVERY_MS) return false;
+    updateTriedAt.set(computerId, nowMs());
     const download =
       options.helperDownloadUrl?.() ?? `${options.baseUrl().replace(/\/+$/, "")}/cli/connect`;
     const windows = computer.os === "windows";
@@ -1269,6 +1272,37 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
         .catch(journalFailed);
     },
     running: () => inflight.size,
+    updateHelpers: async () => {
+      if ((await options.token()).length === 0) return 0;
+      const current = await status();
+      if (!current.enabled) return 0;
+      const latest = lastMeta?.value.latestHelperVersion ?? null;
+      if (latest === null) return 0;
+      let started = 0;
+      for (const computer of current.computers) {
+        if (!computer.online) continue;
+        if (computer.helperVersion === null || computer.helperVersion === latest) continue;
+        const tried = updateTriedAt.get(computer.id);
+        if (tried !== undefined && nowMs() - tried < HELPER_UPDATE_EVERY_MS) continue;
+        const existing = channels.get(computer.id);
+        if (
+          opening.has(computer.id) ||
+          (existing !== undefined && !existing.isClosed() && existing.isBusy())
+        ) {
+          continue;
+        }
+        try {
+          const channel = await channelFor(computer.id);
+          if (channel.isBusy()) continue;
+          if (updateHelperIfOld(computer.id, channel)) started += 1;
+        } catch (cause) {
+          options.warn?.(
+            `my-computer helper update (${computer.id}): ${cause instanceof Error ? cause.message : String(cause)}`,
+          );
+        }
+      }
+      return started;
+    },
     abortAll: () => {
       const stopped = inflight.size;
       for (const controller of inflight) controller.abort();

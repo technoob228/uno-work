@@ -69,6 +69,8 @@ export interface ComputerChannel {
   readonly ready: Promise<void>;
   readonly start: (frame: HelperRequest, handler: CallHandler) => ChannelCall;
   readonly isClosed: () => boolean;
+  /** True while at least one call is in flight on this channel. */
+  readonly isBusy: () => boolean;
   /** `revoked`: the person disconnected the computer; the default: this daemon is stopping. */
   readonly close: (why?: "stopping" | "revoked") => void;
 }
@@ -219,6 +221,7 @@ export function openComputerChannel(input: OpenChannelInput): ComputerChannel {
   return {
     ready,
     isClosed: () => closed,
+    isBusy: () => calls.size > 0,
     start: (frame, handler) => {
       if (closed) throw new ChannelFailure("closed", closedMessage(1006, ""));
       const id = String(nextId++);

@@ -49,6 +49,7 @@ import {
   type ReportedApp,
 } from "./economyReport.ts";
 import { scanWorkCommands } from "./commandScan.ts";
+import { noteConnectedClients, noteIdleSleep, notePersonSeen } from "./personSignal.ts";
 import { signalMachineWoke } from "./wakeSignal.ts";
 
 export interface EconomyPresenceShape {
@@ -127,6 +128,7 @@ export const EconomyPresenceLive = Layer.effect(
         Effect.map((rows) => rows.filter((row) => row.connected).length),
         Effect.orElseSucceed(() => 0),
       );
+      noteConnectedClients(clients, Date.now());
       // «Идёт ход» — по проекции диалогов (её же видит интерфейс как
       // «Working…»): turn.started → running, turn.completed → ready, одинаково
       // для всех харнессов. Адаптеры ведут activeTurnId по-разному (Hermes не
@@ -195,7 +197,10 @@ export const EconomyPresenceLive = Layer.effect(
       state.lastTickAt = now;
       // Frozen long-polls (Telegram/Slack relay) are dead after a freeze: drop
       // them now so the message that woke the computer is picked up at once.
-      if (woke) signalMachineWoke();
+      if (woke) {
+        signalMachineWoke();
+        notePersonSeen(now);
+      }
       const id = yield* identity;
       if (id === null) {
         state.presence = PRESENCE_OFF;
@@ -286,6 +291,11 @@ export const EconomyPresenceLive = Layer.effect(
       state.lastSignature = signature;
       state.inputSinceSent = false;
       state.presence = presenceFromConsole(body, now) ?? PRESENCE_OFF;
+      noteIdleSleep(
+        state.presence.enabled && state.presence.idleTimeoutS > 0
+          ? state.presence.idleTimeoutS * 1_000
+          : null,
+      );
       if (woke) {
         yield* Effect.logInfo("economy.woke", { state: state.presence.state });
       }
@@ -303,6 +313,7 @@ export const EconomyPresenceLive = Layer.effect(
         if (input) {
           state.lastInputAt = Date.now();
           state.inputSinceSent = true;
+          notePersonSeen(state.lastInputAt);
         }
         return state.presence;
       });

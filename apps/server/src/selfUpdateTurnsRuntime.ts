@@ -15,21 +15,36 @@ import {
   RESTART_NOTE_BODY,
   RESTART_NOTE_WAS_WAITING,
   UPDATE_RESTART_NOTE_BODY,
+  UPDATE_STOPPED_COMMANDS_NOTE_BODY,
 } from "@t3tools/shared/turnErrorRetry";
 import { Cause, Duration, Effect, Option } from "effect";
 import * as crypto from "node:crypto";
+import * as os from "node:os";
 
 import { ServerConfig } from "./config.ts";
+import { scanWorkCommands } from "./economy/commandScan.ts";
+import { personSignal } from "./economy/personSignal.ts";
 import { systemCommandOrigin } from "./orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ManagerConnectorPendingReplyRepository } from "./persistence/Services/ManagerConnectorPendingReplies.ts";
+import { getSessionActivity } from "./provider/sessionActivity.ts";
 import {
   selfUpdatePathsFromEnv,
   SelfUpdateUnavailableError,
   type SelfUpdateController,
   type SelfUpdateStatus,
 } from "./selfUpdate.ts";
+import {
+  autoUpdateStaggerMs,
+  clearAutoUpdateState,
+  decideAutoUpdate,
+  isAutoUpdateEnabled,
+  isVersionBlockedByLastRun,
+  readAutoUpdateState,
+  sameAutoUpdateState,
+  writeAutoUpdateState,
+} from "./selfUpdateAuto.ts";
 import { selfUpdateController } from "./selfUpdateController.ts";
 import { noteSelfUpdateIntent } from "./selfUpdateJournal.ts";
 import {
@@ -47,6 +62,7 @@ import {
   restartTurnsToContinue,
   shouldKeepSnapshot,
   threadsToContinue,
+  threadsWithStoppedCommands,
   updateRunKey,
   workingTurnsOf,
   writeContinuedThreads,
@@ -62,6 +78,10 @@ export const PROCESS_STARTED_AT = Date.now() - process.uptime() * 1_000;
 export const SELF_UPDATE_CONTINUE_ORIGIN_COMPONENT = "self-update-continue";
 
 const WATCH_TICK = Duration.seconds(5);
+/** How often the automatic self-update looks for a quiet moment; an economy computer has few. */
+const AUTO_UPDATE_TICK_MS = 30_000;
+/** A look this late means the computer slept: the quiet streak starts over. */
+const AUTO_UPDATE_GAP_MS = 2 * 60_000;
 /** The updater checks the new daemon for a few seconds before it calls the run done. */
 const UPDATER_SETTLE_POLL_MS = 3_000;
 const UPDATER_SETTLE_MAX_MS = 3 * 60_000;
@@ -73,6 +93,16 @@ export const workingTurnsNow = Effect.gen(function* () {
   return workingTurnsOf(threads);
 });
 
+/** The chats whose agent left something running in the background. */
+const chatsWithBackgroundTasksNow = Effect.gen(function* () {
+  const query = yield* ProjectionSnapshotQuery;
+  const { threads } = yield* query.getCommandReadModel();
+  return threads
+    .filter((thread) => !thread.deletedAt && thread.archivedAt === null)
+    .map((thread) => String(thread.id))
+    .filter((threadId) => getSessionActivity(threadId).backgroundTaskCount > 0);
+});
+
 /**
  * Ask the root updater to run now. The snapshot first: once the request is
  * written the updater may stop this daemon within the minute.
@@ -81,13 +111,22 @@ export async function requestSelfUpdateNow(input: {
   readonly stateDir: string;
   readonly controller: SelfUpdateController;
   readonly turns: ReadonlyArray<WorkingTurn>;
+  /** Chats with a command left running; the watcher fills them in within seconds otherwise. */
+  readonly background?: ReadonlyArray<string>;
   readonly now?: number;
+  /** Record owner intent for the Security journal; false for automatic updates. */
+  readonly byOwner?: boolean;
 }): Promise<SelfUpdateStatus> {
-  await writeTurnsSnapshot(input.stateDir, input.turns, input.now ?? Date.now()).catch(
-    () => undefined,
-  );
-  // The note first: the updater may start before `start()` returns.
-  await noteSelfUpdateIntent(input.stateDir).catch(() => undefined);
+  await writeTurnsSnapshot(
+    input.stateDir,
+    input.turns,
+    input.now ?? Date.now(),
+    input.background,
+  ).catch(() => undefined);
+  if (input.byOwner !== false) {
+    // The note first: the updater may start before `start()` returns.
+    await noteSelfUpdateIntent(input.stateDir).catch(() => undefined);
+  }
   return input.controller.start();
 }
 
@@ -140,7 +179,8 @@ export function makeSelfUpdateWatcherTick(input: {
       }
       const turns = yield* workingTurnsNow;
       if (keepSnapshot) {
-        yield* Effect.promise(() => writeTurnsSnapshot(stateDir, turns, now));
+        const background = yield* chatsWithBackgroundTasksNow;
+        yield* Effect.promise(() => writeTurnsSnapshot(stateDir, turns, now, background));
       }
       if (deferred === null) return;
       if (progress !== null) {
@@ -170,6 +210,152 @@ export function makeSelfUpdateWatcherTick(input: {
       }
       // A passing failure (disk): the next tick tries again.
       yield* Effect.logWarning("self-update: could not start the waiting update", {
+        cause: outcome,
+      });
+    });
+}
+
+/**
+ * On a cloud computer: installs a newer Uno Work by itself in a quiet moment
+ * (selfUpdateAuto.ts). Run forked; never fails.
+ */
+export const runSelfUpdateAuto = Effect.gen(function* () {
+  if (!selfUpdatePathsFromEnv() || !isAutoUpdateEnabled()) return;
+  const config = yield* ServerConfig;
+  const tick = makeSelfUpdateAutoTick({
+    stateDir: config.stateDir,
+    controller: selfUpdateController(),
+    hostname: os.hostname(),
+  });
+  return yield* Effect.suspend(() => tick(Date.now())).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.logWarning("self-update: auto-update tick failed", {
+            cause: Cause.pretty(cause),
+          }),
+    ),
+    Effect.andThen(Effect.sleep(Duration.millis(AUTO_UPDATE_TICK_MS))),
+    Effect.forever,
+  );
+});
+
+/** One look of the automatic updater at `now`; tracks the quiet streak between looks. */
+export function makeSelfUpdateAutoTick(input: {
+  readonly stateDir: string;
+  readonly controller: SelfUpdateController;
+  readonly hostname?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly backgroundTaskCount?: (threadId: string, now: number) => number;
+  readonly commandsRunning?: () => Promise<boolean>;
+  readonly person?: typeof personSignal;
+}) {
+  const { stateDir, controller } = input;
+  const env = input.env ?? process.env;
+  const staggerMs = autoUpdateStaggerMs(stateDir, input.hostname ?? os.hostname());
+  const backgroundTaskCount =
+    input.backgroundTaskCount ??
+    ((threadId: string, at: number) => getSessionActivity(threadId, at).backgroundTaskCount);
+  const commandsRunning =
+    input.commandsRunning ?? (() => scanWorkCommands().then((scan) => scan.names.length > 0));
+  const person = input.person ?? personSignal;
+  let quietSince: number | null = null;
+  let lastLookAt: number | null = null;
+  /** The computer slept between two looks: whoever woke it needs it now. */
+  let wokeAt: number | null = null;
+
+  return (now: number) =>
+    Effect.gen(function* () {
+      if (!isAutoUpdateEnabled(env)) return;
+      if (lastLookAt !== null && now - lastLookAt > AUTO_UPDATE_GAP_MS) {
+        quietSince = null;
+        wokeAt = now;
+      }
+      lastLookAt = now;
+      const status = yield* Effect.promise(() =>
+        controller.status({ canUpdate: true }).catch(() => null),
+      );
+      if (status === null) return;
+      const [deferred, savedState] = yield* Effect.promise(() =>
+        Promise.all([readDeferredUpdate(stateDir), readAutoUpdateState(stateDir)]),
+      );
+      const needsThreads =
+        status.supported &&
+        status.state !== "updating" &&
+        status.available &&
+        status.latestVersion !== null &&
+        deferred === null &&
+        !isVersionBlockedByLastRun(status);
+      const threads = needsThreads
+        ? (yield* (yield* ProjectionSnapshotQuery).getCommandReadModel()).threads
+        : [];
+      const commands = needsThreads
+        ? yield* Effect.promise(() => commandsRunning().catch(() => false))
+        : false;
+      const { seenAt, idleSleepMs } = person();
+      const decision = decideAutoUpdate({
+        status,
+        deferred,
+        state: savedState,
+        staggerMs,
+        threads,
+        backgroundTaskCount: (threadId) => backgroundTaskCount(threadId, now),
+        commandsRunning: commands,
+        personSeenAt: Math.max(seenAt ?? 0, wokeAt ?? 0) || null,
+        idleSleepMs,
+        quietSince,
+        now,
+      });
+      if (!sameAutoUpdateState(savedState, decision.nextState)) {
+        yield* Effect.promise(() =>
+          decision.nextState === null
+            ? clearAutoUpdateState(stateDir)
+            : writeAutoUpdateState(stateDir, decision.nextState),
+        );
+      }
+      quietSince = decision.nextQuietSince;
+      if (decision.action !== "start") return;
+
+      // Recount working turns right before launching: if an agent started in
+      // the meantime (and we are not past the 72-hour ceiling), postpone.
+      const freshTurns = yield* workingTurnsNow;
+      if (!decision.force && freshTurns.length > 0) {
+        quietSince = null;
+        return;
+      }
+
+      const background = yield* chatsWithBackgroundTasksNow;
+      const outcome = yield* Effect.promise(() =>
+        requestSelfUpdateNow({
+          stateDir,
+          controller,
+          turns: freshTurns,
+          background,
+          now,
+          byOwner: false,
+        }).then(
+          () => "started" as const,
+          (cause: unknown) =>
+            cause instanceof SelfUpdateUnavailableError ? ("unavailable" as const) : cause,
+        ),
+      );
+      if (outcome === "started") {
+        quietSince = null;
+        yield* Effect.logInfo("self-update: automatic update started").pipe(
+          Effect.annotateLogs({
+            from: status.currentVersion,
+            to: status.latestVersion,
+            workingAgents: freshTurns.length,
+            forced: decision.force,
+          }),
+        );
+        return;
+      }
+      if (outcome === "unavailable") {
+        quietSince = null;
+        return;
+      }
+      yield* Effect.logWarning("self-update: could not start automatic update", {
         cause: outcome,
       });
     });
@@ -394,6 +580,16 @@ export const continueTurnsAfterSelfUpdateWith = (input: {
       continuedAt[turn.threadId] = Date.now();
       yield* Effect.promise(() => writeRestartContinued(stateDir, continuedAt));
       if (yield* sendContinuation(thread, UPDATE_RESTART_NOTE_BODY)) sent += 1;
+    }
+    for (const threadId of threadsWithStoppedCommands({ snapshot, threads, alreadyContinued })) {
+      const thread = byId.get(threadId);
+      if (!thread || input.messagesWait?.has(threadId)) continue;
+      if (yield* hasOpenConnectorReply(thread.id)) continue;
+      continued.add(threadId);
+      yield* Effect.promise(() => writeContinuedThreads(stateDir, runKey, continued));
+      continuedAt[threadId] = Date.now();
+      yield* Effect.promise(() => writeRestartContinued(stateDir, continuedAt));
+      yield* sendContinuation(thread, UPDATE_STOPPED_COMMANDS_NOTE_BODY);
     }
     yield* Effect.promise(() => clearTurnsSnapshot(stateDir));
     if (snapshot.turns.length > 0) {

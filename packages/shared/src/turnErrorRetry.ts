@@ -206,6 +206,8 @@ export function isRestartCutOffError(error: string | null | undefined): boolean 
 
 const UPDATE_RESTART_NOTE_OPENING =
   "Uno Work restarted for an update and your last response was cut off";
+const UPDATE_STOPPED_COMMANDS_NOTE_OPENING =
+  "Uno Work restarted for an update and the commands you had left running in the background stopped";
 const RESTART_NOTE_OPENING = "Uno Work restarted and your last response was cut off";
 
 /**
@@ -216,6 +218,9 @@ const RESTART_NOTE_OPENING = "Uno Work restarted and your last response was cut 
  */
 export const UPDATE_RESTART_NOTE_BODY = `${UPDATE_RESTART_NOTE_OPENING}. Continue the task from where you stopped; don't repeat finished steps.`;
 
+/** For a chat that was only waiting for a background command of its own. */
+export const UPDATE_STOPPED_COMMANDS_NOTE_BODY = `${UPDATE_STOPPED_COMMANDS_NOTE_OPENING}. Check how far they got and start again only what is still needed. If nothing is, say so in one line.`;
+
 /** The same after any other clean restart of the computer's Uno Work. */
 export const RESTART_NOTE_BODY = `${RESTART_NOTE_OPENING}. Continue the task from where you stopped; don't repeat finished steps.`;
 
@@ -223,10 +228,13 @@ export const RESTART_NOTE_BODY = `${RESTART_NOTE_OPENING}. Continue the task fro
 export const RESTART_NOTE_WAS_WAITING =
   "You were waiting for the person's answer or approval, and it did not come: ask again, don't decide for them.";
 
-/** The person's words for those two notes; null for any other text. */
+/** The person's words for those notes; null for any other text. */
 export function updateRestartNoteLine(body: string): string | null {
   if (body.startsWith(UPDATE_RESTART_NOTE_OPENING)) {
     return "Uno Work restarted for an update. The agent goes on where it stopped.";
+  }
+  if (body.startsWith(UPDATE_STOPPED_COMMANDS_NOTE_OPENING)) {
+    return "Uno Work restarted for an update. The agent checks what it had left running.";
   }
   return body.startsWith(RESTART_NOTE_OPENING)
     ? "Uno Work restarted. The agent goes on where it stopped."

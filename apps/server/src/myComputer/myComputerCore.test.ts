@@ -623,3 +623,152 @@ describe("the journal", () => {
     await expect(makeCore().activity("never-seen")).resolves.toEqual([]);
   });
 });
+
+describe("updateHelpers", () => {
+  it("updates an outdated online helper and skips current, unknown-version, offline, and busy ones", async () => {
+    fake.listing = {
+      status: 200,
+      body: {
+        enabled: true,
+        helper: { latestVersion: "0.2.0" },
+        computers: [
+          computerRow({ id: "old", name: "Old Mac", helperVersion: "0.1.0", online: true }),
+          computerRow({
+            id: "old-m7",
+            name: "Signed Mac",
+            helperVersion: "0.1.9",
+            online: true,
+            signedFrames: true,
+            trustsThisBox: true,
+          }),
+          computerRow({ id: "fresh", name: "Up to date", helperVersion: "0.2.0", online: true }),
+          computerRow({ id: "unknown", name: "No version", helperVersion: null, online: true }),
+          computerRow({ id: "asleep", name: "Offline Mac", helperVersion: "0.1.0", online: false }),
+          computerRow({ id: "busy", name: "Busy Mac", helperVersion: "0.1.0", online: true }),
+        ],
+      },
+    };
+    const releaseBusy: Array<() => void> = [];
+    fake.helper = (frame, reply, channel) => {
+      if (channel.path.includes("/busy/")) {
+        releaseBusy.push(() => reply({ type: "exit", code: 0 }));
+        return;
+      }
+      reply({ type: "exit", code: 0 });
+    };
+    const core = makeCore({ boxId: async () => 12 });
+    // Start an in-flight call on "busy" so its channel is active.
+    const busyExec = core.exec({ computerId: "busy", cmd: "sleep 1" });
+    await waitFor(() => releaseBusy.length === 1, "busy call started");
+
+    try {
+      const started = await core.updateHelpers();
+      expect(started).toBe(2);
+
+      await waitFor(
+        () =>
+          fake.channels.find((channel) => channel.path.includes("/old/"))?.frames.length === 1 &&
+          fake.channels.find((channel) => channel.path.includes("/old-m7/"))?.frames.length === 1,
+        "both helper update frames",
+      );
+
+      const updatedPaths = fake.channels.map((channel) => channel.path);
+      expect(updatedPaths).toContain("/api/v1/work/computers/old/channel");
+      expect(updatedPaths).toContain("/api/v1/work/computers/old-m7/channel");
+      expect(updatedPaths).not.toContain("/api/v1/work/computers/fresh/channel");
+      expect(updatedPaths).not.toContain("/api/v1/work/computers/unknown/channel");
+      expect(updatedPaths).not.toContain("/api/v1/work/computers/asleep/channel");
+
+      const oldFrames = fake.channels.find((channel) => channel.path.includes("/old/"))!.frames;
+      expect(oldFrames).toHaveLength(1);
+      expect(oldFrames[0]).toMatchObject({ op: "exec" });
+      expect(String(oldFrames[0]!.cmd)).toContain("update.sh");
+
+      const signedFrames = fake.channels.find((channel) =>
+        channel.path.includes("/old-m7/"),
+      )!.frames;
+      expect(signedFrames).toHaveLength(1);
+      expect(signedFrames[0]!.v).toBe(2);
+      expect(String(JSON.parse(String(signedFrames[0]!.p)).cmd)).toContain('uno-connect" update');
+
+      // Only the agent's exec ran on "busy", no helper update frame.
+      const busyFrames = fake.channels.find((channel) => channel.path.includes("/busy/"))!.frames;
+      expect(busyFrames).toHaveLength(1);
+      expect(busyFrames[0]!.cmd).toBe("sleep 1");
+    } finally {
+      releaseBusy[0]!();
+      await busyExec.catch(() => undefined);
+    }
+  });
+
+  it("attempts an update at most once every 6 hours per computer", async () => {
+    let clock = Date.parse("2026-12-23T10:00:00.000Z");
+    fake.listing = {
+      status: 200,
+      body: {
+        enabled: true,
+        helper: { latestVersion: "0.2.0" },
+        computers: [computerRow({ id: "c1", helperVersion: "0.1.0", online: true })],
+      },
+    };
+    fake.helper = (_frame, reply) => reply({ type: "exit", code: 0 });
+    const core = makeCore({ now: () => new Date(clock) });
+
+    expect(await core.updateHelpers()).toBe(1);
+    await waitFor(() => ops("exec").length === 1, "first helper update frame");
+    // Let the exit reply settle so the channel is idle again.
+    await sleep(20);
+
+    // 5 hours later: skipped without sending another command.
+    clock += 5 * 60 * 60_000;
+    expect(await core.updateHelpers()).toBe(0);
+    expect(ops("exec")).toHaveLength(1);
+
+    // 6 hours after the first attempt: tries again.
+    clock += 60 * 60_000;
+    expect(await core.updateHelpers()).toBe(1);
+    await waitFor(() => ops("exec").length === 2, "second helper update frame");
+  });
+
+  it("an error on one computer does not stop others from updating", async () => {
+    const warnings: Array<string> = [];
+    fake.listing = {
+      status: 200,
+      body: {
+        enabled: true,
+        helper: { latestVersion: "0.2.0" },
+        computers: [
+          computerRow({
+            id: "untrusted",
+            name: "Untrusted",
+            helperVersion: "0.1.0",
+            online: true,
+            signedFrames: true,
+            trustsThisBox: false,
+          }),
+          computerRow({
+            id: "good",
+            name: "Good Mac",
+            helperVersion: "0.1.0",
+            online: true,
+          }),
+        ],
+      },
+    };
+    fake.helper = (_frame, reply) => reply({ type: "exit", code: 0 });
+    const core = makeCore({ warn: (message) => warnings.push(message) });
+
+    expect(await core.updateHelpers()).toBe(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("untrusted");
+    expect(fake.channels.map((channel) => channel.path)).toEqual([
+      "/api/v1/work/computers/good/channel",
+    ]);
+  });
+
+  it("does nothing without a machine token", async () => {
+    const core = makeCore({ token: async () => "" });
+    expect(await core.updateHelpers()).toBe(0);
+    expect(fake.requests).toEqual([]);
+  });
+});

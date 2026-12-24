@@ -41,6 +41,7 @@ import {
   continueTurnsAfterSelfUpdate,
   rememberTurnsCutByDesktopRestart,
   rememberWorkingTurnsAtStop,
+  runSelfUpdateAuto,
   runSelfUpdateWatcher,
 } from "./selfUpdateTurnsRuntime.ts";
 import { isDaemonStopping, watchDaemonStop } from "./daemonStopping.ts";
@@ -601,6 +602,7 @@ export const makeServerRuntimeStartup = Effect.gen(function* () {
       ),
     );
     yield* Effect.forkScoped(runSelfUpdateWatcher.pipe(Effect.ignore));
+    yield* Effect.forkScoped(runSelfUpdateAuto.pipe(Effect.ignore));
     yield* Effect.addFinalizer(() =>
       isDaemonStopping() ? rememberWorkingTurnsAtStop.pipe(Effect.ignore) : Effect.void,
     );

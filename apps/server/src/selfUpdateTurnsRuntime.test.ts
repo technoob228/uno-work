@@ -14,6 +14,7 @@ import {
   RESTART_NOTE_BODY,
   RESTART_NOTE_WAS_WAITING,
   UPDATE_RESTART_NOTE_BODY,
+  UPDATE_STOPPED_COMMANDS_NOTE_BODY,
 } from "@t3tools/shared/turnErrorRetry";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -235,6 +236,67 @@ it.effect("an update's clean stop leaves two lists: each chat is still continued
     yield* continueTurnsAfterRestartWith({ stateDir });
     assert.strictEqual(dispatched.length, 1);
   }).pipe(provide({ threads: [{ ...cut, session }], dispatched }));
+});
+
+it.effect("an agent that was only waiting for its background command hears that it stopped", () => {
+  const { stateDir, paths, controller } = setup();
+  const processStartedAt = Date.now();
+  writeFileSync(
+    paths.statusFile,
+    JSON.stringify({
+      state: "done",
+      startedAt: iso(processStartedAt - 90_000),
+      updatedAt: iso(processStartedAt),
+      finishedAt: iso(processStartedAt),
+    }),
+  );
+  const idle = (id: string) =>
+    makeThread(
+      id,
+      { status: "ready", activeTurnId: null },
+      { turnId: TurnId.make(`turn-${id}`), state: "completed" },
+    );
+  const wroteSince = idle("wrote-since");
+  const threads = [
+    idle("waits"),
+    { ...idle("archived"), archivedAt: iso(processStartedAt) as never },
+    {
+      ...wroteSince,
+      latestTurn: { ...wroteSince.latestTurn!, requestedAt: iso(processStartedAt) },
+    },
+    makeThread(
+      "cut",
+      { status: "error", activeTurnId: null },
+      { turnId: TurnId.make("turn-cut"), state: "interrupted" },
+    ),
+  ];
+  const dispatched: OrchestrationCommand[] = [];
+  const background = ["waits", "archived", "wrote-since", "cut", "gone"];
+  const again = continueTurnsAfterSelfUpdateWith({ stateDir, controller, processStartedAt });
+  return Effect.gen(function* () {
+    const snapshot = () =>
+      writeTurnsSnapshot(
+        stateDir,
+        [{ threadId: "cut", turnId: "turn-cut" }],
+        processStartedAt - 3_000,
+        background,
+      );
+    yield* Effect.promise(snapshot);
+    yield* again;
+    assert.deepStrictEqual(
+      dispatched.map((command) =>
+        command.type === "thread.turn.start" ? [command.threadId, command.message.text] : null,
+      ),
+      [
+        ["cut", `${UNO_WORK_NOTE_PREFIX}${UPDATE_RESTART_NOTE_BODY}`],
+        ["waits", `${UNO_WORK_NOTE_PREFIX}${UPDATE_STOPPED_COMMANDS_NOTE_BODY}`],
+      ],
+    );
+    // Once per update.
+    yield* Effect.promise(snapshot);
+    yield* again;
+    assert.strictEqual(dispatched.length, 2);
+  }).pipe(provide({ threads, dispatched }));
 });
 
 it.effect("a restart that is not an update continues nothing", () => {

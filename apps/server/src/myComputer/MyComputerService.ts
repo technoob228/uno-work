@@ -18,7 +18,7 @@ import {
   type MyComputerTrustSettings,
   type MyComputerTrustState,
 } from "@t3tools/contracts";
-import { Context, Effect, Layer } from "effect";
+import { Cause, Context, Duration, Effect, Layer, Schedule } from "effect";
 
 import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -42,6 +42,10 @@ import { makeTrustStore, type TrustStore } from "./trust/trustStore.ts";
 /** The resolver's call (`trust/resolver.ts`): quiet, short, its whole answer. */
 const RESOLVER_TIMEOUT_MS = 15_000;
 const RESOLVER_OUTPUT_BYTES = 1024 * 1024;
+/** Startup is busy enough with probes and reconnecting chats. */
+const HELPER_UPDATE_INITIAL_DELAY = Duration.minutes(2);
+/** Periodic check so helpers update even when no agent opens a channel. */
+const HELPER_UPDATE_INTERVAL = Duration.minutes(30);
 
 export interface MyComputerShape {
   /** The plain core, for code that needs to tell its failures apart (chat import). */
@@ -217,6 +221,20 @@ const make = Effect.gen(function* () {
     },
   });
   yield* Effect.addFinalizer(() => Effect.sync(() => core.closeAll()));
+  const updateHelpersPass = Effect.tryPromise(() => core.updateHelpers()).pipe(
+    Effect.asVoid,
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.logWarning("my-computer: helper update sweep failed", {
+            cause: Cause.pretty(cause),
+          }),
+    ),
+  );
+  yield* Effect.sleep(HELPER_UPDATE_INITIAL_DELAY).pipe(
+    Effect.andThen(updateHelpersPass.pipe(Effect.repeat(Schedule.spaced(HELPER_UPDATE_INTERVAL)))),
+    Effect.forkScoped,
+  );
   return myComputerShape(core);
 });
 

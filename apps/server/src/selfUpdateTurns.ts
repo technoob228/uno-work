@@ -166,6 +166,8 @@ export function decideDeferredUpdate(input: {
 export interface TurnsSnapshot {
   readonly takenAt: string;
   readonly turns: ReadonlyArray<WorkingTurn>;
+  /** Chats whose agent had finished its turn and left a command running: it dies with the daemon. */
+  readonly background?: ReadonlyArray<string>;
 }
 
 /**
@@ -247,6 +249,29 @@ export function threadsToContinue(input: {
 }
 
 /**
+ * The chats to tell that the update stopped a command they had left running:
+ * otherwise the agent waits for it for good. Not the ones continued anyway,
+ * gone, at work again, or where somebody wrote after the stop.
+ */
+export function threadsWithStoppedCommands(input: {
+  readonly snapshot: TurnsSnapshot;
+  readonly threads: ReadonlyArray<TurnThreadView>;
+  readonly alreadyContinued: ReadonlySet<string>;
+}): ReadonlyArray<string> {
+  const taken = Date.parse(input.snapshot.takenAt);
+  const byId = new Map(input.threads.map((thread) => [thread.id, thread]));
+  const cutOff = new Set(input.snapshot.turns.map((turn) => turn.threadId));
+  return [...new Set(input.snapshot.background ?? [])].filter((threadId) => {
+    if (cutOff.has(threadId) || input.alreadyContinued.has(threadId)) return false;
+    const thread = byId.get(threadId);
+    if (!thread || thread.deletedAt || thread.archivedAt !== null) return false;
+    if (isWorking(thread.session)) return false;
+    const requested = Date.parse(thread.latestTurn?.requestedAt ?? "");
+    return !(Number.isFinite(requested) && requested > taken);
+  });
+}
+
+/**
  * The chats to continue after a clean restart: {@link threadsToContinue}, with
  * nothing when the daemon came back too late and without the chats continued
  * a moment ago. `continuedAt`: chat id → when it was last continued.
@@ -316,8 +341,12 @@ function parseTurnsSnapshot(raw: Record<string, unknown> | null): TurnsSnapshot 
   const takenAt = text(raw?.["takenAt"]);
   const turns = raw?.["turns"];
   if (!takenAt || !Array.isArray(turns)) return null;
+  const background = raw?.["background"];
   return {
     takenAt,
+    ...(Array.isArray(background)
+      ? { background: background.filter((id): id is string => typeof id === "string") }
+      : {}),
     turns: turns.flatMap((turn: unknown) => {
       if (typeof turn !== "object" || turn === null) return [];
       const record = turn as Record<string, unknown>;
@@ -331,10 +360,12 @@ export function writeTurnsSnapshot(
   stateDir: string,
   turns: ReadonlyArray<WorkingTurn>,
   now: number,
+  background: ReadonlyArray<string> = [],
 ): Promise<void> {
   return writeJson(stateDir, SNAPSHOT_FILE, {
     takenAt: new Date(now).toISOString(),
     turns,
+    ...(background.length > 0 ? { background } : {}),
   } satisfies TurnsSnapshot);
 }
 
