@@ -489,6 +489,72 @@ const checks = {
     const { body } = stand.requests.find(({ path }) => path.endsWith("/t_letter/steer"));
     is(body.question_id === "card_7", `answers ${body.question_id}`);
   },
+
+  /** What a model or another site wrote is only shown: nothing in it runs or leads anywhere. */
+  async foreignMarkup(scene) {
+    const { page, stand } = scene;
+    const { state } = stand;
+    const evil = "document.title='pwned';top.document.title='pwned'";
+    const inWords = `<img src="x" onerror="${evil}"><script>${evil}</script>`;
+    state.files["old-menu.html"] = ["text/html", `<title>x</title><h1>Old menu</h1>${inWords}`];
+    state.files["logo.svg"] = [
+      "image/svg+xml",
+      `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="40" onload="${evil}"><script>${evil}</script><text y="30">Logo</text></svg>`,
+    ];
+    const at = "/v1/artifacts/scout/files";
+    stand.setTask("t_vat", {
+      headline: `Ready ${inWords}`,
+      deliverables: [
+        { id: "h", kind: "file", title: `Old menu ${inWords}`, url: `${at}/old-menu.html` },
+        { id: "s", kind: "image", title: "Logo", url: `${at}/logo.svg` },
+      ],
+    });
+    state.detail = {
+      t_vat: { report_text: `# Report\n\n${inWords}\n\n[Press](javascript:${evil})\n\nThe end.` },
+    };
+    const clean = async (where) => {
+      await pause(400);
+      is((await page.title()) !== "pwned", `a script ran: ${where}`);
+      const hrefs = await panel(page).evaluate((aside) =>
+        [...aside.querySelectorAll("a[href]")].map((link) => link.getAttribute("href")),
+      );
+      is(!hrefs.some((href) => /^\s*javascript:/i.test(href)), `a script behind a link: ${where}`);
+    };
+    await openPanel(page);
+    await clean("list");
+    await id(page, "task-row-t_vat").click();
+    await id(page, "task-proof-image").waitFor();
+    await clean("card");
+    await picture(page, "foreign-markup");
+    await id(page, "task-proof-file").first().click();
+    const frame = panel(page).locator("iframe:visible").first();
+    await frame.waitFor();
+    is((await frame.getAttribute("sandbox")) === "", "a stored page without a full sandbox");
+    await clean("file");
+    await id(page, "result-task").click();
+    await id(page, "task-report").first().click();
+    await page.getByText("The end.").waitFor();
+    await clean("report");
+  },
+
+  /** Home shows the same tasks: a row leads to its card, a chip to the thing itself. */
+  async fromHome(scene) {
+    const { page } = scene;
+    const home = page.getByTestId("home-tasks");
+    const goHome = async () => {
+      await page.evaluate(() => void (location.hash = "#/"));
+      await home.waitFor();
+    };
+    await goHome();
+    await picture(page, "home");
+    await home.getByTestId("task-row-t_prices").click();
+    await id(page, "task-page").waitFor();
+    is((await words(page)).includes("The pricing page is ready"), "another card");
+    await goHome();
+    await home.getByTestId("task-chip-file").first().click();
+    await page.getByText("Almond croissant").first().waitFor();
+    is((await id(page, "result-task").count()) === 1, "no way to its task");
+  },
 };
 
 const SCENE = {

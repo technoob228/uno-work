@@ -111,7 +111,7 @@ const films = {
         runs_total: 1,
         runs: [opus()],
       });
-      stand.later(7_500, () => {
+      stand.later(4_500, () => {
         stand.setTask(task.id, {
           status: "done",
           live_snapshot: undefined,
@@ -296,7 +296,8 @@ const films = {
     });
     stand.script.push(() => "Got it. I'll ask the courier for the two prices and add them.");
     await openPanel(page, { press });
-    await pause(1_500);
+    // Within three seconds of a touch it would wait beside: the list is being used.
+    await pause(3_400);
     stand.setTask("t_zones", {
       status: "done",
       live_snapshot: undefined,
