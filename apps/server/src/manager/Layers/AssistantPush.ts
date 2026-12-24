@@ -61,6 +61,7 @@ import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/Projectio
 import { ManagerCapabilityTokenRepository } from "../../persistence/Services/ManagerCapabilityTokens.ts";
 import { ManagerConnectorPendingReplyRepository } from "../../persistence/Services/ManagerConnectorPendingReplies.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { ProviderService } from "../../provider/Services/ProviderService.ts";
 import { remoteComputersOption } from "../../remoteComputers/RemoteComputers.ts";
 import { readHandedIn } from "../../remoteComputers/handedRemote.ts";
 import {
@@ -197,6 +198,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const serverEnvironment = Option.getOrNull(yield* Effect.serviceOption(ServerEnvironment));
     const serverSettings = Option.getOrNull(yield* Effect.serviceOption(ServerSettingsService));
     const outsideThreads = Option.getOrNull(yield* Effect.serviceOption(OutsideThreads));
+    const providerService = Option.getOrNull(yield* Effect.serviceOption(ProviderService));
     const file = serverConfig === null ? null : pushStateFile(serverConfig.stateDir);
     const botHandedHost = makeBotHandedHost({ engine, projections });
     const lastBotPullAtRef = yield* Ref.make<number>(0);
@@ -250,6 +252,19 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const bots = yield* makeBotEvents({
       options,
       host: botHandedHost,
+      dispatch: engine.dispatch,
+      agentSince:
+        providerService === null
+          ? null
+          : (threadId) =>
+              providerService
+                .listSessions()
+                .pipe(
+                  Effect.map(
+                    (sessions) =>
+                      sessions.find((session) => session.threadId === threadId)?.createdAt ?? null,
+                  ),
+                ),
       projections,
       turnRepository,
       serverSettings,

@@ -8,15 +8,20 @@
  * @module manager/botEvents
  */
 import {
+  CommandId,
+  EventId,
   ThreadId,
   type OrchestrationThreadShell,
   type ProjectId,
   type ThreadHandler,
 } from "@t3tools/contracts";
 import { isPlanLimitText, pendingPlanResume } from "@t3tools/shared/planLimitRules";
+import { isRestartCutOffError } from "@t3tools/shared/turnErrorRetry";
 import { Clock, Duration, Effect, Option, PubSub, Ref, Stream } from "effect";
+import * as crypto from "node:crypto";
 
 import type { ServerEnvironmentShape } from "../environment/Services/ServerEnvironment.ts";
+import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
 import {
@@ -26,6 +31,7 @@ import {
   daemonComputerId,
   extractPendingApprovalRequest,
   extractPendingUserInputRequest,
+  lostRequests,
   postBotThreadEvent,
   resolvedRequestOf,
   type BotHandedFetchLike,
@@ -46,6 +52,12 @@ const ATTEMPTS_CAP = 512;
 const LIFECYCLE_MAX_ATTEMPTS = 3;
 /** A chat stopped by its plan's limit learns when it goes on a moment later (PlanResumeService). */
 const LIMIT_SETTLE_MS = 8_000;
+/**
+ * A chat cut off by a restart is sent on by the daemon itself, with a note that
+ * what it had asked is gone (selfUpdateTurnsRuntime): the bot does it only when
+ * that did not happen.
+ */
+const RESTART_SETTLE_MS = 90_000;
 
 export interface BotEventsOptions {
   readonly env?: NodeJS.ProcessEnv;
@@ -79,6 +91,9 @@ type BotShell = OrchestrationThreadShell & { readonly handler: BotHandler };
 export const makeBotEvents = (deps: {
   readonly options: BotEventsOptions | undefined;
   readonly host: BotHandedHost;
+  readonly dispatch: OrchestrationEngineShape["dispatch"];
+  /** When the agent of a chat that lives now was started, null when there is none. Absent in test wirings. */
+  readonly agentSince: ((threadId: ThreadId) => Effect.Effect<string | null>) | null;
   readonly projections: ProjectionSnapshotQueryShape;
   readonly turnRepository: ProjectionTurnRepositoryShape;
   readonly serverSettings: ServerSettingsShape | null;
@@ -97,6 +112,8 @@ export const makeBotEvents = (deps: {
     const dueRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const unreachedRef = yield* Ref.make<ReadonlySet<string>>(new Set());
     const unreachedNews = yield* PubSub.unbounded<ThreadId>();
+    /** Requests taken back here, each once. */
+    const dropped = new Set<string>();
 
     const identity = Effect.gen(function* () {
       const environmentId =
@@ -329,6 +346,41 @@ export const makeBotEvents = (deps: {
         }
       });
 
+    /** What an agent asked before a restart took it: no answer can reach it, so it is taken back. */
+    const dropLost = (threadId: ThreadId, nowMs: number) =>
+      Effect.gen(function* () {
+        if (deps.agentSince === null) return false;
+        const lost = lostRequests(
+          (yield* activitiesOf(threadId)) ?? [],
+          yield* deps.agentSince(threadId),
+        ).filter((request) => !dropped.has(request.requestId));
+        for (const request of lost) dropped.add(request.requestId);
+        const createdAt = new Date(nowMs).toISOString();
+        yield* Effect.forEach(lost, ({ requestId, kind }) =>
+          deps
+            .dispatch({
+              type: "thread.activity.append",
+              commandId: CommandId.make(`bot-handed:lost:${requestId}`),
+              threadId,
+              activity: {
+                id: EventId.make(crypto.randomUUID()),
+                tone: "info",
+                kind: kind === "approval" ? "approval.resolved" : "user-input.resolved",
+                summary: "Uno Work restarted, the question is gone",
+                payload: {
+                  requestId,
+                  ...(kind === "approval" ? { decision: "cancel" } : { answers: {} }),
+                },
+                turnId: null,
+                createdAt,
+              },
+              createdAt,
+            })
+            .pipe(Effect.ignore),
+        );
+        return lost.length > 0;
+      });
+
     /** One look at a chat a bot leads: what is new there goes to the bot, once. */
     const lookAt = (input: {
       readonly shell: BotShell;
@@ -341,6 +393,18 @@ export const makeBotEvents = (deps: {
         const { shell, settled, since, nowMs } = input;
         const { verdict } = settled;
         const { turn } = verdict;
+        const { session } = shell;
+        if (isRestartCutOffError(session?.lastError)) {
+          const sentOnBy = Date.parse(session?.updatedAt ?? "") + RESTART_SETTLE_MS;
+          if (nowMs < sentOnBy) {
+            yield* lookAgainAt(shell.id, sentOnBy);
+            return;
+          }
+        }
+        if (verdict.status === "needs_user" && (yield* dropLost(shell.id, nowMs))) {
+          yield* lookAgainAt(shell.id, nowMs);
+          return;
+        }
         // Claude Code ends such a turn well, with the limit as its answer; Codex with an error.
         const limitLine =
           verdict.status === "completed" || verdict.status === "error"

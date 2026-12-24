@@ -46,6 +46,7 @@ import { Data, Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
 import { deriveAgentThreadStatus } from "../agentThreads/logic.ts";
+import { isAskCardRequest } from "../assistants/askCards.ts";
 import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
 import { redactOnboardingText } from "../onboarding/secretRedactor.ts";
@@ -116,50 +117,76 @@ const requestIdOfPayload = (payload: unknown): string | null => {
   return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
 };
 
+type RequestActivity = Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">;
+
+const REQUEST_KINDS = {
+  approval: {
+    asked: "approval.requested",
+    answered: "approval.resolved",
+    failed: "provider.approval.respond.failed",
+  },
+  question: {
+    asked: "user-input.requested",
+    answered: "user-input.resolved",
+    failed: "provider.user-input.respond.failed",
+  },
+} as const;
+
+/** The answer had nowhere to go: the agent that asked is gone, and so is what it asked. */
+const AGENT_GONE = /(?:stale|unknown) pending|no active provider session/i;
+
+function openRequests<A extends RequestActivity>(
+  activities: ReadonlyArray<A>,
+  kind: keyof typeof REQUEST_KINDS,
+): ReadonlyArray<A> {
+  const { asked, answered, failed } = REQUEST_KINDS[kind];
+  const over = new Set<string>();
+  for (const activity of activities) {
+    if (activity.kind !== answered && activity.kind !== failed) continue;
+    const id = requestIdOfPayload(activity.payload);
+    if (id === null) continue;
+    const detail = asRecord(activity.payload)?.["detail"];
+    if (activity.kind === answered || AGENT_GONE.test(typeof detail === "string" ? detail : "")) {
+      over.add(id);
+    }
+  }
+  return activities.filter((activity) => {
+    if (activity.kind !== asked) return false;
+    const id = requestIdOfPayload(activity.payload);
+    return id === null || !over.has(id);
+  });
+}
+
 /**
  * Unresolved `user-input.requested` activities (oldest-to-newest order).
  */
-export function activeUserInputActivities(
-  activities: ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">>,
-): ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">> {
-  const resolvedIds = new Set<string>();
-  for (const activity of activities) {
-    if (activity.kind === "user-input.resolved") {
-      const id = requestIdOfPayload(activity.payload);
-      if (id !== null) resolvedIds.add(id);
-    }
-  }
-  const active: Array<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">> = [];
-  for (const activity of activities) {
-    if (activity.kind !== "user-input.requested") continue;
-    const id = requestIdOfPayload(activity.payload);
-    if (id !== null && resolvedIds.has(id)) continue;
-    active.push(activity);
-  }
-  return active;
-}
+export const activeUserInputActivities = <A extends RequestActivity>(
+  activities: ReadonlyArray<A>,
+): ReadonlyArray<A> => openRequests(activities, "question");
 
 /**
  * Unresolved `approval.requested` activities.
  */
-export function activeApprovalActivities(
-  activities: ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">>,
-): ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">> {
-  const resolvedIds = new Set<string>();
-  for (const activity of activities) {
-    if (activity.kind === "approval.resolved") {
-      const id = requestIdOfPayload(activity.payload);
-      if (id !== null) resolvedIds.add(id);
-    }
-  }
-  const active: Array<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">> = [];
-  for (const activity of activities) {
-    if (activity.kind !== "approval.requested") continue;
-    const id = requestIdOfPayload(activity.payload);
-    if (id !== null && resolvedIds.has(id)) continue;
-    active.push(activity);
-  }
-  return active;
+export const activeApprovalActivities = <A extends RequestActivity>(
+  activities: ReadonlyArray<A>,
+): ReadonlyArray<A> => openRequests(activities, "approval");
+
+/**
+ * Open requests nobody waits for any more: a restart took the agent that asked
+ * (`agentSince`: when the one that lives now was started, null when there is
+ * none). A question card of the daemon itself outlives a restart.
+ */
+export function lostRequests(
+  activities: ReadonlyArray<RequestActivity & { readonly createdAt: string }>,
+  agentSince: string | null,
+): ReadonlyArray<{ readonly requestId: string; readonly kind: keyof typeof REQUEST_KINDS }> {
+  return (["approval", "question"] as const).flatMap((kind) =>
+    openRequests(activities, kind).flatMap((activity) => {
+      const requestId = requestIdOfPayload(activity.payload);
+      if (requestId === null || isAskCardRequest(requestId)) return [];
+      return agentSince === null || activity.createdAt < agentSince ? [{ requestId, kind }] : [];
+    }),
+  );
 }
 
 // ── Several questions in one request ────────────────────────────────────
@@ -309,11 +336,14 @@ export function resolvedRequestOf(
       activity.kind === (kind === "approval" ? "approval.resolved" : "user-input.resolved") &&
       requestIdOfPayload(activity.payload) === requestId,
   );
+  // "cancel": the step was stopped, nobody answered the request itself.
   const decision = kind === "approval" ? asRecord(answer?.payload)?.["decision"] : undefined;
   return {
     request_id: requestId,
     kind,
-    ...(typeof decision === "string" ? { decision: decision.slice(0, 40) } : {}),
+    ...(typeof decision === "string" && decision !== "cancel"
+      ? { decision: decision.slice(0, 40) }
+      : {}),
   };
 }
 

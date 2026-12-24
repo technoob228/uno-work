@@ -1,4 +1,4 @@
-import type { OrchestrationEvent } from "@t3tools/contracts";
+import { ThreadId, type OrchestrationEvent } from "@t3tools/contracts";
 import { Effect, Layer, Option, PubSub, Stream } from "effect";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ServerConfig, type ServerConfigShape } from "../config.ts";
+import { AssistantPushService } from "../manager/Services/AssistantPush.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { makeInboxService } from "./InboxService.ts";
@@ -27,6 +28,13 @@ const run = <A>(
     service: Effect.Success<ReturnType<typeof makeInboxService>>,
     publish: (event: OrchestrationEvent) => Promise<void>,
   ) => Promise<A>,
+  bot?: {
+    /** A bot leads the chat and shows the person what it asks. */
+    leads: boolean;
+    readonly shell: Record<string, unknown>;
+    /** Its bot could not be told. */
+    readonly unreached: PubSub.PubSub<ThreadId>;
+  },
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -45,6 +53,7 @@ const run = <A>(
                     Option.some({
                       title: "Landing page for the bakery",
                       archivedAt: null,
+                      ...bot?.shell,
                     } as never),
                   ),
                 getThreadDetailById: () =>
@@ -54,6 +63,13 @@ const run = <A>(
                     } as never),
                   ),
               }),
+              bot === undefined
+                ? Layer.empty
+                : Layer.mock(AssistantPushService)({
+                    reportsOutcomeOf: () => Effect.succeed(false),
+                    botAsksFor: () => Effect.sync(() => bot.leads),
+                    botUnreached: Stream.fromPubSub(bot.unreached),
+                  }),
             ),
           ),
         );
@@ -167,5 +183,65 @@ describe("InboxService", () => {
       snapshot = await Effect.runPromise(service.snapshot);
       expect(snapshot.unread).toBe(0);
     });
+  });
+
+  it("is quiet about a chat a bot leads, and asks itself when the bot can't be told", async () => {
+    const unreached = await Effect.runPromise(PubSub.unbounded<ThreadId>());
+    const bot = { leads: false, shell: { hasPendingApprovals: true }, unreached };
+    const asksToRun = (requestId: string) =>
+      event("thread.activity-appended", {
+        threadId: "t1",
+        activity: {
+          id: `act-${requestId}`,
+          kind: "approval.requested",
+          summary: "Command approval requested",
+          payload: { requestId, requestKind: "command", detail: "npm run deploy" },
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      });
+    const handler = { kind: "bot", botId: "bot-1", threadId: "bot:bot-1" };
+    await run(async (service, publish) => {
+      const unread = async () => (await Effect.runPromise(service.snapshot)).unread;
+      await publish(asksToRun("apr-1"));
+      expect(await unread()).toBe(1);
+
+      // Handed to the bot: what it asked is shown there, its item is no news any more.
+      bot.leads = true;
+      await publish(
+        event("thread.handler-changed", { threadId: "t1", handler, previousHandler: null }),
+      );
+      expect(await unread()).toBe(0);
+      await publish(asksToRun("apr-2"));
+      await publish(event("thread.person-called", { threadId: "t1", reason: "Pick a plan" }));
+      await publish(
+        event("thread.session-set", {
+          threadId: "t1",
+          session: { status: "error", activeTurnId: null, lastError: "Broke off" },
+        }),
+      );
+      expect(await unread()).toBe(0);
+
+      // The bot can't be told of it: nothing that waits for the person is lost.
+      bot.leads = false;
+      await Effect.runPromise(PubSub.publish(unreached, ThreadId.make("t1")));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(await unread()).toBe(1);
+      expect((await Effect.runPromise(service.snapshot)).items[0]).toMatchObject({
+        kind: "agent.approval",
+        readAt: null,
+        open: { kind: "thread", threadId: "t1" },
+      });
+
+      // Read there, then given back to the person: it asks again.
+      await Effect.runPromise(service.update({ action: "readAll" }));
+      await publish(
+        event("thread.handler-changed", {
+          threadId: "t1",
+          handler: null,
+          previousHandler: handler,
+        }),
+      );
+      expect(await unread()).toBe(1);
+    }, bot);
   });
 });
