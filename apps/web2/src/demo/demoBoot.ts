@@ -15,6 +15,7 @@ import {
   type ProjectComputer,
   type RuntimeMode,
   type ServerSettingsPatch,
+  type UnoTranscribeStreamEvent,
 } from "@t3tools/contracts";
 import { assistantOwnRuntimeMode } from "@t3tools/shared/assistantPreset";
 import { pendingPlanResume } from "@t3tools/shared/planLimitRules";
@@ -23,6 +24,7 @@ import { HttpResponse, delay, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
 
 import { serviceWorkerContainer } from "../lib/serviceWorkerAccess";
+import { answerDictationRpc, startDemoDictation } from "./demoDictation";
 import { BrowserWsRpcHarness, type NormalizedWsRpcRequestBody } from "./rpcHarness";
 import { demoHooks } from "./demoFlag";
 import { deployApprovalHandlers } from "./deployApprovalsDemo";
@@ -339,6 +341,8 @@ function resolveUnary(machine: DemoMachine, body: NormalizedWsRpcRequestBody): u
     const vaultAnswer = answerVaultRpc(machine.environmentId, String(tag), body);
     if (vaultAnswer !== undefined) return vaultAnswer;
   }
+  const dictationAnswer = answerDictationRpc(String(tag), body, hearIn(machine));
+  if (dictationAnswer !== undefined) return dictationAnswer;
   // A cloud chat asks to start a chat on the MacBook (chatRequestsDemo.ts).
   if (DEMO_ASSIST && machine.key === "mac") {
     const requestAnswer = answerChatRequestsRpc(String(tag), body, {
@@ -512,6 +516,11 @@ function demoSourceControlHosts() {
   }));
 }
 
+const hearIn = (machine: DemoMachine) => (event: UnoTranscribeStreamEvent) =>
+  harnesses
+    .get(machine.environmentId)
+    ?.emitStreamValue(WS_METHODS.unoTranscribeStreamSession, event);
+
 function initialStream(machine: DemoMachine, request: NormalizedWsRpcRequestBody) {
   const live = demoBrowserLiveInitial(machine, request, (method, value) =>
     harnesses.get(machine.environmentId)?.emitStreamValue(method, value),
@@ -536,6 +545,8 @@ function initialStream(machine: DemoMachine, request: NormalizedWsRpcRequestBody
       return [{ version: 1, type: "snapshot", config: serverConfigFor(machine) }];
     case WS_METHODS.subscribeInbox:
       return [inboxSnapshotFor(machine)];
+    case WS_METHODS.unoTranscribeStreamSession:
+      return startDemoDictation(hearIn(machine));
     case ORCHESTRATION_WS_METHODS.subscribeShell:
       return [{ kind: "snapshot", snapshot: toShellSnapshot(model as never) }];
     case ORCHESTRATION_WS_METHODS.subscribeThread: {

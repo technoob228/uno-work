@@ -24,7 +24,6 @@ const service = vi.hoisted(() => ({
   lost: new Set<string>(),
   record: vi.fn(async (_botId: string, _items: ReadonlyArray<Record<string, unknown>>) => ({})),
 }));
-const voice = vi.hoisted(() => ({ clips: [] as Array<Record<string, unknown>> }));
 vi.mock("../../uno2/fluidBotsClient", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getSharedFluidBotsClient: () => ({
@@ -40,13 +39,6 @@ vi.mock("../../uno2/fluidBotsClient", async (importOriginal) => ({
 vi.mock("../../localApi", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   readLocalApi: () => ({ server: {} }),
-}));
-vi.mock("./quickBarVoice", () => ({
-  // A phrase said aloud: its clip goes out once, with the first message.
-  takeQuickBarVoice: () => {
-    const clips = voice.clips.splice(0);
-    return async () => clips.splice(0);
-  },
 }));
 vi.mock("./jarvisContract", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -65,6 +57,7 @@ vi.mock("./jarvisContract", async (importOriginal) => ({
   },
 }));
 
+const { useVoiceRecordingStore } = await import("../../mediaCapture/voiceRecordingStore");
 const { useSummonTurn } = await import("./useSummonTurn");
 const { forgetUnsentQuickTurn } = await import("./quickBarUnsent");
 
@@ -124,7 +117,6 @@ beforeEach(() => {
   service.taken.length = 0;
   service.lost.clear();
   service.record.mockClear();
-  voice.clips.length = 0;
   forgetUnsentQuickTurn();
   draft = "";
   statusError = null;
@@ -158,22 +150,18 @@ describe("the same words sent again from the quick bar", () => {
     expect(service.taken[0]!.sentId).toEqual(expect.any(String));
   });
 
-  it("said aloud: the clip goes with them the second time as well", async () => {
-    voice.clips.push({
-      name: "Dictation",
-      durationMs: 2_000,
-      startedAtIso: "",
-      localPath: "/home/me/clip.webm",
-      driveKey: null,
-      shareUrl: null,
-    });
-    service.lost.add("uno");
+  it("said aloud: only the words go, a recording lying around is not attached", async () => {
+    const clip = { name: "Dictation", localPath: "/home/me/clip.webm", driveKey: null };
+    useVoiceRecordingStore.setState({ items: { "quick-bar": [clip as never] } });
     draft = "Pay the invoice";
     await enter({ forceBotDirect: true });
-    service.lost.clear();
-    await enter({ forceBotDirect: true });
-    expect(service.taken[0]!.text).toContain("clip.webm");
-    expect(service.taken[1]).toEqual(service.taken[0]);
+    draft = "Pay the rent";
+    await enter();
+    expect(service.taken.map((message) => message.text)).toEqual([
+      "Pay the invoice",
+      "Pay the rent",
+    ]);
+    useVoiceRecordingStore.setState({ items: {} });
   });
 
   it("changed words, other files or a new turn are a new message", async () => {

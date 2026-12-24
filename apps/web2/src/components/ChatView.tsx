@@ -201,6 +201,7 @@ import { appendRecordingToPrompt } from "../screenRecording/recordingLogic";
 import { recordingReadiness } from "../screenRecording/pipeline";
 import { useScreenRecordingStore } from "../screenRecording/recordingStore";
 import { appendVoiceRecordingsToPrompt } from "../mediaCapture/voiceRecording";
+import { saveVoiceMessage } from "../mediaCapture/heldVoice";
 import { useVoiceRecordingStore } from "../mediaCapture/voiceRecordingStore";
 import { useComposerQuotesStore } from "../composerQuotesStore";
 import { appendQuotesToPrompt, extractQuotes, quoteSummary } from "../lib/chatQuotes";
@@ -3423,7 +3424,15 @@ export default function ChatView(props: ChatViewProps) {
     const composerRecording = queued
       ? null
       : (useScreenRecordingStore.getState().items[activeThread.id] ?? null);
-    // Raw voice audio clips waiting for this message.
+    // Speech with no words, sent as it is: from here on it is a saved clip like the others.
+    if (!queued) {
+      saveVoiceMessage(activeThread.id, promptForSend, {
+        threadKey: activeThread.id,
+        environmentId,
+        projectCwd: gitCwd,
+      });
+    }
+    // Voice recordings the person saved for this message.
     const composerVoiceClips = queued
       ? []
       : (useVoiceRecordingStore.getState().items[activeThread.id] ?? []);

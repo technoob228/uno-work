@@ -8,6 +8,7 @@ import { useComposerDropStore } from "./components/chat/chatDrop";
 import { useComposerFileHandoffStore } from "./components/computer/composerFileHandoffStore";
 import { useBotBoxFiles } from "./components/uno2/botBoxFiles";
 import { useComposerDraftStore } from "./composerDraftStore";
+import { isUnheard, useHeldVoice } from "./mediaCapture/heldVoice";
 import { useVoiceRecordingStore } from "./mediaCapture/voiceRecordingStore";
 import { hasActiveProjectUpload } from "./projectUploadJobs";
 import { guardReload, reloadLosesWork } from "./reloadHold";
@@ -25,6 +26,10 @@ const holdsAny = (byKey: Readonly<Record<string, unknown>>) => Object.keys(byKey
 guardReload(isCapturing);
 guardReload(() =>
   Object.values(useVoiceRecordingStore.getState().items).some((clips) => clips.length > 0),
+);
+// Speech that never became words is only here. (A dictation's spare recording isn't a reason.)
+guardReload(() =>
+  Object.values(useHeldVoice.getState().boxes).some((held) => held.some(isUnheard)),
 );
 guardReload(() => {
   const { saved, texts } = useBotBoxFiles.getState();
