@@ -115,6 +115,14 @@ export function taskOfTab(tab: PreviewFile, tasks: readonly BotTask[]): BotTask 
   );
 }
 
+/** The tab shows a task's report, wherever the report is kept. */
+export function isReportTab(tab: PreviewFile, tasks: readonly BotTask[]): boolean {
+  if (reportPlaceOf(tab)) return true;
+  const task = taskOfTab(tab, tasks);
+  const report = task ? reportSource(task) : null;
+  return report !== null && report.type !== "text" && keyOf(report) === keyOfTab(tab);
+}
+
 /**
  * What goes along with a message written about a task's card, its report or
  * something it made. `undefined`: the tab is something else, others know it.

@@ -66,7 +66,12 @@ describe("panelOpenStep: what the bot opens by itself", () => {
     expect(step({ onTop: "report", unsaved: true, writing: true, keyMs: NOW })).toBe("front");
   });
 
-  it("a closed panel goes by its own rule", () => {
-    expect(step({ panelOpen: false, unsaved: true, writing: true, keyMs: NOW })).toBe("front");
+  it("a closed panel doesn't open under the hands of the one who writes", () => {
+    expect(step({ panelOpen: false })).toBe("front");
+    expect(step({ panelOpen: false, writing: true, keyMs: NOW - 1_000 })).toBe("later");
+    // The words are left alone: nothing to disturb any more.
+    expect(step({ panelOpen: false, writing: true, keyMs: NOW - WRITING_MS })).toBe("front");
+    // What was read there isn't on the screen.
+    expect(step({ panelOpen: false, touchMs: NOW - 1_000 })).toBe("front");
   });
 });

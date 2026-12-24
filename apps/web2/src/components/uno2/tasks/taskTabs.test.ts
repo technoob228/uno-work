@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { BotDoc, BotTask } from "../../../uno2/types";
 import { makeAppFile, makeBotDocFile } from "../../preview/PreviewPaneContext";
 import {
+  isReportTab,
   isTaskResultTab,
   pageTab,
   reportPlaceOf,
@@ -113,6 +114,22 @@ describe("taskOfTab: whose result is on screen", () => {
       of({ id: "/home/a.md", name: "a.md", kind: "md", content: "", path: "/home/a.md" }),
     ).toBe(null);
   });
+});
+
+it("a report is one wherever it is kept, a file of the same task isn't", () => {
+  const at = "2026-12-24T18:00:00Z";
+  const site = { id: "s", kind: "site", title: "Preview", url: SITE } as const;
+  const byDoc = task("a", {
+    report: { title: "R", doc_id: "d1", updated_at: at },
+    deliverables: [site],
+  });
+  const byPage = task("b", { report: { title: "R", url: `${SITE}/report`, updated_at: at } });
+  const tasks = [byDoc, byPage];
+  expect(isReportTab(doc("d1"), tasks)).toBe(true);
+  expect(isReportTab(pageTab(`${SITE}/report`, "R"), tasks)).toBe(true);
+  expect(isReportTab(reportTab({ botId: "scout", taskId: "gone" }, "R"), tasks)).toBe(true);
+  expect(isReportTab(pageTab(SITE, "Preview"), tasks)).toBe(false);
+  expect(isReportTab(doc("d2"), tasks)).toBe(false);
 });
 
 describe("taskTabContext: what the bot is told", () => {

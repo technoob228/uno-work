@@ -1,7 +1,8 @@
 /**
  * The bot wants to show something on the right by itself. Does it come to the
  * front, or wait beside as one more tab? It never takes the place of what the
- * person writes in or reads right now.
+ * person writes in or reads right now, and never opens the panel under their
+ * hands: that would move the words they are writing.
  *
  * @module uno2/panelOpen.logic
  */
@@ -32,15 +33,20 @@ export interface PanelOpenMoment {
   readonly askedMs: number | null;
 }
 
-export type PanelOpenStep = "front" | "beside";
+export type PanelOpenStep =
+  | "front"
+  | "beside"
+  /** The panel is closed and the person writes: when the words are sent, or left alone. */
+  | "later";
 
 export function panelOpenStep(moment: PanelOpenMoment): PanelOpenStep {
   const { nowMs, onTop, keyMs, touchMs, askedMs } = moment;
-  // Closed: the panel has its own rule (closed by the person, it stays closed).
-  if (!moment.panelOpen || onTop === moment.wanted) return "front";
   const within = (atMs: number | null, ms: number) => atMs !== null && nowMs - atMs < ms;
-  if (moment.unsaved) return "beside";
-  if (moment.writing && within(keyMs, WRITING_MS)) return "beside";
+  const writing = moment.writing && within(keyMs, WRITING_MS);
+  // Closed by the person it stays closed: that is the panel's own rule, not this one's.
+  if (!moment.panelOpen) return writing ? "later" : "front";
+  if (onTop === moment.wanted) return "front";
+  if (moment.unsaved || writing) return "beside";
   if (onTop === null) return within(touchMs, GLANCE_MS) ? "beside" : "front";
   if (!within(touchMs, READING_MS)) return "front";
   // Asked after the last touch: they are waiting for it, not reading.

@@ -10,6 +10,7 @@ import {
   rowLine,
   rowMakers,
   rowModel,
+  sameWords,
   streamSummary,
   workMark,
   workStreams,
@@ -336,6 +337,11 @@ describe("one card", () => {
       rest: "All 14 prices match.",
     });
     expect(words("The page is ready. It has 14 prices.").lead).toBe("The page is ready.");
+  });
+
+  it("knows the same words by their letters", () => {
+    expect(sameWords("Nothing to compare it with", "**Nothing** to compare it with.")).toBe(true);
+    expect(sameWords("Nothing to compare", "Nothing to compare it with")).toBe(false);
   });
 
   it("names whose go it was when several tasks stand together", () => {

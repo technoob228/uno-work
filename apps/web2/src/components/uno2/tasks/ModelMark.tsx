@@ -102,3 +102,27 @@ export function ModelMark(props: {
     </span>
   );
 }
+
+/** Whose models work on several tasks at once: small pictures over each other, nothing if unknown. */
+export function MakerStack(props: { readonly makers: readonly (ModelMaker | null)[] }) {
+  const known = [...new Set(props.makers)].filter((maker) => maker !== null).slice(0, 3);
+  if (known.length === 0) return null;
+  return (
+    <span aria-hidden className="inline-flex shrink-0">
+      {known.map((maker, index) => {
+        const Logo = MAKER_ICON[maker];
+        return (
+          <span
+            key={maker}
+            className={cn(
+              "grid size-4.5 place-items-center rounded-full border border-border bg-card",
+              index > 0 && "-ml-1.5",
+            )}
+          >
+            <Logo className="size-2.5" />
+          </span>
+        );
+      })}
+    </span>
+  );
+}

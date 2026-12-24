@@ -229,6 +229,30 @@ describe("Tasks is the first tab", () => {
   });
 });
 
+describe("tasks in the chat", () => {
+  it("one is a line that opens its card on the right", async () => {
+    messages = [said(1, { text: "On it", task_ids: ["prices"] })];
+    await render(<App />);
+    const line = byId("task-link-prices");
+    await expect.element(line).toHaveTextContent("Pricing pageThe pricing page is ready");
+    await line.click();
+    await expect.poll(() => shown("task-page")?.textContent).toContain("The pricing page is ready");
+  });
+
+  it("several of one message are one line too; it opens the list", async () => {
+    tasks = [PRICES, task("photos", { title: "Menu photos" }), task("zones", { title: "Zones" })];
+    messages = [said(1, { text: "On it", task_ids: ["prices", "photos", "zones"] })];
+    await render(<App />);
+    const line = byId("task-links-all");
+    await expect.element(line).toHaveTextContent("3 tasks");
+    await expect.element(line).toHaveTextContent("Pricing page, Menu photos, Zones");
+    await expect.element(line).toHaveTextContent("2 working · 1 ready");
+    expect(document.querySelector('[data-testid^="task-link-"]')).toBeNull();
+    await line.click();
+    await expect.element(byId("task-row-photos")).toBeVisible();
+  });
+});
+
 describe("what needs the person", () => {
   it("eight tasks behind one Allow are one row; one press sends its card once", async () => {
     tasks = Array.from({ length: 8 }, (_, index) =>
@@ -323,6 +347,20 @@ describe("what the bot opens by itself", () => {
     await lookAgain();
     await expect.element(page.getByText("Apple pie")).toBeVisible();
     expect(document.querySelector('[data-testid="panel-news"]')).toBeNull();
+  });
+
+  it("doesn't open a closed panel under the hands of the person who writes", async () => {
+    await render(<App />);
+    const box = byId("bot-message-input");
+    await userEvent.type(box, "And what about");
+    messages = [...messages, opens(2)];
+    await lookAgain();
+    await expect.element(page.getByText("Look at the prices")).toBeVisible();
+    await new Promise((done) => setTimeout(done, 1_200));
+    expect(document.querySelector("aside")!.getAttribute("aria-hidden")).toBe("true");
+    // The words are sent: now it can come.
+    await userEvent.type(box, " the flowers{Enter}");
+    await expect.element(page.getByText("Apple pie")).toBeVisible();
   });
 
   it("waits beside while the person writes, with a word about it", async () => {

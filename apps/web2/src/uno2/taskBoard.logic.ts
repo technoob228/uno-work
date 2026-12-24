@@ -266,6 +266,9 @@ const plain = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+/** The same words, whatever stands between and after them. */
+export const sameWords = (a: string, b: string): boolean => plain(a) === plain(b);
+
 /** The words of a finished task: the headline, and the rest only if it adds something. */
 export function cardWords(group: TaskAppGroup): CardWords {
   const text = group.outcome.text?.trim() ?? "";
@@ -279,7 +282,7 @@ export function cardWords(group: TaskAppGroup): CardWords {
   const repeats =
     plain(headline).startsWith(plain(lead)) || plain(lead).startsWith(plain(headline));
   const more = lead && repeats ? rest : text;
-  return { lead: headline, rest: more && plain(more) !== plain(headline) ? more : null };
+  return { lead: headline, rest: more && !sameWords(more, headline) ? more : null };
 }
 
 /** The goes of a task, or of every part of a parallel job. */

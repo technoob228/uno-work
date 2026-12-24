@@ -1,17 +1,20 @@
 /**
- * A task inside the conversation: one quiet line, while it runs and when it
- * ends. A press opens its card in the right panel, where the result, the files
- * and the report are. The executor's own report isn't printed in the
- * conversation: in the chat only the bot speaks.
+ * Tasks inside the conversation: one quiet line, while they run and when they
+ * end, however many a message started. A press opens the card (of several, the
+ * list) in the right panel, where the results, the files and the reports are.
+ * The executor's own report isn't printed in the conversation: in the chat only
+ * the bot speaks.
  *
  * @module components/uno2/TaskReport
  */
 import { ChevronRightIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
+import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { groupKey, groupLabel, type TaskAppGroup, taskOutcome } from "../../uno2/taskApp.logic";
-import { rowLine, workMark } from "../../uno2/taskBoard.logic";
+import { rowLine, rowMakers, streamSummary, workMark } from "../../uno2/taskBoard.logic";
 import type { BotMessage } from "../../uno2/types";
-import { WorkDot } from "./tasks/ModelMark";
+import { MakerStack, WorkDot } from "./tasks/ModelMark";
 
 export interface ChatTasks {
   /** The row this task is in: a repeated try leads to the newest one. */
@@ -90,6 +93,29 @@ function lineWords(group: TaskAppGroup): string {
   return (over ? rowLine(group) : null) ?? groupLabel(group, Boolean(group.task.closed_at));
 }
 
+function QuietLine(props: {
+  readonly testId: string;
+  readonly title: string;
+  readonly state?: string;
+  readonly onPress: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={props.onPress}
+      data-testid={props.testId}
+      data-state={props.state}
+      title={props.title}
+      // ui-primitives-ok: a line of the chat that opens the panel, not a button with its own look
+      className="group -mx-1.5 flex max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+    >
+      {props.children}
+      <ChevronRightIcon className="size-3 shrink-0 opacity-60" />
+    </button>
+  );
+}
+
 /**
  * One quiet line about a task: its name and what came of it. The work itself is
  * on the right: a press opens its card there.
@@ -102,22 +128,37 @@ function TaskLine(props: {
   const { group } = props;
   const { task, title, outcome } = group;
   return (
-    <button
-      type="button"
-      onClick={() => props.onOpen(task.id)}
-      data-testid={props.testId}
-      data-state={outcome.state}
+    <QuietLine
+      testId={props.testId}
       title="Open the task on the right"
-      // ui-primitives-ok: a line of the chat that opens the task, not a button with its own look
-      className="group -mx-1.5 flex max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+      state={outcome.state}
+      onPress={() => props.onOpen(task.id)}
     >
       <WorkDot mark={workMark(group)} />
       <span className="max-w-[60%] shrink-0 truncate text-foreground/80 group-hover:text-foreground">
         {title}
       </span>
       <span className="min-w-0 truncate">{lineWords(group)}</span>
-      <ChevronRightIcon className="size-3 shrink-0 opacity-60" />
-    </button>
+    </QuietLine>
+  );
+}
+
+/** Several tasks of one message: whose models, how many, which, how they stand. */
+function TasksLine(props: { readonly groups: readonly TaskAppGroup[] }) {
+  const { groups } = props;
+  return (
+    <QuietLine
+      testId="task-links-all"
+      title="Open the tasks on the right"
+      onPress={() => useBotReviewPanelStore.getState().openReview()}
+    >
+      <MakerStack makers={groups.flatMap(rowMakers)} />
+      <span className="shrink-0 text-foreground/80 group-hover:text-foreground">
+        {groups.length} tasks
+      </span>
+      <span className="min-w-0 truncate">{groups.map(({ title }) => title).join(", ")}</span>
+      <span className="shrink-0">{streamSummary(groups)}</span>
+    </QuietLine>
   );
 }
 
@@ -126,17 +167,15 @@ export function TaskLinks(props: {
   readonly groups: readonly TaskAppGroup[];
   readonly onOpen: (taskId: string) => void;
 }) {
-  if (props.groups.length === 0) return null;
+  const [first, ...others] = props.groups;
+  if (!first) return null;
   return (
     <div className="mt-2 flex min-w-0 flex-col items-start">
-      {props.groups.map((group) => (
-        <TaskLine
-          key={groupKey(group)}
-          group={group}
-          testId={`task-link-${group.task.id}`}
-          onOpen={props.onOpen}
-        />
-      ))}
+      {others.length > 0 ? (
+        <TasksLine groups={props.groups} />
+      ) : (
+        <TaskLine group={first} testId={`task-link-${first.task.id}`} onOpen={props.onOpen} />
+      )}
     </div>
   );
 }
