@@ -63,6 +63,15 @@ function world(over: Partial<HandOverDeps> = {}) {
 }
 
 describe("handing chats over", () => {
+  it("a chat named by an address: the bot quotes the name, not a link", async () => {
+    const { createTask, go } = world();
+    await go([bot("shop", [chat("pr", { title: "Review https://git.example.com/shop/pull/12" })])]);
+    expect(createTask.mock.calls[0]![1]).toMatchObject({
+      title: "Review git.example.com/shop/pull/12",
+      attached_thread: { title: "Review git.example.com/shop/pull/12" },
+    });
+  });
+
   it("each chat gets a task and its bot; then the bot says what it needs, once", async () => {
     const { said, createTask, setHandler, go } = world();
     const result = await go([

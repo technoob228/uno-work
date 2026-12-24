@@ -153,6 +153,8 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
       away.push(chat);
       return null;
     }
+    // The bot says it in quotes: an address in it would become a link of its own.
+    const title = chat.title.replace(/https?:\/\//gi, "");
     const attached: BotTaskAttachedThread & Pick<PickupWords, "lang"> & {
       readonly pickup_id: string;
     } = {
@@ -160,7 +162,7 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
       ...(chat.boxId !== undefined ? { box_id: chat.boxId } : {}),
       thread_id: chat.threadId,
       mode: "takeover",
-      title: chat.title,
+      title,
       ...(chat.projectTitle ? { project_name: chat.projectTitle } : {}),
       pickup_id: id,
       lang: input.lang,
@@ -168,8 +170,8 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
     const task = await persistently(
       () =>
         deps.client.createTask(bot.botId, {
-          title: chat.title,
-          wish: chat.title.slice(0, 200),
+          title,
+          wish: title.slice(0, 200),
           ...(chat.goal ? { goal: chat.goal } : {}),
           ...(chat.project ? { project: chat.project } : {}),
           attached_thread: attached,
