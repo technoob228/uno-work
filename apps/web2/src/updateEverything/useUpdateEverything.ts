@@ -13,10 +13,7 @@ import { useEffect, useMemo } from "react";
 
 import { resolveClient } from "../components/harness/useHarnessSetup";
 import { isElectron } from "../env";
-import {
-  ensureEnvironmentConnectionBootstrapped,
-  useSavedEnvironmentRegistryStore,
-} from "../environments/runtime";
+import { useSavedEnvironmentRegistryStore } from "../environments/runtime";
 import { refreshEnvironmentProviders } from "../environments/settings/serverSettings";
 import { useMachineRows } from "../hooks/useMachineRows";
 import { usePrimaryEnvironmentId } from "../environments/primary/context";
@@ -29,13 +26,12 @@ import {
   agentUpdatesQueryOptions,
   fetchAgentUpdates,
   fetchSelfUpdateStatus,
-  requestSelfUpdate,
   selfUpdateQueryKey,
   selfUpdateQueryOptions,
   type SelfUpdateWhen,
 } from "../selfUpdate/selfUpdate";
 import { useStore } from "../store";
-import { connectUnoBoxById, isBoxDead } from "../unoBoxConnect";
+import { isBoxDead } from "../unoBoxConnect";
 import {
   buildUpdatePlan,
   isUpdatableBox,
@@ -44,15 +40,15 @@ import {
   type RunDeps,
   type UpdateTarget,
 } from "./updateEverything.logic";
+import {
+  POLL_MS,
+  POLL_REQUEST_MS,
+  sleep,
+  waitForWorkUpdate,
+  wakeBoxEnvironment,
+} from "./workUpdate";
 
-const POLL_MS = 2_000;
-/** One status read while the daemon restarts; a hung request is just a miss. */
-const POLL_REQUEST_MS = 15_000;
-/** The updater's own limit is 30 min; two minutes is usual. */
-const WORK_TIMEOUT_MS = 12 * 60_000;
 const AGENT_TIMEOUT_MS = 10 * 60_000;
-/** Pairing a woken box; the run's own limit for waking is a bit longer. */
-const BOOTSTRAP_TIMEOUT_MS = 60_000;
 
 /** The later of two ISO times; null when neither parses. */
 function latest(...values: ReadonlyArray<string | null | undefined>): string | null {
@@ -63,8 +59,6 @@ function latest(...values: ReadonlyArray<string | null | undefined>): string | n
   }
   return best?.value ?? null;
 }
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function waitForAgentJob(environmentId: EnvironmentId, agent: AgentUpdateStatus) {
   const client = resolveClient(environmentId);
@@ -86,29 +80,6 @@ async function waitForAgentJob(environmentId: EnvironmentId, agent: AgentUpdateS
     if (status.state === "failed") throw new Error(status.error ?? "The install didn't finish.");
   }
   throw new Error("The install took too long.");
-}
-
-async function waitForWorkUpdate(
-  environmentId: EnvironmentId,
-  when: SelfUpdateWhen,
-): Promise<"updated" | "waiting"> {
-  const started = await requestSelfUpdate(environmentId, when);
-  // Held for its agents: the computer goes on by itself, and tells so in its
-  // own notice. Nobody has to keep this window open for half an hour.
-  if (started.waiting) return "waiting";
-  const deadline = Date.now() + WORK_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    await sleep(POLL_MS);
-    // The daemon restarts on the way: a failed read is part of the update.
-    const status = await withTimeout(
-      fetchSelfUpdateStatus(environmentId),
-      POLL_REQUEST_MS,
-      "no answer",
-    ).catch(() => null);
-    if (status?.state === "done") return "updated";
-    if (status?.state === "failed") throw new Error(status.error ?? "The update didn't finish.");
-  }
-  throw new Error("The update took too long. It may still finish by itself.");
 }
 
 export function useUpdateEverything() {
@@ -184,16 +155,7 @@ export function useUpdateEverything() {
     ) => ReturnType<RunDeps["updateWork"]>;
   } = {
     wake: async (row) => {
-      if (row.boxId === null || primaryEnvironmentId === null) {
-        throw new Error("Couldn't reach the computer.");
-      }
-      const record = await connectUnoBoxById(primaryEnvironmentId, row.boxId, row.label);
-      const environmentId = record.environmentId;
-      await withTimeout(
-        ensureEnvironmentConnectionBootstrapped(environmentId),
-        BOOTSTRAP_TIMEOUT_MS,
-        "Woke up, but didn't connect. Update it when you open it.",
-      );
+      const environmentId = await wakeBoxEnvironment(primaryEnvironmentId, row.boxId, row.label);
       const [self, agents] = await Promise.all([
         fetchSelfUpdateStatus(environmentId),
         fetchAgentUpdates(environmentId).catch(() => null),

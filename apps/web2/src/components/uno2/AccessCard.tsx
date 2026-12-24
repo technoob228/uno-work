@@ -7,7 +7,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckIcon } from "lucide-react";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import type { BotChoiceCard, BotChoiceOption } from "../../uno2/types";
 import { useFluidBots } from "../../uno2/useUno2Data";
@@ -29,7 +29,9 @@ import {
   otherBotsThere,
   validFolder,
 } from "./accessCard.logic";
+import { allowOwnComputer, CLOUD_READY_TEXT } from "./cloudReady.logic";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
+import { useCloudReady } from "./useCloudReady";
 
 export function AccessCard(props: {
   readonly card: BotChoiceCard;
@@ -42,14 +44,30 @@ export function AccessCard(props: {
 }) {
   const { card, ask } = props;
   const text = ACCESS_TEXT[ask.lang];
+  const cloudText = CLOUD_READY_TEXT[ask.lang];
   const ownComputer = ask.need === "own_computer";
   const queryClient = useQueryClient();
   const { bots, isPending: botsPending } = useFluidBots();
   const policy = useWorkComputersPolicy(ownComputer);
+  const readyCloud = useCloudReady();
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   // Two clicks in one frame see the ref, not the state.
   const pressed = useRef(false);
+  // Already opened on an earlier press: a cloud-update retry must not open it again.
+  const openedRef = useRef(false);
+  const [opened, setOpened] = useState(false);
+  // Local state only: closing the window mid-update and reopening never leaves it stuck in "Updating".
+  const [cloudStatus, setCloudStatus] = useState<
+    null | "updating" | "waiting" | "failed" | "no_cloud"
+  >(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [problem, setProblem] = useState<AccessProblem | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
 
@@ -77,25 +95,60 @@ export function AccessCard(props: {
     pressed.current = true;
     setBusy(true);
     setProblem(null);
+    setCloudStatus(null);
     try {
       if (value === ALLOW_ACCESS && ownComputer) {
-        const failed = await openOwnComputer(
-          ask,
-          folders,
-          { list: listWorkComputersPolicy, update: updateWorkComputerPolicy },
-          record?.botAllowedFolders,
-        );
-        void queryClient.invalidateQueries({ queryKey: WORK_COMPUTERS_POLICY_KEY });
-        if (failed) return setProblem(failed);
+        const open = openedRef.current
+          ? undefined
+          : async () => {
+              const failed = await openOwnComputer(
+                ask,
+                folders,
+                { list: listWorkComputersPolicy, update: updateWorkComputerPolicy },
+                record?.botAllowedFolders,
+              );
+              void queryClient.invalidateQueries({ queryKey: WORK_COMPUTERS_POLICY_KEY });
+              if (failed === null) {
+                openedRef.current = true;
+                if (mounted.current) setOpened(true);
+              }
+              return failed;
+            };
+        const result = await allowOwnComputer({
+          open,
+          readyCloud: () =>
+            readyCloud(() => {
+              if (mounted.current) setCloudStatus("updating");
+            }),
+          tellBot: () => answer(value, label),
+        });
+        if (!mounted.current) return;
+        if (result.kind === "not_opened") {
+          setCloudStatus(null);
+          setProblem(result.problem);
+          return;
+        }
+        if (result.kind === "held") {
+          setCloudStatus(result.cloud);
+          return;
+        }
+        setCloudStatus(result.cloud === "waiting" ? "waiting" : null);
+        return;
       }
       await answer(value, label);
       // Whether it is open says the bot's own answer (`card.selected`): what it can't see yet is pressed again.
-      if (value === DENY_ACCESS) setAnswered(value);
+      if (value === DENY_ACCESS && mounted.current) setAnswered(value);
     } catch {
-      setProblem("offline");
+      if (mounted.current) {
+        setCloudStatus((current) => (current === "updating" ? null : current));
+        setProblem("offline");
+      }
     } finally {
       pressed.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+        setCloudStatus((current) => (current === "updating" ? null : current));
+      }
     }
   };
 
@@ -126,7 +179,14 @@ export function AccessCard(props: {
         ) : (
           <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
         )}
-        <span className="min-w-0 flex-1 break-words text-foreground">{line}</span>
+        <span className="min-w-0 flex-1 break-words text-foreground">
+          {line}
+          {ownComputer && allowed && cloudStatus === "waiting" ? (
+            <span className="block text-muted-foreground" data-testid="access-card-cloud-status">
+              {cloudText.waiting}
+            </span>
+          ) : null}
+        </span>
       </div>
     );
   }
@@ -197,20 +257,43 @@ export function AccessCard(props: {
           {text.problem[problem]}
         </p>
       ) : null}
+      {cloudStatus === "updating" || cloudStatus === "waiting" ? (
+        <p
+          role="status"
+          className="mt-3 text-[0.8125rem] text-muted-foreground"
+          data-testid="access-card-cloud-status"
+        >
+          {cloudStatus === "updating" ? cloudText.updating : cloudText.waiting}
+        </p>
+      ) : null}
+      {cloudStatus === "failed" || cloudStatus === "no_cloud" ? (
+        <p
+          role="alert"
+          className="mt-3 text-[0.8125rem] text-destructive"
+          data-testid="access-card-cloud-status"
+        >
+          {cloudStatus === "failed" ? cloudText.failed : cloudText.noCloud}
+        </p>
+      ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
         {ownComputer ? (
           <PrimaryButton
             disabled={
               busy ||
-              checking ||
-              botsPending ||
-              record === null ||
-              (known.length === 0 && validFolder(typed) === null)
+              (!opened &&
+                (checking ||
+                  botsPending ||
+                  record === null ||
+                  (known.length === 0 && validFolder(typed) === null)))
             }
             onClick={() => void press(ALLOW_ACCESS, text.allow)}
             data-testid="access-card-allow"
           >
-            {busy ? text.allowing : text.allow}
+            {busy
+              ? text.allowing
+              : cloudStatus === "failed" || cloudStatus === "no_cloud"
+                ? cloudText.retry
+                : text.allow}
           </PrimaryButton>
         ) : (
           <>
