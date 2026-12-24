@@ -274,7 +274,7 @@ describe("groupTasks", () => {
     expect(list[0]!.attempts.map((t) => t.id)).toEqual(["old"]);
     const { now } = taskSections(list, { now: NOW });
     expect(now.map((group) => group.task.id)).toContain("asks");
-    expect(taskPillLabel(now)).toBe("1 working · 1 for you");
+    expect(taskPillLabel(now)).toBe("1 working · 1 needs you");
   });
 
   it("a link to a helper's task opens it, though the list doesn't show it", () => {
@@ -353,8 +353,16 @@ describe("taskPillLabel", () => {
     taskPillLabel(taskSections(groups(...tasks), { now: NOW }).now);
   it("counts work and what waits for the person; silent otherwise", () => {
     expect(label()).toBeNull();
-    expect(label(task("page", "done", PAGE))).toBe("1 for you");
+    expect(label(task("page", "done", PAGE))).toBe("1 to look at");
     expect(label(task("words", "done", { result: "Three chats today." }))).toBeNull();
-    expect(label(task("a", "running"), task("b", "failed"))).toBe("1 working · 1 for you");
+    expect(label(task("a", "running"), task("b", "failed"))).toBe("1 working · 1 to look at");
+  });
+
+  it("what the bot can't do without the person goes before a result to look at", () => {
+    const ask = { waiting_question: "Send it?" };
+    expect(label(task("page", "done", PAGE), task("a", "waiting_user", ask))).toBe("1 needs you");
+    expect(label(task("a", "waiting_user", ask), task("b", "waiting_user", ask))).toBe(
+      "2 need you",
+    );
   });
 });

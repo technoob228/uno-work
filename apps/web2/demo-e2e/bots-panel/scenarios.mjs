@@ -9,8 +9,8 @@ const iso = (ms) => new Date(ms).toISOString();
 
 const OPUS = "claude-opus-5-6";
 const NEON = "gemini-4-neon-xhigh";
-const GPT = "gpt-5.5-codex";
-const SONNET = "claude-sonnet-5-6";
+const GPT = "gpt-6-sol";
+const SMALL_GPT = "gpt-6-luna";
 const CLAUDE_MAX = { id: "plan_claude", label: "Claude Max" };
 const GEMINI = { id: "plan_gemini", label: "Gemini Ultra" };
 const CHATGPT = { id: "plan_chatgpt", label: "ChatGPT Pro" };
@@ -253,7 +253,7 @@ function mainTasks(now) {
           usage: { tokens_in: 41_000, tokens_out: 1_900 },
         }),
         run("p3", now, 22 * MIN, 10, {
-          model: SONNET,
+          model: SMALL_GPT,
           computer: DEMO_WORK,
           part: "Small fixes",
           usage: { tokens_in: 28_000, tokens_out: 2_100, cost_usd: 0.42 },
@@ -418,7 +418,7 @@ function mainTasks(now) {
       closed_at: iso(now - 20 * HOUR),
       deliverables: [{ id: "h1", kind: "file", title: "Opening hours", doc_id: "doc_hours" }],
       runs_total: 1,
-      runs: [run("h1", now, DAY + 20 * MIN, 15, { model: SONNET, computer: DEMO_WORK })],
+      runs: [run("h1", now, DAY + 20 * MIN, 15, { model: NEON, computer: DEMO_WORK })],
     }),
     task("t_subscribers", now, 2 * DAY, {
       status: "done",

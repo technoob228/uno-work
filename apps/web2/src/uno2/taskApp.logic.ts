@@ -8,6 +8,14 @@
  * @module uno2/taskApp.logic
  */
 import { sanitizeHumanTaskText } from "./humanTasksApi";
+import {
+  handedOver,
+  headlineOf,
+  isKnownStatus,
+  needLabel,
+  needOf,
+  pauseOf,
+} from "./taskWork.logic";
 import type { BotProfile, BotTask } from "./types";
 
 const DAY_MS = 86_400_000;
@@ -249,14 +257,20 @@ export function taskOutcome(task: BotTask): TaskOutcome {
     text,
     ...proof,
   });
+  const need = needOf(task);
+  if (need) {
+    return outcome("waiting", task.needs_you ? need.text : meaningfulText(task.waiting_question));
+  }
+  const headline = headlineOf(task);
   switch (task.status) {
     case "waiting_user":
+      // Closed while it asked.
       return outcome("waiting", meaningfulText(task.waiting_question));
     case "queued":
     case "running":
-      return outcome("working", workingStep(task));
+      return outcome("working", pauseOf(task)?.text ?? workingStep(task));
     case "failed":
-      return outcome("failed", failureReason(task));
+      return outcome("failed", headline ?? failureReason(task));
     case "done": {
       const own = new Set([task.title, task.wish ?? ""].map(normalized));
       const text = [task.result, task.summary]
@@ -267,14 +281,19 @@ export function taskOutcome(task: BotTask): TaskOutcome {
       if (stoppedEarly) return outcome("failed", text ?? null);
       // Only looking answers a question: a file or an address in the words is a source, not something made.
       const made =
-        task.mode === "micro" || task.only_looked
+        Boolean(handedOver(task)?.length) ||
+        (task.mode === "micro" || task.only_looked
           ? hasProof({ ...proof, links: [] })
-          : hasProof(proof) || FILE_NAME_RE.test(text ?? "");
-      if (made) return outcome("ready", text ?? null);
-      return outcome(text || hasProof(proof) ? "answered" : "no_proof", text ?? null);
+          : hasProof(proof) || FILE_NAME_RE.test(text ?? ""));
+      const words = text ?? headline;
+      if (made) return outcome("ready", words);
+      return outcome(words || hasProof(proof) ? "answered" : "no_proof", words);
     }
     default:
-      return outcome("stopped", null);
+      // A state a newer bot service has: it isn't over, and what it says of itself stands.
+      return isKnownStatus(task.status) || task.closed_at
+        ? outcome("stopped", null)
+        : outcome("working", headline ?? workingStep(task));
   }
 }
 
@@ -604,9 +623,13 @@ export function fileLabel(url: string): string {
 
 /** The state of a row or a page, in a few words. */
 export function groupLabel(group: TaskAppGroup, closed: boolean): string {
+  const { task, outcome } = group;
+  const pause = outcome.state === "working" ? pauseOf(task) : null;
+  if (pause) return pause.label;
   const again = tryingAgain(group);
   if (again) return again.fell ? "Trying again" : "Fixing it";
-  return outcomeLabel(group.outcome, closed);
+  const need = outcome.state === "waiting" ? needOf(task) : null;
+  return need ? needLabel(need) : outcomeLabel(outcome, closed);
 }
 
 export function outcomeLabel(outcome: TaskOutcome, closed: boolean): string {
@@ -634,13 +657,38 @@ export function outcomeTone(outcome: TaskOutcome): "ok" | "attention" | "off" {
   return "off";
 }
 
-/** The quiet line in the bot's header: every row of Now is counted. Null when there are none. */
+/** Every task of a row that stands on the person: a parallel job can have several. */
+export function askingTasks(group: TaskAppGroup): readonly BotTask[] {
+  const tasks = group.parts.length > 0 ? group.parts : [group.task];
+  return tasks.filter((task) => needOf(task) !== null);
+}
+
+/** How many different things the person has to do: one press may set many tasks free. */
+export function needCount(groups: readonly TaskAppGroup[]): number {
+  return new Set(
+    groups.flatMap((group) =>
+      askingTasks(group).map((task) => `${group.bot.id} ${needOf(task)!.id}`),
+    ),
+  ).size;
+}
+
+/**
+ * The quiet line in the bot's header: what goes on, and what waits for the person. A result to
+ * look at is said only when nothing else is asked of them. Null when there is nothing in Now.
+ */
 export function taskPillLabel(now: readonly TaskAppGroup[]): string | null {
-  const working = now.filter((group) => group.outcome.state === "working").length;
-  const forYou = now.length - working;
+  const count = (states: readonly TaskOutcomeState[]) =>
+    now.filter((group) => states.includes(group.outcome.state)).length;
+  const working = count(["working"]);
+  const needs = needCount(now);
+  const toLookAt = count(["ready", "failed"]);
   const parts = [
     working > 0 ? `${working} working` : null,
-    forYou > 0 ? `${forYou} for you` : null,
+    needs > 0
+      ? `${needs} ${needs === 1 ? "needs" : "need"} you`
+      : toLookAt > 0
+        ? `${toLookAt} to look at`
+        : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
 }

@@ -1,0 +1,278 @@
+/**
+ * What the Tasks tab puts on the screen, out of the rows of `taskApp.logic`: what
+ * needs the person first, one row for one thing to do however many tasks stand on
+ * it, then the work by its directions. And what a card says of one task: the
+ * outcome, what was handed over, who worked on it.
+ *
+ * Rows keep their places while the work goes on: only a new task moves them, so
+ * nothing slips from under the pointer.
+ *
+ * @module uno2/taskBoard.logic
+ */
+import {
+  askingTasks,
+  hasProof,
+  linkLabel,
+  outcomeTone,
+  resultLead,
+  type TaskAppGroup,
+  taskOutcome,
+} from "./taskApp.logic";
+import {
+  handedOver,
+  headlineOf,
+  isPullRequest,
+  mainRun,
+  type ModelMaker,
+  type Need,
+  needOf,
+  oneLine,
+  openableAddress,
+  pauseOf,
+  type RunLine,
+  type TaskArtifact,
+} from "./taskWork.logic";
+import type { BotProfile, BotTask } from "./types";
+
+// ── Needs you ───────────────────────────────────────────────────────────────
+
+export interface NeedRow {
+  readonly key: string;
+  readonly bot: BotProfile;
+  readonly need: Need;
+  /** Everything that goes on after the one press, the longest waiting first. */
+  readonly tasks: readonly { readonly group: TaskAppGroup; readonly task: BotTask }[];
+}
+
+/** One row for one thing to do. What holds up the most work comes first. */
+export function needRows(groups: readonly TaskAppGroup[]): readonly NeedRow[] {
+  const rows = new Map<string, NeedRow>();
+  for (const group of groups) {
+    for (const task of askingTasks(group)) {
+      const need = needOf(task)!;
+      const key = `${group.bot.id} ${need.id}`;
+      const row = rows.get(key);
+      rows.set(key, {
+        key,
+        bot: group.bot,
+        // The newest words about it are the ones that hold.
+        need: row && row.need.sinceMs >= need.sinceMs ? row.need : need,
+        tasks: [...(row?.tasks ?? []), { group, task }],
+      });
+    }
+  }
+  return [...rows.values()]
+    .map((row) => ({
+      ...row,
+      tasks: row.tasks.toSorted((a, b) => createdMs(a.task) - createdMs(b.task)),
+    }))
+    .toSorted(
+      (a, b) =>
+        b.tasks.length - a.tasks.length ||
+        a.need.sinceMs - b.need.sinceMs ||
+        a.key.localeCompare(b.key),
+    );
+}
+
+// ── Directions of work ──────────────────────────────────────────────────────
+
+export interface WorkStream {
+  readonly id: string;
+  /** Null: the tasks without a direction. */
+  readonly title: string | null;
+  readonly groups: readonly TaskAppGroup[];
+}
+
+const createdMs = (task: BotTask) => Date.parse(task.created_at) || 0;
+
+const byNewest = (a: TaskAppGroup, b: TaskAppGroup) =>
+  createdMs(b.task) - createdMs(a.task) || a.task.id.localeCompare(b.task.id);
+
+function streamOf(task: BotTask): { readonly id: string; readonly title: string } | null {
+  const id = oneLine(task.workstream?.id, 300);
+  const title = oneLine(task.workstream?.title, 120);
+  return id && title ? { id, title } : null;
+}
+
+/** The rows by direction, by its `id`; the last asked for first, those without one at the end. */
+export function workStreams(groups: readonly TaskAppGroup[]): readonly WorkStream[] {
+  const streams = new Map<string, WorkStream>();
+  const others: TaskAppGroup[] = [];
+  for (const group of groups.toSorted(byNewest)) {
+    const own = streamOf(group.task) ?? group.parts.map(streamOf).find((found) => found !== null);
+    if (!own) {
+      others.push(group);
+      continue;
+    }
+    const stream = streams.get(own.id);
+    // Renamed on the way: the newest task knows its name.
+    streams.set(own.id, {
+      id: own.id,
+      title: stream?.title ?? own.title,
+      groups: [...(stream?.groups ?? []), group],
+    });
+  }
+  return others.length > 0
+    ? [...streams.values(), { id: "", title: null, groups: others }]
+    : [...streams.values()];
+}
+
+/** `2 working · 1 ready`: where a direction stands. */
+export function streamSummary(groups: readonly TaskAppGroup[]): string {
+  const count = (test: (group: TaskAppGroup) => boolean) => groups.filter(test).length;
+  const paused = count(
+    (group) => group.outcome.state === "working" && pauseOf(group.task) !== null,
+  );
+  return [
+    [count(({ outcome }) => outcome.state === "working") - paused, "working"],
+    [paused, "paused"],
+    [count(({ outcome }) => outcome.state === "ready"), "ready"],
+    [count(({ outcome }) => outcome.state === "failed"), "didn't finish"],
+  ]
+    .filter(([number]) => Number(number) > 0)
+    .map(([number, word]) => `${number} ${word}`)
+    .join(" · ");
+}
+
+// ── One row ─────────────────────────────────────────────────────────────────
+
+/** The dot beside the work: goes on, stands, done, didn't work out. */
+export type WorkMark = "working" | "paused" | "needs" | "ready" | "failed" | "off";
+
+export function workMark(group: TaskAppGroup): WorkMark {
+  switch (group.outcome.state) {
+    case "waiting":
+      return "needs";
+    case "working":
+      return pauseOf(group.task) ? "paused" : "working";
+    case "failed":
+      return "failed";
+    default:
+      return outcomeTone(group.outcome) === "ok" ? "ready" : "off";
+  }
+}
+
+export interface RowModel {
+  readonly name: string;
+  readonly maker: ModelMaker | null;
+  /** It is at work right now; otherwise it was the last one. */
+  readonly now: boolean;
+}
+
+/** The model of a row: the one at work, of whichever part is going on. */
+export function rowModel(group: TaskAppGroup): RowModel | null {
+  const tasks = group.parts.length > 0 ? [...group.parts, group.task] : [group.task];
+  const runs = tasks.flatMap((task) => mainRun(task) ?? []);
+  const run = runs.findLast(({ state }) => state === "running") ?? runs.at(-1);
+  if (!run?.model) return null;
+  return {
+    name: run.model,
+    maker: run.maker,
+    now: run.state === "running" && group.outcome.state === "working" && !pauseOf(group.task),
+  };
+}
+
+/** Marks of Markdown would stand in a plain line as they are. */
+function withoutMarks(text: string): string {
+  return text
+    .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g, "$1")
+    .replace(/[*_`~]{1,3}(\S[^*_`~\n]*?)[*_`~]{1,3}/g, "$1")
+    .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "");
+}
+
+/** What is going on with it, or what came of it, in one plain line. */
+export function rowLine(group: TaskAppGroup): string | null {
+  const { task, outcome } = group;
+  if (group.parts.length > 0) return outcome.text;
+  if (outcome.state !== "waiting" && outcome.state !== "working") {
+    const headline = headlineOf(task);
+    if (headline) return headline;
+  }
+  return oneLine(withoutMarks(outcome.text ?? ""), 240) || null;
+}
+
+// ── One card ────────────────────────────────────────────────────────────────
+
+/** What the task handed over: what the bot service says, or what an older one left in the words. */
+export function artifactsOf(group: TaskAppGroup): readonly TaskArtifact[] {
+  const { task, outcome, parts } = group;
+  if (parts.length > 0) {
+    const seen = new Set<string>();
+    return parts
+      .flatMap((part) =>
+        artifactsOfTask(part).map((artifact) => ({ ...artifact, id: `${part.id}:${artifact.id}` })),
+      )
+      .filter(({ target, title }) => {
+        if (target?.type === "report") return true;
+        const key = target ? JSON.stringify(target) : title;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  }
+  return handedOver(task) ?? provenBy(outcome);
+}
+
+function artifactsOfTask(task: BotTask): readonly TaskArtifact[] {
+  return handedOver(task) ?? provenBy(taskOutcome(task));
+}
+
+/** Pictures, files and pages an older task only named. */
+function provenBy(outcome: TaskAppGroup["outcome"]): readonly TaskArtifact[] {
+  if (!hasProof(outcome)) return [];
+  const { names } = outcome;
+  const item = (kind: TaskArtifact["kind"]) => (url: string) => {
+    const target = openableAddress(url);
+    const name = names[url] ?? (target?.type === "file" ? target.fileName : linkLabel(url));
+    return { id: url, kind, title: oneLine(name, 160) || "File", target };
+  };
+  return [
+    ...outcome.links.map((url) => item(isPullRequest(url) ? "pr" : "site")(url)),
+    ...outcome.images.map(item("image")),
+    ...outcome.videos.map(item("video")),
+    ...outcome.files.map(item("file")),
+  ];
+}
+
+export interface CardWords {
+  /** The outcome in one phrase. */
+  readonly lead: string | null;
+  /** What more the bot said of it; Markdown. */
+  readonly rest: string | null;
+}
+
+const plain = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/** The words of a finished task: the headline, and the rest only if it adds something. */
+export function cardWords(group: TaskAppGroup): CardWords {
+  const text = group.outcome.text?.trim() ?? "";
+  const headline = group.parts.length > 0 ? null : headlineOf(group.task);
+  if (!headline) {
+    const { lead, rest } = resultLead(text);
+    return { lead: lead || null, rest: rest || null };
+  }
+  const { lead, rest } = resultLead(text);
+  // The first sentence often says the same in other words.
+  const repeats =
+    plain(headline).startsWith(plain(lead)) || plain(lead).startsWith(plain(headline));
+  const more = lead && repeats ? rest : text;
+  return { lead: headline, rest: more && plain(more) !== plain(headline) ? more : null };
+}
+
+/** The goes of a task, or of every part of a parallel job. */
+export function namedRuns(
+  tasks: readonly { readonly title: string; readonly runs: readonly RunLine[] }[],
+): readonly RunLine[] {
+  const several = tasks.length > 1;
+  return tasks.flatMap(({ title, runs }) =>
+    runs.map((run) => ({
+      ...run,
+      id: several ? `${title}:${run.id}` : run.id,
+      part: several ? [title, run.part].filter(Boolean).join(" · ") : run.part,
+    })),
+  );
+}
