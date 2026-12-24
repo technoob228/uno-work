@@ -483,12 +483,22 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
     () => allData.bots.find((b) => b.id === botId) ?? null,
     [allData.bots, botId],
   );
-  const selectedTask = useBotReviewPanelStore((s) => s.task);
-  const showTask = useBotReviewPanelStore((s) => s.showTask);
+  const reviewTask = useBotReviewPanelStore((s) => s.task);
+  const showReviewTask = useBotReviewPanelStore((s) => s.showTask);
+  const storedTask = useBotWorkPanelStore((s) => s.selectedTaskByBot[botId] ?? null);
+  const setStoredTask = useBotWorkPanelStore((s) => s.setSelectedTask);
   const park = useParkTask();
 
   const [filter, setFilter] = useState<FilterMode>("active");
   const [insidePart, setInsidePart] = useState(false);
+
+  const selectedTask =
+    reviewTask && reviewTask.botId === botId ? reviewTask : storedTask;
+
+  const selectTask = (loc: { readonly botId: string; readonly taskId: string } | null) => {
+    setStoredTask(botId, loc);
+    showReviewTask(loc);
+  };
 
   const botTaskLocation =
     selectedTask && selectedTask.botId === botId ? selectedTask : null;
@@ -566,10 +576,10 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
         group={openedGroup}
         backLabel={insidePart && part ? "All workers" : "Tasks"}
         later={later}
-        onBack={() => (insidePart && part ? setInsidePart(false) : showTask(null))}
+        onBack={() => (insidePart && part ? setInsidePart(false) : selectTask(null))}
         onOpenPart={(taskId) => {
           setInsidePart(true);
-          showTask({ botId: openedGroup.bot.id, taskId });
+          selectTask({ botId: openedGroup.bot.id, taskId });
         }}
         onOpenChat={(id) => {
           void navigate({ to: "/bots/$botId", params: { botId: id } });
@@ -671,7 +681,7 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
                     cluster={cluster}
                     onOpenTask={(bId, tId) => {
                       setInsidePart(false);
-                      showTask({ botId: bId, taskId: tId });
+                      selectTask({ botId: bId, taskId: tId });
                     }}
                   />
                 ))}
@@ -700,7 +710,7 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
                 section={section}
                 onOpenTask={(bId, tId) => {
                   setInsidePart(false);
-                  showTask({ botId: bId, taskId: tId });
+                  selectTask({ botId: bId, taskId: tId });
                 }}
               />
             ))

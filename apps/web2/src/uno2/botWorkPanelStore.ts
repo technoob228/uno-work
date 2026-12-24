@@ -11,6 +11,8 @@
  */
 import { create } from "zustand";
 
+import type { TaskLocation } from "./botReviewPanelStore";
+
 export type BotPanelView = "tasks" | "tab";
 
 export interface TabTaskLink {
@@ -44,6 +46,7 @@ export function parseTaskReportTabId(
 
 interface BotWorkPanelStoreState {
   readonly viewByBot: Readonly<Record<string, BotPanelView>>;
+  readonly selectedTaskByBot: Readonly<Record<string, TaskLocation | null>>;
   readonly tabTaskLinkById: Readonly<Record<string, TabTaskLink>>;
   readonly typingInPanelByBot: Readonly<Record<string, boolean>>;
   readonly pendingNoticeByBot: Readonly<Record<string, PendingAgentTabNotice | null>>;
@@ -52,6 +55,7 @@ interface BotWorkPanelStoreState {
   /** Resolved `needs_you.id` keys for immediate optimistic UI feedback. */
   readonly resolvedNeedsYouIds: Readonly<Record<string, boolean>>;
   readonly setView: (botId: string, view: BotPanelView) => void;
+  readonly setSelectedTask: (botId: string, task: TaskLocation | null) => void;
   readonly linkTabToTask: (tabId: string, link: TabTaskLink) => void;
   readonly setTypingInPanel: (botId: string, typing: boolean) => void;
   readonly setPendingNotice: (botId: string, notice: PendingAgentTabNotice | null) => void;
@@ -62,6 +66,7 @@ interface BotWorkPanelStoreState {
 
 export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
   viewByBot: {},
+  selectedTaskByBot: {},
   tabTaskLinkById: {},
   typingInPanelByBot: {},
   pendingNoticeByBot: {},
@@ -70,6 +75,10 @@ export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
   setView: (botId, view) =>
     set((state) => ({
       viewByBot: { ...state.viewByBot, [botId]: view },
+    })),
+  setSelectedTask: (botId, task) =>
+    set((state) => ({
+      selectedTaskByBot: { ...state.selectedTaskByBot, [botId]: task },
     })),
   linkTabToTask: (tabId, link) =>
     set((state) => ({
@@ -94,6 +103,7 @@ export const useBotWorkPanelStore = create<BotWorkPanelStoreState>((set) => ({
   reset: () =>
     set({
       viewByBot: {},
+      selectedTaskByBot: {},
       tabTaskLinkById: {},
       typingInPanelByBot: {},
       pendingNoticeByBot: {},

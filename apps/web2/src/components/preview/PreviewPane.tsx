@@ -470,6 +470,8 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     activeBotId ? (s.viewByBot[activeBotId] ?? "tasks") : "tab",
   );
   const setBotPanelView = useBotWorkPanelStore((s) => s.setView);
+  const setSelectedTask = useBotWorkPanelStore((s) => s.setSelectedTask);
+  const reviewTask = useBotReviewPanelStore((state) => state.task);
   const pendingNotice = useBotWorkPanelStore((s) =>
     activeBotId ? (s.pendingNoticeByBot[activeBotId] ?? null) : null,
   );
@@ -508,10 +510,13 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   // Clicking the header pill or a task link sets `reviewOpen`: switch the pinned Tasks tab active.
   useEffect(() => {
     if (isBotThread && activeBotId && reviewOpen) {
+      if (reviewTask && reviewTask.botId === activeBotId) {
+        setSelectedTask(activeBotId, reviewTask);
+      }
       setBotPanelView(activeBotId, "tasks");
       setLauncherRequested(false);
     }
-  }, [activeBotId, isBotThread, reviewOpen, setBotPanelView]);
+  }, [activeBotId, isBotThread, reviewOpen, reviewTask, setBotPanelView, setSelectedTask]);
 
   const panels = usePluginPanels();
   const [launcherRequested, setLauncherRequested] = useState(false);
@@ -899,7 +904,12 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               data-testid="panel-tab-tasks-default"
               onClick={() => {
                 setLauncherRequested(false);
-                setBotPanelView(activeBotId, "tasks");
+                if (showBotTasks) {
+                  setSelectedTask(activeBotId, null);
+                  showReviewTask(null);
+                } else {
+                  setBotPanelView(activeBotId, "tasks");
+                }
               }}
               className={cn(
                 "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",

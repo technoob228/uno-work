@@ -18,10 +18,12 @@ export function TaskReportTabView(props: { readonly file: PreviewFile }) {
   const parsed = parseTaskReportTabId(file.id);
   const link = useBotWorkPanelStore((s) => s.tabTaskLinkById[file.id]);
   const setView = useBotWorkPanelStore((s) => s.setView);
+  const setSelectedTask = useBotWorkPanelStore((s) => s.setSelectedTask);
   const showTask = useBotReviewPanelStore((s) => s.showTask);
 
   const openOriginTask = () => {
     if (!parsed) return;
+    setSelectedTask(parsed.botId, { botId: parsed.botId, taskId: parsed.taskId });
     showTask({ botId: parsed.botId, taskId: parsed.taskId });
     setView(parsed.botId, "tasks");
   };

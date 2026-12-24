@@ -366,7 +366,9 @@ export function useBotWorkspacePanel(input: {
   const botPanelView = useBotWorkPanelStore((s) => (botId ? (s.viewByBot[botId] ?? "tasks") : "tasks"));
   const tabTaskLinks = useBotWorkPanelStore((s) => s.tabTaskLinkById);
   const activeTaskTitle = useBotWorkPanelStore((s) => (botId ? s.activeTaskTitleByBot[botId] : undefined));
-  const selectedReviewTask = useBotReviewPanelStore((s) => s.task);
+  const storedSelectedTask = useBotWorkPanelStore((s) => (botId ? (s.selectedTaskByBot[botId] ?? null) : null));
+  const reviewTask = useBotReviewPanelStore((s) => s.task);
+  const selectedReviewTask = reviewTask && reviewTask.botId === botId ? reviewTask : storedSelectedTask;
 
   const inBotView = Boolean(target && pane?.currentChatThreadId === target.threadId);
   const files = inBotView && pane ? pane.files : [];
