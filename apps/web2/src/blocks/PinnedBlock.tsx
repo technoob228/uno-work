@@ -282,7 +282,9 @@ export function PinnedWidgetPopover(props: {
         side={props.side ?? "right"}
         align={props.align ?? "start"}
         sideOffset={props.sideOffset ?? 8}
-        className="w-[min(22rem,calc(100vw-2rem))]"
+        // `relative!`: opened upwards, Base UI takes the popup out of the flow, its
+        // positioner measures 0 px and flips back down, up, down… on every frame.
+        className="relative! w-[min(22rem,calc(100vw-2rem))]"
         data-testid={`pinned-widget-popover-${props.widgetId}`}
         data-pinned-open={popover.pinned ? "true" : "false"}
         onClickCapture={(event) => {

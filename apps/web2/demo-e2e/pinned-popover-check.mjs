@@ -105,6 +105,36 @@ const checks = {
     await pause(400);
     return (await limits.isVisible()) ? "a click on the next pin left both open" : null;
   },
+  async "a popover of a low pin on Home stands still"() {
+    const page = await openHome([LIMITS, SPEND]);
+    const pin = page.getByTestId("home-pinned-w1").getByRole("button").first();
+    // The pin 120 px above the window's edge: no room under it for the limits.
+    await pin.evaluate((element) => {
+      let box = element.parentElement;
+      while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+      if (!box) throw new Error("Home doesn't scroll");
+      box.firstElementChild.style.paddingBlock = "900px";
+      box.scrollTop += element.getBoundingClientRect().bottom - (innerHeight - 120);
+    });
+    await pause(300);
+    const { y } = await pin.boundingBox();
+    if (Math.abs(y - 760) > 30) return `the pin isn't low on the screen: y ${y}`;
+    await pin.hover();
+    await page.getByTestId("pinned-widget-popover-plan-limits").waitFor();
+    await pause(400);
+    const moves = await page.evaluate(async () => {
+      const popup = document.querySelector('[data-testid="pinned-widget-popover-plan-limits"]');
+      const seen = [];
+      for (let frame = 0; frame < 30; frame += 1) {
+        const { top, height } = popup.getBoundingClientRect();
+        const now = `${Math.round(top)}/${Math.round(height)}`;
+        if (seen.at(-1) !== now) seen.push(now);
+        await new Promise(requestAnimationFrame);
+      }
+      return seen;
+    });
+    return moves.length > 1 ? `it moved ${moves.length - 1} times in 30 frames` : null;
+  },
 };
 
 const results = await Promise.all(
