@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+
+import { findTaskGroup, groupTasks } from "../../uno2/taskApp.logic";
+import type { BotMessage, BotProfile, BotTask } from "../../uno2/types";
+import { botRows, endsWithoutWords } from "./botRows.logic";
+
+const AT = "2026-12-22T10:00:00Z";
+const bot = { id: "scout", name: "Scout" } as BotProfile;
+const task = (id: string, status: BotTask["status"], more: Partial<BotTask> = {}): BotTask => ({
+  id,
+  bot_id: "scout",
+  title: `Job ${id}`,
+  mode: "focused",
+  status,
+  role_tier: "coder",
+  rules: [],
+  summary: "",
+  created_at: AT,
+  updated_at: AT,
+  ...more,
+});
+const tasks = [
+  task("file", "done", { summary: "Saved: prices.md" }),
+  task("words", "done", { summary: "Two talks today." }),
+  task("fell", "failed", { error: "HTTP 502" }),
+  task("daily", "done", { summary: "Morning news", schedule_id: "s1" }),
+  task("on", "running"),
+];
+const taskById = new Map(tasks.map((item) => [item.id, item] as const));
+const groups = groupTasks([bot], { scout: tasks });
+const groupOf = (id: string) => findTaskGroup(groups, "scout", id);
+
+let seq = 0;
+const said = (sender: BotMessage["sender"], text: string, more: Partial<BotMessage> = {}) =>
+  ({ id: `m${++seq}`, seq, sender, text, created_at: AT, ...more }) as BotMessage;
+const read = (...messages: BotMessage[]) =>
+  botRows(messages, groupOf, taskById).map(
+    ({ kind, words, startsTurn }) => `${startsTurn ? "> " : ""}${kind}: ${words}`,
+  );
+
+describe("what of a bot's chat is on screen", () => {
+  it("the end of a task is not a line of the chat, the bot's words about it are", () => {
+    expect(
+      read(
+        said("user", "Do it"),
+        said("bot", "On it", { task_ids: ["file", "fell"] }),
+        said("system", "", { task_ids: ["file"] }),
+        said("system", "**Job fell**\nHTTP 502 at step 3", { task_ids: ["fell"] }),
+        said("bot", "The prices are ready, the letter fell.", { task_ids: ["file", "fell"] }),
+      ),
+    ).toEqual(["person: Do it", "> bot: On it", "bot: The prices are ready, the letter fell."]);
+  });
+
+  it("an answer that came as words of a task stays, without the task's name on top", () => {
+    expect(
+      read(said("system", "**Job words**\nTwo talks today.\n\n- Prices", { task_ids: ["words"] })),
+    ).toEqual(["> bot: Two talks today.\n\n- Prices"]);
+  });
+
+  it("a scheduled run, a card without words and small print keep their place", () => {
+    const card = { kind: "report", id: "r", title: "Check", summary: "Green" } as const;
+    expect(
+      read(
+        said("system", "[Task done] Job daily: Morning news", { task_ids: ["daily"] }),
+        said("system", "", { cards: [card] }),
+        said("system", "Scout was renamed"),
+        said("system", "[Task cancelled] отменено Cancelled by user: x", { task_ids: ["gone"] }),
+        said("system", "", { task_ids: ["gone"] }),
+        said("system", " "),
+      ),
+    ).toEqual([
+      "> bot: Morning news",
+      "note: ",
+      "caption: Scout was renamed",
+      "> note: Task cancelled",
+    ]);
+  });
+});
+
+describe("tasks that ended in silence", () => {
+  const since = Date.parse(AT) - 1_000;
+  const ends = (...messages: BotMessage[]) =>
+    endsWithoutWords(messages, groupOf, since).map(({ group }) => group.task.id);
+
+  it("are found, until the bot says something about them", () => {
+    const end = said("system", "", { task_ids: ["words"] });
+    expect(ends(said("bot", "On it", { task_ids: ["words"] }), end)).toEqual(["words"]);
+    expect(ends(end, said("bot", "Two talks today.", { task_ids: ["words"] }))).toEqual([]);
+    // Something to look at and a failure are in Now: the line has them already.
+    expect(ends(said("system", "", { task_ids: ["file", "fell"] }))).toEqual([]);
+    // Read in the chat as they are.
+    expect(ends(said("system", "Two talks today.", { task_ids: ["words"] }))).toEqual([]);
+  });
+
+  it("old ones are history", () => {
+    const old = said("system", "", { task_ids: ["words"], created_at: "2026-12-20T10:00:00Z" });
+    expect(ends(old)).toEqual([]);
+  });
+});

@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  BOT_TELLS_MS,
   describeTaskLine,
-  failuresOnScreen,
   freshFailures,
-  readSeenFailures,
-  rememberSeenFailures,
+  freshResults,
+  newsOnScreen,
+  readSeen,
+  rememberSeen,
+  untoldResults,
 } from "./taskLine.logic";
 import { groupTasks } from "./taskApp.logic";
 import type { BotProfile, BotTask } from "./types";
@@ -30,6 +33,25 @@ afterEach(() => vi.unstubAllGlobals());
 const rows = (...tasks: BotTask[]) =>
   groupTasks([{ id: "scout", name: "Scout" } as BotProfile], { scout: tasks });
 
+/** The line in one string: `text | more · more`, the tone in front when it is not quiet. */
+const line = (...args: Parameters<typeof describeTaskLine>) => {
+  const said = describeTaskLine(...args);
+  if (!said) return null;
+  const words = [said.text, ...(said.more.length > 0 ? [said.more.join(" · ")] : [])].join(" | ");
+  return said.tone === "quiet" ? words : `${said.tone}: ${words}`;
+};
+const ready = (id: string) => task(id, "done", { artifact_urls: ["https://example.com/page"] });
+const allow = {
+  needs_you: {
+    id: "access-1",
+    kind: "access",
+    text: "Allow commands on “demo-work”",
+    since: "2026-12-22T09:00:00Z",
+  },
+} as Partial<BotTask>;
+const paused = (text: string, reason = "limit") =>
+  ({ waiting: { reason, text, until: "2026-12-22T18:00:00Z" } }) as Partial<BotTask>;
+
 describe("describeTaskLine", () => {
   it("says nothing without tasks", () => {
     expect(describeTaskLine([], [])).toBeNull();
@@ -37,30 +59,74 @@ describe("describeTaskLine", () => {
 
   it("tells another go after a fall from the first one", () => {
     const second_try = { error: "HTTP 502", at: "2026-12-22T09:30:00Z" };
-    expect(describeTaskLine(rows(task("Build", "running", { second_try })), [])).toEqual({
-      text: "Trying again: Build",
-      tone: "quiet",
-    });
+    expect(line(rows(task("Build", "running", { second_try })), [])).toBe("Trying again: Build");
   });
 
-  it("puts what needs the person first, then failures, then the work", () => {
+  it("puts what needs the person first, then failures, then results, then the work", () => {
     const running = task("Build", "running");
     const failed = rows(task("Deploy", "failed"));
-    expect(describeTaskLine(rows(running, task("Rollout", "waiting_user")), failed)).toEqual({
-      text: "Needs your answer: Rollout",
-      tone: "attention",
-    });
-    expect(describeTaskLine(rows(running), failed)).toEqual({
-      text: "Didn't finish: Deploy",
-      tone: "attention",
-    });
-    expect(describeTaskLine(rows(running), [])).toEqual({
-      text: "Working on: Build",
-      tone: "quiet",
-    });
-    expect(describeTaskLine(rows(running, task("Docs", "queued")), [])?.text).toBe(
-      "Working on 2 tasks",
+    const results = rows(ready("Price page"));
+    expect(line(rows(running, task("Rollout", "waiting_user")), failed)).toBe(
+      "attention: Needs your answer: Rollout | 1 didn't finish · 1 working",
     );
+    expect(line(rows(running), failed, results)).toBe(
+      "attention: Didn't finish: Deploy | 1 ready · 1 working",
+    );
+    expect(line(rows(running), [], results)).toBe("ready: Ready: Price page | 1 working");
+    expect(line(rows(running), [])).toBe("Working on: Build");
+    expect(line(rows(running, task("Docs", "queued")), [])).toBe("Working on 2 tasks");
+    expect(line([], [], rows(ready("a"), ready("b")))).toBe("ready: 2 results ready");
+  });
+
+  it("names one task to open, or the list when it speaks of several", () => {
+    const running = task("Build", "running");
+    expect(describeTaskLine(rows(running), [])?.taskId).toBe("Build");
+    expect(describeTaskLine(rows(running, task("Docs", "queued")), [])?.taskId).toBeNull();
+    expect(describeTaskLine(rows(running), rows(task("Deploy", "failed")))?.taskId).toBe("Deploy");
+  });
+
+  it("keeps a crowd short", () => {
+    const thirty = Array.from({ length: 30 }, (_, index) => task(`Check ${index}`, "running"));
+    expect(line(rows(...thirty), [])).toBe("Working on 30 tasks");
+  });
+
+  it("eight tasks that wait for one permission are one ask, in the service's words", () => {
+    const eight = Array.from({ length: 8 }, (_, index) =>
+      task(`Check ${index}`, "waiting_user", allow),
+    );
+    expect(line(rows(...eight, task("Map", "running")), [])).toBe(
+      "attention: Needs you: Allow commands on “demo-work” | 8 tasks · 1 working",
+    );
+    // A question of one more task is a second thing to do.
+    expect(line(rows(...eight, task("Rollout", "waiting_user")), [])).toBe(
+      "attention: 2 things need you",
+    );
+    expect(line(rows(task("a", "waiting_user"), task("b", "waiting_user")), [])).toBe(
+      "attention: 2 tasks need your answer",
+    );
+  });
+
+  it("a task that waits by itself calls nobody", () => {
+    const text = "Claude's limit, I go on at 18:00";
+    const one = task("Reviews", "queued", paused(text));
+    expect(line(rows(one), [])).toBe(`Paused: Reviews | ${text}`);
+    expect(line(rows(one, task("More", "running", paused(text))), [])).toBe(
+      `2 tasks paused | ${text}`,
+    );
+    expect(line(rows(one, task("Build", "running")), [])).toBe("Working on: Build | 1 paused");
+    expect(line(rows(task("Reviews", "queued", paused("Third in line", "queue"))), [])).toBe(
+      "Starting soon: Reviews | Third in line",
+    );
+  });
+
+  it("fields it does not understand change nothing", () => {
+    for (const strange of [null, 7, [], {}, { id: "x" }, { text: "" }, "allow"]) {
+      const odd = { needs_you: strange, waiting: strange } as unknown as Partial<BotTask>;
+      expect(line(rows(task("Rollout", "waiting_user", odd)), [])).toBe(
+        "attention: Needs your answer: Rollout",
+      );
+      expect(line(rows(task("Build", "running", odd)), [])).toBe("Working on: Build");
+    }
   });
 
   it("counts what the list shows: helpers' tasks and repeats of one request are not rows", () => {
@@ -72,6 +138,22 @@ describe("describeTaskLine", () => {
     expect(describeTaskLine(twice, freshFailures(twice, new Set(), NOW))?.text).toBe(
       `Didn't finish: ${twice[0]!.title}`,
     );
+  });
+});
+
+describe("results", () => {
+  it("are news until opened", () => {
+    const now = rows(ready("Page"), ready("Photos"), task("Build", "running"));
+    expect(freshResults(now, new Set(["Page"])).map((row) => row.task.id)).toEqual(["Photos"]);
+  });
+
+  it("an answer nobody told in the chat waits for the bot's words first, then is told", () => {
+    const [group] = rows(task("Prices", "done", { summary: "All the same as in May" }));
+    const ends = [{ group: group!, atMs: NOW }];
+    expect(untoldResults(ends, new Set(), NOW + 1_000)).toEqual([]);
+    expect(untoldResults(ends, new Set(), NOW + BOT_TELLS_MS)).toEqual([group]);
+    expect(untoldResults(ends, new Set(["Prices"]), NOW + BOT_TELLS_MS)).toEqual([]);
+    expect(untoldResults(ends, new Set(), NOW + 25 * 3_600_000)).toEqual([]);
   });
 });
 
@@ -93,20 +175,23 @@ describe("freshFailures", () => {
       task("first", "failed"),
       task("other", "failed"),
     );
-    expect(failuresOnScreen(failures, null)).toEqual([]);
-    expect(failuresOnScreen(failures, "list")).toHaveLength(2);
-    expect(failuresOnScreen(failures, { taskId: "first" })).toEqual(["third"]);
-    expect(failuresOnScreen(failures, { taskId: "other" })).toEqual(["other"]);
+    expect(newsOnScreen(failures, null)).toEqual([]);
+    expect(newsOnScreen(failures, "list")).toHaveLength(2);
+    expect(newsOnScreen(failures, { taskId: "first" })).toEqual(["third"]);
+    expect(newsOnScreen(failures, { taskId: "other" })).toEqual(["other"]);
   });
 
-  it("remembers what was seen, per bot", () => {
+  it("remembers what was seen, per bot, and forgets what runs again", () => {
     const data = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (key: string) => data.get(key) ?? null,
       setItem: (key: string, value: string) => void data.set(key, value),
     });
-    rememberSeenFailures("scout", readSeenFailures("scout"), ["a"]);
-    expect([...readSeenFailures("scout")]).toEqual(["a"]);
-    expect([...readSeenFailures("mia")]).toEqual([]);
+    rememberSeen("failed", "scout", readSeen("failed", "scout"), ["a"]);
+    expect([...readSeen("failed", "scout")]).toEqual(["a"]);
+    expect([...readSeen("failed", "mia")]).toEqual([]);
+    expect([...readSeen("ready", "scout")]).toEqual([]);
+    rememberSeen("ready", "scout", new Set(["a", "b"]), [], ["a"]);
+    expect([...readSeen("ready", "scout")]).toEqual(["b"]);
   });
 });

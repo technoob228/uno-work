@@ -35,7 +35,7 @@ import type {
 } from "../../uno2/types";
 import { Textarea } from "../ui/textarea";
 import { AccessCard } from "./AccessCard";
-import { accessCardAsk } from "./accessCard.logic";
+import { ACCESS_CARD, accessCardAsk } from "./accessCard.logic";
 import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { PersonalText } from "./PersonalText";
 import { preparedBot } from "./preparedBot.logic";
@@ -78,6 +78,22 @@ export function isChoiceCardClosed(
 }
 
 /**
+ * The question of a card and what the bot adds under it. A permission always
+ * says on its next lines what exactly opens: that is read, but it is not the
+ * question. Null details: there is only the question.
+ */
+export function questionParts(card: Pick<BotChoiceCard, "question" | "meta">): {
+  readonly ask: string;
+  readonly details: string | null;
+} {
+  const [first = "", ...rest] = card.question.trim().split("\n");
+  const details = rest.join("\n").trim();
+  const ask = first.trim();
+  const isAsk = card.meta?.kind === ACCESS_CARD || /[?？]$/.test(ask);
+  return ask && details && isAsk ? { ask, details } : { ask: card.question, details: null };
+}
+
+/**
  * The option buttons, shared by the chat card, the Inbox and the task bar.
  * Options with descriptions stack as rows; short ones sit in one line.
  */
@@ -88,6 +104,8 @@ export function ChoiceOptions(props: {
   readonly busy?: boolean;
   readonly onChoose: (option: BotChoiceOption) => void;
   readonly testId?: string;
+  /** A permission between the bot's words: small buttons. */
+  readonly compact?: boolean;
 }) {
   const options = withContentKeys(
     orderedOptions(props.options),
@@ -159,7 +177,8 @@ export function ChoiceOptions(props: {
             onClick={() => props.onChoose(option)}
             aria-pressed={chosen}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors [&_svg]:size-3.5",
+              "inline-flex items-center gap-1.5 rounded-lg font-medium transition-colors [&_svg]:size-3.5",
+              props.compact ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-[13px]",
               solid
                 ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90"
                 : "border border-border bg-background text-foreground hover:bg-muted",
@@ -352,7 +371,7 @@ function ChoiceCardView(props: {
           />
         ) : (
           <span className="min-w-0 flex-1 truncate text-muted-foreground">
-            {props.card.question}
+            {questionParts(props.card).ask}
           </span>
         )}
         {selectedLabel ? (
@@ -375,14 +394,21 @@ function ChoiceCardView(props: {
     );
   }
 
-  const displayQuestion =
-    props.card.meta?.kind === "confirm_schedule" && props.card.meta.schedule
-      ? (props.card.question.split("\n")[0]?.trim() || props.card.question)
-      : props.card.question;
+  const { ask, details } = questionParts(props.card);
+  const scheduled = props.card.meta?.kind === "confirm_schedule" && props.card.meta.schedule;
+  const displayQuestion = props.personal
+    ? props.card.question
+    : scheduled
+      ? props.card.question.split("\n")[0]?.trim() || props.card.question
+      : ask;
+  const permission = props.card.meta?.kind === ACCESS_CARD;
 
   return (
     <section
-      className="rounded-xl border border-border bg-card p-4 shadow-2xs"
+      className={cn(
+        "rounded-xl border border-border bg-card shadow-2xs",
+        permission ? "max-w-[33rem] px-4 py-3.5" : "p-4",
+      )}
       data-testid={`bot-choice-card-${props.card.id}`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -392,7 +418,7 @@ function ChoiceCardView(props: {
             className="text-sm font-medium leading-snug text-foreground"
           />
         ) : (
-          <p className="whitespace-pre-line text-[14px] font-medium leading-snug text-foreground">
+          <p className="whitespace-pre-line text-sm font-medium leading-snug text-foreground">
             {displayQuestion}
           </p>
         )}
@@ -406,6 +432,11 @@ function ChoiceCardView(props: {
           </button>
         ) : null}
       </div>
+      {details && !props.personal && !scheduled ? (
+        <p className="mt-1 max-w-prose whitespace-pre-line text-xs leading-relaxed text-muted-foreground">
+          {details}
+        </p>
+      ) : null}
       {props.card.meta?.kind === "confirm_schedule" && props.card.meta.schedule ? (
         <ScheduleConfirmSummary schedule={props.card.meta.schedule} />
       ) : null}
@@ -473,6 +504,7 @@ function ChoiceCardView(props: {
             selected={selected}
             closed={closed}
             busy={busy}
+            compact={permission}
             onChoose={(option) => void choose(option)}
           />
         </div>
@@ -741,14 +773,15 @@ export function BotCards(props: {
         const access = card.kind === "choice" ? accessCardAsk(card) : null;
         if (card.kind === "choice" && access) {
           return (
-            <AccessCard
-              key={card.id}
-              card={card}
-              ask={access}
-              chatBotId={props.botId}
-              onAnswer={props.onChoose}
-              onOpenAiSettings={props.onOpenAiSettings}
-            />
+            <div key={card.id} className="max-w-[33rem]">
+              <AccessCard
+                card={card}
+                ask={access}
+                chatBotId={props.botId}
+                onAnswer={props.onChoose}
+                onOpenAiSettings={props.onOpenAiSettings}
+              />
+            </div>
           );
         }
         return card.kind === "choice" && prepared ? (

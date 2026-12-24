@@ -135,7 +135,7 @@ describe("a sent message", () => {
     expect(answer.element().getBoundingClientRect().top).toBe(before.top);
   });
 
-  it("finished tasks put their cards at the end and the end stays in view", async () => {
+  it("finished tasks leave the conversation alone, the line under the box tells, the end stays in view", async () => {
     const at = "2026-12-22T01:00:00Z";
     const said = (seq: number, text: string, more = {}) =>
       ({ id: `m${seq}`, seq, sender: "bot", text, created_at: at, ...more }) as BotMessage;
@@ -148,11 +148,11 @@ describe("a sent message", () => {
         status,
         role_tier: "coder",
         rules: [],
-        // One made a file: a card. The other answered in words: they stand in the talk as they are.
+        // One made a file: there is something to look at. The other answered in words.
         summary:
           status === "done" ? `Five neighbours, 34 on average${id === "b" ? ": prices.md" : ""}` : "",
         created_at: at,
-        updated_at: at,
+        updated_at: new Date().toISOString(),
       }) as BotTask;
     const talk = [
       ...Array.from({ length: 30 }, (_, i) => said(i, `Line ${i}`)),
@@ -163,18 +163,22 @@ describe("a sent message", () => {
     listTasks.mockImplementation(async () => [task("a", "running"), task("b", "running")]);
     getStream.mockImplementation(async () => ({ messages: talk, active_tasks: [] }));
     const screen = await open(client);
-    await expect.element(screen.getByTestId("task-link-b")).toBeVisible();
+    const line = screen.getByTestId("bot-task-line");
+    await expect.element(line).toHaveTextContent("Working on 2 tasks");
     listTasks.mockImplementation(async () => [task("a", "done"), task("b", "done")]);
-    const ended = ["a", "b"].map((id, i) =>
-      said(32 + i, "Finished", { sender: "system", task_ids: [id] }),
-    );
     getStream.mockImplementation(async () => ({
-      messages: [...talk, ...ended],
+      messages: [
+        ...talk,
+        said(32, "Five neighbours, 34 on average", { sender: "system", task_ids: ["a"] }),
+        said(33, "", { sender: "system", task_ids: ["b"] }),
+      ],
       active_tasks: [],
     }));
     await client.invalidateQueries();
-    await expect.element(screen.getByTestId("task-report-b")).toBeInTheDocument();
+    await expect.element(screen.getByText("Five neighbours, 34 on average")).toBeVisible();
+    await expect.element(line).toHaveTextContent("Ready: Job b");
     const stream = screen.getByTestId("bot-stream").element();
+    expect(stream.textContent).not.toContain("Job ");
     const fromEnd = () => stream.scrollHeight - stream.clientHeight - stream.scrollTop;
     expect(stream.scrollHeight).toBeGreaterThan(stream.clientHeight);
     await expect.poll(fromEnd).toBeLessThan(2);
