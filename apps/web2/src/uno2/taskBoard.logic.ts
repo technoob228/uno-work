@@ -213,7 +213,8 @@ export function artifactsOf(group: TaskAppGroup): readonly TaskArtifact[] {
   return handedOver(task) ?? provenBy(outcome);
 }
 
-function artifactsOfTask(task: BotTask): readonly TaskArtifact[] {
+/** The same for one task on its own. */
+export function artifactsOfTask(task: BotTask): readonly TaskArtifact[] {
   return handedOver(task) ?? provenBy(taskOutcome(task));
 }
 

@@ -574,7 +574,19 @@ export interface BotMessage {
   readonly interim?: boolean;
   /** Calibrated ETA string (e.g. "~15–25 сек", "~1–3 мин") shown alongside interim handoffs. */
   readonly eta?: string;
+  /** One summary that changes in place while the person is away; `text` says the same in words. */
+  readonly digest?: BotMessageDigest;
   readonly created_at: string;
+}
+
+export interface BotMessageDigest {
+  readonly updated_at: string;
+  readonly items: readonly {
+    readonly task_id: string;
+    readonly title: string;
+    readonly state: "done" | "failed" | "needs_you" | "working";
+    readonly line?: string;
+  }[];
 }
 
 export type BotTaskMode = "micro" | "focused";

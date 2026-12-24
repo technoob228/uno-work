@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { nextTasksStep, tabOnTop, TASKS_ON_TOP, type TasksTabMoment } from "./tasksTab.logic";
+import {
+  backToTasks,
+  nextTasksStep,
+  tabOnTop,
+  TASKS_ON_TOP,
+  type TasksTabMoment,
+} from "./tasksTab.logic";
 
 const moment = (patch: Partial<TasksTabMoment> = {}): TasksTabMoment => ({
   botId: "scout",
@@ -94,11 +100,13 @@ describe("nextTasksStep", () => {
     ).toBe("none");
   });
 
-  it("outside a bot nothing stays asked for", () => {
-    expect(nextTasksStep(moment({ asked: true }), moment({ botId: null, asked: true }))).toBe(
-      "say_hidden",
-    );
-    expect(nextTasksStep(null, moment({ botId: null }))).toBe("none");
+  it("leaving the bot's window puts them away, asking on Home waits for the window", () => {
+    const home = moment({ botId: null, asked: true });
+    expect(nextTasksStep(moment({ asked: true }), home)).toBe("say_hidden");
+    expect(nextTasksStep(moment({ botId: null }), home)).toBe("none");
+    expect(nextTasksStep(null, home)).toBe("none");
+    expect(nextTasksStep(home, moment({ asked: true, paneOpen: false }))).toBe("none");
+    expect(nextTasksStep(home, moment({ asked: true, fileIds: ["a"], tab: "a" }))).toBe("show");
   });
 
   it("settles: a step taken leads to no other", () => {
@@ -127,5 +135,39 @@ describe("nextTasksStep", () => {
                   if (step === "hide") continue;
                   expect(nextTasksStep(now, done[step]!(now))).toBe("none");
                 }
+  });
+});
+
+describe("backToTasks: the panel is found as it was left", () => {
+  const nothing = { open: false, tab: null, tabKept: false };
+  const onTasks = { open: true, tab: null };
+
+  it("left on Tasks, closed by the rule for a chat without tabs", () => {
+    expect(backToTasks({ left: onTasks, from: nothing, now: nothing })).toBe(true);
+    const file = { open: true, tab: "a", tabKept: false };
+    expect(backToTasks({ left: onTasks, from: file, now: nothing })).toBe(true);
+  });
+
+  it("left on Tasks, and a tab kept everywhere took its place", () => {
+    const pinned = { open: true, tab: "pin", tabKept: true };
+    expect(backToTasks({ left: onTasks, from: nothing, now: pinned })).toBe(true);
+    // The person looks at it wherever they go: it came along.
+    expect(backToTasks({ left: onTasks, from: pinned, now: pinned })).toBe(false);
+  });
+
+  it("what the bot opened meanwhile stays on top", () => {
+    const news = { open: true, tab: "report", tabKept: false };
+    expect(backToTasks({ left: onTasks, from: nothing, now: news })).toBe(false);
+  });
+
+  it("closed over there with a kept tab in it: closed here too", () => {
+    const closed = { open: false, tab: "pin", tabKept: true };
+    expect(backToTasks({ left: onTasks, from: closed, now: nothing })).toBe(false);
+  });
+
+  it("left closed, left on a file, or never seen: nothing to bring back", () => {
+    for (const left of [null, { open: false, tab: null }, { open: true, tab: "a" }]) {
+      expect(backToTasks({ left, from: nothing, now: nothing })).toBe(false);
+    }
   });
 });

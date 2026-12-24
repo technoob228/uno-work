@@ -43,7 +43,10 @@ export type TasksTabStep =
   | "say_hidden";
 
 export function nextTasksStep(before: TasksTabMoment | null, now: TasksTabMoment): TasksTabStep {
-  if (now.botId === null) return now.asked ? "say_hidden" : "none";
+  if (now.botId === null) {
+    // Out of the bot's window: over. Asked for on Home, a moment before the window opens: it waits.
+    return now.asked && before !== null && before.botId !== null ? "say_hidden" : "none";
+  }
   const same = before !== null && before.botId === now.botId;
   if (!now.paneOpen) {
     // Asked for a moment before the chat opens the panel: leave it. Closed with it: over.
@@ -61,4 +64,30 @@ export function nextTasksStep(before: TasksTabMoment | null, now: TasksTabMoment
   const putAway =
     same && before.asked && before.paneOpen && before.tab === null && !before.launcher;
   return putAway ? "hide" : "say_shown";
+}
+
+/** How a bot's panel stood when the person last saw it. */
+export interface PanelLeft {
+  readonly open: boolean;
+  /** Null: Tasks. */
+  readonly tab: string | null;
+}
+
+/**
+ * Coming back to a bot. The panel's own rule for a chat without tabs is to close
+ * it, or to put a tab kept everywhere on top: a panel that was left on Tasks has
+ * none, and must be found as it was left. A tab that came along with the person
+ * from the last chat, and one the bot opened meanwhile, stay on top.
+ */
+export function backToTasks(input: {
+  readonly left: PanelLeft | null;
+  /** The panel of the place the person comes from. */
+  readonly from: PanelLeft & { readonly tabKept: boolean };
+  readonly now: PanelLeft & { readonly tabKept: boolean };
+}): boolean {
+  const { left, from, now } = input;
+  if (!left?.open || left.tab !== null) return false;
+  // Closed over there with a tab kept across chats in it: closed here as well.
+  if (!now.open) return !(from.tabKept && !from.open);
+  return now.tab !== null && now.tabKept && now.tab !== from.tab;
 }

@@ -10,6 +10,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import type { BotMessage, BotPanelAction } from "../../uno2/types";
+import { shownByBot } from "./tasks/openForBot";
 
 /** The newest message seen per bot; a bot not in the map has not loaded yet. */
 export type LastSeenSeqByBot = Map<string, number>;
@@ -20,11 +21,11 @@ function maxSeq(messages: readonly Pick<BotMessage, "seq">[]): number {
   return max;
 }
 
-/** Something the panel can show: a bot doc or an address. */
+/** Something the panel can show: a doc, an address that may open, a task or its report. */
 export function isOpenablePanelAction(
   action: BotPanelAction | undefined,
-): action is BotPanelAction & ({ doc_id: string } | { url: string }) {
-  return action?.action === "open" && Boolean(action.doc_id || action.url);
+): action is BotPanelAction {
+  return shownByBot(action, "") !== null;
 }
 
 /**

@@ -1,10 +1,11 @@
 /**
  * The right panel as a bot's co-working canvas (BOT_WORKSPACE_CANVAS_SPEC):
- * each bot has its own view of the panel (`bot:<id>` scope), its docs open
- * there as natively editable tabs, what the bot shows on its own opens there too
- * (only for replies that arrive now — never history), and whatever the person has
- * open (including live unsaved edits from `DocumentBufferStore`) goes along with
- * the next message as `active_panel` unless detached.
+ * each bot has its own view of the panel (`bot:<id>` scope) with its Tasks as
+ * the first tab, its docs open there as natively editable tabs, what the bot
+ * shows on its own opens there too (only for replies that arrive now — never
+ * history, and never over what the person writes or reads), and whatever the
+ * person has open (`usePanelContext`: a tab with its live unsaved edits, a
+ * task's card) goes along with the next message as `active_panel` unless detached.
  *
  * Safe without the panel provider (isolated views, tests): then nothing opens
  * and no context is sent.
@@ -12,27 +13,16 @@
  * @module components/uno2/useBotWorkspacePanel
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import {
-  getLiveDocumentContent,
-  receiveExternalDocumentContent,
-  useDocumentBufferStore,
-} from "../../documentBuffer/documentBufferStore";
-import { botDocId, fsDocId } from "../../documentBuffer/draftJournal";
 import { botErrorText } from "../../uno2/botErrorText";
+import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
-import type {
-  BotActivePanelContext,
-  BotDoc,
-  BotDocSummary,
-  BotMessage,
-  BotPanelAction,
-} from "../../uno2/types";
+import { tabOnTop } from "../../uno2/tasksTab.logic";
+import type { BotActivePanelContext, BotMessage } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import {
-  makeAppFile,
   makeBotDocFile,
   type PanelOpenSource,
   type PreviewFile,
@@ -41,12 +31,15 @@ import {
 } from "../preview/PreviewPaneContext";
 import { toastManager } from "../ui/toast";
 import { useBotPanelAutoOpen } from "./botPanelAutoOpen";
-import { buildActivePanelContext } from "./botPanelContext";
-import { absoluteUrl } from "./usePanelOpener";
+import { botScope } from "./tasks/taskTabs";
+import { useOpenBotDoc } from "./tasks/useOpenBotDoc";
+import { useOpenForBot } from "./tasks/useOpenForBot";
+import { usePanelContext } from "./tasks/usePanelContext";
+import { useTasksInStep } from "./useTaskApp";
 
 /** The panel scope of a bot's conversation: its own tabs, like a chat's. */
 export function botPanelThreadId(botId: string): string {
-  return `bot:${botId}`;
+  return botScope(botId).threadId;
 }
 
 export interface BotWorkspacePanel {
@@ -55,11 +48,11 @@ export interface BotWorkspacePanel {
   readonly open: boolean;
   readonly setOpen: (open: boolean) => void;
   readonly toggle: () => void;
-  /** Tabs in this bot's view of the panel. */
+  /** Tabs in this bot's view of the panel, besides Tasks. */
   readonly tabCount: number;
   /** Tabs the bot opened while the panel was closed. */
   readonly unseenCount: number;
-  /** The tab on screen on the right; null when the panel is closed. */
+  /** The tab on screen on the right; null when it is Tasks, or the panel is closed. */
   readonly activeTab: PreviewFile | null;
   /** The bot doc on screen on the right, if any. */
   readonly openDocId: string | null;
@@ -79,20 +72,7 @@ export interface BotWorkspacePanel {
   readonly resetDetach: () => void;
 }
 
-function summaryToOptimisticDoc(summary: BotDocSummary): BotDoc {
-  return {
-    id: summary.id,
-    bot_id: summary.bot_id,
-    title: summary.title,
-    kind: summary.kind,
-    ...(summary.language ? { language: summary.language } : {}),
-    content: summary.excerpt,
-    version: summary.version,
-    updated_by: summary.updated_by,
-    created_at: summary.updated_at,
-    updated_at: summary.updated_at,
-  };
-}
+const NO_FILES: readonly PreviewFile[] = [];
 
 export function useBotWorkspacePanel(input: {
   readonly botId: string | null;
@@ -122,71 +102,22 @@ export function useBotWorkspacePanel(input: {
     [botId],
   );
 
-  const openDocFor = useCallback(
-    async (docBotId: string, docId: string, source: PanelOpenSource) => {
-      if (!pane) return;
-      const docTarget = {
-        projectKey: botPanelThreadId(docBotId),
-        threadId: botPanelThreadId(docBotId),
-      };
+  // Each bot's panel is its own: the Tasks of the one left behind don't pop up in the next.
+  useEffect(() => {
+    if (!botId) return;
+    return () => {
+      const tasks = useBotReviewPanelStore.getState();
+      if (tasks.open) tasks.closeReview();
+    };
+  }, [botId]);
+  useTasksInStep(botId);
 
-      // Open immediately from React Query cache (or optimistic summary) — zero blocking wait!
-      const cachedDoc = queryClient.getQueryData<BotDoc>(uno2QueryKeys.botDoc(docBotId, docId));
-      const summary = cachedDoc
-        ? null
-        : (queryClient
-            .getQueryData<readonly BotDocSummary[]>(uno2QueryKeys.botDocs(docBotId))
-            ?.find((item) => item.id === docId) ?? null);
-      const optimisticDoc = cachedDoc ?? (summary ? summaryToOptimisticDoc(summary) : null);
-
-      if (optimisticDoc) {
-        pane.openFileForTarget(docTarget, "chat", makeBotDocFile(optimisticDoc), source);
-      }
-
-      // Refresh in background (or await initial fetch if nothing was cached).
-      const refreshPromise = queryClient
-        .fetchQuery({
-          queryKey: uno2QueryKeys.botDoc(docBotId, docId),
-          queryFn: () => getSharedFluidBotsClient().getDoc(docBotId, docId),
-          staleTime: 0,
-        })
-        .then((freshDoc) => {
-          const bufferKey = botDocId(freshDoc.bot_id, freshDoc.id);
-          const existingBuffer = useDocumentBufferStore.getState().entries[bufferKey];
-          if (existingBuffer) {
-            receiveExternalDocumentContent(bufferKey, {
-              content: freshDoc.content,
-              version: freshDoc.version,
-            });
-          }
-          if (!optimisticDoc) {
-            pane.openFileForTarget(docTarget, "chat", makeBotDocFile(freshDoc), source);
-          } else if (!existingBuffer?.dirty) {
-            pane.updateFile(makeBotDocFile(freshDoc).id, () => makeBotDocFile(freshDoc));
-          }
-        })
-        .catch((error) => {
-          if (!optimisticDoc && source === "person") {
-            toastManager.add({
-              type: "error",
-              title: "Couldn't open the doc",
-              description: botErrorText(error),
-            });
-          }
-        });
-
-      if (!optimisticDoc) {
-        await refreshPromise;
-      }
-    },
-    [pane, queryClient],
-  );
-
+  const openBotDoc = useOpenBotDoc();
   const openDoc = useCallback(
     async (docId: string, source: PanelOpenSource = "person") => {
-      if (botId) await openDocFor(botId, docId, source);
+      if (botId) await openBotDoc?.(botId, docId, source);
     },
-    [botId, openDocFor],
+    [botId, openBotDoc],
   );
 
   const createAndOpenDoc = useCallback(async () => {
@@ -200,14 +131,8 @@ export function useBotWorkspacePanel(input: {
       });
       queryClient.setQueryData(uno2QueryKeys.botDoc(botId, doc.id), doc);
       void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(botId) });
-      if (pane) {
-        const docTarget = {
-          projectKey: botPanelThreadId(botId),
-          threadId: botPanelThreadId(botId),
-        };
-        // BotDocs open directly editable — no startEditing() race across chat switches.
-        pane.openFileForTarget(docTarget, "chat", makeBotDocFile(doc), "person");
-      }
+      // BotDocs open directly editable — no startEditing() race across chat switches.
+      pane?.openFileForTarget(botScope(botId), "chat", makeBotDocFile(doc), "person");
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -217,82 +142,54 @@ export function useBotWorkspacePanel(input: {
     }
   }, [botId, pane, queryClient]);
 
-  const onPanelAction = useCallback(
-    (actionBotId: string, action: BotPanelAction) => {
-      if (!pane) return;
-      if (action.doc_id) {
-        void openDocFor(actionBotId, action.doc_id, "agent");
-        return;
-      }
-      if (action.url) {
-        const actionTarget = {
-          projectKey: botPanelThreadId(actionBotId),
-          threadId: botPanelThreadId(actionBotId),
-        };
-        const file = makeAppFile({ url: absoluteUrl(action.url), name: action.title });
-        pane.openFileForTarget(actionTarget, "chat", file, "agent");
-      }
-    },
-    [openDocFor, pane],
-  );
-
-  useBotPanelAutoOpen({ botId, messages: input.messages, onAction: onPanelAction });
+  useBotPanelAutoOpen({
+    botId,
+    messages: input.messages,
+    onAction: useOpenForBot(environmentId),
+  });
 
   const inBotView = Boolean(target && pane?.currentChatThreadId === target.threadId);
-  const files = inBotView && pane ? pane.files : [];
+  const files = inBotView && pane ? pane.files : NO_FILES;
   const open = Boolean(inBotView && pane?.open);
-  const activeTab = open
-    ? (files.find((file) => file.id === pane?.activeFileId) ?? files[0] ?? null)
-    : null;
+  const onTop = tabOnTop(
+    files.map((file) => file.id),
+    pane?.activeFileId ?? null,
+  );
+  const activeTab = open ? (files.find((file) => file.id === onTop) ?? null) : null;
   const openDocId = activeTab?.botDoc?.docId ?? null;
 
-  const [detachedTabId, setDetachedTabId] = useState<string | null>(null);
-  const activeTabId = activeTab?.id ?? null;
+  const tasksOpen = useBotReviewPanelStore((state) => state.open);
+  const card = useBotReviewPanelStore((state) => state.task);
+  const cardId = open && !activeTab && tasksOpen && card?.botId === botId ? card.taskId : null;
+
+  const shown = usePanelContext({ botId, environmentId, tab: activeTab, taskId: cardId });
+  const shownKey = activeTab?.id ?? (cardId ? `card:${cardId}` : null);
+  const [detachedKey, setDetachedKey] = useState<string | null>(null);
   useEffect(() => {
-    setDetachedTabId((prev) => (prev !== null && prev !== activeTabId ? null : prev));
-  }, [activeTabId]);
+    setDetachedKey((prev) => (prev !== null && prev !== shownKey ? null : prev));
+  }, [shownKey]);
+  const activePanel = shownKey !== null && shownKey === detachedKey ? null : shown;
 
-  const activeFileEnv = activeTab?.environmentId ?? environmentId;
-  const activeBufferKey = activeTab?.botDoc
-    ? botDocId(activeTab.botDoc.botId, activeTab.botDoc.docId)
-    : activeTab?.path && activeFileEnv
-      ? fsDocId(activeFileEnv, activeTab.path)
-      : null;
-
-  // Subscribe to the live draft in DocumentBufferStore so `active_panel` always carries live edits!
-  const activeBufferEntry = useDocumentBufferStore((state) =>
-    activeBufferKey ? state.entries[activeBufferKey] : undefined,
+  const setOpen = useCallback(
+    (next: boolean) => {
+      const tasks = useBotReviewPanelStore.getState();
+      if (!next) {
+        // Closed together: Tasks still asked for would open the panel again.
+        if (tasks.open) tasks.closeReview();
+      } else if (tasksOpen && !tasks.open) {
+        // Asked by a window that hasn't heard yet that its Tasks are closed.
+        return;
+      }
+      pane?.setOpen(next);
+    },
+    [pane, tasksOpen],
   );
-
-  const cachedFileQuery = useQuery<{
-    readonly content?: string;
-    readonly encoding?: string;
-  } | null>({
-    queryKey: ["previewReadFile", activeFileEnv, activeTab?.path],
-    queryFn: () => null,
-    enabled: false,
-  });
-  const cachedFileContent =
-    cachedFileQuery.data?.encoding === "utf8" ? (cachedFileQuery.data.content ?? null) : null;
-
-  const activePanel = useMemo(() => {
-    if (!activeTab || activeTab.id === detachedTabId) return null;
-    const liveDraft = activeBufferKey
-      ? activeBufferEntry?.hasPendingSnapshot
-        ? getLiveDocumentContent(activeBufferKey)
-        : (activeBufferEntry?.draftContent ?? null)
-      : null;
-    if (activeTab.botDoc && liveDraft !== null && liveDraft !== activeTab.content) {
-      return buildActivePanelContext({ ...activeTab, content: liveDraft }, cachedFileContent);
-    }
-    return buildActivePanelContext(activeTab, liveDraft ?? cachedFileContent);
-  }, [activeBufferEntry, activeBufferKey, activeTab, cachedFileContent, detachedTabId]);
-
-  const setOpen = useCallback((next: boolean) => pane?.setOpen(next), [pane]);
-  const toggle = useCallback(() => pane?.toggleOpen(), [pane]);
+  const toggle = useCallback(() => {
+    if (pane) setOpen(!pane.open);
+  }, [pane, setOpen]);
   const exitFocusMode = useCallback(() => pane?.setPreviewLayoutMode("sidebar"), [pane]);
-  const detach = useCallback(() => setDetachedTabId(activeTabId), [activeTabId]);
-  const resetDetach = useCallback(() => setDetachedTabId(null), []);
+  const detach = useCallback(() => setDetachedKey(shownKey), [shownKey]);
+  const resetDetach = useCallback(() => setDetachedKey(null), []);
   const previewLayoutMode = inBotView && pane ? pane.previewLayoutMode : "sidebar";
 
   return {

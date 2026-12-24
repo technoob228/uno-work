@@ -44,7 +44,7 @@ const fieldsOf = (value: unknown): Fields | null =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : null;
 
 const listOf = (value: unknown): readonly Fields[] =>
-  Array.isArray(value) ? value.flatMap((item) => fieldsOf(item) ?? []) : [];
+  Array.isArray(value) ? value.map(fieldsOf).filter((item): item is Fields => item !== null) : [];
 
 const amount = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
