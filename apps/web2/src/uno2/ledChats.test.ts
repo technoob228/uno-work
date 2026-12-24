@@ -147,6 +147,7 @@ describe("the press", () => {
   });
 
   it("is over when the service has heard of it: what the screens read next is so", async () => {
+    const { question_id: _over, ...goesOn } = waiting;
     let now: LedChatTask = waiting;
     const base = {
       getTask: vi.fn(async () => ({ task: now, trace: [] })),
@@ -154,7 +155,7 @@ describe("the press", () => {
     let moments = 0;
     const pause = async () => {
       moments += 1;
-      if (moments === 3) now = { ...waiting, status: "running", question_id: undefined };
+      if (moments === 3) now = { ...goesOn, status: "running" };
     };
     const client = withLedChats(base, new LedChats(), async () => undefined, pause);
     const task = await client.steerTask("shop", "t1", { text: "allow_chat_request@card_1" });

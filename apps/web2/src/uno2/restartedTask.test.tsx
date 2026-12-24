@@ -19,4 +19,13 @@ describe("how often the talk is asked for", () => {
     expect(streamRefetchMs({ messages: [], active_tasks: [] } as never, false, now)).toBe(30_000);
     expect(streamRefetchMs(undefined, false, now)).toBe(30_000);
   });
+
+  it("is quick right after a line while work goes on: what the chat asks for comes next", () => {
+    const busy = [task("a")];
+    expect(streamRefetchMs(stream("2026-12-23T01:59:50Z", busy), false, now)).toBe(2_000);
+    expect(streamRefetchMs(stream("2026-12-23T01:59:30Z", busy), false, now)).toBe(5_000);
+    expect(streamRefetchMs(stream("2026-12-23T01:59:50Z"), false, now)).toBe(5_000);
+    // The clocks of the window and the service may be far apart.
+    expect(streamRefetchMs(stream("2026-12-23T03:00:00Z", busy), false, now)).toBe(5_000);
+  });
 });
