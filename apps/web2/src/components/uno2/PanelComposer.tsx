@@ -152,10 +152,12 @@ function PanelComposerBox(props: PanelComposerProps) {
     sendingRef.current = true;
     setState("sending");
     const question = questionOfDraft(draft, props.question);
+    const { onAnswer } = props;
+    const toTask = onAnswer !== undefined && (props.answering === true || question !== undefined);
     let result: AnswerSent = "failed";
     try {
-      if (props.onAnswer && (props.answering || question)) {
-        result = await props.onAnswer(words, question);
+      if (toTask) {
+        result = await onAnswer(words, question);
       } else {
         // The bot may think for a minute: the box is free for the next words at once.
         write(draftKey, () => NO_DRAFT);
@@ -163,7 +165,10 @@ function PanelComposerBox(props: PanelComposerProps) {
       }
     } finally {
       sendingRef.current = false;
-      write(draftKey, (current) => draftAfterSend(current, draft, result));
+      // To the chat the box was emptied at once: what stands in it now is all new.
+      if (toTask || result !== "sent") {
+        write(draftKey, (current) => draftAfterSend(current, draft, result));
+      }
       setState(result === "sent" ? "sent" : "idle");
     }
     if (result === "sent") props.onSent?.();

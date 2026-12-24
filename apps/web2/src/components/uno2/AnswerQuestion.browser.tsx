@@ -54,6 +54,7 @@ const { HumanTasksList } = await import("./HomeBotTasksWidget");
 const { TaskPage } = await import("./TaskPage");
 const { useTaskApp } = await import("./useTaskApp");
 const { uno2QueryKeys } = await import("../../uno2/useUno2Data");
+const { usePanelDrafts } = await import("../../uno2/panelDrafts");
 
 const AT = "2026-12-23T09:00:00Z";
 const BOT = { id: "scout", name: "Scout", emoji: "", role: "", projects: [], engine: "fluid" };
@@ -112,6 +113,7 @@ const inbox = (): readonly BotInboxItem[] =>
 let toasts: string[];
 
 beforeEach(() => {
+  usePanelDrafts.setState({ drafts: {} });
   task = {
     id: "t1",
     bot_id: "scout",
