@@ -166,7 +166,9 @@ describe("makeCloudReady", () => {
   it("updates the old ones on the line and says so on the card", async () => {
     const d = deps([old("a"), old("b"), fresh("c", { asleep: true })]);
     expect(await makeCloudReady(d)).toBe("updated");
-    expect(d.update.mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
+    expect(d.update).toHaveBeenCalledTimes(2);
+    expect(d.update).toHaveBeenNthCalledWith(1, "a");
+    expect(d.update).toHaveBeenNthCalledWith(2, "b");
     expect(d.wake).not.toHaveBeenCalled();
     expect(d.onWork).toHaveBeenCalled();
   });
