@@ -1,24 +1,40 @@
 /**
- * Full-width horizontal tab strip for a bot's right panel (Variant B, Point 5).
- *
- * Uses 100% of the remaining width beside the pinned `Tasks` tab:
- * - 1–2 tabs expand across the full strip (`flex-1 basis-0`) with clean `truncate` ellipsis
- * - 3–4 tabs share width down to a legible 96px floor, then scroll smoothly
- * - 5–8+ tabs hold a legible 108px minimum width with smooth horizontal scroll,
- *   always scrolling the active tab cleanly into view (`max-w-full` prevents edge clipping)
- * - Inactive tabs hide `×` until hover (`hidden group-hover:grid`) so zero width is wasted
- * - Every tab exposes its full title in a tooltip (`title`)
+ * The tabs beside `Tasks` in a bot's right panel: documents, pages, reports.
+ * Only whole tabs stand in the row (`botPanelTabs.logic`); when some don't fit,
+ * a button beside them lists all. Arrows move between tabs, Delete and the
+ * middle button close one, the full name is in the tooltip.
  *
  * @module components/preview/BotPanelTabStrip
  */
-import { FileTextIcon, XIcon } from "lucide-react";
-import { type ComponentType, useEffect, useRef } from "react";
+import { CheckIcon, ChevronDownIcon, FileTextIcon, XIcon } from "lucide-react";
+import {
+  type ComponentType,
+  type KeyboardEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { cn } from "../../lib/utils";
 import { parseTaskReportTabId } from "../../uno2/botWorkPanelStore";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { fitPanelTabs, TAB_GAP, TAB_LIST_BUTTON } from "./botPanelTabs.logic";
 import { type PreviewFile, type PreviewFileKind, usePreviewPaneActions } from "./PreviewPaneContext";
 
 type KindIcon = ComponentType<{ className?: string }>;
+
+let ruler: CanvasRenderingContext2D | null | undefined;
+
+/** How wide a tab's name is, in the font the row is drawn with. */
+function nameWidth(name: string, font: string | null): number {
+  if (ruler === undefined) {
+    ruler = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+  }
+  if (!ruler || !font) return name.length * 7;
+  ruler.font = font;
+  return ruler.measureText(name).width;
+}
 
 export function BotPanelTabStrip(props: {
   readonly files: ReadonlyArray<PreviewFile>;
@@ -27,76 +43,119 @@ export function BotPanelTabStrip(props: {
   readonly kindLabel: Readonly<Record<PreviewFileKind, string>>;
   readonly onSelect: (id: string) => void;
 }) {
-  const { files, activeId, kindIcon, kindLabel, onSelect } = props;
+  const { files, activeId, onSelect } = props;
   const { closeFile } = usePreviewPaneActions();
-  const stripRef = useRef<HTMLDivElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const [row, setRow] = useState<{ readonly width: number; readonly font: string | null }>({
+    width: 0,
+    font: null,
+  });
+  const empty = files.length === 0;
 
-  useEffect(() => {
-    const strip = stripRef.current;
-    if (!strip || !activeId) return;
-    const el = strip.querySelector(`[data-preview-tab="${CSS.escape(activeId)}"]`);
-    el?.scrollIntoView({ inline: "end", block: "nearest" });
-  }, [activeId, files.length]);
+  useLayoutEffect(() => {
+    const node = rowRef.current;
+    if (!node) return;
+    const measure = () => {
+      const style = getComputedStyle(node);
+      const font = `500 ${style.fontSize} ${style.fontFamily}`;
+      const width = node.clientWidth;
+      setRow((prev) => (prev.width === width && prev.font === font ? prev : { width, font }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [empty]);
 
-  if (files.length === 0) return null;
+  const fit = useMemo(
+    () =>
+      fitPanelTabs({
+        available: row.width,
+        names: files.map((file) => nameWidth(file.name, row.font)),
+        activeIndex: files.findIndex((file) => file.id === activeId),
+      }),
+    [activeId, files, row],
+  );
 
-  // Natural content sizing (`shrink`) lets short tabs like "Pult" take only what they need
-  // so longer sibling titles ("Launch Plan.md", "Holiday pricing report") use all remaining width.
-  const sizingClass =
-    files.length <= 2
-      ? "min-w-[56px] max-w-full shrink"
-      : files.length <= 4
-        ? "min-w-[84px] max-w-[190px] shrink"
-        : "min-w-[108px] max-w-[168px] shrink-0";
+  if (empty) return null;
+
+  const iconOf = (file: PreviewFile): KindIcon =>
+    parseTaskReportTabId(file.id) ? FileTextIcon : (props.kindIcon[file.kind] ?? FileTextIcon);
+  const kindOf = (file: PreviewFile) =>
+    parseTaskReportTabId(file.id) ? "Task report" : props.kindLabel[file.kind];
+
+  const focusTab = (id: string) =>
+    window.requestAnimationFrame(() =>
+      rowRef.current
+        ?.querySelector<HTMLElement>(`[data-preview-tab="${CSS.escape(id)}"] [role="tab"]`)
+        ?.focus(),
+    );
+  const onTabKey = (event: KeyboardEvent, index: number) => {
+    const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: files.length - 1 }[
+      event.key
+    ];
+    if (to !== undefined) {
+      const next = files[to];
+      event.preventDefault();
+      if (!next) return;
+      onSelect(next.id);
+      focusTab(next.id);
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      const next = files[index + 1] ?? files[index - 1];
+      closeFile(files[index]!.id);
+      if (next) focusTab(next.id);
+    }
+  };
 
   return (
     <div
-      ref={stripRef}
-      role="tablist"
-      aria-label="Open tabs"
+      ref={rowRef}
       data-testid="bot-panel-tab-strip"
-      className="scrollbar-hide flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden"
+      className="flex min-w-0 flex-1 items-center overflow-hidden text-xs"
+      style={{ gap: TAB_GAP }}
     >
-      {files.map((file) => {
-        const isReport = Boolean(parseTaskReportTabId(file.id));
-        const Icon = isReport ? FileTextIcon : (kindIcon[file.kind] ?? FileTextIcon);
+      {files.slice(fit.start, fit.end).map((file, i) => {
+        const Icon = iconOf(file);
         const isActive = file.id === activeId;
-        const fullTitle = `${file.name} (${isReport ? "Task report" : kindLabel[file.kind]})`;
         return (
           <div
             key={file.id}
             data-preview-tab={file.id}
-            title={fullTitle}
+            title={`${file.name} (${kindOf(file)})`}
+            style={{ width: fit.widths[i] }}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return;
+              event.preventDefault();
+              closeFile(file.id);
+            }}
             className={cn(
-              "group relative flex h-7 max-w-full items-center gap-1 rounded-md border px-2 text-xs transition-colors",
-              sizingClass,
+              "group relative flex h-7 shrink-0 items-center gap-1 rounded-md px-2 font-medium transition-colors focus-within:ring-1 focus-within:ring-ring",
               isActive
-                ? "border-border/80 bg-accent font-medium text-accent-foreground"
-                : "border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                ? "bg-accent text-accent-foreground"
+                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
             )}
           >
             <button
               type="button"
               role="tab"
               aria-selected={isActive}
-              title={fullTitle}
+              tabIndex={isActive || (activeId === null && i === 0) ? 0 : -1}
               onClick={() => onSelect(file.id)}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
+              onKeyDown={(event) => onTabKey(event, fit.start + i)}
+              className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
             >
               <Icon className="size-3.5 shrink-0 opacity-80" />
               <span className="min-w-0 flex-1 truncate">{file.name}</span>
             </button>
             <button
               type="button"
+              tabIndex={-1}
               aria-label={`Close ${file.name}`}
-              title={`Close ${file.name}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                closeFile(file.id);
-              }}
+              onClick={() => closeFile(file.id)}
               className={cn(
-                "shrink-0 cursor-pointer place-items-center rounded p-0.5 hover:bg-muted",
-                isActive ? "grid opacity-75 hover:opacity-100" : "hidden group-hover:grid opacity-75 hover:opacity-100",
+                "grid shrink-0 cursor-pointer place-items-center rounded p-0.5 hover:bg-muted hover:opacity-100",
+                isActive ? "opacity-75" : "opacity-0 group-hover:opacity-75",
               )}
             >
               <XIcon className="size-3" />
@@ -104,6 +163,32 @@ export function BotPanelTabStrip(props: {
           </div>
         );
       })}
+      {fit.listed ? (
+        <Menu>
+          <MenuTrigger
+            aria-label={`All tabs, ${files.length}`}
+            title="All tabs"
+            data-testid="bot-panel-all-tabs"
+            style={{ width: TAB_LIST_BUTTON }}
+            className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-md tabular-nums text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+          >
+            {files.length}
+            <ChevronDownIcon className="size-3.5" />
+          </MenuTrigger>
+          <MenuPopup align="end" className="max-w-80">
+            {files.map((file) => {
+              const Icon = iconOf(file);
+              return (
+                <MenuItem key={file.id} title={file.name} onClick={() => onSelect(file.id)}>
+                  <Icon />
+                  <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                  {file.id === activeId ? <CheckIcon /> : null}
+                </MenuItem>
+              );
+            })}
+          </MenuPopup>
+        </Menu>
+      ) : null}
     </div>
   );
 }
