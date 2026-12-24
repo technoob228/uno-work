@@ -28,6 +28,7 @@ const INTRO_SHOWN_KEY = "uno:projectSyncIntroShown";
 /** When the person agreed to it on another screen, and how long the computers have to hear of it. */
 const AGREED_KEY = "uno:projectSyncAgreedAt";
 const AGREED_FOR_MS = 15 * 60_000;
+const PUT_OFF_KEY = "uno:projectSyncPutOff";
 
 const introAlreadyShown = () => {
   try {
@@ -53,10 +54,18 @@ export const projectsAgreed = (now: number = Date.now()) => {
     // No storage: the question may come once more.
   }
 };
-const justAgreed = (now: number = Date.now()) => {
+/** They put off a screen that asks it among other things: not again before the next start. */
+export const projectsPutOff = () => {
+  try {
+    window.sessionStorage?.setItem(PUT_OFF_KEY, "1");
+  } catch {
+    // No storage: the question comes now.
+  }
+};
+const saidElsewhere = (now: number = Date.now()) => {
   try {
     const at = Number(window.localStorage?.getItem(AGREED_KEY) ?? Number.NaN);
-    return now - at < AGREED_FOR_MS;
+    return now - at < AGREED_FOR_MS || window.sessionStorage?.getItem(PUT_OFF_KEY) === "1";
   } catch {
     return false;
   }
@@ -127,7 +136,7 @@ export function ProjectSyncWelcome(props: {
     }
   }, [statuses, onOpenSettings, refresh]);
 
-  const open = useMemo(() => (answered ? [] : openQuestions(statuses, justAgreed())), [
+  const open = useMemo(() => (answered ? [] : openQuestions(statuses, saidElsewhere())), [
     statuses,
     answered,
   ]);

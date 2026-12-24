@@ -31,6 +31,7 @@ import {
 import { pickupScreen } from "../../../uno2/onboarding/pickup/pickupScreen";
 import type { PickupStart } from "../../../uno2/onboarding/pickup/pickupStart";
 import { useUnoSignIn } from "../../account/useUnoSignIn";
+import { projectsPutOff } from "../../projectSync/ProjectSyncWelcome";
 import { AddAISourceDialog } from "../../uno2/AddAISourceDialog";
 import { PickupView } from "./PickupView";
 import { usePickupSetup } from "./usePickupSetup";
@@ -187,6 +188,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
   }, [setup.plan, unfinished]);
 
   const later = useCallback(async () => {
+    projectsPutOff();
     // Also when it was opened from Settings: on a device that never finished a
     // first setup, Later would otherwise lead straight back here.
     await updateSettings({ onboardingCompleted: true, machineOnboarded: true });

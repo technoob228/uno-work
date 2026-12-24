@@ -162,6 +162,8 @@ export function PickupView(props: PickupViewProps) {
                 kept={kept}
                 apps={props.apps}
                 alone={plan.bots.length === 1}
+                // Worth a word only beside bots the person has.
+                fresh={bot.botId === null && plan.bots.some((one) => one.botId !== null)}
                 going={going}
                 given={props.given}
                 onKeepChat={props.onKeepChat}
@@ -211,6 +213,7 @@ function BotRow(props: {
   readonly kept: ReadonlySet<string>;
   readonly apps: readonly string[];
   readonly alone: boolean;
+  readonly fresh: boolean;
   readonly going: boolean;
   readonly given: ReadonlySet<string>;
   readonly onKeepChat: (key: string, keep: boolean) => void;
@@ -227,7 +230,12 @@ function BotRow(props: {
     <>
       <Face bot={bot} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
-        <span className="truncate text-[0.9375rem] font-medium text-foreground">{bot.name}</span>
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-[0.9375rem] font-medium text-foreground">{bot.name}</span>
+          {props.fresh ? (
+            <span className="shrink-0 text-xs text-muted-foreground">New bot</span>
+          ) : null}
+        </span>
         <span
           className={cn(
             "text-[0.8125rem] leading-snug text-muted-foreground",

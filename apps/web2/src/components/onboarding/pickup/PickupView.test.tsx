@@ -123,6 +123,17 @@ describe("the entry on one screen", () => {
     expect(words).toContain("The connection dropped.");
   });
 
+  it("beside the bots the person has, says which ones the press makes", () => {
+    const chats = [chat("a", "working")];
+    const shop = bot("bot:1", { botId: "1", chats });
+    const course = bot("project:course", { name: "Course", chats });
+    const words = (bots: readonly PickupBot[]) => show({ plan: plan(bots) }).words;
+    expect(words([shop, course, bot("main", { botId: "uno" })])).toContain("Course New bot");
+    expect(words([shop, course, bot("main", { botId: "uno" })])).not.toContain("Shop New bot");
+    // The first team is all new: nothing to tell apart.
+    expect(words([course, bot("main")])).not.toContain("New bot");
+  });
+
   it("names what isn't handed over and why", () => {
     const some = plan([bot("project:shop", { chats: [chat("a", "allow")] })], 2);
     const { words } = show({ plan: some, later: ["Studio"], outdated: ["Old box"] });
