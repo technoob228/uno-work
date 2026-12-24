@@ -74,6 +74,7 @@ import { registerChatResend } from "../../uno2/resendUnsentMessages";
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
+import { drawnNow } from "../../uno2/botSketches";
 import { findTaskGroup, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
 import { workFaceState } from "../../uno2/taskLine.logic";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
@@ -138,6 +139,7 @@ import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotLivingFace, type BotSpeaker, botToneStyle } from "./BotLivingFace";
 import { MessageItem } from "./BotMessageItem";
+import { BotSketchStage } from "./BotSketchStage";
 import { BotProjectsContext } from "./botProjectsContext";
 import { botRows, endsWithoutWords, rowGap } from "./botRows.logic";
 import { BotSharedBoardPanel } from "./BotSharedBoardPanel";
@@ -1207,6 +1209,11 @@ export function FluidBotView(props: {
   const waitsForNetwork = sendMessage.isPaused || steerTask.isPaused;
   const showLiveSlot =
     !waitsForNetwork && (showLive || isThinking || polledInterim !== null) && Boolean(botId);
+  // Which drawing the bot is at work on (a newer bot service says so).
+  const redrawing =
+    showLiveSlot && livePresentation.kind === "interim"
+      ? drawnNow(livePresentation.interim)
+      : null;
   const lastKind = rows.at(-1)?.kind;
   const streamed = livePresentation.kind === "streamed" ? livePresentation.text : "";
   // The place of the answer comes together with the person's line: the bot's
@@ -1615,17 +1622,26 @@ export function FluidBotView(props: {
                     </div>
                   ) : null}
                   <div>
-                    <BotStreamRows
-                      rows={rows}
-                      botId={activeBot.id}
-                      actions={rowActions}
-                      taskById={taskById}
-                      openDocId={panel.openDocId}
-                      botOnboardingStatus={activeBot.onboarding?.status}
-                      leadIns={preservedLeadIns}
-                      unsent={unsent}
-                      speaker={speaker}
-                    />
+                    <BotSketchStage
+                      key={activeBot.id}
+                      messages={displayMessages}
+                      scroller={scrollEl}
+                      isAtEnd={() => timelineFollow.get().mode === "following"}
+                      onLeaveEnd={timelineFollow.release}
+                      redrawing={redrawing}
+                    >
+                      <BotStreamRows
+                        rows={rows}
+                        botId={activeBot.id}
+                        actions={rowActions}
+                        taskById={taskById}
+                        openDocId={panel.openDocId}
+                        botOnboardingStatus={activeBot.onboarding?.status}
+                        leadIns={preservedLeadIns}
+                        unsent={unsent}
+                        speaker={speaker}
+                      />
+                    </BotSketchStage>
                     {liveSlot}
                   </div>
                   {activeBot.onboarding?.status === "in_progress" ? (

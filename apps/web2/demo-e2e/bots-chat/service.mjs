@@ -7,8 +7,9 @@
  *   node demo-e2e/bots-chat/service.mjs [port]
  *
  * Open the app with `?demo=assist&botsUrl=http://localhost:<port>&botsKey=demo`.
- * For a script: `POST /__reset`, `POST /__do {bot, tasks?, messages?, interim?}`,
- * `GET /__sent` (what the app has sent), `POST /__down {down}`.
+ * For a script: `POST /__reset`, `POST /__do {bot, tasks?, messages?, interim?,
+ * replies?}` (`replies`: what it answers next), `GET /__sent` (what the app has
+ * sent), `POST /__down {down}`.
  */
 import http from "node:http";
 
@@ -161,6 +162,7 @@ const server = http.createServer(async (request, response) => {
         if (found) Object.assign(found, patch);
       }
       if ("interim" in order) bot.interim = order.interim;
+      if (order.replies) bot.replies = order.replies;
       return send(200, { ok: true });
     }
     if (down) return request.socket.destroy();

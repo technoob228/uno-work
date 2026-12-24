@@ -1,0 +1,78 @@
+/* What a bot draws in its chat. Outside of any layer, like botAnswer.css. */
+
+/* A diagram in the colors of its bot, and whole: one taller than this gets smaller. */
+.bot-diagram .pele {
+  --pele-bg: var(--card);
+  --pele-line: color-mix(in srgb, var(--foreground) 55%, var(--card));
+  --pele-surface: color-mix(in srgb, var(--bot-tone, var(--primary)) 10%, var(--card));
+  --pele-surface-alt: color-mix(in srgb, var(--bot-tone, var(--primary)) 18%, var(--card));
+  --pele-border: color-mix(in srgb, var(--bot-tone, var(--primary)) 45%, var(--card));
+  --pele-accent: var(--bot-tone, var(--primary));
+  max-height: 30rem;
+  /* Its words stay readable: in a narrow window it is moved sideways instead. */
+  min-width: calc(var(--made-for, 0px) * 0.6);
+}
+
+.bot-diagram [data-markdown-mermaid] span {
+  justify-content: safe center;
+}
+
+/* Moved sideways it goes to the very edge of the drawing. */
+.bot-diagram [data-markdown-mermaid] {
+  margin-inline: -1rem;
+  padding-inline: 1rem;
+}
+
+/* A table of figures: as wide as the drawing, hairlines between the rows. */
+.bot-figures {
+  border-collapse: collapse;
+  line-height: 1.45;
+}
+
+.bot-figures :is(th, td) {
+  padding: 0.6rem 0.9rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.bot-figures :is(th, td):is(.text-right) {
+  text-align: right;
+}
+
+.bot-figures th {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  vertical-align: bottom;
+}
+
+.bot-figures tr + tr > td {
+  border-top: 1px solid var(--border);
+}
+
+.bot-figures td:first-child {
+  font-weight: 500;
+}
+
+/* What the bot has changed is lit for a moment, then it is a table like any other. */
+.bot-figures td[data-changed] {
+  animation: bot-figures-changed 2.8s ease-out;
+}
+
+@keyframes bot-figures-changed {
+  0%,
+  45% {
+    background: color-mix(in srgb, var(--bot-tone, var(--primary)) 26%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-figures td[data-changed] {
+    animation: none;
+    background: color-mix(in srgb, var(--bot-tone, var(--primary)) 16%, transparent);
+  }
+}

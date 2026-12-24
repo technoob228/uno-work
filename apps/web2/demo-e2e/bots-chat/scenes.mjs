@@ -710,7 +710,13 @@ function sketch() {
   bot(8, SCHEME_WORDS[0], { blocks: [schemeBlock(1)] });
   const redraw = (version) => ({
     think: 1500,
-    interim: { text: "Перерисовываю", eta: "", tools: ["compose_block"], ms: 1500 },
+    interim: {
+      text: "Перерисовываю",
+      eta: "",
+      tools: ["compose_block"],
+      card_key: "путь предзаказа",
+      ms: 1500,
+    },
     text: SCHEME_WORDS[version - 1],
     speed: 24,
     blocks: [schemeBlock(version)],
@@ -729,6 +735,13 @@ function sketch() {
       },
       {
         think: 1200,
+        interim: {
+          text: "Пересчитываю",
+          eta: "",
+          tools: ["compose_block"],
+          card_key: "экономика буханки",
+          ms: 1200,
+        },
         text: "Добавил упаковку и доставку: минус 48 ₽ с каждой.",
         speed: 24,
         blocks: [economyBlock(2)],

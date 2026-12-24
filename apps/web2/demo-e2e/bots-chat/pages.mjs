@@ -75,14 +75,16 @@ const FLOW_CSS = `<style>
 .s{border:1px solid var(--border);background:var(--card);border-radius:12px;padding:12px 14px;min-width:104px}
 .s b{display:block;font-weight:600;margin-bottom:2px}
 .s span{color:var(--muted-foreground);font-size:12.5px}
-.a{color:var(--muted-foreground)}
+.n{display:flex;gap:10px;align-items:center}
+.n>i{color:var(--muted-foreground);font-style:normal}
 .m{border-color:var(--accent);background:var(--accent-surface);color:var(--accent-surface-foreground)}
 .m span{color:inherit;opacity:.75}
 </style>`;
 const step = (name, note, main) =>
   `<div class="s${main ? " m" : ""}"><b>${name}</b><span>${note}</span></div>`;
-const flow = (...steps) =>
-  `${FLOW_CSS}<div class="f">${steps.join('<div class="a">→</div>')}</div>`;
+/** An arrow goes to the next line together with what it leads to. */
+const flow = (first, ...steps) =>
+  `${FLOW_CSS}<div class="f">${first}${steps.map((next) => `<div class="n"><i>→</i>${next}</div>`).join("")}</div>`;
 
 /** How a customer pre-orders, as the engine of today can send it: a page with a key and a version. */
 export const FLOW_VERSIONS = [

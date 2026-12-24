@@ -11,7 +11,8 @@
  */
 import type { BotBlock, BotMessage } from "./types";
 
-function cardRef(block: BotBlock): { key: string; version: number } | null {
+/** What the card is about and which version of it this is; null when the service didn't say both. */
+export function cardRef(block: BotBlock): { key: string; version: number } | null {
   const raw = block as { readonly card_key?: unknown; readonly card_version?: unknown };
   if (typeof raw.card_key !== "string" || raw.card_key.trim() === "") return null;
   if (typeof raw.card_version !== "number" || !Number.isFinite(raw.card_version)) return null;

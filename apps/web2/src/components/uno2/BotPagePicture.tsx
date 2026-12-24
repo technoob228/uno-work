@@ -10,7 +10,6 @@
 import {
   HTML_RENDER_SANDBOX,
   htmlRenderFrameDocument,
-  injectHtmlRenderBootstrap,
   readHtmlRenderContentHeight,
   withHtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
@@ -18,17 +17,11 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 
 import { useHtmlRenderTheme } from "../../hooks/useHtmlRenderTheme";
 import { cn } from "../../lib/utils";
+import { botPageDocument } from "./botPage";
 import { keepFocusOut } from "./lookOnlyFrames";
 
 const WHOLE_MIN = 160;
 const WHOLE_MAX = 8_000;
-
-/** Raw HTML with the app's theme variables in it; a page that has them already stays as it is. */
-export function botPageDocument(rawHtml: string): string {
-  const html = rawHtml.trim();
-  if (!html) return rawHtml;
-  return html.includes('<style id="t3-theme">') ? html : injectHtmlRenderBootstrap(html);
-}
 
 /** The size of a box on screen, kept up to date. Zero before the first look. */
 function useBoxSize() {

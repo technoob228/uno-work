@@ -5,6 +5,7 @@
  *
  * @module components/uno2/chatUiCan
  */
+import { SKETCH } from "../../uno2/botSketches";
 import { CHOICE_PREVIEW } from "../../uno2/choicePreviews";
 import { PERSONAL_REPLY } from "../../uno2/personalMessage";
 import { ACCESS_CARD } from "./accessCard.logic";
@@ -15,4 +16,5 @@ export const CHAT_UI_CAN: readonly string[] = [
   ACCESS_CARD,
   PERSONAL_REPLY,
   CHOICE_PREVIEW,
+  SKETCH,
 ];
