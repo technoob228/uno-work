@@ -16,6 +16,7 @@ import {
 } from "../../../uno2/taskApp.logic";
 import { namedRuns, sameWords, type WorkMark } from "../../../uno2/taskBoard.logic";
 import {
+  headlineOf,
   type RunLine,
   runsOf,
   spendOf,
@@ -157,7 +158,7 @@ export function TaskDetails(props: {
   const missing = Math.max(0, (whole.runs_total ?? 0) - runs.length);
   const asked = task.wish?.trim() || task.goal?.trim() || "";
   // Why it stopped, in the words it came with, when the card says it in others.
-  const told = [outcome.text ?? "", task.headline ?? ""];
+  const told = [outcome.text ?? "", headlineOf(task) ?? ""];
   const said =
     outcome.state === "failed"
       ? [...new Set([task.error, task.summary].map((text) => text?.trim() ?? ""))]

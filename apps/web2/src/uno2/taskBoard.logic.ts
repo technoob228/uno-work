@@ -20,6 +20,7 @@ import {
   taskOutcome,
 } from "./taskApp.logic";
 import {
+  directionOf,
   handedOver,
   headlineOf,
   isPullRequest,
@@ -90,7 +91,7 @@ const byNewest = (a: TaskAppGroup, b: TaskAppGroup) =>
 
 function streamOf(task: BotTask): { readonly id: string; readonly title: string } | null {
   const id = oneLine(task.workstream?.id, 300);
-  const title = oneLine(task.workstream?.title, 120);
+  const title = directionOf(task);
   return id && title ? { id, title } : null;
 }
 
@@ -256,6 +257,8 @@ function provenBy(outcome: TaskAppGroup["outcome"]): readonly TaskArtifact[] {
 export interface CardWords {
   /** The outcome in one phrase. */
   readonly lead: string | null;
+  /** The phrase is a headline: plain words, whatever marks are in them. Otherwise Markdown. */
+  readonly leadIsPlain: boolean;
   /** What more the bot said of it; Markdown. */
   readonly rest: string | null;
 }
@@ -275,14 +278,18 @@ export function cardWords(group: TaskAppGroup): CardWords {
   const headline = group.parts.length > 0 ? null : headlineOf(group.task);
   if (!headline) {
     const { lead, rest } = resultLead(text);
-    return { lead: lead || null, rest: rest || null };
+    return { lead: lead || null, leadIsPlain: false, rest: rest || null };
   }
   const { lead, rest } = resultLead(text);
   // The first sentence often says the same in other words.
   const repeats =
     plain(headline).startsWith(plain(lead)) || plain(lead).startsWith(plain(headline));
   const more = lead && repeats ? rest : text;
-  return { lead: headline, rest: more && !sameWords(more, headline) ? more : null };
+  return {
+    lead: headline,
+    leadIsPlain: true,
+    rest: more && !sameWords(more, headline) ? more : null,
+  };
 }
 
 /** The goes of a task, or of every part of a parallel job. */

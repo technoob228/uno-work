@@ -19,6 +19,7 @@ import {
   type TaskArtifact,
 } from "../../../uno2/taskWork.logic";
 import type { BotTask } from "../../../uno2/types";
+import { uno2QueryKeys } from "../../../uno2/useUno2Data";
 import { opensInOwnTab } from "../../apps/ownTabApps";
 import { detectFileKind, useOptionalPreviewPaneActions } from "../../preview/PreviewPaneContext";
 import { toastManager } from "../../ui/toast";
@@ -78,11 +79,11 @@ export function useOpenArtifact(): OpenArtifact | null {
       };
       if (target.type !== "report") return show(target);
       // Wherever the report is kept. In words it is read in a tab of its own.
-      const known = cache.getQueryData<BotTask>(fullTaskQuery(botId, taskId).queryKey);
       const listed = cache
-        .getQueryData<readonly BotTask[]>(["uno2", "bots", botId, "tasks"])
+        .getQueryData<readonly BotTask[]>(uno2QueryKeys.botTasks(botId))
         ?.find(({ id }) => id === taskId);
-      const source = [known, listed].flatMap((item) => (item ? (reportSource(item) ?? []) : []))[0];
+      const whole = cache.getQueryData(fullTaskQuery(botId, taskId, listed).queryKey);
+      const source = [listed, whole].flatMap((item) => (item ? (reportSource(item) ?? []) : []))[0];
       if (source && source.type !== "text") return show(source);
       pane.openFileForTarget(
         botScope(botId),

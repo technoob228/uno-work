@@ -115,7 +115,13 @@ const said = (seq: number, extra: Partial<BotMessage>): BotMessage => ({
 });
 
 let tasks: readonly BotTask[];
+/** The first task whole: only here are the words of its report. */
+let whole: BotTask;
 let messages: readonly BotMessage[];
+/** Before a doc is there: a slow network. */
+let docComes: Promise<void>;
+/** How long every answer takes. */
+let answersInMs: number;
 /** Every write: where to, and what the bot would read. */
 let sent: { readonly path: string; readonly body: Record<string, unknown> }[];
 
@@ -128,7 +134,10 @@ const json = (body: unknown, status = 200) =>
 let queries: QueryClient;
 beforeEach(async () => {
   tasks = [PRICES];
+  whole = { ...PRICES, report: { ...PRICES.report!, text: "## Prices\n\nAll 14 match." } };
   messages = [said(1, { text: "Hello" })];
+  docComes = Promise.resolve();
+  answersInMs = 0;
   sent = [];
   queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   window.localStorage.clear();
@@ -139,6 +148,7 @@ beforeEach(async () => {
   fetchImpl.mockReset();
   fetchImpl.mockImplementation(async (input, init) => {
     const path = new URL(String(input)).pathname;
+    if (answersInMs > 0) await new Promise((done) => setTimeout(done, answersInMs));
     if (init?.method && init.method !== "GET") {
       const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
       sent.push({ path, body });
@@ -152,13 +162,11 @@ beforeEach(async () => {
     if (path.endsWith("/tasks")) return json({ tasks });
     if (path.endsWith("/stream")) return json({ messages, active_tasks: [] });
     if (path.endsWith("/docs")) return json({ docs: [] });
-    if (path.endsWith("/docs/doc-letter")) return json({ doc: LETTER });
-    if (path.endsWith("/tasks/prices")) {
-      // Only the whole task has the words of its report.
-      return json({
-        task: { ...PRICES, report: { ...PRICES.report, text: "## Prices\n\nAll 14 match." } },
-      });
+    if (path.endsWith("/docs/doc-letter")) {
+      await docComes;
+      return json({ doc: LETTER });
     }
+    if (path.endsWith("/tasks/prices")) return json({ task: whole });
     return json({ error: "NOT_FOUND" }, 404);
   });
   // The files of the bot service are read past the client.
@@ -212,6 +220,8 @@ const writtenInPanel = async (words: string) => {
   await userEvent.click(box);
   await userEvent.type(box, words);
 };
+const fetched = (end: string) =>
+  fetchImpl.mock.calls.filter(([input]) => new URL(String(input)).pathname.endsWith(end)).length;
 const lastWords = () => sent.findLast(({ path }) => path.endsWith("/messages"))?.body;
 
 describe("Tasks is the first tab", () => {
@@ -238,6 +248,26 @@ describe("Tasks is the first tab", () => {
     await byId("result-task").click();
     await expect.poll(() => shown("task-page")?.textContent).toContain("The pricing page is ready");
     await expect.element(byId("panel-tasks-tab")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("a report that came while the card was open is read at once", async () => {
+    const { report: _report, headline: _headline, deliverables: _made, ...asked } = PRICES;
+    const done = whole;
+    whole = { ...asked, status: "running" };
+    tasks = [whole];
+    answersInMs = 40;
+    await openPanel();
+    await byId("task-row-prices").click();
+    await byId("task-details-toggle").click();
+    await expect.poll(() => fetched("/tasks/prices")).toBe(1);
+
+    // Over a moment later: the window looks at its lists, not at every task whole.
+    const over = { updated_at: new Date(Date.parse(AT) + 60_000).toISOString() };
+    whole = { ...done, ...over };
+    tasks = [{ ...PRICES, ...over }];
+    await queries.refetchQueries({ queryKey: ["uno2", "bots", "scout", "tasks"], exact: true });
+    await byId("task-report").click();
+    await expect.element(page.getByText("All 14 match.")).toBeVisible();
   });
 
   it("a document has the same way back in its own bar", async () => {
@@ -407,6 +437,29 @@ describe("what the bot opens by itself", () => {
     await expect.element(page.getByText("Apple pie")).toBeVisible();
   });
 
+  it("nor when the document was slow and the person began to write meanwhile", async () => {
+    let arrive = () => {};
+    docComes = new Promise((done) => (arrive = done));
+    await render(<App />);
+    const box = byId("bot-message-input");
+    await expect.element(box).toBeVisible();
+    messages = [
+      ...messages,
+      said(2, {
+        text: "The letter is ready",
+        panel_action: { action: "open", doc_id: LETTER.id, title: LETTER.title } as never,
+      }),
+    ];
+    await lookAgain();
+    await expect.poll(() => fetched("/docs/doc-letter")).toBe(1);
+    await userEvent.type(box, "And what about");
+    arrive();
+    await new Promise((done) => setTimeout(done, 1_200));
+    expect(document.querySelector("aside")!.getAttribute("aria-hidden")).toBe("true");
+    await userEvent.type(box, " the flowers{Enter}");
+    await expect.element(page.getByText("the ovens are on")).toBeVisible();
+  });
+
   it("waits beside while the person writes, with a word about it", async () => {
     await openPanel();
     await byId("task-row-prices").click();
@@ -429,6 +482,94 @@ describe("what the bot opens by itself", () => {
       .poll(() => (shown("task-feedback") as HTMLTextAreaElement).value)
       .toBe("Half a sentence more");
   });
+});
+
+it("what the person finds in a panel they had closed is theirs to read", async () => {
+  await openPanel();
+  await byId("toggle-bot-panel").click();
+  // Long ago.
+  panelAttention.touchMs = null;
+  messages = [
+    ...messages,
+    said(2, {
+      text: "Look at the prices",
+      panel_action: { action: "open", kind: "file", title: "price-list.csv", url: CSV } as never,
+    }),
+  ];
+  await lookAgain();
+  await expect.element(page.getByText("Look at the prices")).toBeVisible();
+  expect(document.querySelector("aside")!.getAttribute("aria-hidden")).toBe("true");
+  await byId("toggle-bot-panel").click();
+  await expect.element(page.getByText("Apple pie")).toBeVisible();
+
+  messages = [
+    ...messages,
+    said(3, {
+      text: "And the letter",
+      panel_action: { action: "open", doc_id: LETTER.id, title: LETTER.title } as never,
+    }),
+  ];
+  await lookAgain();
+  await expect.element(byId("panel-news")).toHaveTextContent("Scout opened Holiday letter");
+  await expect.element(page.getByText("Apple pie")).toBeVisible();
+});
+
+it("a parallel job is found as a job again, whatever part of it was read last", async () => {
+  const part = (index: number, title: string) =>
+    task(`p${index}`, { title, burst_id: "b", burst_index: index, burst_title: "Twelve prices" });
+  tasks = [part(0, "First six"), part(1, "Last six")];
+  messages = [said(1, { text: "On it", task_ids: ["p0", "p1"] })];
+  await openPanel();
+  await byId("task-row-p0").click();
+  await byId("task-parts").getByText("First six").click();
+  await expect.element(byId("task-back")).toHaveTextContent("All parts");
+  // Left for the list by the tab, not by the way back.
+  await byId("panel-tasks-tab").click();
+  await expect.element(byId("task-row-p0")).toBeVisible();
+  await byId("task-link-p0").click();
+  await expect.element(byId("task-parts")).toBeVisible();
+  await expect.element(byId("task-back")).toHaveTextContent("Tasks");
+});
+
+it("a headline is words, whatever marks are in it", async () => {
+  const url = "https://shop.example/";
+  tasks = [
+    task("code", {
+      status: "done",
+      headline: "Fixed __init__ of Vec<T> in 2 * 3 * 4",
+      deliverables: [{ id: "d", kind: "site", title: "Shop", url }],
+    }),
+  ];
+  await openPanel();
+  await byId("task-row-code").click();
+  await expect
+    .element(byId("task-lead"))
+    .toHaveTextContent("Fixed __init__ of Vec<T> in 2 * 3 * 4");
+});
+
+it("words kept for a question are in sight again and don't take the cursor", async () => {
+  tasks = [
+    task("ask", {
+      status: "waiting_user",
+      needs_you: {
+        id: "q",
+        kind: "answer",
+        text: "Which opening?",
+        since: AT,
+        action: { type: "answer", question_id: "q", options: [{ label: "Warm" }] },
+      },
+    }),
+  ];
+  await openPanel();
+  await byId("need-own-words").click();
+  await expect.poll(() => document.activeElement === shown("task-feedback")).toBe(true);
+  await userEvent.keyboard("The first oven");
+  await byId("toggle-bot-panel").click();
+  await byId("toggle-bot-panel").click();
+  await expect
+    .poll(() => (shown("task-feedback") as HTMLTextAreaElement | undefined)?.value)
+    .toBe("The first oven");
+  expect(document.activeElement).not.toBe(shown("task-feedback"));
 });
 
 it("an address that must not open is a name, not a button", async () => {

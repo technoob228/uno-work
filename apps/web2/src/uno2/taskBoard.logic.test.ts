@@ -323,20 +323,23 @@ describe("one card", () => {
   it("says the outcome once", () => {
     const words = (result: string, headline?: string) =>
       cardWords(only({ status: "done", result, ...(headline ? { headline } : {}) }));
+    const headline = { lead: "The page is ready", leadIsPlain: true };
     expect(words("The page is ready. It has 14 prices.", "The page is ready")).toEqual({
-      lead: "The page is ready",
+      ...headline,
       rest: "It has 14 prices.",
     });
-    expect(words("The page is ready.", "The page is ready")).toEqual({
-      lead: "The page is ready",
-      rest: null,
-    });
+    expect(words("The page is ready.", "The page is ready")).toEqual({ ...headline, rest: null });
     // The words say more than the headline: they stay whole.
     expect(words("All 14 prices match.", "The page is ready")).toEqual({
-      lead: "The page is ready",
+      ...headline,
       rest: "All 14 prices match.",
     });
-    expect(words("The page is ready. It has 14 prices.").lead).toBe("The page is ready.");
+    // Without a headline it is the start of the words, with their Markdown.
+    expect(words("The **page** is ready. It has 14 prices.")).toEqual({
+      lead: "The **page** is ready.",
+      leadIsPlain: false,
+      rest: "It has 14 prices.",
+    });
   });
 
   it("knows the same words by their letters", () => {

@@ -8,7 +8,7 @@
  *
  * @module uno2/taskWork.logic
  */
-import type { BotChoiceOption, BotTask, BotTaskStatus, TaskRun } from "./types";
+import type { BotChoiceOption, BotTask, BotTaskStatus, TaskReportRef, TaskRun } from "./types";
 
 // ── Words and addresses ─────────────────────────────────────────────────────
 
@@ -45,6 +45,16 @@ const fieldsOf = (value: unknown): Fields | null =>
 
 const listOf = (value: unknown): readonly Fields[] =>
   Array.isArray(value) ? value.map(fieldsOf).filter((item): item is Fields => item !== null) : [];
+
+/** Rows are told apart by their ids: one sent twice would lose a row. */
+function withOwnIds<T extends { readonly id: string }>(items: readonly T[]): readonly T[] {
+  const taken = new Set<string>();
+  return items.map((item, index) => {
+    const id = taken.has(item.id) ? `${item.id}#${index}` : item.id;
+    taken.add(id);
+    return id === item.id ? item : { ...item, id };
+  });
+}
 
 const amount = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
@@ -147,6 +157,11 @@ export function knowsTaskOnScreen(tasks: readonly BotTask[]): boolean {
 
 export function headlineOf(task: BotTask): string | null {
   return oneLine(task.headline, 200) || null;
+}
+
+/** The direction of work it belongs to, by name. */
+export function directionOf(task: BotTask): string | null {
+  return oneLine(fieldsOf(task.workstream)?.["title"], 120) || null;
 }
 
 const OPEN: ReadonlySet<BotTaskStatus> = new Set(["queued", "running", "waiting_user"]);
@@ -404,7 +419,7 @@ const RUN_STATE: Readonly<Record<TaskRun["status"], RunLine["state"]>> = {
 
 /** Its goes, oldest first. A list has the last one only; the full form has them all. */
 export function runsOf(task: BotTask): readonly RunLine[] {
-  return listOf(task.runs).map((run, index) => {
+  const lines = listOf(task.runs).map((run, index): RunLine => {
     const usage = fieldsOf(run["usage"]);
     const computer = fieldsOf(run["computer"]);
     const status = String(run["status"]);
@@ -426,6 +441,7 @@ export function runsOf(task: BotTask): readonly RunLine[] {
       cost: amount(usage?.["cost_usd"]),
     };
   });
+  return withOwnIds(lines);
 }
 
 /** The go that says who does the work: the one running now, else the last. */
@@ -589,7 +605,7 @@ export function reportSource(task: BotTask): ReportSource | null {
 }
 
 export function reportTitle(task: BotTask): string {
-  return oneLine(task.report?.title, 160) || "Report";
+  return oneLine(fieldsOf(task.report)?.["title"], 160) || "Report";
 }
 
 /**
@@ -624,5 +640,28 @@ export function handedOver(task: BotTask): readonly TaskArtifact[] | null {
   } else if (report && oneLine(report["title"])) {
     list.push({ id: "report", kind: "report", title: reportTitle(task), target: null });
   }
-  return list;
+  return withOwnIds(list);
+}
+
+// ── A task whole ────────────────────────────────────────────────────────────
+
+/**
+ * The task as the list has it, with what only its full form tells: every go at it
+ * and the words of its report. The list moves on faster, so whatever both of them
+ * say is taken from the list.
+ */
+export function withWhole(listed: BotTask, whole: BotTask): BotTask {
+  const last = listOf(listed.runs).at(-1);
+  const before = listOf(whole.runs);
+  const known = last !== undefined && before.some((run) => run["id"] === last["id"]);
+  const runs = known
+    ? before.map((run) => (run["id"] === last["id"] ? last : run))
+    : [...before, ...(last ? [last] : [])];
+  const report = { ...fieldsOf(whole.report), ...fieldsOf(listed.report) };
+  return {
+    ...listed,
+    ...(runs.length > 0 ? { runs: runs as unknown as readonly TaskRun[] } : {}),
+    ...(Object.keys(report).length > 0 ? { report: report as unknown as TaskReportRef } : {}),
+    ...(!listed.usage_summary && whole.usage_summary ? { usage_summary: whole.usage_summary } : {}),
+  };
 }

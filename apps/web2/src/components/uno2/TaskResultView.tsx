@@ -16,7 +16,12 @@ import {
   useBotArtifactImageSrc,
 } from "../../uno2/botArtifactImage";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
-import { fileNameOf, reportSource, type TaskArtifact } from "../../uno2/taskWork.logic";
+import {
+  fileNameOf,
+  reportSource,
+  reportTitle,
+  type TaskArtifact,
+} from "../../uno2/taskWork.logic";
 import type { BotTask } from "../../uno2/types";
 import { useBotDoc } from "../../uno2/useUno2Data";
 import { CodeFileView } from "../preview/CodeFileView";
@@ -216,7 +221,7 @@ export function ReportBody(props: {
     case "doc":
       return <DocBody botId={botId} docId={source.docId} />;
     case "page":
-      return <PageBody url={source.url} name={listed?.report?.title ?? "Report"} />;
+      return <PageBody url={source.url} name={listed ? reportTitle(listed) : "Report"} />;
     case "file":
       return <StoredFileBody url={source.url} />;
     default: {

@@ -7,13 +7,21 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { getSharedFluidBotsClient } from "../../../uno2/fluidBotsClient";
-import { isOpenTask } from "../../../uno2/taskWork.logic";
+import { isOpenTask, withWhole } from "../../../uno2/taskWork.logic";
 import type { BotTask } from "../../../uno2/types";
 import { uno2QueryKeys } from "../../../uno2/useUno2Data";
 
-export function fullTaskQuery(botId: string, taskId: string) {
+/**
+ * What only the whole one has comes with the end of the task and with its report: once the list
+ * says so, the one loaded before is not it any more.
+ */
+const versionOf = (listed: BotTask | undefined): string =>
+  listed ? `${isOpenTask(listed) ? "" : listed.updated_at} ${listed.report?.updated_at ?? ""}` : "";
+
+/** `listed`: the task as the list has it. */
+export function fullTaskQuery(botId: string, taskId: string, listed: BotTask | undefined) {
   return queryOptions({
-    queryKey: [...uno2QueryKeys.botTasks(botId), taskId, "whole"] as const,
+    queryKey: [...uno2QueryKeys.botTasks(botId), taskId, "whole", versionOf(listed)] as const,
     queryFn: async (): Promise<BotTask> =>
       (await getSharedFluidBotsClient().getTask(botId, taskId)).task,
     staleTime: 5_000,
@@ -22,8 +30,8 @@ export function fullTaskQuery(botId: string, taskId: string) {
 }
 
 /**
- * `listed`: the task as the list has it, shown until the whole one is there and
- * instead of it when it doesn't come. `shown`: it is on the screen.
+ * `listed`: shown until the whole one is there and instead of it when it doesn't
+ * come. `shown`: it is on the screen.
  */
 export function useFullTask(
   place: { readonly botId: string; readonly taskId: string },
@@ -31,41 +39,21 @@ export function useFullTask(
   shown: boolean,
 ) {
   const query = useQuery({
-    ...fullTaskQuery(place.botId, place.taskId),
+    ...fullTaskQuery(place.botId, place.taskId, listed),
     enabled: shown,
+    // The one from before stays in sight while the newer one is on its way.
+    placeholderData: (before: BotTask | undefined) =>
+      before?.id === place.taskId ? before : undefined,
     refetchInterval: (state) => {
       const task = listed ?? state.state.data;
       return shown && task && isOpenTask(task) ? 10_000 : false;
     },
   });
-  // The list moves on faster: what it says of the state holds, the whole one adds the rest.
-  const task =
-    query.data && listed
-      ? { ...query.data, ...listed, ...rest(query.data, listed) }
-      : (query.data ?? listed);
+  const task = query.data && listed ? withWhole(listed, query.data) : (query.data ?? listed);
   return {
     task,
-    loading: query.isLoading,
+    loading: query.isLoading || query.isPlaceholderData,
     failed: query.isError,
     again: () => void query.refetch(),
-  };
-}
-
-/** What only the whole one has: more goes, and the words of the report. */
-function rest(whole: BotTask, listed: BotTask): Partial<BotTask> {
-  const runs = whole.runs ?? [];
-  const last = listed.runs?.at(-1);
-  const known = last && runs.some(({ id }) => id === last.id);
-  return {
-    ...(runs.length > 0
-      ? {
-          runs: known
-            ? runs.map((run) => (run.id === last.id ? last : run))
-            : last
-              ? [...runs, last]
-              : runs,
-        }
-      : {}),
-    ...(whole.report ? { report: { ...whole.report, ...listed.report } } : {}),
   };
 }

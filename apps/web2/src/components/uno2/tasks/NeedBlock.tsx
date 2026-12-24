@@ -10,7 +10,7 @@ import { useState } from "react";
 
 import { singleGroup, type TaskAppGroup, taskTitle } from "../../../uno2/taskApp.logic";
 import type { NeedRow } from "../../../uno2/taskBoard.logic";
-import type { Need, NeedStep } from "../../../uno2/taskWork.logic";
+import { directionOf, type Need, type NeedStep } from "../../../uno2/taskWork.logic";
 import type { BotTask } from "../../../uno2/types";
 import { ChoiceOptions, choiceAnswer, pressedAmong } from "../BotCards";
 import { BotMonogram, PrimaryButton, QuietButton, TextAction } from "../uno2Layout";
@@ -142,23 +142,26 @@ function WaitingTasks(props: {
       </TextAction>
       {open ? (
         <ul className="flex flex-col" data-testid="need-tasks">
-          {tasks.map(({ task }) => (
-            <li key={task.id} className="min-w-0">
-              <button
-                type="button"
-                onClick={() => props.onOpenTask(task)}
-                // ui-primitives-ok: a list row
-                className="flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-muted"
-              >
-                <span className="min-w-0 flex-1 truncate text-foreground">{taskTitle(task)}</span>
-                {task.workstream?.title ? (
-                  <span className="max-w-[45%] shrink-0 truncate text-muted-foreground">
-                    {task.workstream.title}
-                  </span>
-                ) : null}
-              </button>
-            </li>
-          ))}
+          {tasks.map(({ task }) => {
+            const direction = directionOf(task);
+            return (
+              <li key={task.id} className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => props.onOpenTask(task)}
+                  // ui-primitives-ok: a list row
+                  className="flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-muted"
+                >
+                  <span className="min-w-0 flex-1 truncate text-foreground">{taskTitle(task)}</span>
+                  {direction ? (
+                    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground">
+                      {direction}
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </div>
@@ -178,9 +181,9 @@ export function NeedBlock(props: {
   const inCard = props.place === "card";
   const choice = step.type === "answer" && step.options.length > 0;
   const { group, task } = tasks[0]!;
-  // Words begun before are in sight again with their box.
-  const [ownWords, setOwnWords] = useState(
-    () => draftOf(useTasksTabStore.getState(), draftKey.task(bot.id, task.id)).text !== "",
+  // Words begun before are in sight again with their box; the cursor goes there only when asked.
+  const [ownWords, setOwnWords] = useState<"none" | "open" | "asked">(() =>
+    draftOf(useTasksTabStore.getState(), draftKey.task(bot.id, task.id)).text ? "open" : "none",
   );
   // One part of a parallel job asks: the answer is for that part.
   const asking = group.parts.length > 0 ? singleGroup(bot, task) : group;
@@ -215,7 +218,7 @@ export function NeedBlock(props: {
               <AnswerStep
                 group={asking}
                 step={step}
-                box={inCard ? "none" : ownWords ? "asked" : choice ? "none" : "open"}
+                box={inCard ? "none" : choice ? ownWords : "open"}
               />
             )}
           </div>
@@ -229,9 +232,9 @@ export function NeedBlock(props: {
         ) : (
           <div className="flex min-w-0 items-start justify-between gap-3">
             <WaitingTasks tasks={tasks} onOpenTask={props.onOpenTask} />
-            {choice && !ownWords ? (
+            {choice && ownWords === "none" ? (
               <TextAction
-                onClick={() => setOwnWords(true)}
+                onClick={() => setOwnWords("asked")}
                 data-testid="need-own-words"
                 className="font-normal"
               >

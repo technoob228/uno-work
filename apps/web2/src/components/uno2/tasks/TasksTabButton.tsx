@@ -16,13 +16,14 @@ export function TasksTabButton(props: {
   readonly onPress: () => void;
 }) {
   const needs = needCount(tasksOfBot(useTaskApp(true, props.botId), props.botId).sections.now);
+  const what = `${needs} ${needs === 1 ? "thing needs" : "things need"} you`;
   return (
     <button
       type="button"
       role="tab"
       aria-selected={props.active}
-      aria-label={needs > 0 ? `Tasks, ${needs} need you` : "Tasks"}
-      title={needs > 0 ? `${needs} ${needs === 1 ? "thing needs" : "things need"} you` : undefined}
+      aria-label={needs > 0 ? `Tasks, ${what}` : "Tasks"}
+      title={needs > 0 ? what : undefined}
       onClick={props.onPress}
       data-testid="panel-tasks-tab"
       // ui-primitives-ok: a tab of the panel's own strip

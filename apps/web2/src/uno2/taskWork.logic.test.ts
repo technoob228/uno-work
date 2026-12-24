@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   costText,
+  directionOf,
   fileNameOf,
   handedOver,
   hasReport,
@@ -24,6 +25,7 @@ import {
   spendText,
   tokensText,
   tookText,
+  withWhole,
   workersLine,
 } from "./taskWork.logic";
 import type { BotTask, NeedsYou, TaskRun } from "./types";
@@ -546,5 +548,82 @@ describe("the report: doc, then address, then words", () => {
     expect(hasReport(task())).toBe(false);
     expect(hasReport(sent({ report: "yes" }))).toBe(false);
     expect(reportSource(sent({ report: [] }))).toBeNull();
+  });
+});
+
+describe("withWhole: the list says how it stands, the full form tells the rest", () => {
+  const run = (id: string, extra: Partial<TaskRun> = {}): TaskRun => ({
+    id,
+    status: "done",
+    model: "claude-opus-5-6",
+    started_at: AT,
+    ...extra,
+  });
+
+  it("keeps every go, with the last one as the list has it now", () => {
+    const whole = task({ runs: [run("r1"), run("r2", { status: "running" })], runs_total: 2 });
+    const listed = task({ status: "done", runs: [run("r2", { ended_at: AT })], runs_total: 2 });
+    const now = withWhole(listed, whole);
+    expect(now.status).toBe("done");
+    expect(now.runs).toEqual([run("r1"), run("r2", { ended_at: AT })]);
+  });
+
+  it("a go that began after the full form was read stands at the end", () => {
+    const now = withWhole(task({ runs: [run("r3")] }), task({ runs: [run("r1"), run("r2")] }));
+    expect(now.runs?.map(({ id }) => id)).toEqual(["r1", "r2", "r3"]);
+  });
+
+  it("the words of the report come from the full form, its name and place from the list", () => {
+    const whole = task({ report: { title: "Old name", text: "## Done", updated_at: AT } });
+    const listed = task({ report: { title: "Prices", updated_at: AT } });
+    expect(withWhole(listed, whole).report).toEqual({
+      title: "Prices",
+      text: "## Done",
+      updated_at: AT,
+    });
+  });
+
+  it("what the list has no more is gone, however lately the full form was read", () => {
+    const now = withWhole(task(), task({ needs_you: access, waiting_question: "Which one?" }));
+    expect(needOf(now)).toBeNull();
+    expect(now.waiting_question).toBeUndefined();
+  });
+
+  it("broken goes and a broken report on either side break nothing", () => {
+    const broken = sent({ runs: { id: "x" }, report: "words", usage_summary: null });
+    expect(runsOf(withWhole(task({ runs: [run("r1")] }), broken))).toHaveLength(1);
+    expect(runsOf(withWhole(broken, task({ runs: [run("r1")] })))).toHaveLength(1);
+    expect(reportSource(withWhole(broken, broken))).toBeNull();
+    expect(runsOf(withWhole(broken, broken))).toEqual([]);
+  });
+});
+
+describe("rows", () => {
+  it("two things or two goes sent under one id are still two rows", () => {
+    const twice = sent({
+      deliverables: [
+        { id: "d", kind: "site", title: "One", url: "https://shop.example/1" },
+        { id: "d", kind: "site", title: "Two", url: "https://shop.example/2" },
+        { id: "report", kind: "file", title: "Three", url: "https://shop.example/3" },
+      ],
+      report: { title: "What was done", text: "Words", updated_at: AT },
+      runs: [
+        { id: "r", status: "done", model: "a" },
+        { id: "r", status: "done", model: "b" },
+      ],
+    });
+    const things = handedOver(twice)!;
+    expect(things.map(({ title }) => title)).toEqual(["One", "Two", "Three", "What was done"]);
+    expect(new Set(things.map(({ id }) => id)).size).toBe(4);
+    expect(new Set(runsOf(twice).map(({ id }) => id)).size).toBe(2);
+  });
+
+  it("a direction is a name or nothing", () => {
+    expect(directionOf(sent({ workstream: { id: "p", title: " Online\nshop " } }))).toBe(
+      "Online shop",
+    );
+    for (const workstream of [undefined, null, "shop", { id: "p" }, { title: { a: 1 } }]) {
+      expect(directionOf(sent({ workstream }))).toBeNull();
+    }
   });
 });

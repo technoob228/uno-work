@@ -80,9 +80,10 @@ type OpenForBot = (botId: string, action: BotPanelAction) => void;
 const HELD_LOOK_MS = 500;
 
 export function useOpenForBot(environmentId: EnvironmentId | null): OpenForBot {
-  const openNow = useOpenNow(environmentId);
   /** What came while the person was writing with the panel closed, in its order. */
   const [held, setHeld] = useState<readonly (readonly [string, BotPanelAction])[]>([]);
+  const hold = useCallback<OpenForBot>((...open) => setHeld((others) => [...others, open]), []);
+  const openNow = useOpenNow(environmentId, hold);
   const lookAgain = useEffectEvent(() => {
     const left = held.filter((open) => !openNow(...open));
     if (left.length < held.length) setHeld(left);
@@ -95,15 +96,19 @@ export function useOpenForBot(environmentId: EnvironmentId | null): OpenForBot {
   }, [waits]);
   return useCallback(
     (...open) => {
-      if (!openNow(...open)) setHeld((others) => [...others, open]);
+      if (!openNow(...open)) hold(...open);
     },
-    [openNow],
+    [hold, openNow],
   );
 }
 
-/** False: not now, the panel would open under the hands of the person who writes. */
+/**
+ * False: not now, the panel would open under the hands of the person who writes.
+ * `hold`: the same found out later, once a slow document is there.
+ */
 function useOpenNow(
   environmentId: EnvironmentId | null,
+  hold: OpenForBot,
 ): (botId: string, action: BotPanelAction) => boolean {
   const pane = useOptionalPreviewPane();
   const cache = useQueryClient();
@@ -119,9 +124,12 @@ function useOpenNow(
       if (!shown) return true;
       const step = (wanted: string) => stepFor({ pane, cache, environmentId, botId, wanted });
       // A panel closed by the person, or a phone's, stays closed whatever comes into it.
-      const staysClosed =
-        pane.panelIsSheet || pane.statesByScopeKey[chatScopeKey(scope.threadId)]?.dismissed;
-      if (!pane.open && !staysClosed && step("") === "later") return false;
+      const staysClosed = () =>
+        !pane.open &&
+        (pane.panelIsSheet ||
+          pane.statesByScopeKey[chatScopeKey(scope.threadId)]?.dismissed === true);
+      const mustWait = () => !pane.open && !staysClosed() && step("") === "later";
+      if (mustWait()) return false;
 
       if (shown.type === "card") {
         const key = cardKey(shown.taskId);
@@ -130,7 +138,7 @@ function useOpenNow(
           tellPanelNews(botId, { title: shown.title, show: shown });
           return true;
         }
-        if (!pane.open && staysClosed) {
+        if (staysClosed()) {
           rememberCard(botId, shown.taskId);
           return true;
         }
@@ -141,12 +149,18 @@ function useOpenNow(
       }
 
       const place = (tab: PreviewFile) => {
+        // The person went on to another chat while it loaded: it is there when they come back.
+        if (pane.currentChatThreadId !== scope.threadId) {
+          return pane.openFileForTarget(scope, "chat", tab, "agent");
+        }
+        if (mustWait()) return hold(botId, action);
         const beside = step(tab.id) === "beside";
         const before = tabOnTop(
           pane.files.map((file) => file.id),
           pane.activeFileId,
         );
-        if (!beside) panelAttention.byBot = tab.id;
+        // Into a closed panel it only goes: what the person finds on opening it is theirs to read.
+        if (!beside && !staysClosed()) panelAttention.byBot = tab.id;
         pane.openFileForTarget(scope, "chat", tab, "agent");
         if (!beside) return;
         // Both in one go: the tab that was on top never leaves the screen.
@@ -157,6 +171,6 @@ function useOpenNow(
       else void openDoc?.(botId, shown.docId, "agent", place);
       return true;
     },
-    [cache, environmentId, openDoc, pane],
+    [cache, environmentId, hold, openDoc, pane],
   );
 }

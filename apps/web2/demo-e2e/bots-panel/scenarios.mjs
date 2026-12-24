@@ -652,6 +652,35 @@ function oddTasks(now) {
       workstream: undefined,
       report: { title: "Winter menu, the report", url: PREVIEW_SITE, updated_at: iso(now) },
     }),
+    // Not one of the new fields is what the contract says.
+    odd("o_broken", 10, "Broken in every field", {
+      status: "running",
+      headline: 5,
+      workstream: { id: ["a"], title: { a: 1 } },
+      needs_you: "yes",
+      waiting: ["limit"],
+      runs: { id: "x" },
+      runs_total: "many",
+      deliverables: [null, 7, { title: { a: 1 } }, { id: "d", url: 5 }],
+      report: "words",
+      usage_summary: "a lot",
+    }),
+    odd("o_twice", 11, "The same id twice", {
+      status: "done",
+      headline: "Three things under one id",
+      result: "Done.",
+      runs: [
+        run("same", now, 20 * MIN, 5, { status: "done", model: "claude-opus-5-6" }),
+        run("same", now, 10 * MIN, 5, { status: "done", model: "gemini-4-neon" }),
+      ],
+      runs_total: 2,
+      deliverables: ["one", "two", "three"].map((title) => ({
+        id: "same",
+        kind: "site",
+        title,
+        url: `${PREVIEW_SITE}?${title}`,
+      })),
+    }),
   ];
 }
 
@@ -804,7 +833,7 @@ export function fullTask(state, item) {
 
 /** The short form of a task in lists: only its last run. */
 export function shortTask(item) {
-  if (!item.runs) return item;
+  if (!Array.isArray(item.runs)) return item;
   return {
     ...item,
     runs: item.runs.slice(-1),

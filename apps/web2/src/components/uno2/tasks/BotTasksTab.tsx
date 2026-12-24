@@ -78,13 +78,16 @@ export function BotTasksTab(props: {
   const park = useParkTask();
   const proactivity = useFeatureFlag("proactivity");
   const shelf = useDeliverablesShelf({ reviewed: false, limit: 50 }, { enabled: proactivity });
-  const [insidePart, setInsidePart] = useState(false);
+  /** The part of a parallel job the person went into: its row has the id of one of the parts too. */
+  const [partId, setPartId] = useState<string | null>(null);
+  if (!card && partId !== null) setPartId(null);
 
   const news = props.shown ? <PanelNews botId={botId} /> : null;
   const found = card ? findTaskGroup(data.groups, card.botId, card.taskId, data) : null;
   if (card && found) {
     // A part of a parallel job opens as its own card; Back leads to the job.
-    const part = insidePart ? found.parts.find(({ id }) => id === card.taskId) : undefined;
+    const part =
+      card.taskId === partId ? found.parts.find(({ id }) => id === card.taskId) : undefined;
     const group = part ? singleGroup(found.bot, part) : found;
     const elsewhere = group.bot.id !== botId;
     return (
@@ -104,12 +107,12 @@ export function BotTasksTab(props: {
         news={news}
         onBack={() => {
           if (part) {
-            setInsidePart(false);
+            setPartId(null);
             showTask({ botId: group.bot.id, taskId: found.task.id });
           } else showTask(null);
         }}
         onOpenPart={(taskId) => {
-          setInsidePart(true);
+          setPartId(taskId);
           showTask({ botId: group.bot.id, taskId });
         }}
         onOpenChat={
@@ -153,10 +156,7 @@ export function BotTasksTab(props: {
       ) : (
         <TaskList
           data={tasksOfBot(data, botId)}
-          onOpenTask={(task) => {
-            setInsidePart(false);
-            showTask(task);
-          }}
+          onOpenTask={showTask}
           onOpenArtifact={(task, artifact) => openArtifact?.(task, artifact)}
           onOpenSchedule={(entry) =>
             void navigate({

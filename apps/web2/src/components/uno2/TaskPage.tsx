@@ -44,11 +44,11 @@ import {
   workMark,
 } from "../../uno2/taskBoard.logic";
 import {
+  directionOf,
   handedOver,
   headlineOf,
   knowsTaskOnScreen,
   mainRun,
-  oneLine,
   type TaskArtifact,
 } from "../../uno2/taskWork.logic";
 import type { BotTask } from "../../uno2/types";
@@ -193,9 +193,9 @@ function Outcome(props: {
   const { outcome, task, parts } = group;
   const { state } = outcome;
   const over = state !== "waiting" && state !== "working";
-  const { lead, rest } = over
+  const { lead, leadIsPlain, rest } = over
     ? cardWords(group)
-    : { lead: null, rest: state === "working" ? outcome.text : null };
+    : { lead: null, leadIsPlain: true, rest: state === "working" ? outcome.text : null };
   const artifacts = artifactsOf(group);
   // An older answer in words: its links are what it rests on.
   const answer = state === "answered" && parts.length === 0 && handedOver(task) === null;
@@ -220,10 +220,16 @@ function Outcome(props: {
     >
       {lead ? (
         <div data-testid="task-lead">
-          <BotMessageContent
-            text={lead}
-            className="text-[0.9375rem] leading-6 font-medium break-words"
-          />
+          {leadIsPlain ? (
+            <p className="text-[0.9375rem] leading-6 font-medium break-words text-foreground">
+              {lead}
+            </p>
+          ) : (
+            <BotMessageContent
+              text={lead}
+              className="text-[0.9375rem] leading-6 font-medium break-words"
+            />
+          )}
         </div>
       ) : null}
       {nothing && !props.asks && NO_WORDS[state] ? <Quiet>{NO_WORDS[state]}</Quiet> : null}
@@ -430,7 +436,7 @@ export function TaskPage(props: {
   const needs = ownNeeds(group, props.needs ?? NO_NEEDS);
   const question = needs.find(({ need }) => need.step.type === "answer")?.need;
   const single = parts.length === 0;
-  const direction = oneLine(task.workstream?.title, 120);
+  const direction = directionOf(task);
   const model = rowModel(group);
   const headline = question && single ? headlineOf(task) : null;
 

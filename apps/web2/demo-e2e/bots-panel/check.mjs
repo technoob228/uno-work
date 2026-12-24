@@ -251,6 +251,17 @@ const checks = {
     is((await need.innerText()).includes("Think of a number"), "the words of an unknown need");
     is(!(await need.innerText()).includes("Send the thought"), "a button nobody knows");
     is((await id(page, "task-row-o_status").count()) === 1, "a task in an unknown state is lost");
+    // Fields of the wrong kind say nothing and break nothing: in the list, on the card, in Details.
+    await id(page, "task-row-o_broken").click();
+    await id(page, "task-details-toggle").click();
+    await pause(400);
+    await sane(page, "a broken task");
+    await id(page, "task-back").click();
+    await id(page, "task-row-o_twice").click();
+    await id(page, "task-details-toggle").click();
+    is((await id(page, "task-artifacts").locator("li").count()) === 3, "a thing is lost");
+    is((await id(page, "task-run").count()) === 2, "a go is lost");
+    await id(page, "task-back").click();
     await id(page, "task-row-o_links").click();
     const rows = id(page, "task-artifacts").locator("li");
     const openable = await rows.evaluateAll((all) =>
