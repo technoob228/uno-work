@@ -36,6 +36,7 @@ import { useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
 import {
   findTaskGroup,
   singleGroup,
+  summarizeWorkCounts,
   type TaskAppGroup,
   taskOutcome,
   taskTitle,
@@ -111,8 +112,8 @@ function NeedsYouClusterRow(props: {
       className="flex flex-col gap-2.5 p-3.5"
     >
       <div className="flex items-start gap-2.5">
-        <span className="mt-1.5">
-          <StatusDot tone="attention" />
+        <span className="mt-[3px] grid size-3.5 shrink-0 place-items-center">
+          <span aria-hidden className="size-2 rounded-full bg-warning" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -141,7 +142,7 @@ function NeedsYouClusterRow(props: {
       </div>
 
       {expanded && count > 1 ? (
-        <ul className="ml-4 flex flex-col gap-1 border-l border-border/70 pl-2.5 text-xs">
+        <ul className="ml-6 flex flex-col gap-1 border-l border-border/70 pl-2.5 text-xs">
           {groups.map((g) => (
             <li key={g.task.id}>
               <button
@@ -156,7 +157,7 @@ function NeedsYouClusterRow(props: {
         </ul>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2 pl-4">
+      <div className="flex flex-wrap items-center gap-2 pl-6">
         {action?.type === "press_card" ? (
           <>
             <PrimaryButton
@@ -188,16 +189,23 @@ function NeedsYouClusterRow(props: {
             {action.label}
           </PrimaryButton>
         ) : action?.type === "answer" && (action.options?.length ?? 0) > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {action.options!.slice(0, 3).map((opt) => (
               <QuietButton
                 key={opt.label}
                 disabled={firstActions.busy}
+                data-testid={`needs-you-option-${needsYou.id}`}
                 onClick={() =>
-                  void firstActions.tell(
-                    choiceAnswer(opt),
-                    action.question_id ?? firstGroup.task.question_id,
-                  )
+                  void firstActions
+                    .tell(
+                      choiceAnswer(opt),
+                      action.question_id ?? firstGroup.task.question_id,
+                    )
+                    .then((sent) => {
+                      if (sent === "sent") {
+                        markResolved(`${bot.id}:${needsYou.id}`, true);
+                      }
+                    })
                 }
                 className={cn(
                   "h-7 px-2.5 text-xs",
@@ -245,24 +253,26 @@ function WorkTaskRow(props: {
     <li className="min-w-0" data-testid={`work-task-row-${task.id}`}>
       <div className="px-3 py-2.5 transition-colors hover:bg-muted/40">
         <div className="flex min-w-0 items-start gap-2.5">
-          {/* Status indicator */}
-          <span className="mt-[5px] shrink-0">
+          {/* Unified indicator grid: identical 14x14 box aligned to title line across every state */}
+          <span className="mt-[3px] grid size-3.5 shrink-0 place-items-center">
             {statusInfo.tone === "waiting" ? (
               <ClockIcon className="size-3 text-muted-foreground" />
             ) : statusInfo.tone === "working" ? (
               <span
                 aria-hidden
-                className="block size-2 rounded-full bg-emerald-500 animate-pulse"
+                className="size-2 rounded-full bg-emerald-500 animate-pulse"
               />
             ) : (
-              <StatusDot
-                tone={
+              <span
+                aria-hidden
+                className={cn(
+                  "size-2 rounded-full",
                   statusInfo.tone === "done"
-                    ? "ok"
+                    ? "bg-success"
                     : statusInfo.tone === "needs_you" || statusInfo.tone === "failed"
-                      ? "attention"
-                      : "off"
-                }
+                      ? "bg-warning"
+                      : "bg-muted-foreground/40",
+                )}
               />
             )}
           </span>
@@ -305,7 +315,7 @@ function WorkTaskRow(props: {
 
         {/* Quick 1-click artifact / report chips OR burst orchestrator toggle */}
         {hasReport || deliverables.length > 0 || isBurst ? (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-4">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-6">
             {isBurst ? (
               <button
                 type="button"
@@ -376,7 +386,7 @@ function WorkTaskRow(props: {
         {isBurst && workersOpen ? (
           <ul
             data-testid={`burst-workers-${task.id}`}
-            className="mt-2 ml-4 overflow-hidden rounded-lg border border-border/80 bg-muted/20 divide-y divide-border/50"
+            className="mt-2 ml-6 overflow-hidden rounded-lg border border-border/80 bg-muted/20 divide-y divide-border/50"
           >
             {parts.map((part) => {
               const out = taskOutcome(part);
@@ -556,11 +566,8 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
     return [...models];
   }, [data.groups]);
 
-  const runningCount = useMemo(
-    () =>
-      data.groups.filter((g) => workTaskStatusLabel(g).tone === "working").length,
-    [data.groups],
-  );
+  const workCounts = useMemo(() => summarizeWorkCounts(data.groups), [data.groups]);
+  const runningCount = workCounts.working;
 
   const scheduled = useMemo(() => sortSchedulesForTasks(data.schedules ?? []), [data.schedules]);
 
@@ -646,7 +653,7 @@ export function BotWorkPanelTasks(props: { readonly botId: string }) {
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <span className="size-1.5 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
             <span className="shrink-0 font-medium text-foreground/85 tabular-nums">
-              {runningCount} running
+              {runningCount} working
             </span>
             <span className="truncate">· {liveModels.join(", ")}</span>
           </span>

@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { DEMO } from "../../demo/demoFlag";
 import { flushAllDocumentBuffers } from "../../documentBuffer/documentBufferStore";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
@@ -42,7 +43,7 @@ import { ownStorage } from "../../uno2/ownStorage";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import type { BotActivePanelContext } from "../../uno2/types";
 import { useFluidBots } from "../../uno2/useUno2Data";
-import { groupNeedsYou, workTaskStatusLabel } from "../../uno2/workPanel.logic";
+import { summarizeWorkCounts } from "../../uno2/taskApp.logic";
 import { CHAT_DOCK_INSET_VAR } from "../chat/chatDock.logic";
 import { previewFileHasCodeEditor } from "../codeEditor/codeEditorPolicy";
 import { usePanelFilesStore } from "../files/filesPanelTab";
@@ -55,6 +56,7 @@ import { PanelComposer } from "../uno2/PanelComposer";
 import { TaskReportTabView } from "../uno2/TaskReportTabView";
 import { tasksOfBot, useTaskApp } from "../uno2/useTaskApp";
 import { BotDocNativeBody, BotDocPathBar } from "./BotDocPreview";
+import { BotPanelTabStrip } from "./BotPanelTabStrip";
 import { BrowserViews } from "./BrowserPane";
 import { CodeFileView } from "./CodeFileView";
 import { ComputerFileLocator } from "./ComputerFileLocator";
@@ -484,12 +486,39 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   );
   const taskAppData = useTaskApp(isBotThread);
   const botTasksBadge = useMemo(() => {
-    if (!activeBotId) return { attention: false, count: 0 };
+    if (!activeBotId) return { working: 0, needsYou: 0 };
     const own = tasksOfBot(taskAppData, activeBotId);
-    const needs = groupNeedsYou(own.groups).length;
-    const working = own.groups.filter((g) => workTaskStatusLabel(g).tone === "working").length;
-    return { attention: needs > 0, count: needs + working };
+    return summarizeWorkCounts(own.groups);
   }, [activeBotId, taskAppData]);
+
+  // Demo-only helper to verify 2, 4, and 8 sibling tabs cleanly in visual proofs.
+  useEffect(() => {
+    if (!DEMO || !isBotThread || !activeBotId || typeof window === "undefined") return;
+    const host = window as unknown as {
+      __openDemoTabs?: (titles: readonly string[]) => void;
+    };
+    host.__openDemoTabs = (titles) => {
+      const target = { projectKey: `bot:${activeBotId}`, threadId: `bot:${activeBotId}` };
+      for (const existing of files) closeFile(existing.id);
+      titles.forEach((title, idx) => {
+        openFileForTarget(
+          target,
+          "chat",
+          {
+            id: `taskreport:${activeBotId}:demo_tab_${idx}`,
+            name: title,
+            kind: "md",
+            content: `# ${title}\n\nSummary section for tab ${idx + 1}.`,
+          },
+          "person",
+        );
+      });
+      if (titles.length > 0) setBotPanelView(activeBotId, "tab");
+    };
+    return () => {
+      delete host.__openDemoTabs;
+    };
+  }, [activeBotId, closeFile, files, isBotThread, openFileForTarget, setBotPanelView]);
 
   const handleCornerSlotRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -917,25 +946,35 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
                   ? "bg-accent text-accent-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
               )}
-              title="Tasks, workstreams, and deliverables"
+              title={
+                botTasksBadge.working > 0 || botTasksBadge.needsYou > 0
+                  ? [
+                      botTasksBadge.working > 0 ? `${botTasksBadge.working} working` : null,
+                      botTasksBadge.needsYou > 0 ? `${botTasksBadge.needsYou} for you` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "Tasks, workstreams, and deliverables"
+              }
             >
               <ListChecksIcon className="size-3.5 shrink-0" />
               <span>Tasks</span>
-              {botTasksBadge.count > 0 ? (
+              {botTasksBadge.working > 0 ? (
                 <span
-                  className={cn(
-                    "inline-flex items-center gap-1 text-[10.5px] tabular-nums",
-                    botTasksBadge.attention ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
-                  )}
+                  data-testid="panel-tab-tasks-working"
+                  className="inline-flex items-center gap-1 text-[10.5px] tabular-nums text-muted-foreground"
                 >
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      botTasksBadge.attention ? "bg-amber-500" : "bg-emerald-500",
-                    )}
-                  />
-                  {botTasksBadge.count}
+                  <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
+                  {botTasksBadge.working}
+                </span>
+              ) : null}
+              {botTasksBadge.needsYou > 0 ? (
+                <span
+                  data-testid="panel-tab-tasks-needs-you"
+                  className="inline-flex items-center gap-1 text-[10.5px] tabular-nums text-amber-600 dark:text-amber-400"
+                >
+                  <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
+                  {botTasksBadge.needsYou}
                 </span>
               ) : null}
             </button>
@@ -943,7 +982,20 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           {isBotThread && files.length > 0 ? (
             <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />
           ) : null}
-          {tabGroupsOn ? (
+          {isBotThread ? (
+            <BotPanelTabStrip
+              files={files}
+              activeId={active?.id ?? null}
+              kindIcon={KIND_ICON}
+              kindLabel={KIND_LABEL}
+              onSelect={(id) => {
+                if (reviewOpen) closeReview();
+                setLauncherRequested(false);
+                if (activeBotId) setBotPanelView(activeBotId, "tab");
+                setActiveFile(id);
+              }}
+            />
+          ) : tabGroupsOn ? (
             <PanelTabStrip
               files={files}
               activeId={active?.id ?? null}
@@ -1169,8 +1221,8 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-1.5 text-xs"
         >
           <span className="min-w-0 truncate text-muted-foreground">
-            {activeBotProfile?.name ?? "Bot"} opened{" "}
-            <span className="font-medium text-foreground">{pendingNotice.title}</span>
+            {activeBotProfile?.name ?? "Bot"} has{" "}
+            <span className="font-medium text-foreground">{pendingNotice.title}</span> ready
           </span>
           <div className="flex shrink-0 items-center gap-1.5">
             <button

@@ -113,6 +113,79 @@ export function buildShowcaseTasks(mode: PanelBShowcaseMode, resolvedIds: Readon
   const now = Date.now();
   const ago = (m: number) => new Date(now - m * 60_000).toISOString();
   const accessAllowed = Boolean(resolvedIds["scout:access-studio-7f"]);
+  const preordersAnswered = Boolean(resolvedIds["scout:question-preorders"]);
+
+  const preordersTask: BotTask = preordersAnswered
+    ? {
+        id: "task_scout_preorders",
+        bot_id: "scout",
+        title: "Choose the opening day",
+        headline: "Opening pre-orders for regulars on Friday morning.",
+        workstream: { id: "project:shop", title: "Shop" },
+        mode: "focused",
+        status: "running",
+        role_tier: "deep",
+        target_hand: "computer:142",
+        rules: ["Nothing goes live without a yes"],
+        summary: "Opening pre-orders for regulars on Friday morning.",
+        runs_total: 1,
+        runs: [
+          {
+            id: "run_preorders_live",
+            status: "running",
+            model: "claude-opus-5-6",
+            subscription: { id: "aisrc_claude", label: "Claude Max" },
+            computer: { id: "142", name: "studio", kind: "cloud" },
+            started_at: ago(0),
+          },
+        ],
+        created_at: ago(18),
+        updated_at: ago(0),
+      }
+    : {
+        id: "task_scout_preorders",
+        bot_id: "scout",
+        title: "Choose the opening day",
+        headline: "When do we open pre-orders?",
+        workstream: { id: "project:shop", title: "Shop" },
+        mode: "focused",
+        status: "waiting_user",
+        role_tier: "deep",
+        target_hand: "computer:142",
+        rules: ["Nothing goes live without a yes"],
+        summary: "Waiting for you: when do pre-orders open?",
+        waiting_question: "When do we open pre-orders?",
+        waiting_options: [
+          {
+            label: "Regulars first, on Friday",
+            description: "Newsletter readers get the link a day early",
+            recommended: true,
+          },
+          { label: "Everyone at once", description: "The link goes on the main page today" },
+          { label: "Wait until Monday" },
+        ],
+        needs_you: {
+          id: "question-preorders",
+          kind: "answer",
+          text: "When do we open pre-orders?",
+          detail: "The order form and menu are verified. Pick who gets access first.",
+          since: ago(5),
+          action: {
+            type: "answer",
+            options: [
+              {
+                label: "Regulars first, on Friday",
+                description: "Newsletter readers get the link a day early",
+                recommended: true,
+              },
+              { label: "Everyone at once", description: "The link goes on the main page today" },
+              { label: "Wait until Monday" },
+            ],
+          },
+        },
+        created_at: ago(18),
+        updated_at: ago(5),
+      };
 
   const accessTasks = [
     makeAccessWaitingTask("tsk_acc_1", "Verify storefront build", "project:shop", "Shop", 6),
@@ -144,6 +217,7 @@ export function buildShowcaseTasks(mode: PanelBShowcaseMode, resolvedIds: Readon
   });
 
   const core: BotTask[] = [
+    preordersTask,
     // 1. Done task with rich deliverables, report.text, and multi-run resource breakdown
     {
       id: "tsk_pricing_page",

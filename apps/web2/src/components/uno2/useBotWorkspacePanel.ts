@@ -50,7 +50,7 @@ import {
   useOptionalPreviewPane,
 } from "../preview/PreviewPaneContext";
 import { toastManager } from "../ui/toast";
-import { shouldAutoFocusAgentTab, useBotPanelAutoOpen } from "./botPanelAutoOpen";
+import { decideAgentPanelAction, useBotPanelAutoOpen } from "./botPanelAutoOpen";
 import { buildActivePanelContext } from "./botPanelContext";
 import { absoluteUrl } from "./usePanelOpener";
 
@@ -244,16 +244,14 @@ export function useBotWorkspacePanel(input: {
       const activeView = store.viewByBot[actionBotId] ?? "tasks";
       const typingInPanel = Boolean(store.typingInPanelByBot[actionBotId]);
       const prevActiveId = pane.activeFileId;
+      const activeTaskId =
+        useBotReviewPanelStore.getState().task?.taskId ??
+        store.selectedTaskByBot[actionBotId]?.taskId ??
+        null;
       const prevDirty = Boolean(
         prevActiveId &&
           Object.values(useDocumentBufferStore.getState().entries).some((e) => e.dirty),
       );
-      const canFocus = shouldAutoFocusAgentTab({
-        panelOpen: pane.open,
-        activeView,
-        userTypingInPanel: typingInPanel,
-        hasDirtyActiveEditor: prevDirty,
-      });
 
       const actionTarget = {
         projectKey: botPanelThreadId(actionBotId),
@@ -268,12 +266,26 @@ export function useBotWorkspacePanel(input: {
             kind: action.kind === "report" ? "report" : "deliverable",
           });
         }
-        if (canFocus) {
+        const decision = decideAgentPanelAction({
+          panelOpen: pane.open,
+          activeView,
+          activeTabId: prevActiveId,
+          activeTaskId,
+          incomingTabId: tabId ?? null,
+          incomingTaskId: action.task_id ?? null,
+          userTypingInPanel: typingInPanel,
+          hasDirtyActiveEditor: prevDirty,
+        });
+        if (decision === "already_open") {
+          // Document or task is already on screen: content refreshed quietly, no notice banner.
+          return;
+        }
+        if (decision === "focus") {
           useBotReviewPanelStore.getState().closeReview();
           store.setView(actionBotId, noticeKind === "task" ? "tasks" : "tab");
           store.setPendingNotice(actionBotId, null);
         } else {
-          // Keep the person's current tab or composer undisturbed; show a quiet 1-click notice.
+          // Keep the person's current tab or composer undisturbed; show an honest 1-click notice.
           if (activeView === "tab" && prevActiveId) {
             pane.setActiveFile(prevActiveId);
           }
@@ -290,7 +302,18 @@ export function useBotWorkspacePanel(input: {
       };
 
       if (action.kind === "task" && action.task_id) {
-        if (canFocus) {
+        const decision = decideAgentPanelAction({
+          panelOpen: pane.open,
+          activeView,
+          activeTabId: prevActiveId,
+          activeTaskId,
+          incomingTabId: null,
+          incomingTaskId: action.task_id,
+          userTypingInPanel: typingInPanel,
+          hasDirtyActiveEditor: prevDirty,
+        });
+        if (decision === "focus") {
+          store.setSelectedTask(actionBotId, { botId: actionBotId, taskId: action.task_id });
           useBotReviewPanelStore.getState().showTask({ botId: actionBotId, taskId: action.task_id });
           if (!pane.open) pane.setOpen(true);
         }

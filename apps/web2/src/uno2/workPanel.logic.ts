@@ -94,7 +94,8 @@ export function effectiveNeedsYou(task: BotTask): TaskNeedsYou | null {
 /**
  * Groups all open tasks needing the person strictly by `needs_you.id`.
  * Eight tasks waiting for the same permission become ONE cluster with count 8.
- * Tasks with `waiting` (limit/queue/computer) never enter Needs you.
+ * Scans both top-level tasks and parallel burst parts so no user question is
+ * ever lost. Tasks with `waiting` (limit/queue/computer) never enter Needs you.
  */
 export function groupNeedsYou(groups: readonly TaskAppGroup[]): readonly NeedsYouCluster[] {
   const byId = new Map<
@@ -107,15 +108,18 @@ export function groupNeedsYou(groups: readonly TaskAppGroup[]): readonly NeedsYo
   >();
 
   for (const group of groups) {
-    if (group.task.closed_at) continue;
-    const need = effectiveNeedsYou(group.task);
-    if (!need) continue;
-    const key = `${group.bot.id}:${need.id}`;
-    const existing = byId.get(key);
-    if (existing) {
-      existing.groups.push(group);
-    } else {
-      byId.set(key, { needsYou: need, bot: group.bot, groups: [group] });
+    const candidates = group.parts.length > 0 ? group.parts : [group.task];
+    for (const candidate of candidates) {
+      if (candidate.closed_at) continue;
+      const need = effectiveNeedsYou(candidate);
+      if (!need) continue;
+      const key = `${group.bot.id}:${need.id}`;
+      const existing = byId.get(key);
+      if (existing) {
+        if (!existing.groups.includes(group)) existing.groups.push(group);
+      } else {
+        byId.set(key, { needsYou: need, bot: group.bot, groups: [group] });
+      }
     }
   }
 

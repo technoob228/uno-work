@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { BotMessage } from "../../uno2/types";
 import {
   collectNewPanelActions,
+  decideAgentPanelAction,
   hasNewWorkspaceChange,
   type LastSeenSeqByBot,
 } from "./botPanelAutoOpen";
@@ -86,5 +87,52 @@ describe("hasNewWorkspaceChange", () => {
     expect(hasNewWorkspaceChange(lastSeen, "scout", next)).toBe(true);
     expect(hasNewWorkspaceChange(lastSeen, "scout", next)).toBe(false);
     expect(hasNewWorkspaceChange(lastSeen, "scout", [...next, withBlocks(3)])).toBe(false);
+  });
+});
+
+describe("Point 4: decideAgentPanelAction", () => {
+  it("suppresses the notice when the incoming doc is already open in front of the person", () => {
+    expect(
+      decideAgentPanelAction({
+        panelOpen: true,
+        activeView: "tab",
+        activeTabId: "botdoc:scout:doc_launch_plan",
+        activeTaskId: null,
+        incomingTabId: "botdoc:scout:doc_launch_plan",
+        incomingTaskId: null,
+        userTypingInPanel: true,
+        hasDirtyActiveEditor: false,
+      }),
+    ).toBe("already_open");
+  });
+
+  it("notifies without stealing focus when a different doc arrives while reading another tab", () => {
+    expect(
+      decideAgentPanelAction({
+        panelOpen: true,
+        activeView: "tab",
+        activeTabId: "botdoc:scout:doc_launch_plan",
+        activeTaskId: null,
+        incomingTabId: "botdoc:scout:doc_status_widget",
+        incomingTaskId: null,
+        userTypingInPanel: false,
+        hasDirtyActiveEditor: false,
+      }),
+    ).toBe("notify");
+  });
+
+  it("auto-focuses when the person is idle on the Tasks list", () => {
+    expect(
+      decideAgentPanelAction({
+        panelOpen: true,
+        activeView: "tasks",
+        activeTabId: null,
+        activeTaskId: null,
+        incomingTabId: "botdoc:scout:doc_launch_plan",
+        incomingTaskId: null,
+        userTypingInPanel: false,
+        hasDirtyActiveEditor: false,
+      }),
+    ).toBe("focus");
   });
 });

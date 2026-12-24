@@ -351,10 +351,25 @@ describe("taskSections: what matters now, and nothing lost", () => {
 describe("taskPillLabel", () => {
   const label = (...tasks: BotTask[]) =>
     taskPillLabel(taskSections(groups(...tasks), { now: NOW }).now);
-  it("counts work and what waits for the person; silent otherwise", () => {
+  it("counts active work and deduplicated needs-you requests; silent otherwise", () => {
     expect(label()).toBeNull();
-    expect(label(task("page", "done", PAGE))).toBe("1 for you");
+    expect(label(task("page", "done", PAGE))).toBeNull();
     expect(label(task("words", "done", { result: "Three chats today." }))).toBeNull();
-    expect(label(task("a", "running"), task("b", "failed"))).toBe("1 working · 1 for you");
+    expect(label(task("a", "running"), task("b", "waiting_user", { waiting_question: "Ship?" }))).toBe(
+      "1 working · 1 for you",
+    );
+    const shared = {
+      id: "acc-1",
+      kind: "access" as const,
+      text: "Allow studio",
+      since: ago(0),
+    };
+    expect(
+      label(
+        task("acc1", "waiting_user", { needs_you: shared }),
+        task("acc2", "waiting_user", { needs_you: shared }),
+        task("lim", "running", { waiting: { reason: "limit", text: "Claude limit" } }),
+      ),
+    ).toBe("1 for you");
   });
 });

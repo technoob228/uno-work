@@ -637,13 +637,65 @@ export function outcomeTone(outcome: TaskOutcome): "ok" | "attention" | "off" {
   return "off";
 }
 
-/** The quiet line in the bot's header: every row of Now is counted. Null when there are none. */
+export interface WorkCounts {
+  /** Actively running/queued task groups (excluding `waiting` limit/queue tasks and `needs_you`). */
+  readonly working: number;
+  /** Unique requests needing the person, deduplicated by `needs_you.id` (8 tasks with 1 permission = 1). */
+  readonly needsYou: number;
+}
+
+function taskNeedsUserKey(botId: string, task: BotTask): string | null {
+  if (task.closed_at || task.waiting) return null;
+  if (task.needs_you) return `${botId}:${task.needs_you.id}`;
+  if (task.status === "waiting_user") return `${botId}:legacy:${task.id}`;
+  return null;
+}
+
+function groupIsActivelyWorking(group: TaskAppGroup): boolean {
+  if (group.parts.length > 0) {
+    return group.parts.some(
+      (part) =>
+        !part.closed_at &&
+        !part.waiting &&
+        !part.needs_you &&
+        (part.status === "running" || part.status === "queued"),
+    );
+  }
+  const { task } = group;
+  return (
+    !task.closed_at &&
+    !task.waiting &&
+    !task.needs_you &&
+    (task.status === "running" || task.status === "queued")
+  );
+}
+
+/**
+ * Single source of truth for working and needs-you counters across the header
+ * pill, the `Tasks` tab badge, and the panel's orchestrator strip.
+ * Eight tasks sharing one `needs_you.id` count as 1 request; `waiting`
+ * (limit/queue) tasks count as neither working nor needing the person.
+ */
+export function summarizeWorkCounts(groups: readonly TaskAppGroup[]): WorkCounts {
+  let working = 0;
+  const needKeys = new Set<string>();
+  for (const group of groups) {
+    if (groupIsActivelyWorking(group)) working += 1;
+    const candidates = group.parts.length > 0 ? group.parts : [group.task];
+    for (const candidate of candidates) {
+      const key = taskNeedsUserKey(group.bot.id, candidate);
+      if (key) needKeys.add(key);
+    }
+  }
+  return { working, needsYou: needKeys.size };
+}
+
+/** The quiet line in the bot's header: counts active working groups and deduplicated `needs_you` requests. */
 export function taskPillLabel(now: readonly TaskAppGroup[]): string | null {
-  const working = now.filter((group) => group.outcome.state === "working").length;
-  const forYou = now.length - working;
+  const { working, needsYou } = summarizeWorkCounts(now);
   const parts = [
     working > 0 ? `${working} working` : null,
-    forYou > 0 ? `${forYou} for you` : null,
+    needsYou > 0 ? `${needsYou} for you` : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
 }

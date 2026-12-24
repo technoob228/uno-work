@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { shouldAutoFocusAgentTab } from "../components/uno2/botPanelAutoOpen";
-import { groupTasks } from "./taskApp.logic";
+import { groupTasks, summarizeWorkCounts, taskPillLabel } from "./taskApp.logic";
 import type { BotProfile, BotTask } from "./types";
 import {
   activeModelOf,
@@ -226,5 +226,89 @@ describe("workPanel.logic", () => {
     const burstGroup = sections[0]!.groups[0]!;
     expect(workTaskStatusLabel(burstGroup).tone).toBe("working");
     expect(groupActiveModel(burstGroup)).toBe("Opus 5.6");
+  });
+
+  it("Point 1: never loses a user question alongside a shared access blocker or inside a burst", () => {
+    const sharedAccess = {
+      id: "access-studio-7f",
+      kind: "access" as const,
+      text: "Allow running commands on studio",
+      since: "2026-12-24T18:10:00Z",
+    };
+    const tasks: BotTask[] = [
+      ...Array.from({ length: 8 }, (_, i) =>
+        task(`acc_${i}`, { status: "waiting_user", needs_you: sharedAccess }),
+      ),
+      task("question_1", {
+        status: "waiting_user",
+        title: "Choose the opening day",
+        waiting_question: "When do we open pre-orders?",
+        waiting_options: [{ label: "Friday", recommended: true }, { label: "Monday" }],
+      }),
+      task("burst_done", {
+        status: "done",
+        burst_id: "b_q",
+        burst_title: "Rollout",
+        burst_index: 1,
+      }),
+      task("burst_asks", {
+        status: "waiting_user",
+        burst_id: "b_q",
+        burst_title: "Rollout",
+        burst_index: 2,
+        waiting_question: "Confirm DNS cutover?",
+      }),
+    ];
+    const groups = groupTasks([bot], { scout: tasks });
+    const clusters = groupNeedsYou(groups);
+    expect(clusters).toHaveLength(3);
+    expect(clusters.map((c) => c.needsYou.text)).toEqual(
+      expect.arrayContaining([
+        "Allow running commands on studio",
+        "When do we open pre-orders?",
+        "Confirm DNS cutover?",
+      ]),
+    );
+  });
+
+  it("Point 2: single source of truth for working and for-you counts across header pill and panel", () => {
+    const sharedAccess = {
+      id: "access-studio-7f",
+      kind: "access" as const,
+      text: "Allow running commands on studio",
+      since: "2026-12-24T18:10:00Z",
+    };
+    const tasks: BotTask[] = [
+      // 8 tasks sharing 1 permission -> 1 for you
+      ...Array.from({ length: 8 }, (_, i) =>
+        task(`acc_${i}`, { status: "waiting_user", needs_you: sharedAccess }),
+      ),
+      // 1 user question -> +1 for you (total 2 for you)
+      task("preorders", {
+        status: "waiting_user",
+        title: "Choose the opening day",
+        waiting_question: "When do we open pre-orders?",
+      }),
+      // 1 running task -> 1 working
+      task("email", { status: "running" }),
+      // 1 running burst (2 parts, 1 done + 1 running) -> +1 working (total 2 working)
+      task("b1", { status: "done", burst_id: "b_audit", burst_title: "Audit", burst_index: 1 }),
+      task("b2", { status: "running", burst_id: "b_audit", burst_title: "Audit", burst_index: 2 }),
+      // 1 waiting on rate limit -> NOT working, NOT for you
+      task("seo", {
+        status: "running",
+        waiting: { reason: "limit", text: "Claude limit reached" },
+      }),
+      // 1 finished deliverable -> NOT for you
+      task("pricing", {
+        status: "done",
+        deliverables: [{ id: "d1", kind: "pr", title: "PR #12", url: "https://github.com/a/b/pull/12" }],
+      }),
+    ];
+    const groups = groupTasks([bot], { scout: tasks });
+    const counts = summarizeWorkCounts(groups);
+    expect(counts).toEqual({ working: 2, needsYou: 2 });
+    expect(taskPillLabel(groups)).toBe("2 working · 2 for you");
+    expect(groupNeedsYou(groups)).toHaveLength(counts.needsYou);
   });
 });
