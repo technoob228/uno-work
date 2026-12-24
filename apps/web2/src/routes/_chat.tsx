@@ -1,5 +1,5 @@
 import { Outlet, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { useCommandPaletteStore } from "../commandPaletteStore";
@@ -22,6 +22,13 @@ import { useActiveMachine } from "~/hooks/useActiveMachine";
 import { useSettings } from "~/hooks/useSettings";
 import { useServerKeybindings } from "~/rpc/serverState";
 import { liteRedirectHref } from "~/lite/webLite";
+import { pickupJobText, subscribePickupJob } from "~/uno2/onboarding/pickup/pickupJob";
+
+const PickupResume = lazy(() =>
+  import("~/components/onboarding/pickup/PickupResume").then((module) => ({
+    default: module.PickupResume,
+  })),
+);
 
 function ChatRouteGlobalShortcuts() {
   const clearSelection = useThreadSelectionStore((state) => state.clearSelection);
@@ -143,9 +150,20 @@ function ChatRouteLayout() {
       <PromptLinkBridge />
       <DefaultModelMirror />
       <AutoModelRoles />
+      <UnfinishedPickup />
       <Outlet />
     </>
   );
+}
+
+/** Chats that were being handed to bots when the window was closed, or whose computer was away. */
+function UnfinishedPickup() {
+  const waiting = useSyncExternalStore(subscribePickupJob, () => pickupJobText()) !== null;
+  return waiting ? (
+    <Suspense fallback={null}>
+      <PickupResume />
+    </Suspense>
+  ) : null;
 }
 
 /** Settings → AI "Default model" reaches every computer's server (13.11 v2). */

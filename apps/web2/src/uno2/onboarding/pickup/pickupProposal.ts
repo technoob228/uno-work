@@ -156,7 +156,8 @@ export function pickupProposal(input: PickupProposalInput): OnboardingProposalV1
     })),
     bots: [main, ...specialists],
     ...(extensions.length > 0 ? { bot_extensions: extensions } : {}),
-    // Every project has its bot in the sidebar: a pin beside it would say it twice.
-    workspace_ui: { ...base.workspace_ui, pinned_items: [], starter_widgets: [] },
+    // Every project has its bot in the sidebar: a pin beside it would say it twice. The
+    // sidebar itself stays as it is, nobody asked for another one.
+    workspace_ui: { pinned_items: [], starter_widgets: [] },
   };
 }

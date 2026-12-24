@@ -1537,7 +1537,9 @@ export async function applyOnboardingProposal(
 
       if (!preserveExistingWorkspace || orderChanged || pinsAdded || addedHomeBlocks.length > 0) {
         const patch: WorkspaceUIPatch = {
-          ...(preserveExistingWorkspace ? {} : { preset: proposal.workspace_ui.preset }),
+          ...(preserveExistingWorkspace || !proposal.workspace_ui.preset
+            ? {}
+            : { preset: proposal.workspace_ui.preset }),
           ...(orderChanged ? { bot_order: orderedBots } : {}),
           ...(pinsAdded || !preserveExistingWorkspace ? { pinned_items: mergedPins } : {}),
           ...(addedHomeBlocks.length > 0 ? { home: [...existingHome, ...addedHomeBlocks] } : {}),

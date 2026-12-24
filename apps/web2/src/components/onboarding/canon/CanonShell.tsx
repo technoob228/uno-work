@@ -89,6 +89,8 @@ export function CanonShell(props: {
   readonly later: { readonly label: string; readonly onPress: () => void } | null;
   readonly onBack: (() => void) | null;
   readonly primary: CanonShellPrimary | null;
+  /** What the press agrees to: right above the button, never scrolled or faded away. */
+  readonly terms?: ReactNode;
   /** One quiet line under the button (why it's disabled, what goes on meanwhile). */
   readonly hint?: ReactNode;
   readonly children: ReactNode;
@@ -181,7 +183,8 @@ export function CanonShell(props: {
         </SoftSwap>
       </main>
 
-      <footer className="flex shrink-0 flex-col items-center gap-3 px-6 pt-4 pb-[clamp(1.25rem,5vh,3rem)]">
+      <footer className="flex shrink-0 flex-col items-center gap-3 px-6 pt-4 pb-[clamp(1.25rem,5vh,3rem)] max-md:px-5">
+        {props.terms}
         <div className="flex h-11 items-center">
           {primary ? (
             // ui-primitives-ok: PrimaryButton's own look; the native button is here for its ref

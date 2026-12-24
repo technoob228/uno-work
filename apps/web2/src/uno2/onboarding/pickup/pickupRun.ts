@@ -59,6 +59,8 @@ export interface HandOverInput {
   readonly later: readonly string[];
   /** A main bot made by this press: when its summary comes, and what to say it in. */
   readonly hello?: { readonly brief: string; readonly lang: "ru" | "en" } | undefined;
+  /** Chats that join later: only the bots that get them speak, nobody sums up again. */
+  readonly quiet?: boolean | undefined;
   readonly deps: HandOverDeps;
   readonly onGiven?: ((chat: LiveChat, botId: string, given: GivenChat) => void) | undefined;
   /** The bot has said its first words; nothing for it is left to do. */
@@ -251,11 +253,16 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
   });
   if (main) {
     const later = [...new Set([...input.later, ...away.map((chat) => chat.computerName)])];
-    await start(main, {
-      ...(led.length > 0 ? { team: led } : {}),
-      ...(later.length > 0 ? { later } : {}),
-      ...input.hello,
-    });
+    await start(
+      main,
+      input.quiet
+        ? {}
+        : {
+            ...(led.length > 0 ? { team: led } : {}),
+            ...(later.length > 0 ? { later } : {}),
+            ...input.hello,
+          },
+    );
   }
   const failed = ends.find((end) => end.status === "rejected");
   if (failed) throw failed.reason;

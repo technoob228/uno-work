@@ -4,9 +4,10 @@ import type { BotTask } from "../../types";
 import { createDemoFluidBotsStore } from "../../fluidBotsDemo";
 import { applyOnboardingProposal, buildInitialReviewSelections } from "../onboardingApply";
 import {
-  hasPickupJob,
   isLaterComputer,
+  parsePickupJob,
   type PickupJob,
+  pickupJobText,
   readPickupJob,
   savePickupJob,
 } from "./pickupJob";
@@ -205,12 +206,13 @@ describe("the press that is kept", () => {
     expect(readPickupJob("42", box, 2_000)).toEqual(job);
     expect(readPickupJob("43", box, 2_000)).toBeNull();
     expect(readPickupJob(null, box, 2_000)).toBeNull();
-    expect(hasPickupJob(box, 2_000)).toBe(true);
-    expect(hasPickupJob(box, 8 * 86_400_000)).toBe(false);
+    expect(parsePickupJob(pickupJobText(box), 2_000)).toEqual(job);
+    expect(parsePickupJob(pickupJobText(box), 8 * 86_400_000)).toBeNull();
     savePickupJob({ ...job, handed: true, later: [{ id: "x", name: "Studio" }] }, box);
     expect(readPickupJob("42", box, 2_000)?.later).toHaveLength(1);
     savePickupJob({ ...job, handed: true }, box);
-    expect(hasPickupJob(box, 2_000)).toBe(false);
+    expect(pickupJobText(box)).toBeNull();
+    expect(parsePickupJob("{broken", 2_000)).toBeNull();
   });
 
   it("knows a cloud computer that slept by its number", () => {

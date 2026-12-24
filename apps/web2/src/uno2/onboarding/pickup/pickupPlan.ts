@@ -365,13 +365,12 @@ export function planPickup(input: {
       });
       continue;
     }
-    const entry =
-      bot === main
-        ? forMain
-        : (own.get(bot.id) ?? { bot, projects: new Set<string>(), chats: [] });
+    if (bot !== main && !own.has(bot.id)) {
+      own.set(bot.id, { bot, projects: new Set(), chats: [] });
+    }
+    const entry = own.get(bot.id) ?? forMain;
     for (const slug of project.slugs) entry.projects.add(slug);
     entry.chats.push(...list);
-    if ("bot" in entry) own.set(bot.id, entry);
   }
 
   // The bot with the freshest work comes first when there are too many.
@@ -414,7 +413,17 @@ export function planPickup(input: {
     ...ranked.slice(0, MAX_NEW_BOTS).map((bot) => ({ ...bot, emoji: nextFace() })),
   ].toSorted(botOrder);
 
-  return { bots: [...bots, mainBot], projects: [...folders.values()], plansWaiting };
+  const all = [...bots, mainBot];
+  // In the order of the bots that work in them.
+  const place = (project: PickupProject): number => {
+    const at = all.findIndex((bot) => bot.projects.includes(project.slug));
+    return at < 0 ? all.length : at;
+  };
+  return {
+    bots: all,
+    projects: [...folders.values()].toSorted((a, b) => place(a) - place(b)),
+    plansWaiting,
+  };
 }
 
 function eligible(manifest: OnboardingScanManifestV1 | undefined, path: string): boolean | undefined {

@@ -186,6 +186,13 @@ describe("handing chats over", () => {
     ]);
   });
 
+  it("chats that join later: only the bots that get them speak", async () => {
+    const { said, deps } = world();
+    const bots = [bot("shop", [chat("a")]), bot("uno", [], true)];
+    await handOver({ id: "press-2", bots, later: ["Office"], quiet: true, deps });
+    expect(said.map((one) => one.botId)).toEqual(["shop"]);
+  });
+
   it("nothing to hand over: the main bot still says when its summary comes", async () => {
     const { said, go } = world();
     await go([bot("uno", [], true)], { brief: "09:00", lang: "ru" });

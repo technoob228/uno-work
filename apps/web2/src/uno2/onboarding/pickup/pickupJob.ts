@@ -8,10 +8,13 @@
  *
  * @module uno2/onboarding/pickup/pickupJob
  */
+import { randomUUID } from "../../../lib/utils";
 import { ownStorage } from "../../ownStorage";
 import type { GivenChat } from "./pickupRun";
 
 const KEY = "uno2.pickup.v1";
+/** Web Lock: two windows of the app never hand the same chats over at once. */
+export const PICKUP_LOCK = "uno2.pickup";
 /** A computer that stays away longer has other chats by then: the person starts anew. */
 const KEEP_MS = 7 * 86_400_000;
 
@@ -70,9 +73,18 @@ const untoldOf = (raw: Record<string, unknown>): Record<string, readonly GivenCh
     ]),
   );
 
-function kept(store: Store | null, now: number): PickupJob | null {
+/** As it is kept, whoever pressed: tells a change from no change. */
+export function pickupJobText(store: Store | null = ownStorage()): string | null {
   try {
-    const raw: unknown = JSON.parse(store?.getItem(KEY) ?? "null");
+    return store?.getItem(KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function parsePickupJob(text: string | null, now: number = Date.now()): PickupJob | null {
+  try {
+    const raw: unknown = JSON.parse(text ?? "null");
     if (!isRecord(raw)) return null;
     const { id, at, account } = raw;
     if (typeof id !== "string" || typeof account !== "string") return null;
@@ -109,15 +121,17 @@ export function readPickupJob(
   store: Store | null = ownStorage(),
   now: number = Date.now(),
 ): PickupJob | null {
-  const job = kept(store, now);
+  const job = parsePickupJob(pickupJobText(store), now);
   return job !== null && job.account === account ? job : null;
 }
 
-/** Somebody's press is unfinished here; whose it is takes the account to tell. */
-export const hasPickupJob = (
-  store: Store | null = ownStorage(),
-  now: number = Date.now(),
-): boolean => kept(store, now) !== null;
+const listeners = new Set<() => void>();
+
+/** For `useSyncExternalStore`: a press kept, changed or done in this window. */
+export const subscribePickupJob = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
 
 /** Null: nothing is left to do. Best effort: a closed storage never gets in the way. */
 export function savePickupJob(
@@ -130,4 +144,21 @@ export function savePickupJob(
   } catch {
     // Without it the chats just have to be handed over again.
   }
+  for (const listener of listeners) listener();
 }
+
+export const newPickupJob = (input: {
+  readonly account: string | null;
+  readonly later: readonly LaterComputer[];
+  readonly keptChats: Iterable<string>;
+  readonly keptProjects: Iterable<string>;
+}): PickupJob => ({
+  id: `press-${randomUUID()}`,
+  at: Date.now(),
+  // Nobody's account: it is never gone on with by itself.
+  account: input.account ?? "",
+  handed: false,
+  later: input.later,
+  keptChats: [...input.keptChats],
+  keptProjects: [...input.keptProjects],
+});

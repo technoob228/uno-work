@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   ProjectId,
   ProjectSyncEntry,
+  ProjectSyncSnapshot,
   ProjectVersion,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
@@ -17,6 +18,7 @@ import {
   hostLine,
   mineWasReplaced,
   nameList,
+  openQuestions,
   projectKeyCount,
   refreshEveryMs,
   sharedWaitingLine,
@@ -314,5 +316,32 @@ describe("a shared project coming here by itself", () => {
     expect(sharedWaitingLine("notes")).toBe(
       "Nothing is saved in notes yet. It comes here once its owner has saved it.",
     );
+  });
+});
+
+describe("projects to decide about", () => {
+  const about = (askKind: "big" | "older", ...titles: string[]) =>
+    ({
+      askAbout: titles.map((title) => ({ projectId: title as ProjectId, title })),
+      askKind,
+    }) as unknown as ProjectSyncSnapshot;
+  const statuses = [
+    { environmentId: "cloud" as EnvironmentId, status: about("older", "notes", "site") },
+    { environmentId: "laptop" as EnvironmentId, status: about("big", "photos") },
+    { environmentId: "old" as EnvironmentId, status: undefined },
+    { environmentId: "done" as EnvironmentId, status: about("older") },
+  ];
+
+  it("asks for every computer that has any", () => {
+    expect(openQuestions(statuses, false)).toEqual([
+      { environmentId: "cloud", titles: ["notes", "site"] },
+      { environmentId: "laptop", titles: ["photos"] },
+    ]);
+  });
+
+  it("doesn't ask again what the entry has just asked, but a big project still needs a yes", () => {
+    expect(openQuestions(statuses, true)).toEqual([
+      { environmentId: "laptop", titles: ["photos"] },
+    ]);
   });
 });

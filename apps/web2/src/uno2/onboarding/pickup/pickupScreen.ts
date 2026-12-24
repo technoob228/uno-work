@@ -1,0 +1,133 @@
+/**
+ * What the one screen of the entry says: which of its states it is in and the
+ * few words on it. Pure, tested in pickupScreen.test.ts.
+ *
+ * @module uno2/onboarding/pickup/pickupScreen
+ */
+import { joinNames } from "../teamDesign";
+import {
+  type LiveChat,
+  type LiveReason,
+  needsPerson,
+  type PickupBot,
+  type PickupPlan,
+} from "./pickupPlan";
+import { MORNING } from "./pickupProposal";
+
+/**
+ * reading = still looking; chats = there is something to hand over; bots = no
+ * open chats, but bots to make; meet = only Uno; nothing = the bots already
+ * run it all.
+ */
+export type PickupScreenId = "reading" | "chats" | "bots" | "meet" | "nothing";
+
+/** Bots the press changes: new ones and those that get chats. The rest is not the person's concern here. */
+export const shownBots = (plan: PickupPlan): readonly PickupBot[] =>
+  plan.bots.filter((bot) => bot.botId === null || bot.chats.length > 0);
+
+export function pickupScreen(plan: PickupPlan | null): PickupScreenId {
+  if (plan === null) return "reading";
+  if (plan.bots.some((bot) => bot.chats.length > 0)) return "chats";
+  const fresh = plan.bots.filter((bot) => bot.botId === null);
+  if (fresh.length === 0) return "nothing";
+  return fresh.length === 1 && fresh[0]!.isMain ? "meet" : "bots";
+}
+
+export const pickedChats = (plan: PickupPlan, kept: ReadonlySet<string>): readonly LiveChat[] =>
+  plan.bots.flatMap((bot) => bot.chats.filter((chat) => !kept.has(chat.key)));
+
+/** The plan the press goes by: without the chats the person keeps. */
+export const withoutKept = (plan: PickupPlan, kept: ReadonlySet<string>): PickupPlan => ({
+  ...plan,
+  bots: plan.bots.map((bot) => ({
+    ...bot,
+    chats: bot.chats.filter((chat) => !kept.has(chat.key)),
+  })),
+});
+
+const chatsWord = (count: number): string => `${count} ${count === 1 ? "chat" : "chats"}`;
+
+/** "4 chats", and how many of them wait for the person. */
+export function countOf(
+  bot: PickupBot,
+  kept: ReadonlySet<string>,
+): { readonly chats: string; readonly needYou: string | null } {
+  const chats = bot.chats.filter((chat) => !kept.has(chat.key));
+  const waiting = chats.filter(needsPerson).length;
+  return {
+    chats: chats.length === 0 ? "" : chatsWord(chats.length),
+    needYou: waiting === 0 ? null : waiting === 1 ? "1 needs you" : `${waiting} need you`,
+  };
+}
+
+export const REASON_WORDS: Readonly<Record<LiveReason, string>> = {
+  allow: "Needs your OK",
+  answer: "Has a question",
+  asks: "Has a question",
+  stopped: "Stopped",
+  working: "Working",
+};
+
+/** Under a bot's name: its chats by name, or what it is for. */
+export function botLine(
+  bot: PickupBot,
+  more: { readonly alone: boolean; readonly apps: readonly string[] },
+): string {
+  if (bot.chats.length > 0) return bot.chats.map((chat) => chat.title).join(", ");
+  if (!bot.isMain) return "Takes new tasks in this project";
+  const does = more.alone ? "Takes any task" : "Takes any other task";
+  const apps = more.apps.length > 0 ? ` Can use ${joinNames(more.apps)}.` : "";
+  return `${does} and sends a short summary at ${MORNING.replace(/^0/, "")} every morning.${apps}`;
+}
+
+/** Projects and their keys leave the computer: said in full, before the press. */
+export function cloudLine(projects: number): string | null {
+  if (projects === 0) return null;
+  return projects === 1
+    ? "One project goes to your private Uno cloud with the keys from its .env files. Bots can use those keys there without asking."
+    : `${projects} projects go to your private Uno cloud with the keys from their .env files. Bots can use those keys there without asking.`;
+}
+
+const names = (all: readonly string[]): string =>
+  all.length <= 3 ? joinNames(all) : `${all.slice(0, 2).join(", ")} and ${all.length - 2} more`;
+
+/** What isn't handed over, and why: one short sentence each. */
+export function restLines(input: {
+  readonly later: readonly string[];
+  readonly outdated: readonly string[];
+  readonly plansWaiting: number;
+}): readonly string[] {
+  const { later, outdated, plansWaiting } = input;
+  return [
+    ...(later.length > 0
+      ? [
+          later.length === 1
+            ? `${later[0]} isn’t answering. Its chats join when it’s back.`
+            : `${names(later)} aren’t answering. Their chats join when they’re back.`,
+        ]
+      : []),
+    ...(outdated.length > 0
+      ? [
+          outdated.length === 1
+            ? `${outdated[0]} needs an Uno Work update first. Its chats stay with you.`
+            : `${names(outdated)} need an Uno Work update first. Their chats stay with you.`,
+        ]
+      : []),
+    ...(plansWaiting > 0
+      ? [
+          plansWaiting === 1
+            ? "One chat waits for you to approve its plan. It stays with you."
+            : `${plansWaiting} chats wait for you to approve their plans. They stay with you.`,
+        ]
+      : []),
+  ];
+}
+
+export function pressLabel(screen: PickupScreenId, chats: number, going: boolean): string {
+  if (screen === "reading") return "Looking through your chats…";
+  if (screen === "nothing") return "Open Uno";
+  if (screen === "chats" && chats > 0) {
+    return going ? "Handing over…" : `Hand over ${chatsWord(chats)}`;
+  }
+  return going ? "Starting…" : "Start";
+}

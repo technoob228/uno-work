@@ -24,9 +24,10 @@ export interface StartPickupInput {
     onBots: (bots: Made) => void,
   ) => Promise<Made & Pick<ApplyOnboardingProposalResult, "createdBotIds">>;
   readonly giveChats: (
-    input: Pick<HandOverInput, "id" | "bots" | "later" | "hello" | "onGiven" | "onTold">,
+    input: Pick<HandOverInput, "id" | "bots" | "later" | "hello" | "quiet" | "onGiven" | "onTold">,
   ) => Promise<HandOverResult>;
   readonly hello?: HandOverInput["hello"];
+  readonly quiet?: boolean | undefined;
   readonly save: (job: PickupJob | null) => void;
   readonly onGiven?: ((chat: LiveChat) => void) | undefined;
 }
@@ -93,6 +94,7 @@ export function startPickup(input: StartPickupInput): PickupStart {
         bots: givingBots(plan, made),
         later: job.later.map((computer) => computer.name),
         hello: input.hello,
+        quiet: input.quiet,
         onGiven: (chat, botId, given) => {
           untold[botId] = [...(untold[botId] ?? []), given];
           keep({ untold: { ...untold } });

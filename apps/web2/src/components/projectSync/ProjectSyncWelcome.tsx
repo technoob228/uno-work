@@ -20,11 +20,14 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
-import { conflictLine, mineWasReplaced, nameList } from "./projectSync.logic";
+import { conflictLine, mineWasReplaced, nameList, openQuestions } from "./projectSync.logic";
 import { useRefreshProjectSync } from "./useProjectSync";
 
 /** One line for the person, not one per computer. */
 const INTRO_SHOWN_KEY = "uno:projectSyncIntroShown";
+/** When the person agreed to it on another screen, and how long the computers have to hear of it. */
+const AGREED_KEY = "uno:projectSyncAgreedAt";
+const AGREED_FOR_MS = 15 * 60_000;
 
 const introAlreadyShown = () => {
   try {
@@ -38,6 +41,24 @@ const rememberIntroShown = () => {
     window.localStorage?.setItem(INTRO_SHOWN_KEY, "1");
   } catch {
     // No storage: the daemon's note still keeps it to one per computer.
+  }
+};
+
+/** The person has just decided about their projects elsewhere: neither the line nor the question. */
+export const projectsAgreed = (now: number = Date.now()) => {
+  rememberIntroShown();
+  try {
+    window.localStorage?.setItem(AGREED_KEY, String(now));
+  } catch {
+    // No storage: the question may come once more.
+  }
+};
+const justAgreed = (now: number = Date.now()) => {
+  try {
+    const at = Number(window.localStorage?.getItem(AGREED_KEY) ?? Number.NaN);
+    return now - at < AGREED_FOR_MS;
+  } catch {
+    return false;
   }
 };
 
@@ -106,19 +127,12 @@ export function ProjectSyncWelcome(props: {
     }
   }, [statuses, onOpenSettings, refresh]);
 
-  const asking = useMemo(
-    () =>
-      answered
-        ? []
-        : statuses.flatMap(({ environmentId, status }) =>
-            (status?.askAbout?.length ?? 0) > 0 ? [environmentId] : [],
-          ),
-    [statuses, answered],
-  );
-  const names = useMemo(
-    () => statuses.flatMap(({ status }) => (status?.askAbout ?? []).map((item) => item.title)),
-    [statuses],
-  );
+  const open = useMemo(() => (answered ? [] : openQuestions(statuses, justAgreed())), [
+    statuses,
+    answered,
+  ]);
+  const asking = open.map((one) => one.environmentId);
+  const names = open.flatMap((one) => one.titles);
 
   const answer = async (turnOn: boolean) => {
     setAnswering(true);
