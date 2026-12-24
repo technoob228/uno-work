@@ -31,6 +31,7 @@ import {
 } from "../preview/PreviewPaneContext";
 import { toastManager } from "../ui/toast";
 import { useBotPanelAutoOpen } from "./botPanelAutoOpen";
+import { useAskedCard } from "./tasks/showCard";
 import { botScope } from "./tasks/taskTabs";
 import { useOpenBotDoc } from "./tasks/useOpenBotDoc";
 import { useOpenForBot } from "./tasks/useOpenForBot";
@@ -111,6 +112,7 @@ export function useBotWorkspacePanel(input: {
     };
   }, [botId]);
   useTasksInStep(botId);
+  useAskedCard(botId, input.messages !== undefined);
 
   const openBotDoc = useOpenBotDoc();
   const openDoc = useCallback(

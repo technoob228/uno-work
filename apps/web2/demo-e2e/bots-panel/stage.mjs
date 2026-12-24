@@ -124,6 +124,7 @@ export async function openScene(
   );
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
+  page.setDefaultNavigationTimeout(90_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const openedAt = Date.now();
@@ -174,6 +175,8 @@ async function dropSampleTab(page) {
       () => false,
     )
   ) {
+    // Its cross shows under the pointer unless the tab is on top.
+    await tab.hover();
     await tab.getByRole("button", { name: /^Close/ }).click();
   }
   await toggle.click();

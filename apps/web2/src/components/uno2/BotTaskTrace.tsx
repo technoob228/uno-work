@@ -10,10 +10,13 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import { formatDuration } from "../../uno2/botSchedules.logic";
 import { sanitizeHumanTaskText } from "../../uno2/humanTasksApi";
+import { friendlyModelLabel } from "../../uno2/taskWork.logic";
 import type { BotTask, ConnectedComputer, TaskTraceEntry } from "../../uno2/types";
 import { handLabel, useTaskTrace } from "../../uno2/useUno2Data";
 import { withContentKeys } from "./BotMessageContent";
 import { StatusDot } from "./uno2Layout";
+
+export { friendlyModelLabel };
 
 export const TASK_STATUS_LABEL: Readonly<Record<BotTask["status"], string>> = {
   // Waiting for room in Uno cloud (up to 10 minutes): a calm line, not a problem.
@@ -35,37 +38,6 @@ const PROVIDER_NAMES: Readonly<Record<string, string>> = {
   "uno-spark-ai": "Uno AI",
   "uno-ai-sources": "Uno AI",
 };
-
-/** Clean human label for a model id (e.g. `anthropic/claude-opus-5.5` → `Opus 5.5`). */
-export function friendlyModelLabel(model?: string): string | null {
-  const raw = model?.trim() ?? "";
-  if (!raw) return null;
-  const m = raw.toLowerCase();
-  const opus = m.match(/opus[-_ ]?(\d+)[.-](\d+)/);
-  if (opus) return `Opus ${opus[1]}.${opus[2]}`;
-  if (m.includes("opus")) return "Opus";
-  const fable = m.match(/fable[-_ ]?(\d+)[.-](\d+)/);
-  if (fable) return `Fable ${fable[1]}.${fable[2]}`;
-  if (m.includes("fable")) return "Fable";
-  const neon = m.match(/neon[-_ ]?(\d+)[.-](\d+)/);
-  if (neon) return `Neon ${neon[1]}.${neon[2]}`;
-  if (m.includes("neon")) return "Neon";
-  if (m.includes("carbon")) return "Carbon";
-  if (m.includes("hydrogen")) return "Hydrogen";
-  if (m.includes("orchestrator")) return "Orchestrator";
-  if (m.includes("claude")) return "Claude";
-  if (m.includes("gemini")) return "Gemini";
-  const gpt = m.match(/gpt[-_ ]?(\d+(?:\.\d+)?(?:[-_ ][a-z]+)?)/);
-  if (gpt) {
-    const tail = (gpt[1] ?? "")
-      .replace(/[-_]/g, " ")
-      .replace(/\b([a-z])/g, (ch) => ch.toUpperCase());
-    return `GPT-${tail}`;
-  }
-  if (m.startsWith("openai/")) return "OpenAI";
-  if (m.includes("grok")) return "Grok";
-  return null;
-}
 
 /** `gemini` → Gemini, `anthropic/claude-opus-5.5` → Opus 5.5; prefers the real model over generic gateway names. */
 export function providerLabel(provider: string, model?: string): string {

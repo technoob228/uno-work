@@ -172,6 +172,15 @@ export function rowModel(group: TaskAppGroup): RowModel | null {
   };
 }
 
+/** Whose models work on it: the pictures beside it. A job in parts may have several. */
+export function rowMakers(group: TaskAppGroup): readonly (ModelMaker | null)[] {
+  const tasks = group.parts.length > 0 ? group.parts : [group.task];
+  const makers = new Set(tasks.map((task) => mainRun(task)?.maker ?? null));
+  // Nobody knows about some of them: the ones that are known say enough.
+  if (makers.size > 1) makers.delete(null);
+  return [...makers];
+}
+
 /** Marks of Markdown would stand in a plain line as they are. */
 function withoutMarks(text: string): string {
   return text
@@ -211,6 +220,13 @@ export function artifactsOf(group: TaskAppGroup): readonly TaskArtifact[] {
       });
   }
   return handedOver(task) ?? provenBy(outcome);
+}
+
+/** The task that made it: one of the parts, when the row stands for several. */
+export function makerOf(group: TaskAppGroup, artifact: Pick<TaskArtifact, "id">): BotTask {
+  const made = (part: BotTask) =>
+    artifactsOfTask(part).some(({ id }) => `${part.id}:${id}` === artifact.id);
+  return group.parts.find(made) ?? group.task;
 }
 
 /** The same for one task on its own. */

@@ -1,8 +1,9 @@
 /**
- * One task in the Tasks mini-app. What was done comes first, in one sentence,
- * then the result itself (a picture, a video, a page or a file that opens right
- * here), then what a person can do about it, always in sight at the bottom.
- * The person's own words, earlier attempts and the steps stay folded in Details.
+ * One task: what came out of it in one phrase, the things it made (each opens
+ * with one press in a tab of its own), and what it needs from the person, if
+ * anything. The box at the bottom talks to the bot about this task. Who worked,
+ * where and how much it took are folded in Details; the rare things to do with
+ * the task are behind the dots.
  *
  * @module components/uno2/TaskPage
  */
@@ -12,48 +13,62 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ClockIcon,
-  DownloadIcon,
-  ExternalLinkIcon,
-  FileIcon,
-  GlobeIcon,
+  EyeIcon,
   MessageSquareIcon,
   RotateCwIcon,
   SquareIcon,
+  XIcon,
 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 
-import { saveBotArtifactFile, useBotArtifactImageSrc } from "../../uno2/botArtifactImage";
+import { sendToBrain } from "../../appCommands/brainBridge";
+import { useBotArtifactImageSrc } from "../../uno2/botArtifactImage";
 import { formatRelativeTime } from "../../uno2/botSchedules.logic";
 import { NO_QUESTION } from "../../uno2/questionNumber";
 import {
-  acceptLine,
   canAccept,
   fileLabel,
   groupLabel,
-  hasProof,
   linkLabel,
-  outcomeLabel,
-  outcomeTone,
-  resultLead,
+  singleGroup,
   type TaskAppGroup,
-  type TaskOutcome,
-  taskOutcome,
-  taskTitle,
   textStart,
-  tryingAgain,
 } from "../../uno2/taskApp.logic";
+import {
+  artifactsOf,
+  cardWords,
+  makerOf,
+  needRows,
+  type NeedRow,
+  rowLine,
+  rowModel,
+  workMark,
+} from "../../uno2/taskBoard.logic";
+import {
+  handedOver,
+  headlineOf,
+  knowsTaskOnScreen,
+  mainRun,
+  oneLine,
+  type TaskArtifact,
+} from "../../uno2/taskWork.logic";
 import type { BotTask } from "../../uno2/types";
-import { useConnectedComputers } from "../../uno2/useUno2Computers";
-import { toastManager } from "../ui/toast";
+import { useBotTasks } from "../../uno2/useUno2Data";
+import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { BotInlineArtifactImage } from "./BotArtifactImage";
-import { choiceAnswer } from "./BotCards";
 import { BotMessageContent } from "./BotMessageContent";
-import { TaskTraceTimeline } from "./BotTaskTrace";
 import { BotProjectsContext } from "./botProjectsContext";
-import { FeedbackBox } from "./FeedbackBox";
-import { canReadHere, type TaskResultItem, TaskResultView } from "./TaskResultView";
-import { BotMonogram, PrimaryButton, QuietButton, StatusDot, TextAction } from "./uno2Layout";
-import { openExternal } from "./usePanelOpener";
+import { ArtifactList } from "./tasks/ArtifactList";
+import { useFullTask } from "./tasks/fullTask";
+import { ModelMark, WorkDot } from "./tasks/ModelMark";
+import { NeedBlock } from "./tasks/NeedBlock";
+import { PanelComposer } from "./tasks/PanelComposer";
+import { TaskDetails } from "./tasks/TaskDetails";
+import { draftKey } from "./tasks/tasksTabStore";
+import { useOpenArtifact } from "./tasks/useOpenArtifact";
+import { cardContext } from "./tasks/usePanelContext";
+import { TaskResultView } from "./TaskResultView";
+import { MoreMenuTrigger, QuietButton, TextAction } from "./uno2Layout";
 import { useTaskPageActions } from "./useTaskApp";
 
 const PROOF_REQUEST =
@@ -63,9 +78,11 @@ const PROOF_REQUEST =
 const NOTE_CHARS = 280;
 /** More links than this are folded: they are what the answer rests on, not the answer. */
 const LINKS_SHOWN = 3;
+/** The first pictures are seen at once, the others wait in the list. */
+const PICTURES_SHOWN = 2;
 
 function Quiet(props: { readonly children: ReactNode }) {
-  return <p className="text-[0.8125rem] text-muted-foreground">{props.children}</p>;
+  return <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">{props.children}</p>;
 }
 
 function Words(props: { readonly text: string; readonly chars: number }) {
@@ -86,53 +103,15 @@ function Words(props: { readonly text: string; readonly chars: number }) {
   );
 }
 
-const NO_TEXT: Readonly<Partial<Record<TaskAppGroup["outcome"]["state"], string>>> = {
+const NO_WORDS: Readonly<Partial<Record<TaskAppGroup["outcome"]["state"], string>>> = {
   no_proof: "The bot says it's finished, but there is no result to look at.",
   failed: "It stopped without a result and didn't say why.",
   stopped: "You stopped this task, so there is no result.",
   waiting: "The bot can't go on without you.",
+  working: "The result will show up here.",
 };
 
-/** One thing to open: a page or a file. */
-function ProofRow(props: {
-  readonly icon: ReactNode;
-  readonly label: string;
-  /** Where it is, when the label is its name. */
-  readonly note?: string | undefined;
-  readonly action: string;
-  readonly testId: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-testid={props.testId}
-      title={props.note ?? props.label}
-      onClick={props.onClick}
-      // ui-primitives-ok: a whole-row link card, not a button with its own look
-      className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg bg-muted/50 px-3 py-2.5 text-left transition-colors hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
-    >
-      {props.icon}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[0.8125rem] font-medium text-foreground">
-          {props.label}
-        </span>
-        {props.note ? (
-          <span className="block truncate text-xs text-muted-foreground">{props.note}</span>
-        ) : null}
-      </span>
-      <span className="shrink-0 text-xs font-medium text-foreground">{props.action}</span>
-    </button>
-  );
-}
-
-function download(url: string) {
-  saveBotArtifactFile(url, fileLabel(url)).catch(() =>
-    toastManager.add({ type: "error", title: "Couldn't get this file. Try again." }),
-  );
-}
-
-function ResultVideo(props: { readonly url: string }) {
+function ResultVideo(props: { readonly artifact: TaskArtifact; readonly url: string }) {
   const { src, error } = useBotArtifactImageSrc(props.url);
   if (error) return <Quiet>The video didn't load: {fileLabel(props.url)}</Quiet>;
   return (
@@ -141,40 +120,28 @@ function ResultVideo(props: { readonly url: string }) {
       controls
       playsInline
       preload="metadata"
-      aria-label={`Video: ${fileLabel(props.url)}`}
+      aria-label={`Video: ${props.artifact.title}`}
       data-testid="task-proof-video"
       className="aspect-video w-full rounded-xl border border-border bg-muted"
     />
   );
 }
 
-/** Before there is a result: what it is doing, and why it is going again. */
-function WorkingNote(props: { readonly group: TaskAppGroup }) {
-  const { group } = props;
-  const again = tryingAgain(group);
-  return (
-    <>
-      {again?.fell ? (
-        <p className="text-sm leading-6 text-foreground" data-testid="task-trying-again">
-          The last try didn't finish, so it's trying again.{" "}
-          <span className="text-muted-foreground">{again.reason}</span>
-        </p>
-      ) : null}
-      {group.outcome.text ? <Words text={group.outcome.text} chars={NOTE_CHARS} /> : null}
-      <Quiet>No result yet. It will show up here, nothing for you to do.</Quiet>
-    </>
-  );
-}
+/** Where a page is, under the name somebody gave it. */
+const addressNote = ({ kind, target, title }: TaskArtifact) => {
+  if (kind !== "site" || target?.type !== "page") return undefined;
+  const address = linkLabel(target.url);
+  return address === title ? undefined : address;
+};
 
-/** Below the words: pages the bot made, or the sources of its answer. */
-function ResultLinks(props: {
-  readonly outcome: TaskOutcome;
-  readonly onOpenItem: (item: TaskResultItem) => void;
+/** Pages an answer rests on: many of them wait folded. */
+function Sources(props: {
+  readonly links: readonly TaskArtifact[];
+  readonly onOpen: (artifact: TaskArtifact) => void;
 }) {
-  const { links, names, state } = props.outcome;
+  const { links } = props;
   const [open, setOpen] = useState(false);
-  // Pages the person is asked to accept stay in sight, however many.
-  const folds = links.length > LINKS_SHOWN && state !== "ready";
+  const folds = links.length > LINKS_SHOWN;
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <>
@@ -190,208 +157,106 @@ function ResultLinks(props: {
           </TextAction>
         </div>
       ) : null}
-      {(folds && !open ? [] : links).map((url) => {
-        const name = names[url];
-        return (
-          <ProofRow
-            key={url}
-            icon={<GlobeIcon />}
-            label={name ?? linkLabel(url)}
-            note={name ? linkLabel(url) : undefined}
-            action="Open"
-            testId="task-proof-link"
-            onClick={() =>
-              props.onOpenItem({ kind: "page", url, name: name ?? linkLabel(url), fileName: "" })
-            }
-          />
-        );
-      })}
+      {folds && !open ? null : (
+        <ArtifactList artifacts={links} noteOf={addressNote} onOpen={props.onOpen} />
+      )}
     </>
   );
 }
 
-function OutcomeBlock(props: {
+/** What came out of the task, or what is going on with it, and the things it made. */
+function Outcome(props: {
   readonly group: TaskAppGroup;
-  readonly onOpenItem: (item: TaskResultItem) => void;
+  /** What it needs is said above, with the way to give it. */
+  readonly asks: boolean;
+  readonly onOpen: (artifact: TaskArtifact) => void;
 }) {
-  const { group } = props;
-  const { outcome, task } = group;
-  const made = hasProof({ ...outcome, links: [] });
-  const { lead, rest } = resultLead(outcome.text ?? "");
-  const fallback = outcome.text ? undefined : NO_TEXT[outcome.state];
+  const { group, onOpen } = props;
+  const { outcome, task, parts } = group;
+  const { state } = outcome;
+  const over = state !== "waiting" && state !== "working";
+  const { lead, rest } = over
+    ? cardWords(group)
+    : { lead: null, rest: state === "working" ? outcome.text : null };
+  const artifacts = artifactsOf(group);
+  // An older answer in words: its links are what it rests on.
+  const answer = state === "answered" && parts.length === 0 && handedOver(task) === null;
+  const inSight = (artifact: TaskArtifact) =>
+    artifact.target?.type === "file" && (artifact.kind === "image" || artifact.kind === "video");
+  const pictures = artifacts.filter(inSight).slice(0, PICTURES_SHOWN);
+  const things = artifacts.filter((artifact) => !pictures.includes(artifact));
+  const made = artifacts.length > 0 && !answer;
+  const nothing = !lead && !rest && artifacts.length === 0;
+  const words = rest ? (
+    over ? (
+      <Words text={rest} chars={made ? NOTE_CHARS : Number.POSITIVE_INFINITY} />
+    ) : (
+      <Quiet>{rest}</Quiet>
+    )
+  ) : null;
   return (
     <section
       aria-label="Result"
       data-testid="task-outcome"
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3.5"
+      className="flex min-w-0 flex-col gap-3 empty:hidden"
     >
-      {task.feedback ? (
-        <p className="text-[0.8125rem] break-words text-muted-foreground" data-testid="task-note">
-          Your note: “{task.feedback}”
-        </p>
-      ) : null}
-      {outcome.state === "working" ? (
-        <WorkingNote group={group} />
-      ) : (
-        <>
-          {lead ? (
-            <div data-testid="task-lead">
-              <BotMessageContent
-                text={lead}
-                className="text-[0.9375rem] leading-6 font-medium break-words"
-              />
-            </div>
-          ) : null}
-          {fallback ? <Quiet>{fallback}</Quiet> : null}
-        </>
-      )}
-      {outcome.images.map((src) => (
-        <div key={src} data-testid="task-proof-image" className="-my-2">
-          <BotInlineArtifactImage src={src} alt="Result of the task" />
-        </div>
-      ))}
-      {outcome.videos.map((url) => (
-        <ResultVideo key={url} url={url} />
-      ))}
-      {outcome.files.map((url) => {
-        const fileName = fileLabel(url);
-        const name = outcome.names[url];
-        const here = canReadHere(fileName);
-        return (
-          <ProofRow
-            key={url}
-            icon={<FileIcon />}
-            label={name ?? fileName}
-            note={name ? fileName : undefined}
-            action={here ? "Open" : "Download"}
-            testId="task-proof-file"
-            onClick={() =>
-              here
-                ? props.onOpenItem({ kind: "file", url, name: name ?? fileName, fileName })
-                : download(url)
-            }
+      {lead ? (
+        <div data-testid="task-lead">
+          <BotMessageContent
+            text={lead}
+            className="text-[0.9375rem] leading-6 font-medium break-words"
           />
-        );
-      })}
-      {outcome.state !== "working" && rest ? (
-        <Words text={rest} chars={made ? NOTE_CHARS : Number.POSITIVE_INFINITY} />
-      ) : null}
-      <ResultLinks outcome={outcome} onOpenItem={props.onOpenItem} />
-      {outcome.state === "failed" ? (
-        <Quiet>There is no result to accept. Try again, or say what to do differently.</Quiet>
-      ) : null}
-    </section>
-  );
-}
-
-function DetailsPart(props: { readonly title: string; readonly children: ReactNode }) {
-  return (
-    <div>
-      <h4 className="mb-1 text-xs font-medium text-muted-foreground">{props.title}</h4>
-      {props.children}
-    </div>
-  );
-}
-
-function Details(props: { readonly group: TaskAppGroup }) {
-  const { task, bot, attempts, parts, outcome } = props.group;
-  const [open, setOpen] = useState(false);
-  const computers = useConnectedComputers();
-  const asked = task.wish?.trim() || task.goal?.trim() || "";
-  const raw = outcome.state === "failed" ? [task.error, task.summary] : [];
-  const said = raw
-    .map((text) => text?.trim() ?? "")
-    .filter((text) => text && text !== outcome.text);
-  const log = [...new Set(said)].join("\n");
-  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
-  return (
-    <section className="border-t border-border/60 pt-3">
-      <TextAction
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        data-testid="task-details-toggle"
-      >
-        <Chevron />
-        Details
-      </TextAction>
-      {open ? (
-        <div className="mt-3 flex flex-col gap-4" data-testid="task-details">
-          {asked ? (
-            <DetailsPart title="What you asked">
-              <p className="text-[0.8125rem] whitespace-pre-wrap break-words text-foreground">
-                {asked}
-              </p>
-            </DetailsPart>
-          ) : null}
-          {attempts.length > 0 ? (
-            <DetailsPart title="Earlier attempts">
-              <ul className="flex flex-col gap-1.5" data-testid="task-attempts">
-                {attempts.map((earlier) => {
-                  const before = taskOutcome(earlier);
-                  return (
-                    <li key={earlier.id} className="text-[0.8125rem] break-words text-foreground">
-                      <span className="text-muted-foreground">
-                        {outcomeLabel(before, true)} · {formatRelativeTime(earlier.updated_at)}
-                      </span>
-                      {before.text ? (
-                        <span className="line-clamp-3 whitespace-pre-line">{before.text}</span>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            </DetailsPart>
-          ) : null}
-          {log ? (
-            <DetailsPart title="What it reported">
-              <p className="font-mono text-xs whitespace-pre-wrap break-words text-muted-foreground">
-                {log}
-              </p>
-            </DetailsPart>
-          ) : null}
-          {parts.length === 0 ? (
-            <DetailsPart title="Steps it took">
-              <TaskTraceTimeline
-                botId={bot.id}
-                taskId={task.id}
-                active={task.status === "running" || task.status === "queued"}
-                computers={computers}
-              />
-            </DetailsPart>
-          ) : null}
         </div>
       ) : null}
+      {nothing && !props.asks && NO_WORDS[state] ? <Quiet>{NO_WORDS[state]}</Quiet> : null}
+      {made ? null : words}
+      {answer ? (
+        <Sources links={things} onOpen={onOpen} />
+      ) : (
+        <ArtifactList artifacts={things} noteOf={addressNote} onOpen={onOpen} />
+      )}
+      {pictures.map((artifact) =>
+        artifact.target?.type !== "file" ? null : artifact.kind === "video" ? (
+          <ResultVideo key={artifact.id} artifact={artifact} url={artifact.target.url} />
+        ) : (
+          <div key={artifact.id} data-testid="task-proof-image" className="-my-2">
+            <BotInlineArtifactImage src={artifact.target.url} alt={artifact.title} />
+          </div>
+        ),
+      )}
+      {made ? words : null}
     </section>
   );
 }
 
 function PartsList(props: {
-  readonly parts: readonly BotTask[];
+  readonly group: TaskAppGroup;
   readonly onOpenPart: (taskId: string) => void;
 }) {
+  const { bot, parts } = props.group;
   return (
-    <ul className="flex flex-col" data-testid="task-parts">
-      {props.parts.map((part) => {
-        const outcome = taskOutcome(part);
+    <ul className="-mx-2 flex flex-col" data-testid="task-parts">
+      {parts.map((part) => {
+        const own = singleGroup(bot, part);
+        const run = mainRun(part);
         return (
-          <li key={part.id}>
+          <li key={part.id} className="min-w-0">
             <button
               type="button"
               onClick={() => props.onOpenPart(part.id)}
               // ui-primitives-ok: a list row
-              className="flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60"
+              className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60"
             >
-              <span className="mt-1.5">
-                <StatusDot tone={outcomeTone(outcome)} />
-              </span>
+              <ModelMark makers={[run?.maker ?? null]} mark={workMark(own)} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[0.8125rem] text-foreground">
-                  {taskTitle(part)}
+                <span className="block truncate text-[0.8125rem] font-medium text-foreground">
+                  {own.title}
                 </span>
-                <span className="block text-xs text-muted-foreground">
-                  {outcomeLabel(outcome, Boolean(part.closed_at))}
+                <span className="block truncate text-xs text-muted-foreground">
+                  {rowLine(own) ?? groupLabel(own, Boolean(part.closed_at))}
                 </span>
               </span>
+              <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
             </button>
           </li>
         );
@@ -400,162 +265,117 @@ function PartsList(props: {
   );
 }
 
-const FEEDBACK_PLACEHOLDER = {
-  waiting: "Your answer…",
-  working: "Add or correct something…",
-  ready: "What should change?",
-  answered: "What should change?",
-  no_proof: "What should change?",
-  failed: "What should it do differently?",
-  stopped: "Start again, and say what to change…",
-} as const;
+export type LaterMark = "parked" | "old" | null;
 
-type LaterMark = "parked" | "old" | null;
-
-/** What can be done with the task, the same whether the result is open or not. */
-function TaskDecision(props: {
+/** What is seldom needed. Nothing to do: no dots. */
+function TaskMenu(props: {
   readonly group: TaskAppGroup;
   readonly later: LaterMark;
+  readonly actions: ReturnType<typeof useTaskPageActions>;
   readonly onBack: () => void;
   readonly onPark: (parked: boolean) => Promise<boolean>;
-  /** The task went for another round: its new page starts closed. */
-  readonly onSent: () => void;
+  readonly onOpenChat?: ((botId: string) => void) | undefined;
 }) {
-  const { group, later } = props;
-  const { task, outcome } = group;
-  const { state } = outcome;
-  const actions = useTaskPageActions(group);
-  const [fixing, setFixing] = useState(false);
-  // The task may finish while an answer is being written: the box stays with the words.
-  const [typing, setTyping] = useState(false);
-  const closed = Boolean(task.closed_at);
+  const { group, later, actions, onOpenChat } = props;
+  const { state } = group.outcome;
+  const open = !group.task.closed_at;
   const single = group.parts.length === 0;
-  const acceptable = canAccept(group);
-  const options = state === "waiting" ? (task.waiting_options ?? []) : [];
   const back = async (done: Promise<boolean>) => {
     if (await done) props.onBack();
   };
-
+  const again = single && open && (state === "failed" || state === "no_proof");
+  const aside =
+    open && later !== "old" && (state === "ready" || state === "failed" || state === "waiting");
+  const drop = open && (state === "failed" || state === "waiting" || state === "no_proof");
+  const stop = open && state === "working";
+  if (!again && !aside && !drop && !stop && !onOpenChat) return null;
   return (
-    <div
-      className="flex shrink-0 flex-col gap-2.5 border-t border-border/70 px-4 py-3"
-      data-testid="task-decision"
-    >
-      {options.length > 0 ? (
-        <div className="flex flex-col gap-1.5" data-testid="task-options">
-          {options.map((option) => (
-            <QuietButton
-              key={option.label}
-              disabled={actions.busy}
-              title={option.description}
-              onClick={() => void actions.tell(choiceAnswer(option))}
-              className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal"
-            >
-              {option.label}
-              {option.recommended ? (
-                <span className="text-xs font-normal text-muted-foreground">Recommended</span>
-              ) : null}
-            </QuietButton>
-          ))}
-        </div>
-      ) : null}
-      {acceptable ? (
-        <p className="text-xs text-muted-foreground" data-testid="task-accept-line">
-          {acceptLine(outcome)}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="task-actions">
-        {acceptable ? (
-          <PrimaryButton
-            disabled={actions.busy}
-            onClick={() => void back(actions.close())}
-            data-testid="task-accept"
-          >
-            <CheckIcon />
-            Accept
-          </PrimaryButton>
-        ) : null}
-        {acceptable && single ? (
-          <QuietButton
-            aria-expanded={fixing}
-            onClick={() => setFixing((value) => !value)}
-            data-testid="task-fix"
-          >
-            Ask to fix
-          </QuietButton>
-        ) : null}
-        {single && !closed && (state === "failed" || state === "no_proof") ? (
-          <PrimaryButton
+    <Menu>
+      <MoreMenuTrigger label="More for this task" testId="task-menu" />
+      <MenuPopup align="end" className="w-48">
+        {again ? (
+          <MenuItem
             disabled={actions.busy}
             onClick={() => void actions.retry()}
             data-testid="task-retry"
           >
             <RotateCwIcon />
             Try again
-          </PrimaryButton>
+          </MenuItem>
         ) : null}
-        {single && state === "no_proof" ? (
-          <QuietButton
+        {single && open && state === "no_proof" ? (
+          <MenuItem
             disabled={actions.busy}
             onClick={() => void actions.tell(PROOF_REQUEST)}
             data-testid="task-ask-proof"
           >
+            <EyeIcon />
             Ask for the result
-          </QuietButton>
+          </MenuItem>
         ) : null}
-        {state === "working" ? (
-          <QuietButton
+        {aside ? (
+          <MenuItem
+            disabled={actions.busy}
+            onClick={() => void back(props.onPark(later === null))}
+            data-testid="task-later"
+          >
+            <ClockIcon />
+            {later === "parked" ? "Back to the list" : "Later"}
+          </MenuItem>
+        ) : null}
+        {onOpenChat ? (
+          <MenuItem onClick={() => onOpenChat(group.bot.id)} data-testid="task-open-chat">
+            <MessageSquareIcon />
+            {group.bot.name}'s chat
+          </MenuItem>
+        ) : null}
+        {(stop || drop) && (again || aside || onOpenChat) ? <MenuSeparator /> : null}
+        {stop ? (
+          <MenuItem
             disabled={actions.busy}
             onClick={() => void back(actions.stop())}
             data-testid="task-stop"
           >
             <SquareIcon />
             Stop
-          </QuietButton>
+          </MenuItem>
         ) : null}
-        {!closed &&
-        later !== "old" &&
-        (state === "ready" || state === "failed" || state === "waiting") ? (
-          <QuietButton
-            disabled={actions.busy}
-            onClick={() => void back(props.onPark(later === null))}
-            data-testid="task-later"
-          >
-            <ClockIcon />
-            {later === "parked" ? "Back to Now" : "Later"}
-          </QuietButton>
-        ) : null}
-        {!closed && (state === "failed" || state === "waiting" || state === "no_proof") ? (
-          <TextAction
+        {drop ? (
+          <MenuItem
             disabled={actions.busy}
             onClick={() => void back(actions.close())}
             data-testid="task-drop"
-            className="px-1.5 text-[0.8125rem]"
           >
+            <XIcon />
             Not needed
-          </TextAction>
+          </MenuItem>
         ) : null}
-      </div>
-      {single && (!acceptable || fixing || typing) ? (
-        <FeedbackBox
-          placeholder={FEEDBACK_PLACEHOLDER[state]}
-          busy={actions.busy}
-          autoFocus={fixing}
-          question={task.status === "waiting_user" ? task.question_id : NO_QUESTION}
-          onTyping={setTyping}
-          onSend={async (text, question) => {
-            const sent = await actions.tell(text, question);
-            if (sent === "sent") {
-              setFixing(false);
-              props.onSent();
-            }
-            return sent;
-          }}
-        />
-      ) : null}
-    </div>
+      </MenuPopup>
+    </Menu>
   );
 }
+
+const PLACEHOLDER: Readonly<Record<TaskAppGroup["outcome"]["state"], string>> = {
+  waiting: "Write about this task…",
+  working: "Add or correct something…",
+  ready: "Ask for a change…",
+  answered: "Ask for a change…",
+  no_proof: "Ask for a change…",
+  failed: "Say what to do differently…",
+  stopped: "Say how to go on…",
+};
+
+/** The need of this task, with the others that go on after the same press. */
+function ownNeeds(group: TaskAppGroup, all: readonly NeedRow[]): readonly NeedRow[] {
+  return needRows([group]).map((own) => {
+    const others = all.find(({ key }) => key === own.key)?.tasks ?? [];
+    const here = new Set(own.tasks.map(({ task }) => task.id));
+    return { ...own, tasks: [...own.tasks, ...others.filter(({ task }) => !here.has(task.id))] };
+  });
+}
+
+const NO_NEEDS: readonly NeedRow[] = [];
+const NO_TASKS: readonly BotTask[] = [];
 
 export function TaskPage(props: {
   readonly group: TaskAppGroup;
@@ -564,102 +384,171 @@ export function TaskPage(props: {
   readonly later: LaterMark;
   readonly onBack: () => void;
   readonly onOpenPart: (taskId: string) => void;
-  readonly onOpenChat: (botId: string) => void;
-  /** Puts the task aside, or takes it back into Now. */
+  /** To the bot's chat; absent where that chat is right beside. */
+  readonly onOpenChat?: ((botId: string) => void) | undefined;
+  /** Puts the task aside, or takes it back into the list. */
   readonly onPark: (parked: boolean) => Promise<boolean>;
+  /** Everything the bot needs, to say what else goes on after the same press. */
+  readonly needs?: readonly NeedRow[];
+  /** False: another box for messages is right there. */
+  readonly composer?: boolean;
 }) {
   const { group } = props;
-  const { task, bot, outcome, title } = group;
-  const [viewing, setViewing] = useState<TaskResultItem | null>(null);
+  const { task, bot, outcome, title, parts } = group;
+  const { state } = outcome;
+  const actions = useTaskPageActions(group);
+  const openArtifact = useOpenArtifact();
+  // Without the panel there are no tabs: the thing opens in the place of the page.
+  const [viewing, setViewing] = useState<{ task: BotTask; artifact: TaskArtifact } | null>(null);
+  const place = useMemo(() => ({ botId: bot.id, taskId: task.id }), [bot.id, task.id]);
+  const full = useFullTask(place, task, parts.length === 0);
+  const tasks = useBotTasks(bot.id).data ?? NO_TASKS;
   // A file the result names opens from here, as it does in the chat: the task's own project first.
   const projects = useMemo(
     () => [...new Set([task.project ?? "", ...bot.projects])].filter(Boolean),
     [task.project, bot.projects],
   );
 
+  const needs = ownNeeds(group, props.needs ?? NO_NEEDS);
+  const question = needs.find(({ need }) => need.step.type === "answer")?.need;
+  const single = parts.length === 0;
+  const direction = oneLine(task.workstream?.title, 120);
+  const model = rowModel(group);
+  const headline = question && single ? headlineOf(task) : null;
+
+  const open = (artifact: TaskArtifact) => {
+    const maker = makerOf(group, artifact);
+    if (openArtifact) openArtifact(maker, artifact);
+    else setViewing({ task: maker, artifact });
+  };
+
+  // The person talks to the bot about the task; only an older service has to be told in the task.
+  const intoChat = knowsTaskOnScreen(tasks) || knowsTaskOnScreen([task]);
+  const send = async (text: string, answers?: string) => {
+    if (answers !== NO_QUESTION || !intoChat) return actions.tell(text, answers);
+    return (await sendToBrain(bot.id, { text, activePanel: cardContext(task) }))
+      ? "sent"
+      : "failed";
+  };
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="task-page">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4 py-2.5">
-        {viewing ? (
-          <>
-            <TextAction
-              onClick={() => setViewing(null)}
-              data-testid="task-result-back"
-              className="min-w-0 shrink"
-            >
-              <ArrowLeftIcon className="shrink-0" />
-              <span className="truncate">{title}</span>
-            </TextAction>
-            {viewing.kind === "page" ? (
-              <TextAction onClick={() => openExternal(viewing.url)}>
-                <ExternalLinkIcon />
-                New tab
-              </TextAction>
-            ) : (
-              <TextAction onClick={() => download(viewing.url)}>
-                <DownloadIcon />
-                Download
-              </TextAction>
-            )}
-          </>
-        ) : (
-          <>
-            <TextAction onClick={props.onBack} data-testid="task-back">
-              <ArrowLeftIcon />
-              {props.backLabel}
-            </TextAction>
-            <TextAction onClick={() => props.onOpenChat(bot.id)} data-testid="task-open-chat">
-              <MessageSquareIcon />
-              {bot.name}'s chat
-            </TextAction>
-          </>
+      <div className="flex h-10 shrink-0 items-center justify-between gap-3 px-3">
+        <TextAction
+          onClick={viewing ? () => setViewing(null) : props.onBack}
+          data-testid={viewing ? "task-result-back" : "task-back"}
+          className="min-w-0 shrink py-1"
+        >
+          <ArrowLeftIcon className="shrink-0" />
+          <span className="truncate">{viewing ? title : props.backLabel}</span>
+        </TextAction>
+        {viewing ? null : (
+          <TaskMenu
+            group={group}
+            later={props.later}
+            actions={actions}
+            onBack={props.onBack}
+            onPark={props.onPark}
+            onOpenChat={props.onOpenChat}
+          />
         )}
       </div>
 
       {viewing ? (
-        <TaskResultView item={viewing} />
+        <TaskResultView task={viewing.task} artifact={viewing.artifact} />
       ) : (
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-4">
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-1 pb-5">
           <div className="mx-auto flex max-w-2xl flex-col gap-4">
-            <header className="flex items-start gap-2.5">
-              <BotMonogram name={bot.name} bot={bot} />
-              <div className="min-w-0 flex-1">
-                <h3 className="text-base leading-snug font-semibold break-words text-foreground">
-                  {title}
-                </h3>
-                <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <StatusDot tone={outcomeTone(outcome)} />
+            <header className="min-w-0">
+              {direction ? (
+                <p className="mb-0.5 truncate text-xs text-muted-foreground">{direction}</p>
+              ) : null}
+              <h3 className="text-base leading-snug font-semibold break-words text-foreground">
+                {title}
+              </h3>
+              <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <WorkDot mark={workMark(group)} />
+                <span className="min-w-0 truncate">
                   <span data-testid="task-status">
                     {groupLabel(group, Boolean(task.closed_at))}
                   </span>
-                  <span>· {formatRelativeTime(task.updated_at)}</span>
-                  {group.attempts.length > 0 ? (
-                    <span>· {group.attempts.length + 1} attempts</span>
-                  ) : null}
-                </p>
-              </div>
+                  {model?.now ? <span data-testid="task-model"> · {model.name}</span> : null}
+                  {state === "working" || state === "waiting"
+                    ? null
+                    : ` · ${formatRelativeTime(task.updated_at)}`}
+                </span>
+              </p>
             </header>
 
-            <BotProjectsContext.Provider value={projects}>
-              <OutcomeBlock group={group} onOpenItem={setViewing} />
+            {task.feedback ? (
+              <p
+                className="text-[0.8125rem] break-words text-muted-foreground"
+                data-testid="task-note"
+              >
+                Your note: “{task.feedback}”
+              </p>
+            ) : null}
 
-              {group.parts.length > 0 ? (
-                <PartsList parts={group.parts} onOpenPart={props.onOpenPart} />
+            {headline ? <p className="text-sm leading-6 text-foreground">{headline}</p> : null}
+            {needs.length > 0 ? (
+              <div
+                className="overflow-hidden rounded-xl border border-warning/40 bg-warning/5 [&>*+*]:border-t [&>*+*]:border-warning/25"
+                data-testid="task-needs"
+              >
+                {needs.map((row) => (
+                  <NeedBlock
+                    key={row.key}
+                    row={row}
+                    place="card"
+                    onOpenTask={({ id }) => props.onOpenPart(id)}
+                  />
+                ))}
+              </div>
+            ) : null}
+
+            <BotProjectsContext.Provider value={projects}>
+              <Outcome group={group} asks={needs.length > 0} onOpen={open} />
+
+              {canAccept(group) ? (
+                <div>
+                  <QuietButton
+                    disabled={actions.busy}
+                    title="Moves the task to Done"
+                    onClick={() =>
+                      void actions.close().then((closed) => {
+                        if (closed) props.onBack();
+                      })
+                    }
+                    data-testid="task-accept"
+                  >
+                    <CheckIcon />
+                    Looks good
+                  </QuietButton>
+                </div>
               ) : null}
 
-              <Details group={group} />
+              {parts.length > 0 ? <PartsList group={group} onOpenPart={props.onOpenPart} /> : null}
+
+              <TaskDetails
+                group={group}
+                whole={full.task ?? task}
+                partly={full.failed ? { again: full.again } : null}
+              />
             </BotProjectsContext.Provider>
           </div>
         </div>
       )}
 
-      <TaskDecision
-        group={group}
-        later={props.later}
-        onBack={props.onBack}
-        onPark={props.onPark}
-        onSent={() => setViewing(null)}
-      />
+      {props.composer === false || (!single && !intoChat) ? null : (
+        <PanelComposer
+          about={draftKey.task(bot.id, task.id)}
+          placeholder={question ? "Your answer…" : PLACEHOLDER[state]}
+          busy={actions.busy}
+          question={question?.step.type === "answer" ? question.step.questionId : NO_QUESTION}
+          intoChat={intoChat}
+          onSend={send}
+        />
+      )}
     </div>
   );
 }

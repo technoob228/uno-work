@@ -107,16 +107,40 @@ export function fileNameOf(url: string): string {
   return oneLine(decoded(url.split(/[?#]/, 1)[0]!).split("/").at(-1), 120) || "File";
 }
 
-const PULL_REQUEST = /^\/[^/]+\/[^/]+\/(?:pull\/\d+|-\/merge_requests\/\d+|pull-requests\/\d+)/;
+const PULL_REQUEST = /^\/[^/]+\/[^/]+\/(?:pull|-\/merge_requests|pull-requests)\/(\d+)/;
 
-/** A pull request by its address, whatever the bot service called it. */
-export function isPullRequest(url: string): boolean {
+/** `12` for a pull request by its address, whatever the bot service called it; else null. */
+export function pullRequestNumber(url: string): string | null {
   try {
     const { pathname, protocol } = new URL(url);
-    return protocol === "https:" && PULL_REQUEST.test(pathname);
+    return protocol === "https:" ? (PULL_REQUEST.exec(pathname)?.[1] ?? null) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isPullRequest(url: string): boolean {
+  return pullRequestNumber(url) !== null;
+}
+
+const NEW_FIELDS = [
+  "headline",
+  "workstream",
+  "needs_you",
+  "waiting",
+  "runs",
+  "runs_total",
+  "deliverables",
+  "report",
+] as const satisfies readonly (keyof BotTask)[];
+
+/**
+ * The bot service knows "about this task" beside a message (`active_panel` with
+ * the source `task`). An older one drops it without a word; what gives it away
+ * is that none of its tasks has any of the new fields.
+ */
+export function knowsTaskOnScreen(tasks: readonly BotTask[]): boolean {
+  return tasks.some((task) => NEW_FIELDS.some((field) => task[field] !== undefined));
 }
 
 // ── The outcome in one line ─────────────────────────────────────────────────

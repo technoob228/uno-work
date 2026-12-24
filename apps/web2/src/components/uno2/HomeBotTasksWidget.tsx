@@ -1,7 +1,7 @@
 /**
- * Home's "Tasks" widget and the panel's "Tasks" section: the same rows, words
- * and numbers as Tasks in the right panel (`useTaskApp`), plus what repeats on
- * a schedule. A click opens the task's page next to its bot.
+ * Home's "Tasks" widget: the same rows, words and numbers as Tasks in a bot's
+ * panel (`useTaskApp`), of every bot, plus what repeats on a schedule. A click
+ * opens the task's card next to its bot.
  *
  * "+ Task" focuses the message composer directly (no separate form).
  * Never uses the word "thread".
@@ -26,19 +26,15 @@ import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
 import { synthesizeHumanTasks, useHumanTasks } from "../../uno2/humanTasksApi";
 import { requestNewTaskHint } from "../../uno2/newTaskHint";
 import type { TaskAppGroup } from "../../uno2/taskApp.logic";
+import { needRows } from "../../uno2/taskBoard.logic";
 import type { BotProfile, BotSchedule, BotTask, HumanTaskItem } from "../../uno2/types";
 import type { BotSchedulesGroup } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-import { ChoiceOptions, choiceAnswer, pressedAmong } from "./BotCards";
+import { NeedBlock } from "./tasks/NeedBlock";
+import { useOpenArtifact, wayOf } from "./tasks/useOpenArtifact";
 import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "./TaskRows";
 import { TextAction } from "./uno2Layout";
-import {
-  type ScheduleEntry,
-  tasksOfBot,
-  useParkTask,
-  useTaskApp,
-  useTaskPageActions,
-} from "./useTaskApp";
+import { type ScheduleEntry, useParkTask, useTaskApp, useTaskPageActions } from "./useTaskApp";
 
 export interface HomeTaskRow {
   readonly bot: BotProfile;
@@ -277,46 +273,11 @@ function TaskRowMenu(props: { readonly group: TaskAppGroup; readonly onOpen: () 
             data-testid={`home-task-close-${group.task.id}`}
           >
             {state === "ready" ? <CheckIcon /> : <XIcon />}
-            {state === "ready" ? "Accept" : "Not needed"}
+            {state === "ready" ? "Looks good" : "Not needed"}
           </MenuItem>
         )}
       </MenuPopup>
     </Menu>
-  );
-}
-
-function CurrentTaskRow(props: {
-  readonly group: TaskAppGroup;
-  readonly hideBot: boolean;
-  readonly onOpen: () => void;
-}) {
-  const { group } = props;
-  const actions = useTaskPageActions(group);
-  const [picked, setPicked] = useState<string | null>(null);
-  const options = group.outcome.state === "waiting" ? (group.task.waiting_options ?? []) : [];
-  return (
-    <TaskRow
-      group={group}
-      hideBot={props.hideBot}
-      onOpen={props.onOpen}
-      aside={<TaskRowMenu group={group} onOpen={props.onOpen} />}
-    >
-      {options.length > 0 ? (
-        <ChoiceOptions
-          options={options}
-          selected={pressedAmong(options, picked)}
-          busy={actions.busy}
-          testId={`home-task-choice-${group.task.id}`}
-          onChoose={(option) => {
-            const answer = choiceAnswer(option);
-            setPicked(answer);
-            void actions.tell(answer).then((sent) => {
-              if (sent !== "sent") setPicked(null);
-            });
-          }}
-        />
-      ) : null}
-    </TaskRow>
   );
 }
 
@@ -354,33 +315,27 @@ function scheduleEntryFromHumanItem(
 /** Enough to see what is going on; the rest is one click away. */
 const NOW_SHOWN = 5;
 const DONE_SHOWN = 10;
+const GOING_ON: ReadonlySet<TaskAppGroup["outcome"]["state"]> = new Set(["waiting", "working"]);
 
-/** The task list on Home (every bot) and in a bot's right panel (its own tasks). */
-export function HumanTasksList(props: {
-  readonly botId?: string | undefined;
-  readonly showBot?: boolean;
-  readonly testId?: string;
-}) {
+/** The task list on Home: every bot's. */
+export function HumanTasksList() {
   const navigate = useNavigate();
-  const { data: human, bots } = useHumanTasks({ botId: props.botId });
-  const all = useTaskApp();
-  const { sections, later, schedules, loading, failed, signInNeeded } = tasksOfBot(
-    all,
-    props.botId ?? null,
-  );
+  const { data: human, bots } = useHumanTasks({});
+  const { sections, later, schedules, loading, failed, signInNeeded } = useTaskApp();
+  const openArtifact = useOpenArtifact();
   const [showAll, setShowAll] = useState(false);
 
   const botById = new Map(bots.map((bot) => [bot.id, bot] as const));
-  const showBot = props.showBot ?? !props.botId;
   const scheduled = sortSchedulesForTasks(
     schedules !== undefined
       ? schedules
       : human.groups.recurring.map((item) => scheduleEntryFromHumanItem(item, botById)),
   );
-  const needsYou = sections.now.filter((group) => group.outcome.state !== "working");
-  const working = sections.now.filter((group) => group.outcome.state === "working");
+  const needs = needRows(sections.now);
+  const toLookAt = sections.now.filter(({ outcome }) => !GOING_ON.has(outcome.state));
+  const working = sections.now.filter(({ outcome }) => outcome.state === "working");
   const laterCount = sections.later.length + later.length;
-  const hidden = showAll ? 0 : Math.max(0, needsYou.length - NOW_SHOWN);
+  const hidden = showAll ? 0 : Math.max(0, toLookAt.length - NOW_SHOWN);
 
   const openBot = (botId: string, taskId?: string) =>
     void navigate({
@@ -398,7 +353,21 @@ export function HumanTasksList(props: {
   const key = (group: TaskAppGroup) => `${group.bot.id}:${group.task.id}`;
   const current = (groups: readonly TaskAppGroup[]) =>
     groups.map((group) => (
-      <CurrentTaskRow key={key(group)} group={group} hideBot={!showBot} onOpen={openTask(group)} />
+      <TaskRow
+        key={key(group)}
+        group={group}
+        onOpen={openTask(group)}
+        onOpenArtifact={
+          openArtifact
+            ? (task, artifact) => {
+                openArtifact(task, artifact);
+                // It opened beside that bot's chat: go there.
+                if (artifact.target && wayOf(artifact.target) === "panel") openBot(task.bot_id);
+              }
+            : undefined
+        }
+        aside={<TaskRowMenu group={group} onOpen={openTask(group)} />}
+      />
     ));
 
   if (sections.now.length + scheduled.length + laterCount + sections.done.length === 0) {
@@ -426,12 +395,30 @@ export function HumanTasksList(props: {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-1" data-testid={props.testId ?? "home-tasks"}>
-      {needsYou.length > 0 ? (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="home-tasks">
+      {needs.length > 0 ? (
         <div data-testid="home-tasks-group-needs-you">
-          <GroupHeading count={needsYou.length}>For you</GroupHeading>
+          <GroupHeading count={needs.length}>Needs you</GroupHeading>
+          <ul className="mb-1 overflow-hidden rounded-xl border border-border [&>*+*]:border-t [&>*+*]:border-border/70">
+            {needs.map((row) => (
+              <li key={row.key} className="min-w-0">
+                <NeedBlock
+                  row={row}
+                  place="list"
+                  showBot
+                  onOpenTask={(task) => openBot(row.bot.id, task.id)}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {toLookAt.length > 0 ? (
+        <div data-testid="home-tasks-group-look">
+          <GroupHeading count={toLookAt.length}>To look at</GroupHeading>
           <ul className="-mx-2 flex flex-col">
-            {current(hidden > 0 ? needsYou.slice(0, NOW_SHOWN) : needsYou)}
+            {current(hidden > 0 ? toLookAt.slice(0, NOW_SHOWN) : toLookAt)}
           </ul>
           {hidden > 0 ? (
             <TextAction onClick={() => setShowAll(true)} className="py-1">
@@ -456,7 +443,6 @@ export function HumanTasksList(props: {
               <ScheduledTaskRow
                 key={`${entry.bot.id}:${entry.schedule.id}`}
                 entry={entry}
-                hideBot={!showBot}
                 onOpen={() => openSchedule(entry.bot.id)}
               />
             ))}
@@ -470,11 +456,7 @@ export function HumanTasksList(props: {
             <ul className="flex flex-col">
               {current(sections.later)}
               {later.map((entry) => (
-                <LaterWordsRow
-                  key={`${entry.bot.id}:${entry.item.id}`}
-                  entry={entry}
-                  hideBot={!showBot}
-                />
+                <LaterWordsRow key={`${entry.bot.id}:${entry.item.id}`} entry={entry} />
               ))}
             </ul>
           </TaskSection>
@@ -483,13 +465,7 @@ export function HumanTasksList(props: {
           <TaskSection title="Done" count={sections.done.length} testId="home-tasks-done">
             <ul className="flex flex-col">
               {sections.done.slice(0, DONE_SHOWN).map((group) => (
-                <TaskRow
-                  key={key(group)}
-                  group={group}
-                  closed
-                  hideBot={!showBot}
-                  onOpen={openTask(group)}
-                />
+                <TaskRow key={key(group)} group={group} closed onOpen={openTask(group)} />
               ))}
             </ul>
           </TaskSection>
@@ -500,41 +476,7 @@ export function HumanTasksList(props: {
 }
 
 export function HomeBotTasksWidget() {
-  return <HumanTasksList showBot testId="home-tasks" />;
-}
-
-/**
- * Tasks section rendered inside a bot's right panel (`PanelLauncher`),
- * showing only that bot's tasks with "+ Task" focusing the bot's composer.
- */
-export function BotPanelTasksSection(props: { readonly panelThreadId: string | null }) {
-  const botId =
-    props.panelThreadId && props.panelThreadId.startsWith("bot:")
-      ? props.panelThreadId.slice(4)
-      : null;
-  if (!botId) return null;
-  return (
-    <section className="mt-5 border-t border-border/60 pt-4" data-testid="bot-panel-tasks-section">
-      <div className="mb-2 flex items-center justify-between gap-2 px-1">
-        <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-          Tasks
-        </h4>
-        <TextAction
-          onClick={() => {
-            focusBotComposer();
-          }}
-          data-testid="bot-panel-tasks-add"
-          className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <PlusIcon className="size-3.5" />
-          <span>Task</span>
-        </TextAction>
-      </div>
-      <div className="px-1">
-        <HumanTasksList botId={botId} showBot={false} testId="bot-panel-tasks" />
-      </div>
-    </section>
-  );
+  return <HumanTasksList />;
 }
 
 export { synthesizeHumanTasks };

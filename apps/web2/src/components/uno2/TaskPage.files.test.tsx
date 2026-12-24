@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useContext } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -31,15 +32,16 @@ describe("a file named in a task's result", () => {
     } as unknown as BotTask;
     const group = groupTasks([bot], { uno: [task] })[0]!;
     const html = renderToStaticMarkup(
-      <TaskPage
-        group={group}
-        backLabel="Tasks"
-        later={null}
-        onBack={() => {}}
-        onOpenPart={() => {}}
-        onOpenChat={() => {}}
-        onPark={async () => true}
-      />,
+      <QueryClientProvider client={new QueryClient()}>
+        <TaskPage
+          group={group}
+          backLabel="Tasks"
+          later={null}
+          onBack={() => {}}
+          onOpenPart={() => {}}
+          onPark={async () => true}
+        />
+      </QueryClientProvider>,
     );
     expect(html).toContain("site/pricing.html");
     expect(html).toContain('data-projects="aurora-shop,garden-blog"');

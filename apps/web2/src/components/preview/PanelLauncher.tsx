@@ -52,7 +52,6 @@ import { siteAccessMode, siteRows, siteStatus, siteStatusTitle } from "../sites/
 import { useWorkSites } from "../sites/useWorkSites";
 import { Skeleton } from "../ui/skeleton";
 import { BotPanelDocsSection } from "../uno2/BotDocsMenu";
-import { BotPanelTasksSection } from "../uno2/HomeBotTasksWidget";
 import { useChatPanelActions } from "./chatPanelActions";
 import { LegacyPanelLauncher } from "./LegacyPanelLauncher";
 import {
@@ -333,8 +332,7 @@ function PanelLauncherV2({
               );
             })}
           </ul>
-          {/* A bot's conversation: its tasks and docs live here, in the panel. */}
-          <BotPanelTasksSection panelThreadId={currentChatThreadId} />
+          {/* A bot's conversation: its docs live here; its tasks have a tab of their own. */}
           <BotPanelDocsSection panelThreadId={currentChatThreadId} onOpened={onOpenedTab} />
         </>
       ) : view === "automations" && chatAutomations ? (

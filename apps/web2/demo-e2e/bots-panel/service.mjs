@@ -368,9 +368,12 @@ export async function startStand({ dir, scenario = "main", port = 0, stepMs = 45
   const origin = `http://localhost:${server.address().port}`;
   return Object.assign(stand, {
     origin,
-    /** The page of the made-up bot, talking to this stand. */
+    /**
+     * The page of the made-up bot, talking to this stand. `PANEL_APP`: the address of a dev
+     * server (`VITE_DEMO=assist vite`), to look at changes without a build.
+     */
     page: (route = "/bots/scout") =>
-      `${origin}/?panel=closed&botsUrl=${encodeURIComponent(origin)}#${route}`,
+      `${process.env.PANEL_APP ?? origin}/?panel=closed&botsUrl=${encodeURIComponent(origin)}#${route}`,
     close() {
       for (const timer of timers) clearTimeout(timer);
       server.closeAllConnections();
