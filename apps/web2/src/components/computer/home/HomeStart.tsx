@@ -732,7 +732,13 @@ export function HomeStart({
           </button>
         </div>
         {v2 ? <HomeBotInProgress now={now} /> : null}
-        <ContinueCards threads={threads} now={now} withoutWaiting hideWhenEmpty />
+        <ContinueCards
+          threads={threads}
+          now={now}
+          withoutWaiting
+          withoutQuiet={v2}
+          hideWhenEmpty
+        />
       </section>
     );
   };

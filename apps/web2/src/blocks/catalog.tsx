@@ -51,8 +51,8 @@ export const BUILT_IN_SIDEBAR_INFO: Readonly<Record<BuiltInSidebarBlockType, Bui
     icon: <InboxIcon />,
   },
   threads: {
-    title: "Threads",
-    hint: "Direct coding sessions on your computers",
+    title: "Chats",
+    hint: "The chats you run yourself",
     icon: <MessagesSquareIcon />,
   },
   apps: { title: "Apps", hint: "Quick shortcuts to running apps", icon: <LayoutGridIcon /> },

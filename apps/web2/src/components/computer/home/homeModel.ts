@@ -5,6 +5,7 @@
  */
 import { isAssistantProjectId } from "@t3tools/contracts";
 
+import { isLedByBot } from "../../../agentTasks.logic";
 import { threadKey } from "../../../inbox/inboxActions.logic";
 import { canOfferChatDone } from "../../../inbox/openRequests.logic";
 import { resolveSidebarThreadStatus } from "../../Sidebar.logic";
@@ -32,10 +33,14 @@ export function threadActivityAt(thread: SidebarThreadSummary): number {
   return 0;
 }
 
-/** Chats Home may show at all: not archived, not a Helper chat, not snoozed right now. */
+/**
+ * Chats Home may show at all: not archived, not a Helper chat, not snoozed
+ * right now, and not one a bot leads (what that one asks is the bot's to say).
+ */
 export function isHomeVisibleThread(thread: SidebarThreadSummary, now: number): boolean {
   if (thread.archivedAt !== null) return false;
   if (isAssistantProjectId(thread.projectId)) return false;
+  if (isLedByBot(thread)) return false;
   if (thread.snoozedUntil) {
     const until = Date.parse(thread.snoozedUntil);
     if (Number.isFinite(until) && until > now) return false;
@@ -213,12 +218,22 @@ const NOTIFICATION_RANK = 3;
 export function pickContinueItems<I extends ContinueInboxItem>(
   threads: ReadonlyArray<HomeThread>,
   inbox: ReadonlyArray<I>,
-  { now, limit = 4 }: { now: number; limit?: number },
+  {
+    now,
+    limit = 4,
+    withoutQuiet = false,
+  }: {
+    now: number;
+    limit?: number;
+    /** Leave out the chats that neither move nor wait for anybody. */
+    withoutQuiet?: boolean;
+  },
 ): ContinueCard<I>[] {
   const snoozed = inboxSnoozedThreadIds(inbox, now);
   const entries: Array<{ card: ContinueCard<I>; rank: number; at: number }> = [];
   for (const thread of threads) {
     if (!isContinueCandidate(thread, now, snoozed)) continue;
+    if (withoutQuiet && homeThreadStatus(thread) === null) continue;
     entries.push({
       card: { kind: "chat", key: `chat:${thread.environmentId}:${thread.id}`, thread },
       rank: continueRank(thread),

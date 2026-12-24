@@ -95,7 +95,7 @@ export const WORKSPACE_PRESETS: readonly WorkspacePresetSpec[] = [
   {
     id: "default",
     title: "Default",
-    hint: "Places, bots and threads",
+    hint: "Places, bots and chats",
     sidebar: [block("places", "Places"), block("bots", "Bots"), block("threads", "Threads")],
     home: DEFAULT_HOME,
     look: DEFAULT_WORKSPACE_LOOK,
@@ -116,7 +116,7 @@ export const WORKSPACE_PRESETS: readonly WorkspacePresetSpec[] = [
   {
     id: "developer",
     title: "Developer",
-    hint: "Threads in reach, compact rows",
+    hint: "Chats in reach, compact rows",
     sidebar: [block("places", "Places"), block("threads", "Threads"), block("bots", "Bots")],
     home: DEFAULT_HOME,
     look: { ...DEFAULT_WORKSPACE_LOOK, density: "compact" },

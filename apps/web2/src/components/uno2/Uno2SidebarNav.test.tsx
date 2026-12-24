@@ -152,13 +152,18 @@ async function seededClient(): Promise<QueryClient> {
   return queryClient;
 }
 
-function renderSidebar(queryClient: QueryClient): string {
+function renderSidebar(
+  queryClient: QueryClient,
+  chats: { readonly ledChats?: number; readonly offerBots?: boolean } = {},
+): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>
       <Uno2SidebarNav
         workbenchSlot={<div data-testid="workbench-slot-stub" />}
         onNewThread={vi.fn()}
         threadsControls={<span data-testid="threads-controls-marker" />}
+        ledChats={chats.ledChats ?? 0}
+        offerBots={chats.offerBots ?? false}
       />
     </QueryClientProvider>,
   );
@@ -219,6 +224,30 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     useWorkspaceUiStore.getState().ensureThreadsVisible();
     const afterDirectHtml = renderSidebar(await seededClient());
     expect(afterDirectHtml).toContain('data-testid="uno2-workbench-section"');
+  });
+
+  it("chats that bots lead: one folded line within reach, whatever the layout", async () => {
+    const led = renderSidebar(await seededClient(), { ledChats: 6 });
+    expect(led).toContain('data-testid="uno2-workbench-section"');
+    expect(led).toContain(">Chats</span>");
+    expect(led).not.toContain('data-testid="workbench-slot-stub"');
+    expect(led).not.toMatch(/thread<|Threads</i);
+
+    setWorkspaceState((state) => ({
+      ui: { ...state.ui, version: 3, preset: "developer", ...workspacePresetTemplate("developer") },
+    }));
+    const slot = 'data-testid="workbench-slot-stub"';
+    expect(renderSidebar(await seededClient())).toContain(slot);
+    expect(renderSidebar(await seededClient(), { ledChats: 1 })).not.toContain(slot);
+  });
+
+  it("offers the open chats to the bots in one line, and only to somebody who has bots", async () => {
+    const offer = 'data-testid="uno2-offer-pickup"';
+    expect(renderSidebar(await seededClient())).not.toContain(offer);
+    expect(renderSidebar(await seededClient(), { offerBots: true })).toContain(offer);
+    const nobody = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    nobody.setQueryData(uno2QueryKeys.bots, []);
+    expect(renderSidebar(nobody, { offerBots: true })).not.toContain(offer);
   });
 
   it("an account with no bots yet still sees its threads, open", () => {

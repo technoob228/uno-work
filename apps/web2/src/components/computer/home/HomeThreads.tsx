@@ -184,12 +184,15 @@ export function ContinueCards({
   threads,
   now,
   withoutWaiting = false,
+  withoutQuiet = false,
   hideWhenEmpty = false,
 }: {
   threads: HomeThread[];
   now: number;
   /** "Needs you" is shown above (the simple start screen): leave those chats out. */
   withoutWaiting?: boolean;
+  /** Work 2.0: only what moves or hasn't been looked at, no chats that are simply there. */
+  withoutQuiet?: boolean;
   /** Nothing at all when there is nothing to continue (no empty section on the simple Home). */
   hideWhenEmpty?: boolean;
 }) {
@@ -201,7 +204,7 @@ export function ContinueCards({
       ? threads.filter((thread) => !thread.hasPendingApprovals && !thread.hasPendingUserInput)
       : threads,
     inbox,
-    { now },
+    { now, withoutQuiet },
   );
   if (cards.length === 0) {
     if (hideWhenEmpty) return null;

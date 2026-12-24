@@ -62,6 +62,7 @@ import {
   RotateCwIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
+  XIcon,
 } from "lucide-react";
 import {
   memo,
@@ -114,6 +115,7 @@ import {
   type SidebarBotItem,
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
+import { isPickupOffered, putPickupOfferAway } from "../../uno2/onboarding/pickup/pickupOffer";
 import { matchingSidebarPreset } from "../../uno2/workspaceUiModel";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
@@ -524,6 +526,10 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   readonly onNewThread: () => void;
   /** The threads' sort / group / filter menu (the old chats bar as one quiet icon). */
   readonly threadsControls?: ReactNode;
+  /** How many chats bots lead: with any, the list folds and stays within reach. */
+  readonly ledChats: number;
+  /** There are chats a bot could take over, and none was handed over yet. */
+  readonly offerBots: boolean;
 }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -543,6 +549,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
 
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
   const [threadWasOpen, setThreadWasOpen] = useState(false);
+  const [pickupPutAway, setPickupPutAway] = useState(() => !isPickupOffered());
   const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
   const [overBotId, setOverBotId] = useState<string | null>(null);
   const [draggingSectionId, setDraggingSectionId] = useState<string | null>(null);
@@ -583,14 +590,30 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   useEffect(() => {
     if (onThreadPath) setThreadWasOpen(true);
   }, [onThreadPath]);
+  // Handed to a bot, a chat needs no list any more: it folds by itself.
+  const ledBefore = useRef(props.ledChats);
+  useEffect(() => {
+    if (props.ledChats > ledBefore.current) {
+      setWorkbenchChoice(null);
+      setThreadWasOpen(false);
+    }
+    ledBefore.current = props.ledChats;
+  }, [props.ledChats]);
   const isUntouchedDefault =
     uiVersion <= 1 && matchingSidebarPreset(sidebarBlocks) === "default";
   // Keep an untouched default sidebar calm when Dev Mode is off, but always
   // honor an explicit Threads block in a customized sidebar, Dev Mode, Edit
-  // mode, or any active/started Direct thread so threads never vanish.
+  // mode, or any active/started Direct thread so threads never vanish. Those
+  // the bots took over can always be opened.
   const noBots = botsQuery.isSuccess && bots.length === 0;
   const allowThreadsBlock =
-    noBots || devMode || onThreadPath || editingSidebar || directThreadUsed || !isUntouchedDefault;
+    noBots ||
+    devMode ||
+    onThreadPath ||
+    editingSidebar ||
+    directThreadUsed ||
+    !isUntouchedDefault ||
+    props.ledChats > 0;
 
   const activeEntity = activeUno2EntityForPath(pathname);
 
@@ -665,12 +688,13 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const botsUnavailable =
     botsQuery.isError && !botsQuery.authRequired && !botsQuery.connecting && bots.length === 0;
 
-  // Developer preset: Threads in reach (open until the person folds it).
   const workbenchExpanded = resolveWorkbenchExpanded({
-    userChoice: workbenchChoice ?? (preset === "developer" ? true : null),
+    userChoice: workbenchChoice,
     pathname,
     threadWasOpen,
     noBots,
+    openByLayout: preset === "developer",
+    ledByBots: props.ledChats > 0,
   });
 
   // One row of icons, as v1's top row (Misha 14.12: "как у нас было до этого").
@@ -866,6 +890,37 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           </ul>
         </SortableContext>
       </DndContext>
+      {props.offerBots && bots.length > 0 && !pickupPutAway ? (
+        <div className="group/offer flex items-center">
+          <button
+            type="button"
+            onClick={() => {
+              closeOverlay();
+              void navigate({ to: "/onboarding", search: { rerun: "1" } });
+            }}
+            data-testid="uno2-offer-pickup"
+            className={cn(ROW_CLASS, "flex-1 text-muted-foreground hover:bg-sidebar-row-hover")}
+          >
+            <span className="min-w-0 flex-1 truncate">Let bots run your open chats</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              putPickupOfferAway();
+              setPickupPutAway(true);
+            }}
+            aria-label="Don’t show this again"
+            title="Don’t show this again"
+            data-testid="uno2-offer-pickup-close"
+            className={cn(
+              ICON_BUTTON_CLASS,
+              "opacity-0 group-focus-within/offer:opacity-100 group-hover/offer:opacity-100 pointer-coarse:opacity-100",
+            )}
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 
@@ -885,7 +940,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
               workbenchExpanded && "rotate-90",
             )}
           />
-          <span className="min-w-0 flex-1 truncate">Threads</span>
+          <span className="min-w-0 flex-1 truncate">Chats</span>
           {workbenchExpanded ? null : <UnsentCount />}
         </button>
         {sectionMenu}
@@ -898,8 +953,8 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
             closeOverlay();
             props.onNewThread();
           }}
-          aria-label="New thread"
-          title="New thread"
+          aria-label="New chat"
+          title="New chat"
           data-testid="uno2-sidebar-new-thread"
           className={ICON_BUTTON_CLASS}
         >
@@ -1015,7 +1070,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
                       const hasInlineMenu = block.type === "bots" || block.type === "threads";
                       const inlineMenu = hasInlineMenu ? (
                         <ReorderDotsMenu
-                          label={`Reorder ${block.label ?? block.type}`}
+                          label={`Reorder ${block.type === "threads" ? "Chats" : (block.label ?? block.type)}`}
                           canMoveUp={canMoveUp}
                           canMoveDown={canMoveDown}
                           onMoveUp={() => moveSectionByOffset(block.id, -1)}
