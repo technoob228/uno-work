@@ -40,12 +40,14 @@ export function BotPanelTabStrip(props: {
 
   if (files.length === 0) return null;
 
+  // Natural content sizing (`shrink`) lets short tabs like "Pult" take only what they need
+  // so longer sibling titles ("Launch Plan.md", "Holiday pricing report") use all remaining width.
   const sizingClass =
     files.length <= 2
-      ? "min-w-0 max-w-full flex-1 basis-0"
+      ? "min-w-[56px] max-w-full shrink"
       : files.length <= 4
-        ? "min-w-[96px] max-w-[168px] flex-1 basis-0"
-        : "min-w-[108px] max-w-[160px] shrink-0";
+        ? "min-w-[84px] max-w-[190px] shrink"
+        : "min-w-[108px] max-w-[168px] shrink-0";
 
   return (
     <div
