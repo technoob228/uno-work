@@ -20,11 +20,29 @@ function maxSeq(messages: readonly Pick<BotMessage, "seq">[]): number {
   return max;
 }
 
-/** Something the panel can show: a bot doc or an address. */
+/** Something the panel can show: a bot doc, an address, a task or a task report. */
 export function isOpenablePanelAction(
   action: BotPanelAction | undefined,
-): action is BotPanelAction & ({ doc_id: string } | { url: string }) {
-  return action?.action === "open" && Boolean(action.doc_id || action.url);
+): action is BotPanelAction &
+  ({ readonly doc_id: string } | { readonly url: string } | { readonly task_id: string }) {
+  return action?.action === "open" && Boolean(action.doc_id || action.url || action.task_id);
+}
+
+/**
+ * Decides whether a newly arrived agent `panel_action` may take focus right now,
+ * or should open quietly in the background with a calm banner instead.
+ * Never steals focus when the person is typing/editing in the panel or reading
+ * another artifact/report tab.
+ */
+export function shouldAutoFocusAgentTab(state: {
+  readonly panelOpen: boolean;
+  readonly activeView: "tasks" | "tab";
+  readonly userTypingInPanel: boolean;
+  readonly hasDirtyActiveEditor: boolean;
+}): boolean {
+  if (state.userTypingInPanel || state.hasDirtyActiveEditor) return false;
+  if (state.panelOpen && state.activeView === "tab") return false;
+  return true;
 }
 
 /**

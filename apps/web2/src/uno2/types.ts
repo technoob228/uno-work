@@ -525,16 +525,18 @@ export interface BotPanelAction {
   readonly action: "open";
   readonly doc_id?: string;
   readonly url?: string;
+  readonly task_id?: string;
   readonly title: string;
-  readonly kind?: BotDocKind | "url" | "app";
+  readonly kind?: BotDocKind | "url" | "app" | "task" | "report" | (string & {});
 }
 
 /** What the person has open on the right while they write (§2.3). */
 export interface BotActivePanelContext {
-  readonly source: "bot_doc" | "file" | "app" | "url";
+  readonly source: "bot_doc" | "file" | "app" | "url" | "task";
   readonly doc_id?: string;
   readonly path?: string;
   readonly url?: string;
+  readonly task_id?: string;
   readonly title: string;
   readonly kind?: string;
   /** Capped at 6000 characters. */
@@ -661,10 +663,98 @@ export interface AccountSharedBoard {
   readonly bursts: readonly SharedBoardBurstEntry[];
 }
 
+export interface TaskWorkstream {
+  readonly id: string;
+  readonly title: string;
+}
+
+export type TaskNeedsYouAction =
+  | {
+      readonly type: "press_card";
+      readonly card_id: string;
+      readonly label: string;
+      readonly value: string;
+      readonly decline?: { readonly label: string; readonly value: string };
+    }
+  | {
+      readonly type: "show_card";
+      readonly card_id: string;
+      readonly label: string;
+    }
+  | {
+      readonly type: "answer";
+      readonly question_id?: string;
+      readonly options?: readonly BotChoiceOption[];
+    };
+
+export interface TaskNeedsYou {
+  readonly id: string;
+  readonly kind: "access" | "sign_in" | "answer" | "computer" | (string & {});
+  readonly text: string;
+  readonly detail?: string;
+  readonly since: string;
+  readonly action?: TaskNeedsYouAction;
+}
+
+export interface TaskWaiting {
+  readonly reason: "computer" | "limit" | "subscription" | "queue" | (string & {});
+  readonly text: string;
+  readonly until?: string;
+}
+
+export interface TaskRunUsage {
+  readonly tokens_in?: number;
+  readonly tokens_out?: number;
+  readonly cost_usd?: number | null;
+}
+
+export interface TaskRun {
+  readonly id: string;
+  readonly status: "running" | "waiting" | "done" | "failed" | "cancelled" | (string & {});
+  readonly model: string;
+  readonly subscription?: { readonly id: string; readonly label: string };
+  readonly computer?: {
+    readonly id: string;
+    readonly name: string;
+    readonly kind: "cloud" | "own" | "temporary" | (string & {});
+  };
+  readonly started_at: string;
+  readonly ended_at?: string;
+  readonly part?: string;
+  readonly note?: string;
+  readonly usage?: TaskRunUsage;
+}
+
+export interface TaskDeliverable {
+  readonly id: string;
+  readonly kind: "pr" | "report" | "file" | "site" | "image" | (string & {});
+  readonly title: string;
+  readonly url?: string;
+  readonly doc_id?: string;
+  readonly created_at?: string;
+}
+
+export interface TaskReportRef {
+  readonly title: string;
+  readonly url?: string;
+  readonly doc_id?: string;
+  readonly text?: string;
+  readonly updated_at: string;
+}
+
 export interface BotTask {
   readonly id: string;
   readonly bot_id: string;
   readonly title: string;
+  readonly headline?: string;
+  readonly workstream?: TaskWorkstream;
+  readonly needs_you?: TaskNeedsYou;
+  readonly waiting?: TaskWaiting;
+  readonly runs?: readonly TaskRun[];
+  readonly runs_total?: number;
+  readonly deliverables?: readonly TaskDeliverable[];
+  readonly report?: TaskReportRef;
+  readonly usage_summary?: TaskRunUsage;
   readonly goal?: string;
   readonly project?: string;
   readonly mode: BotTaskMode;

@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+
+import { shouldAutoFocusAgentTab } from "../components/uno2/botPanelAutoOpen";
+import { groupTasks } from "./taskApp.logic";
+import type { BotProfile, BotTask } from "./types";
+import {
+  activeModelOf,
+  formatUsageCost,
+  groupByWorkstream,
+  groupNeedsYou,
+  isSafeDeliverableUrl,
+  OTHER_WORKSTREAM_ID,
+  resolveDeliverables,
+  resolveTaskReport,
+  summarizeRuns,
+} from "./workPanel.logic";
+
+const bot = { id: "scout", name: "Scout", emoji: "🧭" } as BotProfile;
+const task = (id: string, extra: Partial<BotTask> = {}): BotTask => ({
+  id,
+  bot_id: "scout",
+  title: `Task ${id}`,
+  mode: "focused",
+  status: "running",
+  role_tier: "coder",
+  rules: [],
+  summary: "",
+  created_at: "2026-12-24T18:00:00Z",
+  updated_at: "2026-12-24T18:10:00Z",
+  ...extra,
+});
+
+describe("workPanel.logic", () => {
+  it("groups 8 tasks sharing needs_you.id into ONE cluster and excludes waiting tasks", () => {
+    const sharedNeed = {
+      id: "access-a_7f",
+      kind: "access" as const,
+      text: "Allow running commands on demo-work",
+      detail: "Commands run on demo-work.",
+      since: "2026-12-24T19:00:00Z",
+      action: {
+        type: "press_card" as const,
+        card_id: "access-a_7f",
+        label: "Allow",
+        value: "allow_access",
+      },
+    };
+    const tasks = [
+      ...Array.from({ length: 8 }, (_, i) =>
+        task(`t${i}`, { status: "waiting_user", needs_you: sharedNeed }),
+      ),
+      task("limit", {
+        status: "running",
+        waiting: { reason: "limit", text: "Claude limit, resumes at 18:00" },
+      }),
+    ];
+    const groups = groupTasks([bot], { scout: tasks });
+    const clusters = groupNeedsYou(groups);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0]!.count).toBe(8);
+    expect(clusters[0]!.needsYou.detail).toBe("Commands run on demo-work.");
+  });
+
+  it("groups by stable workstream.id and places tasks without workstream into Other last", () => {
+    const groups = groupTasks([bot], {
+      scout: [
+        task("no_ws", { status: "running" }),
+        task("shop_1", { workstream: { id: "ws:shop", title: "Shop" }, status: "running" }),
+        task("shop_2", { workstream: { id: "ws:shop", title: "Shop renamed" }, status: "done", result: "Live: https://example.com" }),
+        task("infra_1", { workstream: { id: "ws:infra", title: "Infra" }, status: "done", closed_at: "2026-12-24T18:10:00Z" }),
+      ],
+    });
+    const sections = groupByWorkstream(groups);
+    expect(sections.map((s) => s.id)).toEqual(["ws:shop", "ws:infra", OTHER_WORKSTREAM_ID]);
+    expect(sections[0]!.groups).toHaveLength(2);
+    expect(sections.at(-1)!.title).toBe("Other");
+  });
+
+  it("picks the running model from runs[] and never formats $0 cost", () => {
+    const t = task("m", {
+      runs: [
+        {
+          id: "r1",
+          status: "done",
+          model: "gemini-3-pro",
+          started_at: "2026-12-24T18:00:00Z",
+          ended_at: "2026-12-24T18:05:00Z",
+          usage: { tokens_in: 10000, tokens_out: 1000, cost_usd: 0 },
+        },
+        {
+          id: "r2",
+          status: "running",
+          model: "claude-opus-5-6",
+          subscription: { id: "s1", label: "Claude Max" },
+          started_at: "2026-12-24T18:06:00Z",
+        },
+      ],
+    });
+    expect(activeModelOf(t)).toBe("Opus 5.6");
+    expect(formatUsageCost(0)).toBeNull();
+    expect(formatUsageCost(null)).toBeNull();
+    expect(formatUsageCost(0.42)).toBe("$0.42");
+    const summary = summarizeRuns(t.runs);
+    expect(summary.models).toEqual(["Gemini 3 Pro", "Opus 5.6"]);
+    expect(summary.computers).toEqual([]);
+    expect(summary.totalCostUsd).toBeNull();
+    expect(summary.usedSubscription).toBe(true);
+  });
+
+  it("validates deliverable URLs strictly (https: or /v1/ only) and resolves reports in doc_id -> url -> text order", () => {
+    expect(isSafeDeliverableUrl("https://github.com/org/repo/pull/1")).toBe(true);
+    expect(isSafeDeliverableUrl("/v1/artifacts/scout/report.md")).toBe(true);
+    expect(isSafeDeliverableUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeDeliverableUrl("http://insecure.example/x")).toBe(false);
+
+    const [group] = groupTasks([bot], {
+      scout: [
+        task("d", {
+          status: "done",
+          deliverables: [
+            { id: "d1", kind: "pr", title: "PR #12", url: "https://github.com/a/b/pull/12" },
+            { id: "d2", kind: "file", title: "Spec", doc_id: "doc_1", url: "https://example.com/spec" },
+            { id: "d3", kind: "site", title: "Bad", url: "javascript:void(0)" },
+          ],
+        }),
+      ],
+    });
+    const delivs = resolveDeliverables(group!);
+    expect(delivs[0]!.external).toBe(true);
+    expect(delivs[1]!.docId).toBe("doc_1");
+    expect(delivs[1]!.external).toBe(false);
+    expect(delivs[2]!.url).toBeUndefined();
+
+    expect(
+      resolveTaskReport({
+        title: "R",
+        doc_id: "doc_9",
+        url: "https://example.com/r",
+        text: "# hi",
+        updated_at: "2026-12-24T18:00:00Z",
+      })?.target,
+    ).toEqual({ mode: "doc", docId: "doc_9" });
+    expect(
+      resolveTaskReport({
+        title: "R",
+        url: "https://example.com/r",
+        text: "# hi",
+        updated_at: "2026-12-24T18:00:00Z",
+      })?.target,
+    ).toEqual({ mode: "url", url: "https://example.com/r" });
+    expect(
+      resolveTaskReport({
+        title: "R",
+        text: "# hi",
+        updated_at: "2026-12-24T18:00:00Z",
+      })?.target,
+    ).toEqual({ mode: "markdown", text: "# hi" });
+    expect(resolveTaskReport(undefined)).toBeNull();
+  });
+
+  it("never steals focus when the person is typing or viewing another tab", () => {
+    expect(
+      shouldAutoFocusAgentTab({
+        panelOpen: true,
+        activeView: "tasks",
+        userTypingInPanel: false,
+        hasDirtyActiveEditor: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoFocusAgentTab({
+        panelOpen: true,
+        activeView: "tab",
+        userTypingInPanel: false,
+        hasDirtyActiveEditor: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoFocusAgentTab({
+        panelOpen: true,
+        activeView: "tasks",
+        userTypingInPanel: true,
+        hasDirtyActiveEditor: false,
+      }),
+    ).toBe(false);
+  });
+});

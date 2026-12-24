@@ -251,25 +251,28 @@ export function taskOutcome(task: BotTask): TaskOutcome {
   });
   switch (task.status) {
     case "waiting_user":
-      return outcome("waiting", meaningfulText(task.waiting_question));
+      return outcome("waiting", task.needs_you?.text.trim() || meaningfulText(task.waiting_question));
     case "queued":
     case "running":
-      return outcome("working", workingStep(task));
+      return outcome("working", task.waiting?.text.trim() || workingStep(task));
     case "failed":
       return outcome("failed", failureReason(task));
     case "done": {
       const own = new Set([task.title, task.wish ?? ""].map(normalized));
-      const text = [task.result, task.summary]
+      const text = [task.headline, task.result, task.summary]
         .map((raw) => meaningfulText(withoutBareLinks(raw ?? "")))
         // Repeating the request back is not a result.
         .find((candidate) => candidate !== null && !own.has(normalized(candidate)));
       const stoppedEarly = /reached step budget/i.test(`${task.result ?? ""} ${task.summary}`);
       if (stoppedEarly) return outcome("failed", text ?? null);
+      const hasStructuredDeliverable =
+        (task.deliverables?.length ?? 0) > 0 || Boolean(task.report);
       // Only looking answers a question: a file or an address in the words is a source, not something made.
       const made =
-        task.mode === "micro" || task.only_looked
+        hasStructuredDeliverable ||
+        (task.mode === "micro" || task.only_looked
           ? hasProof({ ...proof, links: [] })
-          : hasProof(proof) || FILE_NAME_RE.test(text ?? "");
+          : hasProof(proof) || FILE_NAME_RE.test(text ?? ""));
       if (made) return outcome("ready", text ?? null);
       return outcome(text || hasProof(proof) ? "answered" : "no_proof", text ?? null);
     }
