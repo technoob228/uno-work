@@ -116,6 +116,10 @@ function extractRegisteredRoutes(): ReadonlyArray<RegisteredRoute> {
  * - "console-ticket": the body is a one-time ticket and nothing else in it is
  *   read; what to do comes from the console, over this computer's own token.
  *   The answer goes to the console too: the caller gets an empty 204 or 404.
+ * - "bot-pass": only this computer itself may call (loopback, past no proxy),
+ *   with the random pass of one bot's task, kept here as a hash for 6 hours;
+ *   the person's switch is read anew before every command. Signed off by the
+ *   owner on 2026-12-24.
  */
 const REVIEWED_PUBLIC_ROUTES: ReadonlyArray<{
   readonly method: string;
@@ -139,6 +143,7 @@ const REVIEWED_PUBLIC_ROUTES: ReadonlyArray<{
   { method: '"GET"', path: '"/api/manager/mcp"', reason: "method-not-allowed-stub" },
   { method: '"DELETE"', path: '"/api/manager/mcp"', reason: "method-not-allowed-stub" },
   { method: '"POST"', path: "COMPUTER_TICKET_PATH", reason: "console-ticket" },
+  { method: '"POST"', path: "BOT_HANDS_PATH", reason: "bot-pass" },
   {
     method: '"GET"',
     path: "`${PLUGIN_PANEL_ROUTE_PREFIX}/:pluginId/panel/*`",
