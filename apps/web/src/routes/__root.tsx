@@ -27,6 +27,7 @@ import { LifecycleConfirmDialogs } from "../components/computersLifecycle/Comput
 import { AutoOffloadSync } from "../computersLifecycle/AutoOffloadSync";
 import { useComputersLifecycleOn } from "../computersLifecycle/flag";
 import { AccountComputersSync } from "../accountComputers/AccountComputersSync";
+import { CloudAutoUpdateSync } from "../selfUpdate/CloudAutoUpdateSync";
 import { ComputersLifecycleSync } from "../computersLifecycle/useComputers";
 import { ImportProgress } from "../components/localComputer/ImportScreens";
 import { NewProjectDialog } from "../components/newProject/NewProjectDialog";
@@ -254,6 +255,7 @@ function RootRouteView() {
         <NewProjectDialog />
         <ConnectComputerDialog />
         <AccountComputersSync />
+        <CloudAutoUpdateSync />
         <ComputersLifecycleSync />
         <AutoOffloadSync />
         <CloudHarnessOneClickDialog />

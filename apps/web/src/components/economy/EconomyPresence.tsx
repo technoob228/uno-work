@@ -72,6 +72,11 @@ function noteInput(): void {
   for (const listener of inputListeners) listener();
 }
 
+/** When the person last did anything in this window; null: not since it opened. */
+export function lastPersonInputAt(): number | null {
+  return lastInputAt;
+}
+
 export function EconomyPresenceBootstrap() {
   const primaryId = usePrimaryEnvironmentId();
   const savedIds = useSavedEnvironmentRegistryStore(
