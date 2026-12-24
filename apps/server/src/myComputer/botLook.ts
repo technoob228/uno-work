@@ -6,11 +6,10 @@
  * with which the executor of the bot's task works there (`botHands.ts`).
  *
  * Who may ask was checked by the console (owner, bot, the switch, folders).
- * Here the job is checked once more against what THIS computer was told in
- * Settings: "Stop all agents" and the allowed folders. So a console that was
- * taken over still can't name a folder the person never opened here. The
- * helper on the computer is the third check, and the one that sees real paths:
- * it names them, and they go through the same list here before a word leaves.
+ * Here the job is checked once more against "Stop all agents" on this
+ * computer and the folders from the console. The helper on the computer is the
+ * third check, and the one that sees real paths: it names them, and they go
+ * through the same list here before a word leaves.
  *
  * Being idle doesn't stop reading: bots have their own switch per computer.
  *
@@ -127,9 +126,34 @@ export function wholeText(
   }
 }
 
+const cleanFolderRoot = (folder: string, home: string): string | null => {
+  const trimmed = folder.trim();
+  if (!trimmed || trimmed.split("/").includes("..")) return null;
+  const full = expandHome(trimmed, home);
+  if (full === null || !full.startsWith("/")) return null;
+  const norm = normalizePosix(full).normalize("NFC");
+  return norm === "/" ? null : norm;
+};
+
+const samePath = (a: string, b: string, caseInsensitive: boolean): boolean => {
+  const na = normalizePosix(a).normalize("NFC");
+  const nb = normalizePosix(b).normalize("NFC");
+  return caseInsensitive ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+};
+
+/** Expand and normalize the console's folder list against the computer's real home. */
+export function expandFolders(folders: ReadonlyArray<string>, home: string): Array<string> {
+  const roots = new Set<string>();
+  for (const folder of folders) {
+    const norm = cleanFolderRoot(folder, home);
+    if (norm !== null) roots.add(norm);
+  }
+  return [...roots];
+}
+
 /**
- * The folders of the job that this computer allows too, narrowed where only a
- * part of one is. `home` is the real one: settings and job may write `~`.
+ * The folders allowed by both lists, narrowed where only a part of one is.
+ * `home` is the real one: either list may write `~`.
  */
 export function rootsHere(
   folders: ReadonlyArray<string>,
@@ -137,13 +161,11 @@ export function rootsHere(
   home: string,
   caseInsensitive: boolean,
 ): Array<string> {
-  const real = (folder: string) => {
-    const full = expandHome(folder.trim(), home);
-    return full === null || !full.startsWith("/") ? null : normalizePosix(full).normalize("NFC");
-  };
-  const ours = allowedHere.map(real).filter((folder) => folder !== null);
+  const ours = allowedHere
+    .map((folder) => cleanFolderRoot(folder, home))
+    .filter((folder): folder is string => folder !== null);
   const roots = new Set<string>();
-  for (const folder of folders.map(real)) {
+  for (const folder of folders.map((entry) => cleanFolderRoot(entry, home))) {
     if (folder === null) continue;
     if (ours.some((root) => isInside(folder, root, caseInsensitive))) roots.add(folder);
     else {
@@ -152,6 +174,39 @@ export function rootsHere(
   }
   return [...roots];
 }
+
+/**
+ * The helper on the computer never takes the whole home folder as a root.
+ * Replace a whole-home root with the first-level folder under `home` that
+ * holds `normTarget` (`~/Downloads/a/b.pdf` -> `~/Downloads`).
+ * Returns null when `normTarget` is `home` itself or a file directly in `home`.
+ */
+export function helperRootsFor(
+  roots: ReadonlyArray<string>,
+  normTarget: string,
+  act: LookAct,
+  home: string,
+  caseInsensitive: boolean,
+): Array<string> | null {
+  const normHome = normalizePosix(home).normalize("NFC");
+  const out = new Set<string>();
+  for (const root of roots) {
+    if (!samePath(root, normHome, caseInsensitive)) {
+      out.add(root);
+      continue;
+    }
+    if (!isInside(normTarget, normHome, caseInsensitive)) continue;
+    const rel = normTarget.slice(normHome.length).replace(/^\/+/, "");
+    const parts = rel ? rel.split("/") : [];
+    if (parts.length === 0) return null;
+    if (parts.length === 1 && (act === "read" || act === "chat")) return null;
+    out.add(`${normHome}/${parts[0]}`);
+  }
+  return out.size > 0 ? [...out] : null;
+}
+
+const NAME_A_FOLDER_MESSAGE =
+  "Name a folder inside your home directory (for example ~/Downloads, ~/Documents, or ~/Desktop).";
 
 const readsWhat = (chats: boolean, folder: boolean): BotReads =>
   chats ? (folder ? "chat-folder" : "chat") : folder ? "folder" : "file";
@@ -411,22 +466,31 @@ async function doJob(
         throw new LookRefusal("bots_closed", "The person closed this computer to bots.");
       }
       const passRoots = rootsHere(roots, bots.folders, home, caseInsensitive);
-      if (passRoots.length === 0) {
+      const normTarget = normalizePosix(job.path).normalize("NFC");
+      const matching = passRoots.filter((root) => isInside(normTarget, root, caseInsensitive));
+      if (passRoots.length === 0 || matching.length === 0) {
         throw new LookRefusal(
           "folder_closed_here",
           "This folder isn't open to bots on this computer.",
         );
       }
-      // The helper finds the folder there and judges where it really is.
-      await look({ act: "list", roots: passRoots, path: job.path });
+      // If the task starts in the home folder itself, skip `look` (the helper refuses home as a root).
+      if (!samePath(normTarget, home, caseInsensitive)) {
+        const lookRoots = helperRootsFor(matching, normTarget, "list", home, caseInsensitive);
+        if (lookRoots === null) {
+          throw new LookRefusal("name_a_folder", NAME_A_FOLDER_MESSAGE);
+        }
+        // The helper finds the folder there and judges where it really is.
+        await look({ act: "list", roots: lookRoots, path: job.path });
+      }
       const { pass, expiresAt } = await botPassesOf(core).make({
         botId: job.botId,
         botName: job.botName || job.botId,
         computerId: job.computerId,
         folders: passRoots,
-        folder: job.path,
+        folder: normTarget,
       });
-      return { pass, expiresAt, folder: job.path, folders: passRoots };
+      return { pass, expiresAt, folder: normTarget, folders: passRoots };
     }
     case "list": {
       const answer = await look({ act: "list", roots, path: job.path, since: job.since });
@@ -550,7 +614,7 @@ const STOPPED = () =>
 /** Never throws: a refusal and a failure are answers too. */
 export async function runLookJob(
   core: MyComputerCore,
-  trust: Pick<TrustStore, "paused" | "settings">,
+  trust: Pick<TrustStore, "paused"> & { readonly settings?: TrustStore["settings"] },
   job: LookJob,
   signal?: AbortSignal,
 ): Promise<LookOutcome> {
@@ -561,28 +625,38 @@ export async function runLookJob(
     if (!home.startsWith("/") || home === "/") {
       return { code: "unsupported", message: "Reading for bots works on macOS and Linux." };
     }
+    const normHome = normalizePosix(home).normalize("NFC");
     const caseInsensitive = info["os"] === "darwin";
-    const { allowedFolders } = await trust.settings();
-    const roots = rootsHere(job.folders, allowedFolders, home, caseInsensitive);
-    const raw = expandHome(job.path, home);
+    const roots = expandFolders(job.folders, normHome);
+    const raw = expandHome(job.path, normHome);
     const target = raw === null || !raw.startsWith("/") ? null : raw;
+    const normTarget = target === null ? null : normalizePosix(target).normalize("NFC");
     const allowed = roots.filter(
-      (root) => target !== null && isInside(normalizePosix(target), root, caseInsensitive),
+      (root) => normTarget !== null && isInside(normTarget, root, caseInsensitive),
     );
-    if (target === null || allowed.length === 0) {
+    if (target === null || normTarget === null || allowed.length === 0) {
       return {
         code: "folder_closed_here",
-        message:
-          "This folder isn't in the allowed folders of Uno Work's own settings (Settings → Computer → Allowed folders). The person can add it there.",
+        message: "This folder isn't open to bots on this computer.",
       };
     }
     const chats = job.act === "chats" || job.act === "chat";
     const closed = notReadableByBots(
       readsWhat(chats, ["chats", "list", "run", "work"].includes(job.act)),
       target,
-      home,
+      normHome,
     );
     if (closed !== null) throw CLOSED(closed);
+    const workAtHome = job.act === "work" && samePath(normTarget, normHome, caseInsensitive);
+    const lookRoots = workAtHome
+      ? allowed
+      : helperRootsFor(allowed, normTarget, job.act, normHome, caseInsensitive);
+    if (lookRoots === null) {
+      return {
+        code: "name_a_folder",
+        message: NAME_A_FOLDER_MESSAGE,
+      };
+    }
     const result = await core.looking(
       {
         computerId: job.computerId,
@@ -594,13 +668,13 @@ export async function runLookJob(
       async (look) => {
         // "Stop all agents" may have come between the first check and here.
         if (await stoppedByOwner(trust)) throw STOPPED();
-        const checked = checkedLook(look, allowed, home, caseInsensitive, chats);
+        const checked = checkedLook(look, allowed, normHome, caseInsensitive, chats);
         return doJob(
           core,
           checked,
-          job.act === "work" ? roots : allowed,
+          job.act === "work" ? roots : lookRoots,
           { ...job, path: target, asked: job.path },
-          home,
+          normHome,
           caseInsensitive,
         );
       },

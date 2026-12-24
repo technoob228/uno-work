@@ -257,7 +257,12 @@ describe("botHands: ordinary commands without approvals", () => {
     expect(journal).not.toContain(apiKey);
   });
 
-  it("botLook act=work narrows pass folders by both local allowedFolders and console bots.folders", async () => {
+  it("botLook act=work uses console bots.folders without local allowedFolders, supports ~, and skips look at home", async () => {
+    // Local Uno Work allowedFolders does not restrict bots anymore.
+    await shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: [],
+    });
     openComputer({ botAllowedFolders: ["~/projects", "~/Documents"] });
     const outcome = await runLookJob(shape.core, shape.trust, {
       computerId: "7",
@@ -272,19 +277,66 @@ describe("botHands: ordinary commands without approvals", () => {
     });
     expect("result" in outcome).toBe(true);
     const result = "result" in outcome ? outcome.result : {};
-    expect(result["folders"]).toEqual([`${fakeHome}/projects`]);
+    expect(result["folders"]).toEqual([`${fakeHome}/projects`, `${fakeHome}/Documents`]);
     const issued = await botPassesOf(shape.core).read(String(result["pass"]));
-    expect(issued?.folders).toEqual([`${fakeHome}/projects`]);
+    expect(issued?.folders).toEqual([`${fakeHome}/projects`, `${fakeHome}/Documents`]);
     expect(issued?.folder).toBe(`${fakeHome}/projects/a`);
 
+    // Whole-home ~: pass folders = [home], starts in task folder (or home without calling look).
+    openComputer({ botAllowedFolders: ["~"] });
+    const atSubfolder = await runLookJob(shape.core, shape.trust, {
+      computerId: "7",
+      botId: "bot-a",
+      botName: "Bot A",
+      act: "work",
+      path: "~/Documents",
+      folders: ["~"],
+      offset: 0,
+      limit: 0,
+      since: 0,
+    });
+    expect("result" in atSubfolder).toBe(true);
+    expect("result" in atSubfolder ? atSubfolder.result : {}).toMatchObject({
+      folders: [fakeHome],
+      folder: `${fakeHome}/Documents`,
+    });
+
+    const atHome = await runLookJob(shape.core, shape.trust, {
+      computerId: "7",
+      botId: "bot-a",
+      botName: "Bot A",
+      act: "work",
+      path: "~",
+      folders: ["~"],
+      offset: 0,
+      limit: 0,
+      since: 0,
+    });
+    expect("result" in atHome).toBe(true);
+    expect("result" in atHome ? atHome.result : {}).toMatchObject({
+      folders: [fakeHome],
+      folder: fakeHome,
+    });
+    const homePass = await botPassesOf(shape.core).read(
+      String("result" in atHome ? atHome.result["pass"] : ""),
+    );
+    expect(homePass?.folders).toEqual([fakeHome]);
+    expect(homePass?.folder).toBe(fakeHome);
+
+    // Running a command with a whole-home pass starts in home even when local allowedFolders is empty.
+    const hands = makeHands();
+    const runRes = await hands.run(homePass!, { command: "ls" }, 5_000);
+    expect(runRes).toMatchObject({ state: "done", exitCode: 0 });
+    expect(execs.at(-1)?.["cwd"]).toBe(fakeHome);
+
     // When bots are closed on the computer, act=work refuses to issue a pass immediately (fresh status).
-    openComputer({ botExecEnabled: false, botAllowedFolders: ["~/projects"] });
+    openComputer({ botExecEnabled: false, botAllowedFolders: ["~"] });
     const denied = await runLookJob(shape.core, shape.trust, {
       computerId: "7",
       botId: "bot-a",
       act: "work",
       path: "~/projects/a",
-      folders: ["~/projects"],
+      folders: ["~"],
       offset: 0,
       limit: 0,
       since: 0,
@@ -410,7 +462,7 @@ describe("botHands: access revocation, isolation, and mid-command stops", () => 
       state: "refused",
     });
 
-    // Folder closed in local Uno Work settings
+    // Local Uno Work allowedFolders does NOT block bots: only console folders decide.
     openComputer({ botExecEnabled: true, botAllowedFolders: ["~/projects"] });
     await shape.trust.setSettings({
       ...(await shape.trust.settings()),
@@ -419,8 +471,10 @@ describe("botHands: access revocation, isolation, and mid-command stops", () => 
     expect(
       await hands.run(makePass({ folders: ["~/projects"] }), { command: "echo hi" }, 5_000),
     ).toMatchObject({
-      state: "refused",
+      state: "done",
+      exitCode: 0,
     });
+    execs.length = 0;
     await shape.trust.setSettings({
       ...(await shape.trust.settings()),
       allowedFolders: ["~/projects"],

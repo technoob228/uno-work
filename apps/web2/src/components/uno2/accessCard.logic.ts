@@ -20,6 +20,8 @@ import { type CardLang, type CreateProblem, createProblem } from "./preparedBot.
 export const ACCESS_CARD = "access";
 export const ALLOW_ACCESS = "allow_access";
 export const DENY_ACCESS = "deny_access";
+export const WHOLE_HOME = "~";
+export const WHOLE_HOME_FOLDERS: readonly string[] = [WHOLE_HOME];
 
 export interface AccessCardAsk {
   readonly need: "own_computer" | "subscription";
@@ -132,9 +134,15 @@ export function otherBotsThere(
 
 export type AccessProblem = CreateProblem | "gone" | "folder" | "changed";
 
+export interface ComputerAccessSnapshot {
+  readonly botExecEnabled: boolean;
+  readonly botAllowedFolders: readonly string[];
+}
+
 /**
- * The person's half of the switch. The list is read again at the press: folders added elsewhere since the card was
- * drawn are kept. If what would open is no longer what the card showed, nothing is sent and the card is drawn anew.
+ * The person's half of the switch. The list is read again at the press: if access
+ * was closed or changed in Settings while the card stood open, nothing is sent
+ * and the person reviews the updated state first.
  */
 export async function openOwnComputer(
   ask: Pick<AccessCardAsk, "computerId">,
@@ -144,15 +152,33 @@ export async function openOwnComputer(
     readonly update: (input: UpdateWorkComputerPolicyInput) => Promise<unknown>;
   },
   /** What was open when the card was drawn. */
-  before: readonly string[] = [],
+  before?: ComputerAccessSnapshot | readonly string[] | null,
 ): Promise<AccessProblem | null> {
   try {
     const now = (await api.list()).find((record) => record.id === ask.computerId);
     if (!now) return "gone";
     if (shown.length === 0) return "folder";
-    if (now.botAllowedFolders.some((folder) => !shown.includes(folder))) return "changed";
-    // One was closed in Settings meanwhile: the press must not open it again.
-    if (before.some((folder) => !now.botAllowedFolders.includes(folder))) return "changed";
+    const prior: ComputerAccessSnapshot | null =
+      before == null
+        ? null
+        : Array.isArray(before)
+          ? { botExecEnabled: false, botAllowedFolders: before }
+          : (before as ComputerAccessSnapshot);
+    if (prior !== null) {
+      if (prior.botExecEnabled && !now.botExecEnabled) return "changed";
+      if (prior.botAllowedFolders.some((folder) => !now.botAllowedFolders.includes(folder))) {
+        return "changed";
+      }
+      if (
+        now.botAllowedFolders.some(
+          (folder) => !prior.botAllowedFolders.includes(folder) && !shown.includes(folder),
+        )
+      ) {
+        return "changed";
+      }
+    } else if (now.botAllowedFolders.some((folder) => !shown.includes(folder))) {
+      return "changed";
+    }
     if (now.botExecEnabled && shown.every((folder) => now.botAllowedFolders.includes(folder))) {
       return null;
     }
@@ -163,7 +189,6 @@ export async function openOwnComputer(
     });
     return null;
   } catch (error) {
-    // The account refuses a folder (the whole home, a key folder) with its own rule.
     return error instanceof AccountHttpError && error.status === 400
       ? "folder"
       : createProblem(error);
@@ -175,12 +200,14 @@ export const ACCESS_TEXT = {
     openQuestion: (bot: string, name: string) => `Открыть боту «${bot}» компьютер «${name}»?`,
     unverifiedOpenQuestion: (bot: string) => `Открыть боту «${bot}» этот компьютер?`,
     openSummary:
-      "Бот сможет выполнять там команды без вопросов. Они запускаются в этих папках, но не ограничены ими. Доступ можно закрыть в любой момент в Настройках.",
+      "Бот сможет выполнять там команды без вопросов. Доступ можно закрыть в любой момент в Настройках.",
+    privacyNote:
+      "Бот сможет прочитать и личное, например паспорт или договоры. Прочитанное уходит в ИИ-модель, на которой он работает.",
     wrongBot: "Эта просьба не от этого бота.",
     cantVerify: "Не удалось загрузить список компьютеров. Открой доступ позже или в Настройках.",
     said: "Для просьбы",
     folders: "Папки",
-    typeFolder: "Какую папку открыть",
+    wholeHomeFolders: "Вся домашняя папка: Загрузки, Документы, проекты",
     closed: "Останется закрытым",
     alwaysClosed: "Пароли, связка ключей, SSH-ключи, файлы .env, Docker и SSH на другие серверы",
     others: "Увидят и",
@@ -205,19 +232,21 @@ export const ACCESS_TEXT = {
       failed: "Uno не смог открыть доступ. Попробуй ещё раз.",
       gone: "Этого компьютера в аккаунте уже нет.",
       folder: "Эту папку открыть нельзя. Укажи папку внутри домашней, например ~/projects.",
-      changed: "Папки изменились, пока карточка была открыта. Посмотри список и нажми ещё раз.",
+      changed: "Настройки доступа изменились, пока карточка была открыта. Проверь их и нажми ещё раз.",
     } satisfies Record<AccessProblem, string>,
   },
   en: {
     openQuestion: (bot: string, name: string) => `Open the computer “${name}” to “${bot}”?`,
     unverifiedOpenQuestion: (bot: string) => `Open your computer to “${bot}”?`,
     openSummary:
-      "The bot can run commands there without asking. They start in these folders but aren't limited to them. You can close access anytime in Settings.",
+      "The bot can run commands there without asking. You can close access anytime in Settings.",
+    privacyNote:
+      "The bot can also read personal files, such as a passport or contracts. What it reads is sent to the AI model it runs on.",
     wrongBot: "This request is not from this bot.",
     cantVerify: "Couldn't load your computers. Try again later or open it in Settings.",
     said: "For",
     folders: "Folders",
-    typeFolder: "Which folder to open",
+    wholeHomeFolders: "Your whole home folder: Downloads, Documents, projects",
     closed: "Stays closed",
     alwaysClosed: "Passwords, Keychain, SSH keys, .env files, Docker and SSH to other servers",
     others: "Also seen by",
@@ -244,7 +273,7 @@ export const ACCESS_TEXT = {
       failed: "Uno couldn't open it. Try again.",
       gone: "It is no longer among your computers.",
       folder: "This folder can't be opened. Name one inside your home, like ~/projects.",
-      changed: "The folders changed while the card was open. Look at the list and press again.",
+      changed: "Access settings changed while the card was open. Review them and press again.",
     } satisfies Record<AccessProblem, string>,
   },
 } as const;

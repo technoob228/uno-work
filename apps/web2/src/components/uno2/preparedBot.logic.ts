@@ -102,6 +102,11 @@ const nameKey = (name: string) =>
     .replace(/ё/g, "е")
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
+const isWholeHomeFolder = (folder: string) => {
+  const trimmed = folder.trim();
+  return trimmed === "~" || trimmed === "~/";
+};
+
 /** One of the person's own computers: that the bot reads there, and in which folders. */
 export function computerText(
   lang: CardLang,
@@ -109,12 +114,24 @@ export function computerText(
 ): { readonly label: string; readonly folders: string } {
   const text = CARD_TEXT[lang];
   const folders = computer.botExecEnabled ? computer.botAllowedFolders : [];
+  if (folders.length === 0) {
+    return {
+      label: text.readsOn(oneLine(computer.name, 60)),
+      folders: text.noFolders,
+    };
+  }
+  if (folders.length === 1 && isWholeHomeFolder(folders[0]!)) {
+    return {
+      label: text.readsOn(oneLine(computer.name, 60)),
+      folders: text.wholeHomeOpen,
+    };
+  }
+  const shown = folders.map((folder) =>
+    isWholeHomeFolder(folder) ? text.wholeHome : oneLine(folder, 200),
+  );
   return {
     label: text.readsOn(oneLine(computer.name, 60)),
-    folders:
-      folders.length > 0
-        ? text.openFolders(folders.map((folder) => oneLine(folder, 200)).join(", "))
-        : text.noFolders,
+    folders: text.openFolders(shown.join(", ")),
   };
 }
 
@@ -184,6 +201,8 @@ export const CARD_TEXT = {
     computers: "Компьютеры",
     cloud: "Облако Uno",
     readsOn: (name: string) => `Читает на ${name}`,
+    wholeHome: "вся домашняя папка",
+    wholeHomeOpen: "Открыта вся домашняя папка",
     openFolders: (folders: string) => `Открыты папки: ${folders}`,
     noFolders: "Открытых папок нет. К каждой бот попросит доступ.",
     connections: "Подключения",
@@ -215,6 +234,8 @@ export const CARD_TEXT = {
     computers: "Computers",
     cloud: "Uno cloud",
     readsOn: (name: string) => `Reads on ${name}`,
+    wholeHome: "whole home folder",
+    wholeHomeOpen: "Whole home folder is open",
     openFolders: (folders: string) => `Open folders: ${folders}`,
     noFolders: "No open folders yet. The bot asks for each one.",
     connections: "Connections",

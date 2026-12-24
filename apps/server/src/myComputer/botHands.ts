@@ -1289,8 +1289,7 @@ export function makeBotHands(deps: BotHandsDeps): BotHands {
     const settings = await trust.settings();
     if (options?.home !== undefined) {
       const caseInsensitive = computer.os !== "linux";
-      const consoleRoots = rootsHere(pass.folders, bots.folders, options.home, caseInsensitive);
-      const roots = rootsHere(consoleRoots, settings.allowedFolders, options.home, caseInsensitive);
+      const roots = rootsHere(pass.folders, bots.folders, options.home, caseInsensitive);
       if (roots.length === 0) {
         throw new Refusal(
           "The person closed these folders to bots. Nothing runs there. Say so in one sentence; don't try another way.",

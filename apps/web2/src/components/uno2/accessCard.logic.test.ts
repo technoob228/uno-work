@@ -107,23 +107,23 @@ describe("openOwnComputer", () => {
     update,
   });
 
-  it("turns the switch on with exactly the folders shown", async () => {
-    const { problem, update } = await press([laptop()], ["~/work"]);
+  it("turns the switch on with whole home ~", async () => {
+    const { problem, update } = await press([laptop()], ["~"]);
     expect(problem).toBeNull();
     expect(update).toHaveBeenCalledExactlyOnceWith({
       computerId: "7",
       botExecEnabled: true,
-      botAllowedFolders: ["~/work"],
+      botAllowedFolders: ["~"],
     });
   });
 
   it("sends nothing when it is open already, gone, without a folder, or changed since it was shown", async () => {
-    const open = laptop({ botExecEnabled: true, botAllowedFolders: ["~/work"] });
+    const open = laptop({ botExecEnabled: true, botAllowedFolders: ["~"] });
     for (const [now, shown, expected] of [
-      [[open], ["~/work"], null],
-      [[laptop({ id: "8" })], ["~/work"], "gone"],
+      [[open], ["~"], null],
+      [[laptop({ id: "8" })], ["~"], "gone"],
       [[laptop()], [], "folder"],
-      [[laptop({ botAllowedFolders: ["~/secret"] })], ["~/work"], "changed"],
+      [[laptop({ botAllowedFolders: ["~/secret"] })], ["~"], "changed"],
     ] as const) {
       const { problem, update } = await press(now, shown);
       expect(problem).toBe(expected);
@@ -162,23 +162,38 @@ describe("folders a card may open", () => {
     },
   );
 
-  it("a folder closed in Settings while the card stood is not opened again", async () => {
+  it("a folder or access closed in Settings while the card stood is not opened silently", async () => {
     const update = vi.fn(async (_input: unknown): Promise<unknown> => null);
     const list = async () => [laptop({ botExecEnabled: true, botAllowedFolders: ["~/docs"] })];
-    const before = ["~/docs", "~/closed"];
-    const shown = [...before, "~/work"];
-    expect(await openOwnComputer({ computerId: "7" }, shown, { list, update }, before)).toBe(
+    const before = { botExecEnabled: true, botAllowedFolders: ["~/docs", "~/closed"] };
+    expect(await openOwnComputer({ computerId: "7" }, ["~"], { list, update }, before)).toBe(
       "changed",
     );
+    expect(update).not.toHaveBeenCalled();
+
+    // Switch turned off in Settings while the card stood open.
+    const turnedOff = async () => [laptop({ botExecEnabled: false, botAllowedFolders: ["~/docs"] })];
+    expect(
+      await openOwnComputer(
+        { computerId: "7" },
+        ["~"],
+        { list: turnedOff, update },
+        { botExecEnabled: true, botAllowedFolders: ["~/docs"] },
+      ),
+    ).toBe("changed");
     expect(update).not.toHaveBeenCalled();
   });
 });
 
 describe("ACCESS_TEXT honesty", () => {
-  it("states honestly in ru and en that commands run without asking, keys stay closed, access can be closed anytime, and folders do not wall commands", () => {
+  it("states honestly in ru and en whole home folder, personal files sent to AI model, commands without asking, and closed keys", () => {
     expect(ACCESS_TEXT.ru.openSummary).toContain("команды без вопросов");
-    expect(ACCESS_TEXT.ru.openSummary).toContain("не ограничены ими");
     expect(ACCESS_TEXT.ru.openSummary).toContain("закрыть в любой момент");
+    expect(ACCESS_TEXT.ru.wholeHomeFolders).toBe(
+      "Вся домашняя папка: Загрузки, Документы, проекты",
+    );
+    expect(ACCESS_TEXT.ru.privacyNote).toContain("паспорт или договоры");
+    expect(ACCESS_TEXT.ru.privacyNote).toContain("ИИ-модель");
     expect(ACCESS_TEXT.ru.alwaysClosed).toContain("Пароли");
     expect(ACCESS_TEXT.ru.alwaysClosed).toContain("связка ключей");
     expect(ACCESS_TEXT.ru.alwaysClosed).toContain("SSH-ключи");
@@ -186,8 +201,12 @@ describe("ACCESS_TEXT honesty", () => {
     expect(ACCESS_TEXT.ru.alwaysClosed).not.toContain("всё вне этих папок");
 
     expect(ACCESS_TEXT.en.openSummary).toContain("run commands there without asking");
-    expect(ACCESS_TEXT.en.openSummary).toContain("aren't limited to them");
     expect(ACCESS_TEXT.en.openSummary).toContain("close access anytime");
+    expect(ACCESS_TEXT.en.wholeHomeFolders).toBe(
+      "Your whole home folder: Downloads, Documents, projects",
+    );
+    expect(ACCESS_TEXT.en.privacyNote).toContain("passport or contracts");
+    expect(ACCESS_TEXT.en.privacyNote).toContain("AI model");
     expect(ACCESS_TEXT.en.alwaysClosed).toContain("Passwords");
     expect(ACCESS_TEXT.en.alwaysClosed).toContain("Keychain");
     expect(ACCESS_TEXT.en.alwaysClosed).toContain("SSH keys");

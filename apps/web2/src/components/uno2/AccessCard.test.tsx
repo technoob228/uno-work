@@ -55,7 +55,7 @@ const html = (c: BotChoiceCard, options: { signIn?: boolean; botId?: string | nu
 };
 
 describe("AccessCard", () => {
-  it("draws the computer in the app's own words, with the folders and who else sees them", () => {
+  it("draws the computer in the app's own words, with whole home folder, honest privacy note, and who else sees it", () => {
     state.computers = [
       {
         id: "7",
@@ -70,7 +70,9 @@ describe("AccessCard", () => {
     expect(out).toContain("Open the computer “Laptop” to “Garden”?");
     expect(out).toContain("run commands there without asking");
     expect(out).toContain("close access anytime");
-    expect(out).toContain("~/docs, ~/work");
+    expect(out).toContain("Your whole home folder: Downloads, Documents, projects");
+    expect(out).toContain("passport or contracts");
+    expect(out).toContain("AI model");
     expect(out).toContain("Money");
     expect(out).toContain("SSH keys");
     expect(out).toContain("Keychain");
@@ -80,13 +82,16 @@ describe("AccessCard", () => {
     expect(out).not.toContain("access-card-folder");
   });
 
-  it("asks for a folder when the bot named none", () => {
+  it("enables Allow in one press without a folder input even when no folders are configured yet", () => {
     state.computers = [
       { id: "7", name: "Laptop", botExecEnabled: false, botAllowedFolders: [], localPolicy: null },
     ];
-    const out = html(card({ need: "own_computer", folders: [] }));
-    expect(out).toContain("access-card-folder");
-    expect(out).toMatch(/<button[^>]*disabled=""[^>]*data-testid="access-card-allow"/);
+    const out = html(card({ need: "own_computer", lang: "ru", folders: [] }));
+    expect(out).not.toContain("access-card-folder");
+    expect(out).toContain("Вся домашняя папка: Загрузки, Документы, проекты");
+    expect(out).toContain("Бот сможет прочитать и личное, например паспорт или договоры.");
+    expect(out).toContain("Прочитанное уходит в ИИ-модель, на которой он работает.");
+    expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="access-card-allow"/);
   });
 
   it("leads to the sign-in where there is somewhere to go, and says where it is elsewhere", () => {

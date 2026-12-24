@@ -17,17 +17,15 @@ import {
   useWorkComputersPolicy,
   WORK_COMPUTERS_POLICY_KEY,
 } from "../../uno2/workComputersPolicy";
-import { Input } from "../ui/input";
 import {
   ACCESS_TEXT,
   type AccessCardAsk,
   type AccessProblem,
   ALLOW_ACCESS,
   DENY_ACCESS,
-  foldersAfter,
   openOwnComputer,
   otherBotsThere,
-  validFolder,
+  WHOLE_HOME_FOLDERS,
 } from "./accessCard.logic";
 import { allowOwnComputer, CLOUD_READY_TEXT } from "./cloudReady.logic";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
@@ -50,7 +48,6 @@ export function AccessCard(props: {
   const { bots, isPending: botsPending } = useFluidBots();
   const policy = useWorkComputersPolicy(ownComputer);
   const readyCloud = useCloudReady();
-  const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   // Two clicks in one frame see the ref, not the state.
   const pressed = useRef(false);
@@ -79,8 +76,6 @@ export function AccessCard(props: {
   const botName = bot?.name ?? "";
   const checking = ownComputer && policy.isLoading;
   const unverifiedComputer = ownComputer && !checking && record === null;
-  const known = foldersAfter(record, ask.askedFolders, "");
-  const folders = foldersAfter(record, ask.askedFolders, typed);
   const others = otherBotsThere(bots, ask);
   const selected = card.selected ?? answered;
 
@@ -103,9 +98,14 @@ export function AccessCard(props: {
           : async () => {
               const failed = await openOwnComputer(
                 ask,
-                folders,
+                WHOLE_HOME_FOLDERS,
                 { list: listWorkComputersPolicy, update: updateWorkComputerPolicy },
-                record?.botAllowedFolders,
+                record
+                  ? {
+                      botExecEnabled: record.botExecEnabled,
+                      botAllowedFolders: record.botAllowedFolders,
+                    }
+                  : null,
               );
               void queryClient.invalidateQueries({ queryKey: WORK_COMPUTERS_POLICY_KEY });
               if (failed === null) {
@@ -194,9 +194,7 @@ export function AccessCard(props: {
   const rows: ReadonlyArray<readonly [string, string]> = ownComputer
     ? [
         ...(ask.said ? [[text.said, ask.said] as const] : []),
-        ...(checking || known.length > 0
-          ? [[text.folders, checking ? text.checking : known.join(", ")] as const]
-          : []),
+        [text.folders, checking ? text.checking : text.wholeHomeFolders],
         ...(others.length > 0 ? [[text.others, others.join(", ")] as const] : []),
         [text.closed, text.alwaysClosed],
       ]
@@ -240,21 +238,15 @@ export function AccessCard(props: {
           ))}
         </dl>
       ) : null}
+      {ownComputer ? (
+        <p className="mt-2.5 text-[0.8125rem] text-muted-foreground" data-testid="access-card-privacy">
+          {text.privacyNote}
+        </p>
+      ) : null}
       {unverifiedComputer ? (
         <p className="mt-3 text-[0.8125rem] text-muted-foreground" data-testid="access-card-unverified">
           {text.cantVerify}
         </p>
-      ) : null}
-      {ownComputer && !checking && record !== null && known.length === 0 ? (
-        <Input
-          size="sm"
-          value={typed}
-          placeholder="~/projects"
-          aria-label={text.typeFolder}
-          className="mt-3 font-mono text-xs"
-          data-testid="access-card-folder"
-          onChange={(event) => setTyped(event.target.value)}
-        />
       ) : null}
       {problem ? (
         <p role="alert" className="mt-3 text-[0.8125rem] text-destructive">
@@ -282,14 +274,7 @@ export function AccessCard(props: {
       <div className="mt-3 flex flex-wrap gap-2">
         {ownComputer ? (
           <PrimaryButton
-            disabled={
-              busy ||
-              (!opened &&
-                (checking ||
-                  botsPending ||
-                  record === null ||
-                  (known.length === 0 && validFolder(typed) === null)))
-            }
+            disabled={busy || (!opened && (checking || botsPending || record === null))}
             onClick={() => void press(ALLOW_ACCESS, text.allow)}
             data-testid="access-card-allow"
           >

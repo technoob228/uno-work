@@ -358,7 +358,30 @@ describe("Wave 2B: UI rendering (Bot Settings Mac Opt-In, Per-Account Connectors
     expect(html).toContain('data-testid="mac-bot-exec-toggle-10"');
     expect(html).toContain('aria-checked="true"');
     expect(html).toContain("~/uno-project");
+    expect(html).toContain("Open the whole home folder");
+    expect(html).toContain("not limited to these folders");
+    expect(html).not.toContain("Everything outside requires confirmation");
     expect(html).toContain("~/.aws");
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
+
+    // When ~ is enabled, renders "Whole home folder" in words and hides the quick-open button.
+    const wholeHtml = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <MacBotPolicySection
+          record={{
+            id: "10",
+            name: "Mikhail’s MacBook Air",
+            online: true,
+            botExecEnabled: true,
+            botAllowedFolders: ["~"],
+            localPolicy: { alwaysBlocked: ["keychain", "~/.aws"] },
+          }}
+          label="Mikhail’s MacBook Air"
+        />
+      </QueryClientProvider>,
+    );
+    expect(wholeHtml).toContain("Whole home folder");
+    expect(wholeHtml).not.toContain("Open the whole home folder");
+    expect(wholeHtml).not.toContain('title="~"');
   });
 });
