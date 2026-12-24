@@ -275,6 +275,7 @@ describe("botHands: ordinary commands without approvals", () => {
     expect(result["folders"]).toEqual([`${fakeHome}/projects`]);
     const issued = await botPassesOf(shape.core).read(String(result["pass"]));
     expect(issued?.folders).toEqual([`${fakeHome}/projects`]);
+    expect(issued?.folder).toBe(`${fakeHome}/projects/a`);
 
     // When bots are closed on the computer, act=work refuses to issue a pass immediately (fresh status).
     openComputer({ botExecEnabled: false, botAllowedFolders: ["~/projects"] });

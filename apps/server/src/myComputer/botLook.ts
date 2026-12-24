@@ -424,6 +424,7 @@ async function doJob(
         botName: job.botName || job.botId,
         computerId: job.computerId,
         folders: passRoots,
+        folder: job.path,
       });
       return { pass, expiresAt, folder: job.path, folders: passRoots };
     }

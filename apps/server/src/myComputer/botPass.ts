@@ -30,6 +30,8 @@ export interface BotPass {
   readonly computerId: string;
   /** The folders the console named for this bot. */
   readonly folders: ReadonlyArray<string>;
+  /** The task's own folder: its commands start there. */
+  readonly folder?: string | undefined;
   readonly expiresAt: number;
 }
 
@@ -54,6 +56,7 @@ const isPass = (value: unknown): value is BotPass => {
     ) &&
     Array.isArray(pass.folders) &&
     pass.folders.every((folder) => typeof folder === "string") &&
+    (pass.folder === undefined || typeof pass.folder === "string") &&
     typeof pass.expiresAt === "number" &&
     Number.isFinite(pass.expiresAt)
   );
@@ -118,6 +121,7 @@ export function makeBotPasses(stateDir: string, now: () => number = Date.now): B
         botName: input.botName,
         computerId: input.computerId,
         folders: [...input.folders],
+        folder: input.folder,
         expiresAt,
       });
       await save(passes);

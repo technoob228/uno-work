@@ -1344,7 +1344,10 @@ export function makeBotHands(deps: BotHandsDeps): BotHands {
     const roots = checked.roots!;
     const settings = checked.settings;
     // Where it starts by itself; it may go anywhere the person can except closed secrets.
-    const rawCwd = input.cwd === undefined ? roots[0]! : expandHome(input.cwd.trim(), home);
+    const own = pass.folder;
+    const start =
+      own !== undefined && roots.some((root) => isInside(own, root, true)) ? own : roots[0]!;
+    const rawCwd = input.cwd === undefined ? start : expandHome(input.cwd.trim(), home);
     if (rawCwd === null || !rawCwd.startsWith("/")) {
       throw new Refusal("Give an absolute or ~/ working folder.");
     }
