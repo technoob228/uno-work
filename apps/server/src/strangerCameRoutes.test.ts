@@ -144,6 +144,8 @@ const REVIEWED_PUBLIC_ROUTES: ReadonlyArray<{
   { method: '"DELETE"', path: '"/api/manager/mcp"', reason: "method-not-allowed-stub" },
   { method: '"POST"', path: "COMPUTER_TICKET_PATH", reason: "console-ticket" },
   { method: '"POST"', path: "BOT_HANDS_PATH", reason: "bot-pass" },
+  { method: '"GET"', path: "BOT_HANDS_FILE_PATH", reason: "bot-pass" },
+  { method: '"PUT"', path: "BOT_HANDS_FILE_PATH", reason: "bot-pass" },
   {
     method: '"GET"',
     path: "`${PLUGIN_PANEL_ROUTE_PREFIX}/:pluginId/panel/*`",

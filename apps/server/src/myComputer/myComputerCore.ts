@@ -147,6 +147,10 @@ export interface ReadInput {
   /** How much to read at most. */
   readonly maxBytes: number;
   readonly threadId?: string | undefined;
+  /** Journal summary override (defaults to `path`). */
+  readonly summary?: string | undefined;
+  /** Streamed sink: receives each chunk instead of buffering all bytes in memory. */
+  readonly onChunk?: ((chunk: Buffer) => Promise<void> | void) | undefined;
   /** See ExecInput.quiet. */
   readonly quiet?: boolean | undefined;
 }
@@ -163,9 +167,14 @@ export interface WriteInput {
   readonly path: string;
   readonly trust?: CallTrust | undefined;
   readonly data: Uint8Array;
+  /** Streamed source: when set, `nextChunk` supplies chunks up to `totalBytes`. */
+  readonly totalBytes?: number | undefined;
+  readonly nextChunk?: ((offset: number, length: number) => Promise<Uint8Array>) | undefined;
   readonly append?: boolean | undefined;
   readonly mkdirs?: boolean | undefined;
   readonly threadId?: string | undefined;
+  /** Journal summary override (defaults to `path (N bytes)`). */
+  readonly summary?: string | undefined;
   /** See ExecInput.quiet. */
   readonly quiet?: boolean | undefined;
 }
@@ -1123,11 +1132,18 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
       tracked(
         outerSignal,
         async (signal, line) => {
+          if (signal.aborted) throw cancelled();
           const channel = await channelFor(input.computerId);
           if (input.quiet !== true) {
             line(
               input.computerId,
-              await record(input.computerId, "read", input.path, input.threadId, input.trust),
+              await record(
+                input.computerId,
+                "read",
+                input.summary ?? input.path,
+                input.threadId,
+                input.trust,
+              ),
             );
           }
           const start = input.offset ?? 0;
@@ -1135,6 +1151,7 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
           let total = 0;
           let eof = false;
           while (total < input.maxBytes && !eof) {
+            if (signal.aborted) throw cancelled();
             const answer = await ask(
               channel,
               {
@@ -1146,12 +1163,20 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
               signal,
             );
             const data = decodeData(answer["data"]);
-            pieces.push(data);
+            if (input.onChunk) {
+              if (data.length > 0) await input.onChunk(data);
+            } else {
+              pieces.push(data);
+            }
             total += data.length;
             // An answer without `eof` still ends the file with an empty read.
             eof = answer["eof"] === true || data.length === 0;
           }
-          return { data: Buffer.concat(pieces), offset: start, eof };
+          return {
+            data: input.onChunk ? Buffer.alloc(0) : Buffer.concat(pieces),
+            offset: start,
+            eof,
+          };
         },
         ran,
       ),
@@ -1159,10 +1184,12 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
       tracked(
         outerSignal,
         async (signal, line) => {
-          if (input.data.length > MAX_FILE_BYTES) {
+          if (signal.aborted) throw cancelled();
+          const totalBytes = input.totalBytes ?? input.data.length;
+          if (totalBytes > MAX_FILE_BYTES) {
             throw new MyComputerFailure(
               "too-large",
-              `That is ${input.data.length} bytes; up to ${MAX_FILE_BYTES} bytes (50 MiB) go through at once. Split it or use cloud storage.`,
+              `That is ${totalBytes} bytes; up to ${MAX_FILE_BYTES} bytes (50 MiB) go through at once. Split it or use cloud storage.`,
             );
           }
           const channel = await channelFor(input.computerId);
@@ -1172,7 +1199,7 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
               await record(
                 input.computerId,
                 "write",
-                `${input.path} (${input.data.length} bytes)`,
+                input.summary ?? `${input.path} (${totalBytes} bytes)`,
                 input.threadId,
                 input.trust,
               ),
@@ -1180,7 +1207,17 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
           }
           let sent = 0;
           do {
-            const chunk = input.data.subarray(sent, sent + MAX_DATA_CHUNK_BYTES);
+            if (signal.aborted) throw cancelled();
+            const want = Math.min(MAX_DATA_CHUNK_BYTES, Math.max(0, totalBytes - sent));
+            const chunk = input.nextChunk
+              ? await input.nextChunk(sent, want)
+              : input.data.subarray(sent, sent + MAX_DATA_CHUNK_BYTES);
+            if (sent > 0 && chunk.length === 0) {
+              throw new MyComputerFailure(
+                "remote",
+                `Source file ended early after ${sent} of ${totalBytes} bytes.`,
+              );
+            }
             try {
               await ask(
                 channel,
@@ -1198,13 +1235,13 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
               if (sent > 0 && cause instanceof Error) {
                 throw new MyComputerFailure(
                   cause instanceof MyComputerFailure ? cause.kind : "remote",
-                  `${cause.message} Only ${sent} of ${input.data.length} bytes were written: the file on the computer is incomplete.`,
+                  `${cause.message} Only ${sent} of ${totalBytes} bytes were written: the file on the computer is incomplete.`,
                 );
               }
               throw cause;
             }
             sent += chunk.length;
-          } while (sent < input.data.length);
+          } while (sent < totalBytes);
           return { bytes: sent };
         },
         ran,

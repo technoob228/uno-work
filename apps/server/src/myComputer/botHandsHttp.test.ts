@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -9,8 +17,15 @@ import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter, HttpServer } from "effect/unstable/http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { BOT_HANDS_PATH, botHandsRoute, calledHere, parseBotAsked } from "./botHandsHttp.ts";
+import {
+  BOT_HANDS_FILE_PATH,
+  BOT_HANDS_PATH,
+  botHandsRoute,
+  calledHere,
+  parseBotAsked,
+} from "./botHandsHttp.ts";
 import { botPassesOf } from "./botPass.ts";
+import { MAX_DATA_CHUNK_BYTES } from "./channel.ts";
 import {
   answerTrustCheck,
   base64,
@@ -21,7 +36,7 @@ import {
   type FakeConsole,
   type Frame,
 } from "./fakeConsole.testkit.ts";
-import { createMyComputerCore } from "./myComputerCore.ts";
+import { createMyComputerCore, MAX_FILE_BYTES } from "./myComputerCore.ts";
 import { MyComputerService, myComputerShape, type MyComputerShape } from "./MyComputerService.ts";
 
 let fake: FakeConsole;
@@ -83,6 +98,43 @@ beforeEach(async () => {
       });
     }
     if (frame["op"] === "info") return reply({ type: "result", os: "darwin", home: fakeHome });
+    if (frame["op"] === "stat") {
+      const target = String(frame["path"]);
+      try {
+        const st = statSync(target);
+        const kind = st.isFile() ? "file" : st.isDirectory() ? "dir" : "other";
+        return reply({ type: "result", exists: true, kind, size: st.size });
+      } catch {
+        return reply({ type: "result", exists: false, kind: null, size: 0 });
+      }
+    }
+    if (frame["op"] === "read") {
+      const target = String(frame["path"]);
+      const offset = Number(frame["offset"] ?? 0);
+      const length = Number(frame["length"] ?? MAX_DATA_CHUNK_BYTES);
+      try {
+        const all = readFileSync(target);
+        const slice = all.subarray(offset, offset + length);
+        return reply({
+          type: "result",
+          data: slice.toString("base64"),
+          eof: offset + slice.length >= all.length,
+        });
+      } catch (err) {
+        return reply({ type: "error", code: "not_found", message: String(err) });
+      }
+    }
+    if (frame["op"] === "write") {
+      const target = String(frame["path"]);
+      const chunk = Buffer.from(String(frame["data"] ?? ""), "base64");
+      if (frame["mkdirs"] === true) mkdirSync(path.dirname(target), { recursive: true });
+      if (frame["append"] === true) {
+        writeFileSync(target, Buffer.concat([readFileSync(target), chunk]));
+      } else {
+        writeFileSync(target, chunk);
+      }
+      return reply({ type: "result" });
+    }
     if (frame["op"] === "kill") {
       execs.push(frame);
       return;
@@ -418,5 +470,122 @@ describe("botHandsRoute HTTP", () => {
     }
 
     expect(execs).toEqual([]);
+  });
+
+  it("streams binary files on GET/PUT /bot/file, enforces headers, pass, size limit, and overwrite", async () => {
+    const { pass } = await issuePass();
+    const binary = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]),
+      randomBytes(250_000),
+    ]);
+    const remoteFile = path.join(fakeHome, "projects", "картинка тест.png");
+    writeFileSync(remoteFile, binary);
+
+    // Proxy / browser headers rejected with 404 even with valid Bearer pass
+    const proxied = await fetch(
+      `http://127.0.0.1:${port}${BOT_HANDS_FILE_PATH}?path=${encodeURIComponent("~/projects/картинка тест.png")}`,
+      {
+        headers: { authorization: `Bearer ${pass}`, "x-forwarded-for": "1.2.3.4" },
+      },
+    );
+    expect(proxied.status).toBe(404);
+
+    // Invalid pass rejected with 403
+    const badPass = await fetch(
+      `http://127.0.0.1:${port}${BOT_HANDS_FILE_PATH}?path=${encodeURIComponent("~/projects/картинка тест.png")}`,
+      {
+        headers: { authorization: `Bearer unomac_${"z".repeat(43)}` },
+      },
+    );
+    expect(badPass.status).toBe(403);
+
+    // Valid GET returns exact bytes
+    const got = await fetch(
+      `http://127.0.0.1:${port}${BOT_HANDS_FILE_PATH}?path=${encodeURIComponent("~/projects/картинка тест.png")}`,
+      {
+        headers: { authorization: `Bearer ${pass}` },
+      },
+    );
+    expect(got.status).toBe(200);
+    expect(got.headers.get("content-type")).toBe("application/octet-stream");
+    const gotBytes = Buffer.from(await got.arrayBuffer());
+    expect(gotBytes.equals(binary)).toBe(true);
+
+    // Valid PUT uploads exact bytes
+    const putRes = await fetch(
+      `http://127.0.0.1:${port}${BOT_HANDS_FILE_PATH}?path=${encodeURIComponent("~/projects/копия тест.png")}&force=0`,
+      {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${pass}`,
+          "content-type": "application/octet-stream",
+        },
+        body: binary,
+      },
+    );
+    expect(putRes.status).toBe(200);
+    expect(await putRes.json()).toEqual({
+      state: "done",
+      path: "~/projects/копия тест.png",
+      bytes: binary.length,
+    });
+    expect(readFileSync(path.join(fakeHome, "projects", "копия тест.png")).equals(binary)).toBe(
+      true,
+    );
+
+    // Second PUT without force -> 409; with force=1 -> 200
+    const dup = await fetch(
+      `http://127.0.0.1:${port}${BOT_HANDS_FILE_PATH}?path=${encodeURIComponent("~/projects/копия тест.png")}&force=0`,
+      {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${pass}`,
+          "content-type": "application/octet-stream",
+        },
+        body: Buffer.from("v2"),
+      },
+    );
+    expect(dup.status).toBe(409);
+
+    const forced = await fetch(
+      `http://127.0.0.1:${port}${BOT_HANDS_FILE_PATH}?path=${encodeURIComponent("~/projects/копия тест.png")}&force=1`,
+      {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${pass}`,
+          "content-type": "application/octet-stream",
+        },
+        body: Buffer.alloc(0),
+      },
+    );
+    expect(forced.status).toBe(200);
+    expect(readFileSync(path.join(fakeHome, "projects", "копия тест.png")).length).toBe(0);
+
+    // Declared Content-Length over MAX_FILE_BYTES -> 413 without reading body
+    const overLimit = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: `${BOT_HANDS_FILE_PATH}?path=${encodeURIComponent("~/projects/too-big.bin")}`,
+          method: "PUT",
+          headers: {
+            host: `127.0.0.1:${port}`,
+            connection: "close",
+            authorization: `Bearer ${pass}`,
+            "content-type": "application/octet-stream",
+            "content-length": String(MAX_FILE_BYTES + 1),
+          },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", () => undefined);
+      req.end();
+      setTimeout(() => reject(new Error("timeout")), 3_000).unref();
+    });
+    expect(overLimit).toBe(413);
   });
 });
