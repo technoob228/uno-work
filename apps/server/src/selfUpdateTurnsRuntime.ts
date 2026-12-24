@@ -325,6 +325,13 @@ export function makeSelfUpdateAutoTick(input: {
       }
 
       const background = yield* chatsWithBackgroundTasksNow;
+      // Before the start: the update restarts this daemon.
+      yield* Effect.promise(() =>
+        writeAutoUpdateState(stateDir, {
+          ...decision.nextState,
+          triedAt: new Date(now).toISOString(),
+        }),
+      );
       const outcome = yield* Effect.promise(() =>
         requestSelfUpdateNow({
           stateDir,

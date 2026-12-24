@@ -91,6 +91,8 @@ export function normalizeBaseUrl(value: string | undefined): string | null {
 
 export interface LatestRelease {
   readonly version: string;
+  /** When the console put this release list out (its Last-Modified); null: it didn't say. */
+  readonly releasedAt?: string | null;
   readonly sha256: string;
   readonly tarball: string;
 }
@@ -180,6 +182,8 @@ export interface SelfUpdateStatus {
   readonly canUpdate: boolean;
   readonly currentVersion: string;
   readonly latestVersion: string | null;
+  /** When that release came out; absent when the console didn't say. */
+  readonly latestReleasedAt?: string;
   /** A newer release is out and nothing is being installed right now. */
   readonly available: boolean;
   readonly state: "idle" | "updating" | "done" | "failed";
@@ -250,7 +254,11 @@ export function makeSelfUpdateController(deps: SelfUpdateDeps): SelfUpdateContro
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const body = await response.text();
       if (body.length > LATEST_MAX_BYTES) throw new Error("release list is too large");
-      return parseLatestRelease(body);
+      const release = parseLatestRelease(body);
+      const listedAt = Date.parse(response.headers.get("last-modified") ?? "");
+      return release && Number.isFinite(listedAt)
+        ? { ...release, releasedAt: new Date(listedAt).toISOString() }
+        : release;
     } finally {
       clearTimeout(timer);
     }
@@ -334,6 +342,7 @@ export function makeSelfUpdateController(deps: SelfUpdateDeps): SelfUpdateContro
       ...run,
       supported: true,
       latestVersion,
+      ...(release?.releasedAt ? { latestReleasedAt: release.releasedAt } : {}),
       available: newer && patch.state !== "updating",
       ...patch,
     });

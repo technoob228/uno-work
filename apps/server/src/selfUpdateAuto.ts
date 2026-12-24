@@ -4,15 +4,19 @@
  * Pure decisions and a small state file (`self-update-auto.json` in stateDir)
  * live here; the periodic loop runs from `selfUpdateTurnsRuntime.ts`.
  *
- * A new release waits out a soak window (2 h + a per-computer 0..4 h offset)
- * so a bad release can be pulled and machines do not all update together. Once
- * the soak has passed, the update waits for a quiet moment: nothing at work
+ * A new release waits out a soak window (2 h + a per-computer 0..4 h offset
+ * from its release) so a bad release can be pulled and machines do not all
+ * update together. It counts from the release, not from the first look here: a
+ * computer that is on for half an hour a day would otherwise start over with
+ * every release and never update. Once the soak has passed, the update waits for a quiet moment: nothing at work
  * (agents, their background tasks, commands left running) for 2 min, and the
  * person away for 15 min. An economy computer falls asleep before that, so
  * there the person's silence is a part of its own idle time
  * ({@link personQuietMs}). On machines that are never quiet, background work
- * stops holding it after 24 h, and after 72 h it starts anyway: the snapshot +
- * continuation path (selfUpdateTurns.ts) goes on with what was cut off.
+ * stops holding it after 24 h, and after 72 h it starts while agents work, as
+ * soon as the person is away: the snapshot + continuation path
+ * (selfUpdateTurns.ts) goes on with what was cut off. One version is tried at
+ * most once a day.
  */
 import * as crypto from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -45,6 +49,8 @@ export const AUTO_UPDATE_PERSON_QUIET_MIN_MS = 2 * 60_000;
 export const AUTO_UPDATE_IGNORE_BACKGROUND_AFTER_MS = 24 * 60 * 60_000;
 /** Past soak end: update proceeds anyway and cut-off turns are continued. */
 export const AUTO_UPDATE_FORCE_AFTER_MS = 72 * 60 * 60_000;
+/** An update that came to nothing (no network, a full disk) is not tried again sooner. */
+export const AUTO_UPDATE_RETRY_AFTER_MS = 24 * 60 * 60_000;
 
 const AUTO_STATE_FILE = "self-update-auto.json";
 const DISABLED_VALUES: ReadonlySet<string> = new Set(["0", "off", "false"]);
@@ -52,6 +58,8 @@ const DISABLED_VALUES: ReadonlySet<string> = new Set(["0", "off", "false"]);
 export interface AutoUpdateState {
   readonly version: string;
   readonly firstSeenAt: string;
+  /** When this computer last started updating to it by itself. */
+  readonly triedAt?: string;
 }
 
 export interface AutoUpdateDecisionInput {
@@ -78,6 +86,7 @@ export type AutoUpdateWaitReason =
   | "unavailable"
   | "deferred"
   | "failed-version"
+  | "tried"
   | "soaking"
   | "busy"
   | "settling";
@@ -91,7 +100,7 @@ export type AutoUpdateDecision =
     }
   | {
       readonly action: "start";
-      /** True past the 72-hour ceiling: proceed even if agents are working. */
+      /** True past the 72-hour ceiling: proceed even if agents are working (the person is away). */
       readonly force: boolean;
       readonly nextState: AutoUpdateState;
       readonly nextQuietSince: number | null;
@@ -160,7 +169,7 @@ export function isPersonRecentlyActive(
 export function sameAutoUpdateState(a: AutoUpdateState | null, b: AutoUpdateState | null): boolean {
   if (a === b) return true;
   if (a === null || b === null) return false;
-  return a.version === b.version && a.firstSeenAt === b.firstSeenAt;
+  return a.version === b.version && a.firstSeenAt === b.firstSeenAt && a.triedAt === b.triedAt;
 }
 
 export function decideAutoUpdate(input: AutoUpdateDecisionInput): AutoUpdateDecision {
@@ -194,15 +203,28 @@ export function decideAutoUpdate(input: AutoUpdateDecisionInput): AutoUpdateDeci
     return { action: "wait", reason: "failed-version", nextState, nextQuietSince: null };
   }
 
-  const soakEndMs = Date.parse(nextState.firstSeenAt) + AUTO_UPDATE_MIN_SOAK_MS + staggerMs;
+  const triedAt = Date.parse(nextState.triedAt ?? "");
+  if (Number.isFinite(triedAt) && now - triedAt < AUTO_UPDATE_RETRY_AFTER_MS) {
+    return { action: "wait", reason: "tried", nextState, nextQuietSince: null };
+  }
+
+  const firstSeenMs = Date.parse(nextState.firstSeenAt);
+  const releasedMs = Date.parse(status.latestReleasedAt ?? "");
+  const outSinceMs = Number.isFinite(releasedMs) ? Math.min(releasedMs, firstSeenMs) : firstSeenMs;
+  const soakEndMs = outSinceMs + AUTO_UPDATE_MIN_SOAK_MS + staggerMs;
   if (now < soakEndMs) {
     return { action: "wait", reason: "soaking", nextState, nextQuietSince: null };
   }
 
-  const pastSoakMs = now - soakEndMs;
+  // An old release seen just now (the computer slept for days) hasn't waited here yet.
+  const pastSoakMs = now - Math.max(soakEndMs, firstSeenMs);
+  const quietMs = personQuietMs(input.idleSleepMs);
   const workingTurns = workingTurnsOf(threads);
   if (pastSoakMs >= AUTO_UPDATE_FORCE_AFTER_MS) {
-    return { action: "start", force: true, nextState, nextQuietSince: null, workingTurns };
+    const personAway = input.personSeenAt === null || now - input.personSeenAt >= quietMs;
+    return personAway
+      ? { action: "start", force: true, nextState, nextQuietSince: null, workingTurns }
+      : { action: "wait", reason: "settling", nextState, nextQuietSince: null };
   }
 
   const ignoreBackground = pastSoakMs >= AUTO_UPDATE_IGNORE_BACKGROUND_AFTER_MS;
@@ -217,7 +239,7 @@ export function decideAutoUpdate(input: AutoUpdateDecisionInput): AutoUpdateDeci
   const nextQuietSince = quietSince ?? now;
   if (
     now - nextQuietSince < AUTO_UPDATE_QUIET_MS ||
-    isPersonRecentlyActive(threads, input.personSeenAt, personQuietMs(input.idleSleepMs), now)
+    isPersonRecentlyActive(threads, input.personSeenAt, quietMs, now)
   ) {
     return { action: "wait", reason: "settling", nextState, nextQuietSince };
   }
@@ -253,8 +275,9 @@ export async function readAutoUpdateState(stateDir: string): Promise<AutoUpdateS
   const raw = await readJson(join(stateDir, AUTO_STATE_FILE));
   const version = text(raw?.["version"]);
   const firstSeenAt = text(raw?.["firstSeenAt"]);
+  const triedAt = text(raw?.["triedAt"]);
   if (!version || !firstSeenAt || !Number.isFinite(Date.parse(firstSeenAt))) return null;
-  return { version, firstSeenAt };
+  return { version, firstSeenAt, ...(triedAt ? { triedAt } : {}) };
 }
 
 export function writeAutoUpdateState(stateDir: string, state: AutoUpdateState): Promise<void> {

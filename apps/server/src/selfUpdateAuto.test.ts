@@ -17,6 +17,7 @@ import {
   AUTO_UPDATE_PERSON_QUIET_MIN_MS,
   AUTO_UPDATE_PERSON_QUIET_MS,
   AUTO_UPDATE_QUIET_MS,
+  AUTO_UPDATE_RETRY_AFTER_MS,
   SELF_UPDATE_AUTO_ENV,
   autoUpdateStaggerMs,
   clearAutoUpdateState,
@@ -221,6 +222,80 @@ describe("decideAutoUpdate", () => {
         now: readyAt,
       }),
     ).toMatchObject({ action: "start", force: false });
+  });
+
+  it("counts the soak from the release: a computer that is rarely on doesn't start over", () => {
+    const status = makeStatus({ latestReleasedAt: iso(T0 - 12 * 60 * 60_000) });
+    // Seen for the first time now, half a day after it came out.
+    expect(decide({ status, state: null, staggerMs, now: T0 })).toMatchObject({
+      action: "wait",
+      reason: "settling",
+      nextState: { version: "0.0.164", firstSeenAt: iso(T0) },
+    });
+    expect(
+      decide({ status, staggerMs, quietSince: T0, now: T0 + AUTO_UPDATE_QUIET_MS }),
+    ).toMatchObject({ action: "start", force: false });
+    // A clock ahead of ours doesn't make it wait longer than our own first look.
+    expect(
+      decide({
+        status: makeStatus({ latestReleasedAt: iso(T0 + 60 * 60_000) }),
+        staggerMs,
+        now: soakEnd,
+      }),
+    ).toMatchObject({ reason: "settling" });
+  });
+
+  it("an old release seen just now doesn't cut agents off at once", () => {
+    const busy = makeView("t1", { session: { status: "running", activeTurnId: "turn-1" } });
+    expect(
+      decide({
+        status: makeStatus({ latestReleasedAt: iso(T0 - 30 * 24 * 60 * 60_000) }),
+        state: null,
+        staggerMs,
+        threads: [busy],
+        now: T0,
+      }),
+    ).toMatchObject({ action: "wait", reason: "busy" });
+  });
+
+  it("past the 72-hour ceiling still waits until the person is away", () => {
+    const forceAt = soakEnd + AUTO_UPDATE_FORCE_AFTER_MS;
+    const busy = makeView("t1", { session: { status: "running", activeTurnId: "turn-1" } });
+    expect(
+      decide({ staggerMs, threads: [busy], personSeenAt: forceAt - 60_000, now: forceAt }),
+    ).toMatchObject({ action: "wait", reason: "settling" });
+    expect(
+      decide({
+        staggerMs,
+        threads: [busy],
+        personSeenAt: forceAt - AUTO_UPDATE_PERSON_QUIET_MS,
+        now: forceAt,
+      }),
+    ).toMatchObject({ action: "start", force: true });
+  });
+
+  it("tries one version at most once a day", () => {
+    const triedAt = soakEnd;
+    const state = { version: "0.0.164", firstSeenAt: iso(T0), triedAt: iso(triedAt) };
+    // It failed before it knew the version (no network): nothing else would hold it back.
+    const status = makeStatus({ state: "failed", toVersion: null });
+    const at = (now: number) => decide({ status, state, staggerMs, quietSince: soakEnd, now });
+    expect(at(triedAt + AUTO_UPDATE_RETRY_AFTER_MS - 1)).toMatchObject({
+      action: "wait",
+      reason: "tried",
+      nextState: state,
+    });
+    expect(at(triedAt + AUTO_UPDATE_RETRY_AFTER_MS)).toMatchObject({ action: "start" });
+    // A newer release is its own try.
+    expect(
+      decide({
+        status: makeStatus({ latestVersion: "0.0.165", latestReleasedAt: iso(T0) }),
+        state,
+        staggerMs,
+        quietSince: soakEnd,
+        now: triedAt + 60_000,
+      }),
+    ).toMatchObject({ nextState: { version: "0.0.165" }, reason: "settling" });
   });
 
   it("waits when an agent is working and resets the quiet streak", () => {
@@ -525,6 +600,10 @@ effectIt.effect(
       assert.isTrue(existsSync(paths.requestFile));
       assert.isFalse(existsSync(join(stateDir, "self-update-intent.json")));
       assert.deepStrictEqual((yield* Effect.promise(() => readTurnsSnapshot(stateDir)))?.turns, []);
+      assert.strictEqual(
+        (yield* Effect.promise(() => readAutoUpdateState(stateDir)))?.triedAt,
+        iso(nowRef.value),
+      );
     }).pipe(provideThreads(() => []));
   },
 );

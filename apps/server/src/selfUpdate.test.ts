@@ -89,6 +89,24 @@ describe("parseLatestRelease", () => {
   });
 });
 
+describe("when the release came out", () => {
+  it("is the time of the console's release list; absent when it doesn't say", async () => {
+    const { paths } = dirs();
+    const status = (headers: Record<string, string>) =>
+      makeSelfUpdateController({
+        paths,
+        currentVersion: "0.0.111",
+        fetchImpl: (async () =>
+          new Response(SUMS, { status: 200, headers })) as unknown as typeof fetch,
+      }).status({ canUpdate: true });
+    expect(
+      (await status({ "last-modified": "Wed, 23 Dec 2026 23:45:04 GMT" })).latestReleasedAt,
+    ).toBe("2026-12-23T23:45:04.000Z");
+    expect(await status({})).not.toHaveProperty("latestReleasedAt");
+    expect(await status({ "last-modified": "soon" })).not.toHaveProperty("latestReleasedAt");
+  });
+});
+
 describe("normalizeBaseUrl", () => {
   it("https anywhere, plain http only on loopback, no credentials or query", () => {
     expect(normalizeBaseUrl("https://console.uno.place/cli/work/")).toBe(
