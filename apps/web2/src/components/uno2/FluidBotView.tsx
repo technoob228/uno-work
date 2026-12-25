@@ -74,10 +74,10 @@ import { registerChatResend } from "../../uno2/resendUnsentMessages";
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
-import { useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
+import { parseTaskReportTabId, useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
 import { drawnNow } from "../../uno2/botSketches";
 import { findTaskGroup, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
-import { workFaceState } from "../../uno2/taskLine.logic";
+import { tasksOnScreen, workFaceState } from "../../uno2/taskLine.logic";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import {
   getSharedFluidBotsClient,
@@ -1295,7 +1295,12 @@ export function FluidBotView(props: {
   useCaptureLater(ready ? botId : null, streamQuery.data?.messages);
   // Tasks keep the task that was open in them: then its page is on screen, not the list.
   const tasksOpen = reviewOpen || (panel.open && !panel.activeTab);
-  const shownInPanel = tasksOpen ? (reviewedTask ?? keptTask ?? "list") : null;
+  const tabId = panel.open ? panel.activeTab?.id : undefined;
+  const shownInPanel = tasksOnScreen(
+    botId,
+    tasksOpen ? (reviewedTask ?? keptTask ?? "list") : null,
+    tabId ? parseTaskReportTabId(tabId) : null,
+  );
   const taskLine = useTaskLine({
     botId: botId ?? "",
     now: taskSections.now,

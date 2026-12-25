@@ -69,20 +69,33 @@ export function untoldResults(
     .map(({ group }) => group);
 }
 
-/** What the panel shows: the whole list, one task's page, or nothing about tasks. */
-export type TasksOnScreen = "list" | { readonly taskId: string } | null;
+/** What the panel shows: the whole list, one task's page or its report, or nothing about tasks. */
+export type TasksOnScreen = "list" | { readonly taskId: string; readonly report?: boolean } | null;
 
-/** The news the person is looking at. A page opened on an earlier try shows the newest one. */
+/** A report open beside Tasks says what came of its task, as a page in Tasks does. */
+export function tasksOnScreen(
+  botId: string | null,
+  tasks: TasksOnScreen,
+  report: { readonly botId: string; readonly taskId: string } | null,
+): TasksOnScreen {
+  if (tasks) return tasks;
+  return report && report.botId === botId ? { taskId: report.taskId, report: true } : null;
+}
+
+/**
+ * The news the person is looking at. A page opened on an earlier try shows the
+ * newest one; a report is of its own try only.
+ */
 export function newsOnScreen(
   news: readonly TaskAppGroup[],
   shown: TasksOnScreen,
 ): readonly string[] {
   if (!shown) return [];
   return news
-    .filter(
-      ({ task, attempts, parts }) =>
-        shown === "list" || [task, ...attempts, ...parts].some(({ id }) => id === shown.taskId),
-    )
+    .filter(({ task, attempts, parts }) => {
+      if (shown === "list" || task.id === shown.taskId) return true;
+      return !shown.report && [...attempts, ...parts].some(({ id }) => id === shown.taskId);
+    })
     .map(({ task }) => task.id);
 }
 

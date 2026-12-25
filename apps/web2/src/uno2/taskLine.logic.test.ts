@@ -8,6 +8,7 @@ import {
   newsOnScreen,
   readSeen,
   rememberSeen,
+  tasksOnScreen,
   untoldResults,
   workFaceState,
 } from "./taskLine.logic";
@@ -204,6 +205,22 @@ describe("freshFailures", () => {
     expect(newsOnScreen(failures, "list")).toHaveLength(2);
     expect(newsOnScreen(failures, { taskId: "first" })).toEqual(["third"]);
     expect(newsOnScreen(failures, { taskId: "other" })).toEqual(["other"]);
+  });
+
+  it("counts the report open in the panel: of this bot, and of this very try", () => {
+    const report = { botId: "scout", taskId: "page" };
+    const results = rows(ready("page"), ready("other"));
+    expect(newsOnScreen(results, tasksOnScreen("scout", null, report))).toEqual(["page"]);
+    expect(tasksOnScreen("scout", "list", report)).toBe("list");
+    expect(tasksOnScreen("scout", null, { ...report, botId: "rye" })).toBeNull();
+    expect(tasksOnScreen("scout", null, null)).toBeNull();
+    // The person reads why the first try fell: that the second one fell too is still news.
+    const tries = rows(
+      task("second", "failed", { retry_of: "first", created_at: "2026-12-22T09:10:00Z" }),
+      task("first", "failed"),
+    );
+    expect(newsOnScreen(tries, { taskId: "first", report: true })).toEqual([]);
+    expect(newsOnScreen(tries, { taskId: "second", report: true })).toEqual(["second"]);
   });
 
   it("remembers what was seen, per bot, and forgets what runs again", () => {
