@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { actionShownOf, isLongText, linkOfRow } from "./actionShown";
+import { actionShownOf, allowsAction, isLongText, linkOfRow, showsOfQuestion } from "./actionShown";
+import type { BotMessage } from "./types";
 
 const shows = {
   ask: "Send this email?",
@@ -40,4 +41,36 @@ it("makes a link only of a file or a page", () => {
   expect(linkOfRow("https://drive.google.com/open?id=1")).toBe("https://drive.google.com/open?id=1");
   expect(linkOfRow("https://drive.google.com.evil.example/x")).toBeNull();
   expect(linkOfRow("see https://www.notion.so/1")).toBeNull();
+});
+
+it("folds sooner in the panel", () => {
+  const letter = "Hi Anna,\n\nMonday at 12:00 works.\n\nBest,\nMark";
+  expect([isLongText(letter), isLongText(letter, true)]).toEqual([false, true]);
+});
+
+describe("showsOfQuestion: the parts of a task's question, from its card in the chat", () => {
+  const question = "Send this email?\nTo: anna@kim.example";
+  const said = (...cards: object[]) => ({ cards }) as unknown as Pick<BotMessage, "cards">;
+  const card = { kind: "choice", id: "card_1", question, options: [], meta: { shows } };
+
+  it("by its number, shown again or not", () => {
+    expect(showsOfQuestion([said(card), said()], "card_1", question)).toEqual(shows);
+    const { meta: _meta, ...bare } = card;
+    const again = { ...bare, id: "card_9", question_id: "card_1", shows };
+    expect(showsOfQuestion([said(again)], "card_1", question)).toEqual(shows);
+  });
+
+  it("nothing for another question, other words or a card without parts", () => {
+    expect(showsOfQuestion([said(card)], "card_2", question)).toBeNull();
+    expect(showsOfQuestion([said(card)], "card_1", `${question}, bob@x.example`)).toBeNull();
+    expect(showsOfQuestion([said({ ...card, meta: {} })], "card_1", question)).toBeNull();
+    expect(showsOfQuestion([], "card_1", question)).toBeNull();
+  });
+});
+
+it("knows the button that lets a service do it, numbered too", () => {
+  const button = (value: string) => [{ label: "Allow once", value }];
+  expect(allowsAction(button("approve_connector_action@card_1"))).toBe(true);
+  expect(allowsAction(button("yes@card_1"))).toBe(false);
+  expect(allowsAction([{ label: "Allow once" }])).toBe(false);
 });

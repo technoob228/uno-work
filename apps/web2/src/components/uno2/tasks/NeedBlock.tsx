@@ -6,12 +6,17 @@
  * @module components/uno2/tasks/NeedBlock
  */
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, MessageSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
+import { allowsAction, showsOfQuestion } from "../../../uno2/actionShown";
 import { knownAs, singleGroup, type TaskAppGroup } from "../../../uno2/taskApp.logic";
 import type { NeedRow } from "../../../uno2/taskBoard.logic";
 import { questionOfOptions } from "../../../uno2/questionNumber";
 import { directionOf, type Need, type NeedStep } from "../../../uno2/taskWork.logic";
+import type { BotActionShown, BotStreamResponse } from "../../../uno2/types";
+import { uno2QueryKeys } from "../../../uno2/useUno2Data";
+import { ActionShown } from "../ActionShown";
 import { ChoiceOptions, choiceAnswer, pressedAmong } from "../BotCards";
 import { BotMonogram, PrimaryButton, QuietButton, TextAction } from "../uno2Layout";
 import { useTaskPageActions } from "../useTaskApp";
@@ -89,6 +94,7 @@ function AnswerStep(props: {
           options={options}
           selected={pressedAmong(options, picked?.to === asked ? picked.answer : null)}
           busy={actions.busy}
+          noAdvice={allowsAction(options)}
           testId={`need-options-${group.task.id}`}
           onChoose={(option) => {
             const answer = choiceAnswer(option);
@@ -179,6 +185,23 @@ function WaitingTasks(props: {
   );
 }
 
+/**
+ * What a service will do on Allow, in parts: from the question's card in the
+ * bot's chat, already read (no fetch of its own). Null: it is told in words.
+ */
+function useActionShows(botId: string, need: Need): BotActionShown | null {
+  const cache = useQueryClient();
+  // Looked at past `useQuery`: a reader that can't fetch would stop the chat's own refresh.
+  const messages = useSyncExternalStore(
+    useCallback((changed) => cache.getQueryCache().subscribe(changed), [cache]),
+    () => cache.getQueryData<BotStreamResponse>(uno2QueryKeys.botStream(botId))?.messages,
+    () => undefined,
+  );
+  const { allows, step } = need;
+  if (!allows || !messages || step.type !== "answer" || !step.questionId) return null;
+  return showsOfQuestion(messages, step.questionId, allows.question);
+}
+
 export function NeedBlock(props: {
   readonly row: NeedRow;
   /** Where it stands: `list` names its tasks, `card` is one of them. */
@@ -192,6 +215,8 @@ export function NeedBlock(props: {
   const { bot, need, tasks } = props.row;
   const { step } = need;
   const inCard = props.place === "card";
+  const shows = useActionShows(bot.id, need);
+  const detail = shows ? need.allows?.about : need.detail;
   const choice = step.type === "answer" && step.options.length > 0;
   const { group, task } = tasks[0]!;
   // Words begun before are in sight again with their box; the cursor goes there only when asked.
@@ -216,14 +241,15 @@ export function NeedBlock(props: {
           <p className="text-[0.8125rem] leading-snug font-medium break-words text-foreground">
             {need.text}
           </p>
-          {need.detail ? (
+          {detail ? (
             <p
               className="mt-1 text-xs leading-relaxed break-words whitespace-pre-line text-muted-foreground"
               data-testid="need-detail"
             >
-              {need.detail}
+              {detail}
             </p>
           ) : null}
+          {shows ? <ActionShown shows={shows} tight /> : null}
         </div>
         {step.type === "none" ? null : (
           <div className="flex flex-wrap items-center gap-2">

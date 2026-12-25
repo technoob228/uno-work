@@ -17,12 +17,13 @@ function OutgoingText(props: {
   readonly name: string;
   readonly text: string;
   readonly lang: "ru" | "en";
+  readonly tight: boolean;
 }) {
   const { name, text } = props;
   const [open, setOpen] = useState(false);
   const id = useId();
   const words = ACTION_TEXT[props.lang];
-  const folded = isLongText(text) && !open;
+  const long = isLongText(text, props.tight);
   return (
     <div className="mt-3">
       <p className="text-xs text-muted-foreground">{name}</p>
@@ -31,14 +32,16 @@ function OutgoingText(props: {
           id={id}
           className={cn(
             "whitespace-pre-wrap text-[0.8125rem] leading-relaxed text-foreground [overflow-wrap:anywhere]",
-            folded &&
-              "max-h-44 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]",
+            long &&
+              !open &&
+              "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]",
+            long && !open && (props.tight ? "max-h-22" : "max-h-44"),
           )}
           data-testid="action-text"
         >
           {text}
         </p>
-        {isLongText(text) ? (
+        {long ? (
           <TextAction
             className="mt-2 text-foreground hover:text-primary"
             aria-expanded={open}
@@ -54,7 +57,11 @@ function OutgoingText(props: {
   );
 }
 
-export function ActionShown(props: { readonly shows: BotActionShown }) {
+export function ActionShown(props: {
+  readonly shows: BotActionShown;
+  /** In the panel: a text is folded sooner, so that the buttons are in sight. */
+  readonly tight?: boolean;
+}) {
   const { shows } = props;
   const lang = shows.lang ?? "en";
   return (
@@ -87,7 +94,13 @@ export function ActionShown(props: { readonly shows: BotActionShown }) {
       </dl>
       {withContentKeys(shows.texts ?? [], ([name, text]) => `${name}|${text}`).map(
         ({ key, item: [name, text] }) => (
-          <OutgoingText key={key} name={name} text={text} lang={lang} />
+          <OutgoingText
+            key={key}
+            name={name}
+            text={text}
+            lang={lang}
+            tight={props.tight === true}
+          />
         ),
       )}
     </div>

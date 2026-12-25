@@ -554,6 +554,81 @@ describe("what needs the person", () => {
     expect(sent.map(({ body }) => body)).toEqual([{ text: "Warm", question_id: "card_7" }]);
   });
 
+  describe("a letter to allow", () => {
+    const TEXT = `${"A line of the letter.\n".repeat(140)}The end of it.`;
+    const FIELDS = ["To: anna@kim.example", "Subject: Monday", "In reply to: “Call” from Anna Kim"];
+    const question = `Send this email?\n${FIELDS.join("\n")}\n\nMessage:\n${TEXT}`;
+    const options = [
+      {
+        label: "Allow once",
+        description: "Good for 30 minutes",
+        value: "approve_connector_action@card_1",
+        recommended: true,
+      },
+      { label: "Decline", value: "deny_connector_action@card_1" },
+    ];
+    const shows = {
+      ask: "Send this email?",
+      kind: "mail" as const,
+      lang: "en" as const,
+      rows: FIELDS.map((field) => field.split(": ") as [string, string]),
+      texts: [["Message", TEXT]] as [string, string][],
+    };
+    const card = (meta: object): BotMessage =>
+      said(2, { cards: [{ kind: "choice", id: "card_1", question, options, meta }] });
+    beforeEach(() => {
+      tasks = [
+        task("letter", {
+          status: "waiting_user",
+          waiting_question: question,
+          waiting_options: options,
+          question_id: "card_1",
+          needs_you: {
+            id: "card_1",
+            kind: "answer",
+            text: "Send this email?",
+            detail: question.slice("Send this email?\n".length),
+            since: AT,
+            action: { type: "answer", question_id: "card_1", options },
+          },
+        }),
+      ];
+    });
+
+    it("is drawn as in the chat, its buttons in sight, and pressed as before", async () => {
+      messages = [card({ kind: "connector_approval", shows })];
+      await openPanel();
+      await byId("tasks-needs-you").getByRole("button", { name: "Task letter" }).click();
+      await expect.element(byId("task-page")).toBeVisible();
+      const needs = byId("task-needs");
+      await expect.element(needs.getByTestId("action-shown")).toBeVisible();
+      await expect.element(needs).toHaveTextContent("The end of it.");
+      expect(needs.element().textContent).not.toContain("Recommended");
+      const inSight = (name: string) => {
+        const { bottom } = needs.getByRole("button", { name }).element().getBoundingClientRect();
+        return bottom < shown("task-feedback")!.getBoundingClientRect().top;
+      };
+      expect([inSight("Allow once"), inSight("Decline")]).toEqual([true, true]);
+      await needs.getByTestId("action-text-toggle").click();
+      await expect
+        .element(needs.getByTestId("action-text-toggle"))
+        .toHaveAttribute("aria-expanded", "true");
+      await needs.getByRole("button", { name: "Allow once" }).click();
+      await expect
+        .poll(() => sent.map(({ body }) => body))
+        .toEqual([{ text: "approve_connector_action@card_1" }]);
+    });
+
+    it("is read in words, whole, when the chat has no parts of it", async () => {
+      messages = [card({ kind: "connector_approval" })];
+      await openPanel();
+      const needs = byId("tasks-needs-you");
+      await expect.element(needs.getByTestId("need-detail")).toHaveTextContent("The end of it.");
+      expect(needs.element().querySelector('[data-testid="action-shown"]')).toBeNull();
+      expect(needs.element().textContent).not.toContain("Recommended");
+    });
+  });
+
   it("the next question of an older service is not answered by the button of the last one", async () => {
     const options = [{ label: "Yes" }, { label: "No" }];
     const asks = (waiting_question: string) =>
