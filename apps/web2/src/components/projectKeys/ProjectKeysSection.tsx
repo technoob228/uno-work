@@ -154,7 +154,7 @@ export function ProjectKeysSection(props: {
           className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs"
           data-testid="project-keys-new"
         >
-          <span className="min-w-0 flex-1 text-foreground">
+          <span className="min-w-48 flex-1 text-foreground">
             {newKeysLabel(fresh.length)}
             {fresh.length <= 3 ? (
               <>
@@ -219,7 +219,7 @@ export function ProjectKeysSection(props: {
                 </div>
                 {asked ? (
                   <RowNote testId={`project-key-left-${secret.name}`}>
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-48 flex-1">
                       {asked === "cloud"
                         ? "Take it out of the cloud? It stays in .env here. Computers that already got it keep their copy."
                         : secret.inVault
