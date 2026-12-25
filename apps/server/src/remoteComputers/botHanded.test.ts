@@ -659,7 +659,11 @@ describe("X5 · Reverse channel makeBotHandedHost invariants", () => {
 
     const back = setupHost();
     await Effect.runPromise(
-      back.host.reply(THREAD_ID, { bot_id: BOT_ID, action: "release", reason: "They asked for it" }),
+      back.host.reply(THREAD_ID, {
+        bot_id: BOT_ID,
+        action: "release",
+        reason: "They asked for it",
+      }),
     );
     expect(back.dispatched.map((one) => one.command.type)).toEqual(["thread.handler.set"]);
   });
