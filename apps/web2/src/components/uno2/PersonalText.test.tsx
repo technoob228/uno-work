@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 
 const { UserMessageBubble } = await import("./BotUserMessage");
-const { MessageItem } = await import("./FluidBotView");
+const { MessageItem } = await import("./BotMessageItem");
 const { SummonReplyPane } = await import("./SummonReplyPane");
 const { ChatDockMessages } = await import("../chat/FullscreenChatDock");
 
@@ -50,11 +50,10 @@ describe("words from the person's computer", () => {
     const html = renderToStaticMarkup(
       <MessageItem
         message={message("bot")}
+        kind="bot"
+        words="Личный ответ"
+        actions={{ onChoose: later, onSendPrompt: later, onOpenDoc: noop, onOpenTask: noop }}
         taskById={new Map()}
-        chatTasks={{ groupOf: () => null, lastMessageOf: new Map(), onOpen: noop }}
-        onChoose={later}
-        onSendPrompt={later as never}
-        onOpenDoc={noop}
         openDocId={null}
         botId="b"
       />,
@@ -129,11 +128,10 @@ describe("words from the person's computer", () => {
     const chatHtml = renderToStaticMarkup(
       <MessageItem
         message={withReport}
+        kind="bot"
+        words="Личный ответ"
+        actions={{ onChoose: later, onSendPrompt: later, onOpenDoc: noop, onOpenTask: noop }}
         taskById={new Map()}
-        chatTasks={{ groupOf: () => null, lastMessageOf: new Map(), onOpen: noop }}
-        onChoose={later}
-        onSendPrompt={later as never}
-        onOpenDoc={noop}
         openDocId={null}
         botId="b"
       />,

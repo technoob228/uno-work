@@ -7,6 +7,7 @@
  *
  * @module uno2/taskApp.logic
  */
+import { taskNeed, taskWait } from "./botTaskSignals";
 import { sanitizeHumanTaskText } from "./humanTasksApi";
 import type { BotProfile, BotTask } from "./types";
 
@@ -251,10 +252,10 @@ export function taskOutcome(task: BotTask): TaskOutcome {
   });
   switch (task.status) {
     case "waiting_user":
-      return outcome("waiting", task.needs_you?.text.trim() || meaningfulText(task.waiting_question));
+      return outcome("waiting", taskNeed(task)?.text || meaningfulText(task.waiting_question));
     case "queued":
     case "running":
-      return outcome("working", task.waiting?.text.trim() || workingStep(task));
+      return outcome("working", taskWait(task)?.text || workingStep(task));
     case "failed":
       return outcome("failed", failureReason(task));
     case "done": {

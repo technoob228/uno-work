@@ -4,6 +4,9 @@
  *
  * - `html` — a self-contained page in the sandboxed frame; what it sends goes
  *   to this bot. Expand opens it full screen.
+ * - `sketch` — a diagram or a table of figures. In the chat a drawing with a
+ *   `card_key` (this one or a page) stands in one place and is redrawn there
+ *   (`BotSketchStage`).
  * - `form` — a few fields and Submit; the answers go to the bot as one message
  *   and the card turns into a calm summary.
  * - `board` — columns of small cards (Ready / In progress / Next).
@@ -15,7 +18,6 @@
  *
  * @module components/uno2/BotDynamicBlocks
  */
-import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   CheckIcon,
@@ -33,6 +35,7 @@ import { type FormEvent, type ReactNode, useCallback, useMemo, useRef, useState 
 
 import { cn } from "../../lib/utils";
 import { isBotArtifactImagePath } from "../../uno2/botArtifactImage";
+import { sketchKey } from "../../uno2/botSketches";
 import { cardBlockRef, earlierCardBlockIds } from "../../uno2/cardVersions";
 import { safeImageSrc } from "../../uno2/botMarkdown";
 import type {
@@ -56,18 +59,11 @@ import { HtmlRenderDocument } from "../chat/HtmlRenderDocument";
 import { BotArtifactImage, BotImagePreview } from "./BotArtifactImage";
 import type { BotPromptSender } from "./BotCards";
 import { withContentKeys } from "./BotMessageContent";
+import { botPageDocument, clampHtmlBlockHeight } from "./botPage";
+import { BotSketchPlace, useHasSketchStage } from "./BotSketchStage";
 import { PrimaryButton } from "./uno2Layout";
 
-export const HTML_BLOCK_MIN_HEIGHT = 120;
-export const HTML_BLOCK_MAX_HEIGHT = 560;
-const HTML_BLOCK_DEFAULT_HEIGHT = 260;
-
-/** The frame's height: what the page asks for, within calm bounds. */
-export function clampHtmlBlockHeight(height: number | undefined): number {
-  const wanted =
-    height !== undefined && Number.isFinite(height) ? height : HTML_BLOCK_DEFAULT_HEIGHT;
-  return Math.round(Math.min(HTML_BLOCK_MAX_HEIGHT, Math.max(HTML_BLOCK_MIN_HEIGHT, wanted)));
-}
+export { clampHtmlBlockHeight, HTML_BLOCK_MAX_HEIGHT, HTML_BLOCK_MIN_HEIGHT } from "./botPage";
 
 const QUIET_ACTION =
   "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&_svg]:size-3.5";
@@ -83,21 +79,13 @@ function OpenInPanelLabel() {
 
 // ── html ─────────────────────────────────────────────────────────────────────
 
-/** Wrap raw bot HTML with Uno Work's sandbox bootstrap so theme CSS vars, dark mode, auto-height and `uno.send` work. */
-function prepareBotHtmlDocument(rawHtml: string): string {
-  const html = rawHtml.trim();
-  if (!html) return rawHtml;
-  if (html.includes('<style id="t3-theme">')) return html;
-  return injectHtmlRenderBootstrap(html);
-}
-
 function HtmlBlockView(props: {
   readonly block: BotHtmlBlock;
   readonly onSendPrompt?: BotPromptSender | undefined;
   readonly onOpenDoc?: ((docId: string) => void) | undefined;
 }) {
   const { block, onSendPrompt } = props;
-  const styledHtml = prepareBotHtmlDocument(block.html);
+  const styledHtml = botPageDocument(block.html);
   const [height, setHeight] = useState(() => clampHtmlBlockHeight(block.height));
   const [expanded, setExpanded] = useState(false);
   const [sending, setSending] = useState(false);
@@ -739,13 +727,30 @@ export function BotDynamicBlocks(props: {
 }) {
   const earlierAll = useEarlierCardBlocks(props.botId);
   const messageId = props.messageId;
+  const staged = useHasSketchStage() && messageId !== undefined;
   // Without its message a block can't be placed: it stays as it is.
   const isEarlier = (blockId: string) =>
     messageId !== undefined && earlierAll.has(cardBlockRef(messageId, blockId));
   if (props.blocks.length === 0) return null;
   return (
     <div className="mt-4 flex flex-col gap-3" data-testid="bot-blocks">
-      {props.blocks.map((block) => {
+      {props.blocks.map((block, index) => {
+        const drawing = sketchKey(block, messageId ?? "");
+        if (drawing !== null && (staged || block.kind !== "html")) {
+          // Two versions in one answer are still one drawing.
+          const again = props.blocks
+            .slice(index + 1)
+            .some((later) => sketchKey(later, messageId ?? "") === drawing);
+          return again ? null : (
+            <BotSketchPlace
+              key={block.id}
+              block={block}
+              messageId={messageId ?? ""}
+              onSendPrompt={props.onSendPrompt}
+              onOpenDoc={props.onOpenDoc}
+            />
+          );
+        }
         switch (block.kind) {
           case "html": {
             const view = (

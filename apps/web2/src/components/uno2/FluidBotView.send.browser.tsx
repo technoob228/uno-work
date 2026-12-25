@@ -1,6 +1,6 @@
 import "../../index.css";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
@@ -135,7 +135,84 @@ describe("a sent message", () => {
     expect(answer.element().getBoundingClientRect().top).toBe(before.top);
   });
 
-  it("finished tasks put their cards at the end and the end stays in view", async () => {
+  it("the answer comes where the bot's face already stands, and nothing moves when it lands", async () => {
+    const said = (seq: number, sender: BotMessage["sender"], text: string) =>
+      ({ id: `m${seq}`, seq, sender, text, created_at: "2026-12-22T01:00:00Z" }) as BotMessage;
+    let talk = [said(1, "bot", "A long answer")];
+    getStream.mockImplementation(async () => ({ messages: talk, active_tasks: [] }));
+    let write = (_: string) => {};
+    let finish = () => {};
+    sendMessage.mockImplementationOnce(
+      (_bot, input, options) =>
+        new Promise((resolve) => {
+          write = (words) => options?.onDelta?.(1, words);
+          finish = () => {
+            talk = [...talk, said(2, "user", input.text), said(3, "bot", "Sent to all of them.")];
+            resolve({ user_message: talk[1], reply: talk[2] } as never);
+          };
+        }),
+    );
+    const screen = await open();
+    await expect.element(screen.getByText("A long answer")).toBeVisible();
+    await userEvent.type(screen.getByTestId("bot-message-input"), "send the letter{Enter}");
+    const live = screen.getByTestId("bot-live-reply");
+    const face = live.getByTestId("bot-face");
+    const topOf = (element: Element) => element.getBoundingClientRect().top;
+    await expect.element(face).toHaveAttribute("data-state", "thinking");
+    const stood = topOf(face.element());
+
+    write("Sent to ");
+    await expect.element(face).toHaveAttribute("data-state", "writing");
+    expect(topOf(face.element())).toBe(stood);
+    const words = topOf(live.getByText("Sent to").element());
+
+    finish();
+    await expect.element(live).not.toBeInTheDocument();
+    const answer = screen.getByTestId("bot-message-m3");
+    await expect.element(answer.getByTestId("bot-face")).toHaveAttribute("data-state", "rest");
+    expect(topOf(answer.getByTestId("bot-face").element())).toBe(stood);
+    expect(topOf(answer.getByText("Sent to all of them.").element())).toBe(words);
+  });
+
+  it("a button pressed with no network says it has not gone out, and goes out once with the network", async () => {
+    const question: BotMessage = {
+      id: "m1",
+      seq: 1,
+      sender: "bot",
+      text: "Two ways to go.",
+      created_at: "2026-12-22T01:00:00Z",
+      cards: [
+        {
+          kind: "choice",
+          id: "way",
+          question: "Which way?",
+          options: [{ label: "Short", value: "short" }, { label: "Long" }],
+        },
+      ],
+    };
+    getStream.mockImplementation(async () => ({ messages: [question], active_tasks: [] }));
+    const screen = await open();
+    const short = screen.getByRole("button", { name: "Short" });
+    await expect.element(short).toBeVisible();
+    onlineManager.setOnline(false);
+    try {
+      await short.click();
+      await expect
+        .element(screen.getByTestId("bot-quiet-line"))
+        .toHaveTextContent("Not sent yet. Goes out when you're online.");
+      expect(screen.getByTestId("bot-thinking-indicator").elements()).toHaveLength(0);
+      expect(screen.getByTestId("bot-live-reply").elements()).toHaveLength(0);
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+    await expect.element(screen.getByTestId("bot-waits-for-network")).not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("bot-thinking-indicator")).toBeVisible();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({ text: "short", card_id: "way" });
+  });
+
+  it("finished tasks leave the conversation alone, the line under the box tells, the end stays in view", async () => {
     const at = "2026-12-22T01:00:00Z";
     const said = (seq: number, text: string, more = {}) =>
       ({ id: `m${seq}`, seq, sender: "bot", text, created_at: at, ...more }) as BotMessage;
@@ -148,11 +225,11 @@ describe("a sent message", () => {
         status,
         role_tier: "coder",
         rules: [],
-        // One made a file: a card. The other answered in words: they stand in the talk as they are.
+        // One made a file: there is something to look at. The other answered in words.
         summary:
           status === "done" ? `Five neighbours, 34 on average${id === "b" ? ": prices.md" : ""}` : "",
         created_at: at,
-        updated_at: at,
+        updated_at: new Date().toISOString(),
       }) as BotTask;
     const talk = [
       ...Array.from({ length: 30 }, (_, i) => said(i, `Line ${i}`)),
@@ -163,18 +240,22 @@ describe("a sent message", () => {
     listTasks.mockImplementation(async () => [task("a", "running"), task("b", "running")]);
     getStream.mockImplementation(async () => ({ messages: talk, active_tasks: [] }));
     const screen = await open(client);
-    await expect.element(screen.getByTestId("task-link-b")).toBeVisible();
+    const line = screen.getByTestId("bot-task-line");
+    await expect.element(line).toHaveTextContent("Working on 2 tasks");
     listTasks.mockImplementation(async () => [task("a", "done"), task("b", "done")]);
-    const ended = ["a", "b"].map((id, i) =>
-      said(32 + i, "Finished", { sender: "system", task_ids: [id] }),
-    );
     getStream.mockImplementation(async () => ({
-      messages: [...talk, ...ended],
+      messages: [
+        ...talk,
+        said(32, "Five neighbours, 34 on average", { sender: "system", task_ids: ["a"] }),
+        said(33, "", { sender: "system", task_ids: ["b"] }),
+      ],
       active_tasks: [],
     }));
     await client.invalidateQueries();
-    await expect.element(screen.getByTestId("task-report-b")).toBeInTheDocument();
+    await expect.element(screen.getByText("Five neighbours, 34 on average")).toBeVisible();
+    await expect.element(line).toHaveTextContent("Ready: Job b");
     const stream = screen.getByTestId("bot-stream").element();
+    expect(stream.textContent).not.toContain("Job ");
     const fromEnd = () => stream.scrollHeight - stream.clientHeight - stream.scrollTop;
     expect(stream.scrollHeight).toBeGreaterThan(stream.clientHeight);
     await expect.poll(fromEnd).toBeLessThan(2);

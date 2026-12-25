@@ -85,7 +85,7 @@ function renderInlineForTable(nodes: readonly BotInline[]): ReactNode {
   });
 }
 
-function TableCellText(props: { readonly text: string }) {
+export function TableCellText(props: { readonly text: string }) {
   const lines = props.text.split("\n");
   return (
     <>

@@ -14,7 +14,7 @@ import {
 } from "./BotInterimStatus";
 import { describeTaskLine } from "../../uno2/taskLine.logic";
 import { groupTasks } from "../../uno2/taskApp.logic";
-import { BotTaskLine } from "./BotTaskLine";
+import { BotTaskLine, useTaskLine } from "./BotTaskLine";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -151,8 +151,9 @@ describe("Wave 1 UI Glue", () => {
     ];
     const rows = groupTasks([{ id: "scout", name: "Scout" } as BotProfile], { scout: slices });
     expect(rows).toHaveLength(1);
-    expect(describeTaskLine(rows, [])).toEqual({
-      text: "Working on: Аудит 6 сервисов (4 of 6 parts done)",
+    expect(describeTaskLine(rows, [])).toMatchObject({
+      text: "Working on: Аудит 6 сервисов",
+      more: ["4 of 6 done"],
       tone: "quiet",
     });
 
@@ -186,10 +187,15 @@ describe("Wave 1 UI Glue", () => {
     expect(queueHtml).not.toMatch(SIDE_STRIPE_RE);
 
     // The line under the message box counts the six parts as one job, in one button.
-    const lineHtml = renderToStaticMarkup(
-      <BotTaskLine botId="scout" now={rows} shown={null} onOpen={() => undefined} />,
+    const Line = () => (
+      <BotTaskLine
+        line={useTaskLine({ botId: "scout", now: rows, shown: null })}
+        onOpen={() => undefined}
+      />
     );
-    expect(lineHtml).toContain("Working on: Аудит 6 сервисов (4 of 6 parts done)");
+    const lineHtml = renderToStaticMarkup(<Line />);
+    expect(lineHtml).toContain("Working on: Аудит 6 сервисов");
+    expect(lineHtml).toContain("4 of 6 done");
     expect(lineHtml.match(/<button/g)?.length).toBe(1);
     expect(lineHtml).not.toMatch(SIDE_STRIPE_RE);
   });
