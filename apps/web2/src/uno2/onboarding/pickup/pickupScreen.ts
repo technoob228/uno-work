@@ -48,15 +48,17 @@ export const withoutKept = (plan: PickupPlan, kept: ReadonlySet<string>): Pickup
 
 /**
  * For a press that is finished later: only what its screen showed or said. A
- * chat begun since then, or a project that came up, stays with the person;
- * the computers that were away (`back`) bring what they have.
+ * chat begun since then, or a project that came up, stays with the person.
+ * The computers that were away (`back`) bring their chats, as it was said;
+ * their projects nobody has seen in the list, so they are asked about apart.
  */
 export function asPressed(
   plan: PickupPlan,
   job: PickupJob,
-  back: readonly { readonly id: string; readonly environmentId: string }[],
+  back: readonly { readonly environmentId: string }[],
 ): PickupPlan {
-  const agreed = new Set(job.projects?.map(projectKey));
+  // Those that stay come along too: their computer has to hear it, also one that is just back.
+  const known = new Set([...(job.projects ?? []).map(projectKey), ...job.keptProjects]);
   const isBack = (environmentId: string) =>
     back.some((computer) => computer.environmentId === environmentId);
   const { bots, projects } = withoutKept(plan, new Set(job.keptChats));
@@ -72,13 +74,15 @@ export function asPressed(
         ),
       }))
       .filter((bot) => !job.handed || bot.botId !== null || bot.isMain || bot.chats.length > 0),
-    projects: projects.filter(
-      (project) =>
-        agreed.has(projectKey(project)) ||
-        back.some((computer) => computer.id === project.computerId),
-    ),
+    projects: projects.filter((project) => known.has(projectKey(project))),
   };
 }
+
+/** The chats may have been read anew since the screen was drawn: of the projects only those in its list go. */
+export const asListed = (plan: PickupPlan, listed: ReadonlySet<string>): PickupPlan => ({
+  ...plan,
+  projects: plan.projects.filter((project) => listed.has(projectKey(project))),
+});
 
 const chatsWord = (count: number): string => `${count} ${count === 1 ? "chat" : "chats"}`;
 
@@ -123,6 +127,12 @@ export function cloudLine(projects: number): string | null {
     : `${projects} projects go to your private Uno cloud with the keys from their .env files. Bots can use those keys there without asking.`;
 }
 
+/** Read behind the first words for bots made by the press, so it is said before it. */
+export const learnsLine = (plan: PickupPlan): string | null =>
+  plan.bots.some((bot) => bot.botId === null)
+    ? "Uno also reads your agents’ rules, skills, memory and some of your messages to set up your profile and new bots."
+    : null;
+
 const names = (all: readonly string[]): string =>
   all.length <= 3 ? joinNames(all) : `${all.slice(0, 2).join(", ")} and ${all.length - 2} more`;
 
@@ -137,8 +147,8 @@ export function restLines(input: {
     ...(later.length > 0
       ? [
           later.length === 1
-            ? `${later[0]} isn’t answering. Its chats and projects join when it’s back.`
-            : `${names(later)} aren’t answering. Their chats and projects join when they’re back.`,
+            ? `${later[0]} isn’t answering. Its chats join when it’s back, its projects are asked about separately.`
+            : `${names(later)} aren’t answering. Their chats join when they’re back, their projects are asked about separately.`,
         ]
       : []),
     ...(outdated.length > 0

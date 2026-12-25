@@ -60,6 +60,8 @@ export interface PickupJob {
   readonly untold?: Readonly<Record<string, readonly GivenChat[]>> | undefined;
   /** The main bot was made by this press and hasn't said its first words. */
   readonly hello?: boolean | undefined;
+  /** The main bot has said who leads what: a chat tried again is no reason to say it again. */
+  readonly summed?: boolean | undefined;
   /** Left behind the chats: the press's projects, those that stay on their computer too. */
   readonly projects?: readonly PickupProject[] | undefined;
   /** Left behind the chats: new bots without the person's own rules and memory. */
@@ -92,8 +94,8 @@ const untoldOf = (raw: Record<string, unknown>): Record<string, readonly GivenCh
     ]),
   );
 
-const projectsOf = (raw: readonly unknown[]): readonly PickupProject[] =>
-  raw.filter(isRecord).flatMap(({ slug, title, computerId, path, canSync }) =>
+export const parseProjects = (raw: unknown): readonly PickupProject[] =>
+  (Array.isArray(raw) ? raw : []).filter(isRecord).flatMap(({ slug, title, computerId, path, canSync }) =>
     typeof slug === "string" &&
     typeof title === "string" &&
     typeof computerId === "string" &&
@@ -139,7 +141,8 @@ export function parsePickupJob(text: string | null, now: number = Date.now()): P
       ),
       ...(isRecord(raw["untold"]) ? { untold: untoldOf(raw["untold"]) } : {}),
       ...(raw["hello"] === true ? { hello: true } : {}),
-      ...(Array.isArray(raw["projects"]) ? { projects: projectsOf(raw["projects"]) } : {}),
+      ...(raw["summed"] === true ? { summed: true } : {}),
+      ...(Array.isArray(raw["projects"]) ? { projects: parseProjects(raw["projects"]) } : {}),
       ...(typeof setup?.["mainBotId"] === "string"
         ? { setup: { mainBotId: setup["mainBotId"], botIds: strings(setup["botIds"]) } }
         : {}),
@@ -188,6 +191,18 @@ export function savePickupJob(
 export function updatePickupJob(job: PickupJob, store: Store | null = ownStorage()): void {
   if (parsePickupJob(pickupJobText(store))?.id === job.id) savePickupJob(job, store);
 }
+
+/**
+ * What the person took out stays out when they press again: what this screen shows is
+ * as they left it on this screen, the rest as they left it at the press before.
+ */
+export const stillKept = (
+  chosen: ReadonlySet<string>,
+  shown: ReadonlySet<string>,
+  before: readonly string[] | undefined,
+): readonly string[] => [
+  ...new Set([...chosen, ...(before ?? []).filter((key) => !shown.has(key))]),
+];
 
 export const newPickupJob = (input: {
   readonly account: string | null;

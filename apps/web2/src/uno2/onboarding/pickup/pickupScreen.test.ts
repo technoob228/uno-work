@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import type { PickupJob } from "./pickupJob";
 import type { LiveChat, PickupBot, PickupPlan } from "./pickupPlan";
+import { projectKey } from "./pickupProposal";
 import {
+  asListed,
   asPressed,
   botLine,
   cloudLine,
   countOf,
+  learnsLine,
   pickedChats,
   pickupScreen,
   pressLabel,
@@ -97,12 +100,28 @@ describe("a press finished later", () => {
     expect(pressed.projects.map((one) => one.slug)).toEqual(["shop"]);
   });
 
-  it("a computer that is back brings its own chats and projects, the others nothing", () => {
-    const pressed = asPressed(now, job({ handed: true }), [{ id: "row-2", environmentId: "studio" }]);
+  it("a computer that is back brings its chats; its projects nobody has seen in the list stay there", () => {
+    const pressed = asPressed(now, job({ handed: true }), [{ environmentId: "studio" }]);
     // No bot is made for a project that came up after the press.
     expect(pressed.bots.map((one) => one.key)).toEqual(["shop", "main"]);
     expect(keys(pressed)).toEqual([["studio"], []]);
-    expect(pressed.projects.map((one) => one.slug)).toEqual(["shop", "reports"]);
+    expect(pressed.projects.map((one) => one.slug)).toEqual(["shop"]);
+    // Nothing was agreed to go: nothing goes.
+    const none = asPressed(now, job({ handed: true, projects: undefined }), [
+      { environmentId: "studio" },
+    ]);
+    expect(none.projects).toEqual([]);
+    // One they said no to comes along, for its computer to hear the no.
+    const no = asPressed(now, job({ handed: true, keptProjects: [projectKey(project("reports", "row-2"))] }), [
+      { environmentId: "studio" },
+    ]);
+    expect(no.projects.map((one) => one.slug)).toEqual(["shop", "reports"]);
+  });
+
+  it("read anew after the press: a project that wasn't in the list stays", () => {
+    const listed = asListed(now, new Set([projectKey(project("shop"))]));
+    expect(listed.projects.map((one) => one.slug)).toEqual(["shop"]);
+    expect(listed.bots).toBe(now.bots);
   });
 });
 
@@ -146,17 +165,22 @@ describe("what it says", () => {
     expect(cloudLine(3)).toContain("without asking");
   });
 
+  it("what new bots learn from is said, and only when there are new ones", () => {
+    expect(learnsLine(plan(uno()))).toMatch(/rules, skills, memory and some of your messages/);
+    expect(learnsLine(plan(bot({ botId: "s", chats: [chat("a")] }), uno({ botId: "u" })))).toBeNull();
+  });
+
   it("what is left out is said, once each", () => {
     expect(restLines({ later: [], outdated: [], plansWaiting: 0 })).toEqual([]);
     expect(restLines({ later: ["Studio"], outdated: ["Office"], plansWaiting: 1 })).toEqual([
-      "Studio isn’t answering. Its chats and projects join when it’s back.",
+      "Studio isn’t answering. Its chats join when it’s back, its projects are asked about separately.",
       "Office needs an Uno Work update first. Its chats stay with you.",
       "One chat waits for you to approve its plan. It stays with you.",
     ]);
     expect(
       restLines({ later: ["A", "B", "C", "D", "E"], outdated: [], plansWaiting: 2 }),
     ).toEqual([
-      "A, B and 3 more aren’t answering. Their chats and projects join when they’re back.",
+      "A, B and 3 more aren’t answering. Their chats join when they’re back, their projects are asked about separately.",
       "2 chats wait for you to approve their plans. They stay with you.",
     ]);
   });

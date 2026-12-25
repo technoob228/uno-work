@@ -200,6 +200,22 @@ describe("handing chats over", () => {
     ]);
   });
 
+  it("a bot that has spoken of what it got isn't made to say it again for the chat that failed", async () => {
+    const { said, createTask, deps } = world();
+    createTask.mockImplementation(async (_botId, input) => {
+      if (input.attached_thread?.thread_id === "bad") throw new Error("POST /tasks failed: HTTP 422");
+      return { id: `task-${input.attached_thread?.thread_id}` } as BotTask;
+    });
+    const told: string[] = [];
+    const bots = [bot("shop", [chat("bad")]), bot("uno", [chat("a"), chat("bad")], true)];
+    await expect(
+      handOver({ ...PRESS, bots, later: ["Office"], deps, onTold: (botId) => told.push(botId) }),
+    ).rejects.toThrow("HTTP 422");
+    expect(said.map((one) => one.botId)).toEqual(["uno"]);
+    // The shop's bot had nothing to say yet.
+    expect(told).toEqual(["uno"]);
+  });
+
   it("chats that join later: only the bots that get them speak", async () => {
     const { said, deps } = world();
     const bots = [bot("shop", [chat("a")]), bot("uno", [], true)];

@@ -12,6 +12,7 @@
 import type { ApplyOnboardingProposalResult } from "../onboardingApply";
 import { isLaterComputer, type LaterComputer, type NewBots, type PickupJob } from "./pickupJob";
 import type { LiveChat, PickupBot, PickupPlan, PickupProject } from "./pickupPlan";
+import { joinNames } from "../teamDesign";
 import { projectKey } from "./pickupProposal";
 import {
   type GivenChat,
@@ -65,6 +66,11 @@ export async function finishRest(job: PickupJob, deps: RestDeps): Promise<void> 
 }
 
 export interface StartPickupInput {
+  /**
+   * The first thing of a press: the computers confirm what stays off the cloud.
+   * It fails, and nothing starts, while one of them hasn't.
+   */
+  readonly settleKept: () => Promise<void>;
   readonly job: PickupJob;
   /** Without the chats the person keeps. */
   readonly plan: PickupPlan;
@@ -80,6 +86,7 @@ export interface StartPickupInput {
   readonly save: (job: PickupJob) => void;
   readonly rest: RestDeps;
   readonly onGiven?: ((chat: LiveChat) => void) | undefined;
+  readonly landWaitMs?: number | undefined;
 }
 
 export interface PickupEnd {
@@ -88,12 +95,35 @@ export interface PickupEnd {
 }
 
 export interface PickupStart {
-  /** The bot to open, once it has said its first words. */
+  /** The bot to open, once it has said its first words; `StillGoing` when that takes too long. */
   readonly landed: Promise<string>;
+  /** The same, however long it takes. */
+  readonly arrived: Promise<string>;
   /** Every chat has its bot. */
   readonly done: Promise<PickupEnd>;
   /** What goes on behind them is over too, or can't be done. Never fails. */
   readonly over: Promise<void>;
+}
+
+/** Nobody looks at "Handing over…" longer: the way out is there, the work goes on. */
+export const LAND_WAIT_MS = 60_000;
+
+export class StillGoing extends Error {
+  constructor() {
+    super(
+      "Your bots aren’t answering right now. Your chats are safe, and handing over goes on by itself while Uno Work is open.",
+    );
+  }
+}
+
+/** A computer hasn't confirmed that a project stays on it: nothing has been started. */
+export class NotConfirmed extends Error {
+  constructor(projects: readonly PickupProject[]) {
+    const titles = joinNames(projects.map((project) => project.title));
+    super(
+      `Nothing is handed over yet: the computer with ${titles} isn’t answering, so it doesn’t know that ${projects.length === 1 ? "it stays" : "they stay"} off the cloud. Wake it up and try again.`,
+    );
+  }
 }
 
 /** The first in the list with chats is the one the person is needed in most. */
@@ -127,17 +157,21 @@ export function startPickup(input: StartPickupInput): PickupStart {
     job = { ...job, ...next };
     input.save(job);
   };
-  keep(input.hello ? { hello: true } : {});
-
   const landing = landingBot(plan);
   let onLanded: (botId: string) => void = () => undefined;
   let onFailed: (error: unknown) => void = () => undefined;
-  const landed = new Promise<string>((resolve, reject) => {
+  const arrived = new Promise<string>((resolve, reject) => {
     onLanded = resolve;
     onFailed = reject;
   });
+  const landed = new Promise<string>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new StillGoing()), input.landWaitMs ?? LAND_WAIT_MS);
+    arrived.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 
   const run = async (): Promise<PickupEnd> => {
+    await input.settleKept();
+    keep(input.hello ? { hello: true } : {});
     const give = (made: Made): Promise<HandOverResult> => {
       const target = botIdOf(landing, made);
       const untold: Record<string, readonly GivenChat[]> = {};
@@ -161,7 +195,7 @@ export function startPickup(input: StartPickupInput): PickupStart {
           delete untold[botId];
           keep({
             untold: { ...untold },
-            ...(botId === made.mainBotId ? { hello: undefined } : {}),
+            ...(botId === made.mainBotId ? { hello: undefined, summed: true } : {}),
           });
           if (botId === target) onLanded(target);
         },
@@ -192,10 +226,11 @@ export function startPickup(input: StartPickupInput): PickupStart {
     (end) => onLanded(landing.botId ?? end.mainBotId),
     (error) => onFailed(error),
   );
+  arrived.catch(() => undefined);
   landed.catch(() => undefined);
   const over = done.then(
     () => finishRest(job, input.rest),
     () => undefined,
   );
-  return { landed, done, over };
+  return { landed, arrived, done, over };
 }

@@ -49,7 +49,7 @@ export interface PickupReading {
     readonly boxId?: number | undefined;
   };
   readonly inventory: HandoverInventoryResponse;
-  /** Its folders, when the scan answered: their cloud names and what may be synced. */
+  /** Its folders, when the scan answered: their cloud names and what may be synced. Without it nothing is. */
   readonly manifest?: OnboardingScanManifestV1 | undefined;
   /** Ids of its older projects nobody has decided about: in the cloud too, or only here. */
   readonly undecided?: readonly string[] | undefined;
@@ -189,7 +189,9 @@ function folderNames(reading: PickupReading): (path: string) => Folder | null {
       key,
       slug: scanned?.slug ?? toCanonicalProjectId(folder),
       title: folder,
-      canSync: scanned?.auto_sync_eligible ?? true,
+      // Only what the computer has looked at and called a project: not Documents, not Downloads,
+      // and nothing while it hasn't answered. The chat goes to its bot all the same.
+      canSync: scanned?.auto_sync_eligible === true,
     };
   };
 }

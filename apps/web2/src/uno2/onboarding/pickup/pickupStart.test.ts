@@ -9,6 +9,7 @@ import {
   type PickupJob,
   pickupJobText,
   readPickupJob,
+  stillKept,
   savePickupJob,
   updatePickupJob,
 } from "./pickupJob";
@@ -24,7 +25,9 @@ import { handOver, type HandOverResult, type PickupWords } from "./pickupRun";
 import {
   finishRest,
   landingBot,
+  NotConfirmed,
   type RestDeps,
+  StillGoing,
   startPickup,
   type StartPickupInput,
 } from "./pickupStart";
@@ -87,7 +90,7 @@ const JOB: PickupJob = {
 };
 const nothing: HandOverResult = { given: [], away: [], stayed: [] };
 const REST: RestDeps = {
-  syncProjects: async () => undefined,
+  syncProjects: async () => [],
   bringSetup: async () => undefined,
   update: () => undefined,
 };
@@ -99,6 +102,7 @@ function start(over: Partial<StartPickupInput> = {}) {
     plan: PLAN,
     had: new Set(),
     rest: REST,
+    settleKept: async () => undefined,
     makeBots: async (onBots) => {
       const made = { mainBotId: "uno", botIdByTempId: { "project:shop": "shop" } };
       onBots(made);
@@ -115,6 +119,38 @@ function start(over: Partial<StartPickupInput> = {}) {
 }
 
 describe("one press", () => {
+  it("begins once the computers have confirmed what stays on them", async () => {
+    let confirm: () => void = () => undefined;
+    const makeBots = vi.fn(async () => ({ mainBotId: "uno", botIdByTempId: {} }));
+    const { done, saved } = start({
+      settleKept: () => new Promise<void>((resolve) => (confirm = resolve)),
+      makeBots,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(makeBots).not.toHaveBeenCalled();
+    expect(saved).toEqual([]);
+    confirm();
+    await done;
+    expect(makeBots).toHaveBeenCalledTimes(1);
+  });
+
+  it("a computer that hasn't confirmed: nothing begins, nothing is kept for later, the person hears why", async () => {
+    const makeBots = vi.fn(async () => ({ mainBotId: "uno", botIdByTempId: {} }));
+    const giveChats = vi.fn(async () => nothing);
+    const syncProjects = vi.fn(async () => []);
+    const reports = { slug: "r", title: "Reports", computerId: "studio", path: "/r", canSync: true };
+    const { landed, over, saved } = start({
+      settleKept: () => Promise.reject(new NotConfirmed([reports])),
+      makeBots,
+      giveChats,
+      rest: { ...REST, syncProjects },
+    });
+    await expect(landed).rejects.toThrow(/Nothing is handed over yet: the computer with Reports/);
+    await over;
+    expect([makeBots, giveChats, syncProjects].map((one) => one.mock.calls.length)).toEqual([0, 0, 0]);
+    expect(saved).toEqual([]);
+  });
+
   it("opens the bot that needs the person as soon as it has spoken; the rest goes on behind", async () => {
     let finish: (result: HandOverResult) => void = () => undefined;
     let endBots: () => void = () => undefined;
@@ -221,6 +257,47 @@ describe("one press", () => {
     expect(updates).toEqual([expect.objectContaining({ projects: undefined })]);
   });
 
+  it("bots that don't answer: after a minute the person hears so, and it goes on behind", async () => {
+    vi.useFakeTimers();
+    try {
+      let give: () => void = () => undefined;
+      const { landed, arrived, saved } = start({
+        giveChats: (input) =>
+          new Promise((resolve) => {
+            give = () => {
+              input.onTold?.("shop");
+              resolve(nothing);
+            };
+          }),
+      });
+      const heard = vi.fn();
+      landed.catch(heard);
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(heard).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(heard).toHaveBeenCalledWith(expect.any(StillGoing));
+      expect(heard.mock.calls[0]![0].message).toMatch(/aren’t answering.*goes on by itself/);
+      expect(saved.at(-1)).toMatchObject({ handed: false });
+      give();
+      await expect(arrived).resolves.toBe("shop");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the main bot has summed it up: kept, so another try doesn't say it again", async () => {
+    const { saved, done } = start({
+      hello: { brief: "09:00" },
+      giveChats: async (input) => {
+        input.onTold?.("uno");
+        throw new Error("The shop's bot is down");
+      },
+    });
+    await expect(done).rejects.toThrow();
+    expect(saved.at(-1)).toMatchObject({ handed: false, summed: true });
+    expect(saved.at(-1)!.hello).toBeUndefined();
+  });
+
   it("a project that stays on its computer is left to be told again, whatever goes wrong", async () => {
     const [shop, own] = [PLAN.projects[0]!, { ...PLAN.projects[0]!, slug: "own", path: "/w/own" }];
     const job = { ...JOB, handed: true, projects: [shop, own], keptProjects: [projectKey(own)] };
@@ -268,6 +345,13 @@ describe("one press", () => {
 });
 
 describe("the press that is kept", () => {
+  it("pressed again: what was taken out stays out, unless they have put it back on the screen", () => {
+    const before = ["shop", "blog", "far"];
+    // The list shows the shop and the blog; the blog was put back.
+    expect(stillKept(new Set(["shop"]), new Set(["shop", "blog"]), before)).toEqual(["shop", "far"]);
+    expect(stillKept(new Set(["shop"]), new Set(["shop"]), undefined)).toEqual(["shop"]);
+  });
+
   const store = () => {
     const data = new Map<string, string>();
     return {
@@ -351,6 +435,7 @@ describe("with the setup's own applier", () => {
       plan,
       had: new Set(existing.map((one) => one.id)),
       rest: REST,
+      settleKept: async () => undefined,
       hello: before.length === 0 ? { brief: "09:00" } : undefined,
       makeBots: (onBots) =>
         applyOnboardingProposal({

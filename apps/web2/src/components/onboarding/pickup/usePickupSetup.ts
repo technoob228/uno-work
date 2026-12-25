@@ -25,7 +25,11 @@ import { useSavedEnvironmentRuntimeStore } from "../../../environments/runtime";
 import { useUpdateSettings } from "../../../hooks/useSettings";
 import { newCommandId, newProjectId } from "../../../lib/utils";
 import { unoCloudStateQueryOptions } from "../../../lib/workspaceReactQuery";
-import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
+import {
+  selectEnvironmentState,
+  selectProjectsAcrossEnvironments,
+  useStore,
+} from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import { getSharedFluidBotsClient } from "../../../uno2/fluidBotsClient";
 import { canonAccountKey } from "../../../uno2/onboarding/canon/canonDraft";
@@ -68,6 +72,7 @@ import {
   type PickupProject,
   planPickup,
 } from "../../../uno2/onboarding/pickup/pickupPlan";
+import { projectsOfBack, saveBackOffer } from "../../../uno2/onboarding/pickup/pickupBack";
 import { keepOffCloud, syncPickupProjects } from "../../../uno2/onboarding/pickup/pickupProjects";
 import {
   MORNING,
@@ -81,6 +86,7 @@ import { handOver, type HandOverDeps, sayUntold } from "../../../uno2/onboarding
 import { withoutKept } from "../../../uno2/onboarding/pickup/pickupScreen";
 import {
   finishRest,
+  NotConfirmed,
   type PickupStart,
   type RestDeps,
   startPickup,
@@ -124,12 +130,18 @@ export interface PickupSetup {
   readonly start: (job: PickupJob, plan: PickupPlan, options?: StartOptions) => PickupStart;
   /** What a closed window left behind the chats, and nothing else. */
   readonly finishRest: (job: PickupJob) => Promise<void>;
+  /** Computers that were asleep at the press: their projects are asked about apart. */
+  readonly offerProjects: (
+    back: readonly { readonly id: string; readonly name: string }[],
+    keptProjects: readonly string[],
+  ) => void;
 }
 
 interface StartOptions {
   readonly onGiven?: ((key: string) => void) | undefined;
   /** Chats that join later: nobody sums up again. */
   readonly quiet?: boolean | undefined;
+  readonly landWaitMs?: number | undefined;
 }
 
 export function usePickupSetup(input: {
@@ -273,18 +285,19 @@ export function usePickupSetup(input: {
       const projects = new Map(
         [...(job.projects ?? []), ...projectsToSync(plan)].map((one) => [projectKey(one), one]),
       );
-      // The entry has just said what goes to the cloud: nothing asks or tells it again.
-      if (projects.size > 0) projectsAgreed();
-      if (job.keptProjects.length > 0) {
-        void keepOff([...projects.values()], new Set(job.keptProjects), at);
-      }
 
       const started = startPickup({
         job: { ...job, projects: [...projects.values()] },
         plan,
         had: new Set(existingBots.map((bot) => bot.id)),
         hello: mainIsNew || job.hello ? { brief: MORNING } : undefined,
+        settleKept: async () => {
+          await settleKept(projectsToSync(plan), new Set(job.keptProjects), at);
+          // The entry has just said what goes to the cloud: nothing asks or tells it again.
+          if (projects.size > 0) projectsAgreed();
+        },
         quiet: options.quiet,
+        landWaitMs: options.landWaitMs,
         makeBots: (onBots) =>
           applyOnboardingProposal({
             proposal,
@@ -328,7 +341,12 @@ export function usePickupSetup(input: {
       });
 
       // The chats are with the bots: an entry that ends here never comes back by itself.
-      void started.landed.then(settled, () => undefined);
+      void started.arrived.then(settled, () => undefined);
+      // The list has to know the bot before its chat opens.
+      const listed = async (botId: string) => {
+        await queryClient.refetchQueries({ queryKey: uno2QueryKeys.bots });
+        return botId;
+      };
       void started.done.then(
         ({ result }) => {
           void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
@@ -338,11 +356,8 @@ export function usePickupSetup(input: {
       );
       return {
         ...started,
-        // The list has to know the bot before its chat opens.
-        landed: started.landed.then(async (botId) => {
-          await queryClient.refetchQueries({ queryKey: uno2QueryKeys.bots });
-          return botId;
-        }),
+        landed: started.landed.then(listed),
+        arrived: started.arrived.then(listed),
       };
     },
     [queryClient, rerun],
@@ -352,9 +367,30 @@ export function usePickupSetup(input: {
     (job: PickupJob) => finishRest(job, restOf(job, nowRef.current)),
     [],
   );
+  const account = canonAccountKey(balance?.userId, reachable);
+  const offerProjects = useCallback<PickupSetup["offerProjects"]>(
+    (back, keptProjects) => {
+      if (plan === null || account === null || back.length === 0) return;
+      const { deps, environmentOf, syncApi } = projectsAt([], new Set(), nowRef.current);
+      void projectsOfBack({
+        plan,
+        back,
+        kept: new Set(keptProjects),
+        idOf: (project) => deps.findLocalProjectIdByPath(project.path, project.computerId),
+        statusOf: async (computerId) => {
+          const environmentId = environmentOf(computerId);
+          return (await (environmentId && syncApi(environmentId)?.status())) || null;
+        },
+      }).then((projects) => {
+        const theirs = back.filter((one) => projects.some((each) => each.computerId === one.id));
+        saveBackOffer({ account, computers: theirs.map((one) => one.name), projects });
+      });
+    },
+    [account, plan],
+  );
   const retryBots = useCallback(() => void refetchBots(), [refetchBots]);
   return {
-    account: canonAccountKey(balance?.userId, reachable),
+    account,
     accountPending: reachable && balanceAsk.isPending,
     ai: aiReady || aiPending ? "ready" : "none",
     recheckAi: yourAi.refetch,
@@ -372,6 +408,7 @@ export function usePickupSetup(input: {
     planNow,
     start,
     finishRest: rest,
+    offerProjects,
   };
 }
 
@@ -384,9 +421,9 @@ function botsClient(): HandOverDeps["client"] & ReturnType<typeof getSharedFluid
 export const sayWhatWasLeft = (job: PickupJob): Promise<void> =>
   sayUntold({ client: botsClient() }, job, savePickupJob);
 
-type AtPress = {
+export type AtPress = {
   readonly all: readonly ConnectedComputer[];
-  readonly reading: PickupReaderState;
+  readonly reading: Pick<PickupReaderState, "readings">;
   readonly storeProjects: Parameters<typeof createOnboardingProjectSyncDeps>[0]["storeProjects"];
 };
 
@@ -406,7 +443,7 @@ function tellStayed(count: number): void {
 }
 
 /** The computers of the projects, as they are at this moment. */
-function projectsAt(projects: readonly PickupProject[], kept: ReadonlySet<string>, at: AtPress) {
+export function projectsAt(projects: readonly PickupProject[], kept: ReadonlySet<string>, at: AtPress) {
   const environments = buildComputerEnvironmentMap(at.all);
   const sync = createOnboardingProjectSyncDeps({
     storeProjects: at.storeProjects,
@@ -421,44 +458,39 @@ function projectsAt(projects: readonly PickupProject[], kept: ReadonlySet<string
     kept,
     deps: sync as Required<typeof sync>,
     environmentOf: (computerId: string) => environments.get(computerId) ?? null,
+    projectsKnown: (environmentId: EnvironmentId) =>
+      selectEnvironmentState(useStore.getState(), environmentId).bootstrapComplete,
     syncApi: (environmentId: EnvironmentId) => readEnvironmentApi(environmentId)?.projectSync,
   };
 }
 
 /** The agreed projects go to the cloud behind the bot's chat. */
-async function syncProjects(
+export async function syncProjects(
   projects: readonly PickupProject[],
   kept: ReadonlySet<string>,
   at: AtPress,
 ): Promise<readonly PickupProject[]> {
-  const { stuck, untold } = await syncPickupProjects(projectsAt(projects, kept, at));
-  if (stuck.length === 0) return untold;
+  const { stuck, waiting } = await syncPickupProjects(projectsAt(projects, kept, at));
+  if (stuck.length === 0) return waiting;
   toastManager.add({
     type: "info",
     title: `${joinNames(stuck)} ${stuck.length === 1 ? "stays" : "stay"} on your computer for now`,
     description: "The copy to the cloud didn’t start. Turn it on later on the project’s page.",
   });
-  return untold;
+  return waiting;
 }
 
 /**
- * The first thing a press does: projects sync by themselves, and one the person
- * took out must not leave while the chats are handed over. What a computer
- * doesn't take now is told to it again behind the chats, until it does.
+ * Projects sync by themselves, and one the person took out must not leave:
+ * its computer says so before anything of the press begins.
  */
-async function keepOff(
+async function settleKept(
   projects: readonly PickupProject[],
   kept: ReadonlySet<string>,
   at: AtPress,
 ): Promise<void> {
   const untold = await keepOffCloud(projectsAt(projects, kept, at));
-  if (untold.length === 0) return;
-  toastManager.add({
-    type: "warning",
-    title: `${joinNames(untold.map((project) => project.title))}: the computer isn’t answering`,
-    description:
-      "It doesn’t know yet that this stays off the cloud. Keep Uno Work open: it is told as soon as it’s back.",
-  });
+  if (untold.length > 0) throw new NotConfirmed(untold);
 }
 
 /**

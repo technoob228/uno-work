@@ -138,7 +138,7 @@ describe("the entry on one screen", () => {
   it("names what isn't handed over and why", () => {
     const some = plan([bot("project:shop", { chats: [chat("a", "allow")] })], 2);
     const { words } = show({ plan: some, later: ["Studio"], outdated: ["Old box"] });
-    expect(words).toContain("Studio isn’t answering. Its chats and projects join when it’s back.");
+    expect(words).toContain("Studio isn’t answering. Its chats join when it’s back, its projects are asked about separately.");
     expect(words).toContain("Old box needs an Uno Work update first.");
     expect(words).toContain("2 chats wait for you to approve their plans.");
   });

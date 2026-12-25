@@ -20,6 +20,8 @@ export interface SyncProjectsInput {
     Pick<OnboardingApplyDeps, "findLocalProjectIdByPath" | "createLocalProject" | "enableProjectSync">
   >;
   readonly environmentOf: (computerId: string) => EnvironmentId | null;
+  /** All projects of that computer are known here: one that isn't among them is in nobody's sync. */
+  readonly projectsKnown: (environmentId: EnvironmentId) => boolean;
   readonly syncApi: (environmentId: EnvironmentId) =>
     | {
         readonly status: () => Promise<ProjectSyncSnapshot>;
@@ -41,7 +43,7 @@ const TOLD_WAIT_MS = 10_000;
  * told again: until then the computer may send them.
  */
 export async function keepOffCloud(
-  input: Pick<SyncProjectsInput, "projects" | "kept" | "environmentOf" | "syncApi"> & {
+  input: Pick<SyncProjectsInput, "projects" | "kept" | "environmentOf" | "projectsKnown" | "syncApi"> & {
     readonly deps: Pick<SyncProjectsInput["deps"], "findLocalProjectIdByPath">;
   },
 ): Promise<readonly PickupProject[]> {
@@ -51,10 +53,10 @@ export async function keepOffCloud(
       .map(async (project) => {
         const environmentId = input.environmentOf(project.computerId);
         const api = environmentId ? input.syncApi(environmentId) : undefined;
-        if (!api) return project;
-        // Not a project of Uno Work there: nothing sends it.
+        if (!environmentId || !api) return project;
         const projectId = input.deps.findLocalProjectIdByPath(project.path, project.computerId);
-        if (!projectId) return null;
+        // Not a project of Uno Work there: nothing sends it.
+        if (!projectId) return input.projectsKnown(environmentId) ? null : project;
         return within(TOLD_WAIT_MS, api.setEnabled({ projectId, enabled: false })).then(
           () => null,
           () => project,
@@ -67,18 +69,24 @@ export async function keepOffCloud(
 export interface SyncedProjects {
   /** Titles of those that didn't start: they stay on their computer for now. */
   readonly stuck: readonly string[];
-  /** Kept off the cloud by the person, and their computer doesn't know it yet. */
-  readonly untold: readonly PickupProject[];
+  /**
+   * To be tried again: kept off the cloud by the person while their computer doesn't
+   * know it yet, and everything else of that computer, which waits for its answer.
+   */
+  readonly waiting: readonly PickupProject[];
 }
 
 export async function syncPickupProjects(input: SyncProjectsInput): Promise<SyncedProjects> {
   const { deps } = input;
   const knownId = (project: PickupProject) =>
     deps.findLocalProjectIdByPath(project.path, project.computerId);
-  const going = input.projects.filter((project) => !input.kept.has(projectKey(project)));
 
-  // Before anything goes.
+  // Before anything goes; from a computer that hasn't taken the word nothing does.
   const untold = await keepOffCloud(input);
+  const deaf = new Set(untold.map((project) => project.computerId));
+  const agreed = input.projects.filter((project) => !input.kept.has(projectKey(project)));
+  const going = agreed.filter((project) => !deaf.has(project.computerId));
+  const waiting = [...untold, ...agreed.filter((project) => deaf.has(project.computerId))];
 
   // A computer asks about its older projects ("Keep your projects on all your computers?").
   // When the entry has covered them all, its own yes starts them one after another, with no
@@ -122,5 +130,5 @@ export async function syncPickupProjects(input: SyncProjectsInput): Promise<Sync
       }
     }),
   );
-  return { stuck, untold };
+  return { stuck, waiting };
 }

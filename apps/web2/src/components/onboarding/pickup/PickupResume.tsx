@@ -24,8 +24,11 @@ import {
   savePickupJob,
   subscribePickupJob,
 } from "../../../uno2/onboarding/pickup/pickupJob";
+import { projectKey, projectsToSync } from "../../../uno2/onboarding/pickup/pickupProposal";
 import { asPressed, pickedChats } from "../../../uno2/onboarding/pickup/pickupScreen";
+import { NotConfirmed } from "../../../uno2/onboarding/pickup/pickupStart";
 import type { ConnectedComputer } from "../../../uno2/types";
+import { toastManager } from "../../ui/toast";
 import { pickupInFlight } from "./PickupOnboarding";
 import { type PickupSetup, sayWhatWasLeft, usePickupSetup } from "./usePickupSetup";
 
@@ -93,6 +96,14 @@ async function oneAtATime(work: () => Promise<void>): Promise<void> {
   await locks.request(PICKUP_LOCK, { ifAvailable: true }, (lock) => (lock ? quietly() : undefined));
 }
 
+/** Tried again every half a minute; the person hears it the first time. */
+const said = new Set<string>();
+function sayOnce(why: string): void {
+  if (said.has(why)) return;
+  said.add(why);
+  toastManager.add({ type: "warning", title: "Your chats wait for a computer", description: why });
+}
+
 async function finish(setup: PickupSetup): Promise<void> {
   const broken = readPickupJob(setup.account);
   if (broken?.untold) await sayWhatWasLeft(broken);
@@ -114,11 +125,25 @@ async function finish(setup: PickupSetup): Promise<void> {
   );
   const pressed = asPressed(plan, job, back);
   if (job.handed && pickedChats(pressed, new Set()).length === 0) {
-    savePickupJob({ ...job, later });
+    // What stays on it is told to it behind this, until it has heard.
+    const stay = projectsToSync(pressed).filter((one) => job.keptProjects.includes(projectKey(one)));
+    const all = new Map([...(job.projects ?? []), ...stay].map((one) => [projectKey(one), one]));
+    savePickupJob({ ...job, later, ...(all.size > 0 ? { projects: [...all.values()] } : {}) });
+    setup.offerProjects(back, job.keptProjects);
     return;
   }
   // The week a computer is waited for counts from the person's own press.
-  const { at, hello, projects, setup: newBots } = job;
-  const next = { ...newPickupJob({ ...job, later }), at, hello, projects, setup: newBots };
-  await setup.start(next, pressed, { quiet: job.handed }).over;
+  const { at, hello, summed, projects, setup: newBots } = job;
+  const next = { ...newPickupJob({ ...job, later }), at, hello, summed, projects, setup: newBots };
+  const start = setup.start(next, pressed, { quiet: job.handed || summed });
+  const begun = await start.done.then(
+    () => true,
+    (error: unknown) => {
+      if (error instanceof NotConfirmed) sayOnce(error.message);
+      return false;
+    },
+  );
+  await start.over;
+  // Not begun: the computer is still to be waited for, with its projects.
+  if (begun) setup.offerProjects(back, job.keptProjects);
 }

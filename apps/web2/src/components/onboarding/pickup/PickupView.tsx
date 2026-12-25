@@ -22,6 +22,7 @@ import {
   botLine,
   cloudLine,
   countOf,
+  learnsLine,
   pickedChats,
   type PickupScreenId,
   pickupScreen,
@@ -135,7 +136,7 @@ export function PickupView(props: PickupViewProps) {
       later={going || screen === "nothing" ? null : { label: "Later", onPress: props.onLater }}
       onBack={null}
       primary={primary}
-      terms={plan && screen !== "nothing" ? <CloudTerms {...props} /> : null}
+      terms={plan && screen !== "nothing" ? <Terms {...props} plan={plan} /> : null}
       hint={hint}
     >
       <CanonScreen testId={`pickup-${screen}`}>
@@ -353,17 +354,34 @@ function StaysBehind(props: Parameters<typeof restLines>[0]) {
   );
 }
 
-/** What leaves for the cloud with the press: said in full, next to the button. */
-function CloudTerms(props: PickupViewProps) {
-  const [choosing, setChoosing] = useState(false);
+/** What the press takes along: said in full, next to the button. */
+function Terms(props: PickupViewProps & { readonly plan: PickupPlan }) {
+  const learns = learnsLine(props.plan);
+  if (learns === null && props.projects.length === 0) return null;
+  return (
+    <div
+      className="flex w-full max-w-lg flex-col items-center gap-2 text-center text-[0.8125rem] leading-relaxed text-pretty text-muted-foreground"
+      data-testid="pickup-fine-print"
+    >
+      {learns ? <p className="max-w-md">{learns}</p> : null}
+      <CloudTerms projects={props.projects} going={props.going} onToggleProject={props.onToggleProject} />
+    </div>
+  );
+}
+
+/** Which projects leave for the cloud, with their keys. The same words for a computer that comes back later. */
+export function CloudTerms(
+  props: Pick<PickupViewProps, "projects" | "going" | "onToggleProject"> & {
+    /** The list is open from the start. */
+    readonly open?: boolean | undefined;
+  },
+) {
+  const [choosing, setChoosing] = useState(props.open ?? false);
   const { projects } = props;
   if (projects.length === 0) return null;
   const cloud = cloudLine(projects.filter((project) => project.on).length);
   return (
-    <div
-      className="flex w-full max-w-lg flex-col items-center gap-3 text-center text-[0.8125rem] leading-relaxed text-pretty text-muted-foreground"
-      data-testid="pickup-fine-print"
-    >
+    <div className="flex w-full flex-col items-center gap-3">
       {choosing && !props.going ? (
         <div
           className="flex max-h-[30vh] w-full flex-wrap justify-center gap-1.5 overflow-y-auto"
@@ -382,7 +400,7 @@ function CloudTerms(props: PickupViewProps) {
       ) : null}
       <p className="max-w-md">
         {cloud ?? "Your projects stay on their computers."}{" "}
-        {props.going ? null : (
+        {props.going || props.open ? null : (
           <TextAction
             onClick={() => setChoosing((was) => !was)}
             aria-expanded={choosing}

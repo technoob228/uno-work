@@ -14,7 +14,7 @@ const project = (slug: string, over: Partial<PickupProject> = {}): PickupProject
   ...over,
 });
 
-function world(status: Partial<ProjectSyncSnapshot> = {}) {
+function world(status: Partial<ProjectSyncSnapshot> = {}, known = true) {
   const api = {
     status: vi.fn(async () => ({ projects: [], elsewhere: [], ...status }) as unknown as ProjectSyncSnapshot),
     setEnabled: vi.fn(async () => undefined),
@@ -27,22 +27,24 @@ function world(status: Partial<ProjectSyncSnapshot> = {}) {
     createLocalProject: vi.fn(async () => "id:created" as ProjectId),
     enableProjectSync: vi.fn(async (_id: ProjectId) => true as boolean | void),
   };
-  const go = (projects: readonly PickupProject[], kept: readonly PickupProject[] = []) =>
-    syncPickupProjects({
-      projects,
-      kept: new Set(kept.map(projectKey)),
-      deps,
-      environmentOf: (id) => (id === "away" ? null : (`env-${id}` as EnvironmentId)),
-      syncApi: () => api,
-    });
-  return { api, deps, go };
+  const at = (projects: readonly PickupProject[], kept: readonly PickupProject[] = []) => ({
+    projects,
+    kept: new Set(kept.map(projectKey)),
+    deps,
+    environmentOf: (id: string) => (id === "away" ? null : (`env-${id}` as EnvironmentId)),
+    projectsKnown: () => known,
+    syncApi: () => api,
+  });
+  const go = (projects: readonly PickupProject[], kept?: readonly PickupProject[]) =>
+    syncPickupProjects(at(projects, kept));
+  return { api, deps, at, go };
 }
 
 describe("the projects of the entry", () => {
   it("go to the cloud, one that isn't in Uno Work yet is added first; one kept off is turned off", async () => {
     const { api, deps, go } = world();
     const own = project("own");
-    await expect(go([project("shop"), project("new"), own], [own])).resolves.toEqual({ stuck: [], untold: [] });
+    await expect(go([project("shop"), project("new"), own], [own])).resolves.toEqual({ stuck: [], waiting: [] });
     expect(deps.enableProjectSync.mock.calls.map(([id]) => id)).toEqual(["id:/w/shop", "id:created"]);
     expect(deps.createLocalProject).toHaveBeenCalledWith({
       path: "/w/new",
@@ -71,28 +73,27 @@ describe("the projects of the entry", () => {
     api.setEnabled.mockRejectedValueOnce(new Error("offline"));
     await expect(go([project("shop"), ...kept], kept)).resolves.toEqual({
       stuck: [],
-      untold: [own, far],
+      waiting: [own, far, project("shop")],
     });
-    await expect(go([own], [own])).resolves.toEqual({ stuck: [], untold: [] });
-    expect(deps.enableProjectSync.mock.calls.map(([id]) => id)).toEqual(["id:/w/shop"]);
+    await expect(go([own], [own])).resolves.toEqual({ stuck: [], waiting: [] });
+    // Its other projects wait for the word too.
+    expect(deps.enableProjectSync).not.toHaveBeenCalled();
     expect(deps.createLocalProject).not.toHaveBeenCalled();
+  });
+
+  it("a project isn't found while its computer's list is still coming: told again later", async () => {
+    const own = project("new");
+    await expect(world({}, false).go([own], [own])).resolves.toEqual({ stuck: [], waiting: [own] });
+    await expect(world().go([own], [own])).resolves.toEqual({ stuck: [], waiting: [] });
   });
 
   it("a computer that hangs counts as not told", async () => {
     vi.useFakeTimers();
     try {
       const own = project("own");
-      const told = keepOffCloud({
-        projects: [own, project("shop")],
-        kept: new Set([projectKey(own)]),
-        deps: { findLocalProjectIdByPath: (path) => `id:${path}` as ProjectId },
-        environmentOf: () => "env" as EnvironmentId,
-        syncApi: () => ({
-          status: async () => ({}) as ProjectSyncSnapshot,
-          setEnabled: () => new Promise(() => undefined),
-          answerOld: async () => undefined,
-        }),
-      });
+      const { api, at } = world();
+      api.setEnabled.mockReturnValue(new Promise(() => undefined));
+      const told = keepOffCloud(at([own, project("shop")], [own]));
       await vi.advanceTimersByTimeAsync(10_000);
       await expect(told).resolves.toEqual([own]);
     } finally {
@@ -118,6 +119,16 @@ describe("the projects of the entry", () => {
       );
     });
 
+    it("hears no yes while it doesn't know which one stays", async () => {
+      const { api, deps, go } = world({ askAbout: ask("old") });
+      api.setEnabled.mockRejectedValue(new Error("offline"));
+      const kept = project("mine");
+      const result = await go([project("old"), kept], [kept]);
+      expect(result.waiting).toEqual([kept, project("old")]);
+      expect(api.answerOld).not.toHaveBeenCalled();
+      expect(deps.enableProjectSync).not.toHaveBeenCalled();
+    });
+
     it("asks on about those the entry didn't name", async () => {
       const { api, deps, go } = world({ askAbout: ask("old", "unseen") });
       await go([project("shop"), project("old")]);
@@ -132,7 +143,7 @@ describe("the projects of the entry", () => {
       expect(big.deps.enableProjectSync).toHaveBeenCalledTimes(1);
       const deaf = world({ askAbout: ask("shop") });
       deaf.api.answerOld.mockRejectedValue(new Error("offline"));
-      await expect(deaf.go([project("shop")])).resolves.toEqual({ stuck: [], untold: [] });
+      await expect(deaf.go([project("shop")])).resolves.toEqual({ stuck: [], waiting: [] });
       expect(deaf.deps.enableProjectSync).toHaveBeenCalledTimes(1);
     });
   });

@@ -318,7 +318,8 @@ describe("which bot takes them", () => {
         title: "p-blog",
         computerId: "cloud",
         path: "/home/ann/projects/blog",
-        canSync: true,
+        // The scan doesn't know it: its computer asks about it by itself.
+        canSync: false,
       },
     ]);
     // They make no bot of their own: nobody works there now.
@@ -340,6 +341,37 @@ describe("which bot takes them", () => {
     ]);
     expect(result.bots[0]).toMatchObject({ name: "Shop", projects: ["project-1a2b"] });
     expect(result.bots[0]!.chats[0]).toMatchObject({ project: "project-1a2b", projectTitle: "shop" });
+  });
+
+  it("only a folder the computer has called a project may go to the cloud; its chat goes to a bot anyway", () => {
+    const at = (id: string, path: string) =>
+      thread({ thread_id: id, status: "running", workspace_root: path, project_name: id });
+    const chats = [
+      at("documents", "/home/ann/Documents"),
+      at("downloads", "/home/ann/Downloads"),
+      at("refused", "/home/ann/work/refused"),
+      at("shop", "/home/ann/work/shop"),
+    ];
+    const going = (result: ReturnType<typeof plan>) => {
+      expect(result.bots.flatMap((bot) => bot.chats)).toHaveLength(4);
+      return result.projects.filter((one) => one.canSync).map((one) => one.title);
+    };
+    expect(
+      going(
+        plan([
+          reading(chats, {
+            projects: [
+              { slug: "refused", path: "/home/ann/work/refused", auto_sync_eligible: false },
+              { slug: "shop", path: "/home/ann/work/shop" },
+            ],
+          }),
+        ]),
+      ),
+    ).toEqual(["shop"]);
+    // The scan hasn't answered, or an older one doesn't say.
+    expect(going(plan([reading(chats)]))).toEqual([]);
+    const mute = { slug: "shop", path: "/home/ann/work/shop", auto_sync_eligible: undefined };
+    expect(going(plan([reading(chats, { projects: [mute as never] })]))).toEqual([]);
   });
 
   it("two folders with one title get names a person can tell apart", () => {

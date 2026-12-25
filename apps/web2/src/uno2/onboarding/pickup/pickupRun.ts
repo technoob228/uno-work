@@ -65,7 +65,7 @@ export interface HandOverInput {
   readonly quiet?: boolean | undefined;
   readonly deps: HandOverDeps;
   readonly onGiven?: ((chat: LiveChat, botId: string, given: GivenChat) => void) | undefined;
-  /** The bot has said its first words; nothing for it is left to do. */
+  /** The bot has said its first words, or has nothing to say. */
   readonly onTold?: ((botId: string) => void) | undefined;
 }
 
@@ -255,11 +255,11 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
     // In the order the person saw them, whichever was quicker.
     const chats = bot.chats.flatMap((chat) => byChat.get(chat.key) ?? []);
     // What it did get it speaks of, even when the rest didn't come through.
-    if (chats.length > 0 || Object.keys(words).length > 0) {
-      await sayFirstWords(deps, bot.botId, { id, chats, lang: input.lang, ...words });
-    }
+    const speaks = chats.length > 0 || Object.keys(words).length > 0;
+    if (speaks) await sayFirstWords(deps, bot.botId, { id, chats, lang: input.lang, ...words });
+    // Said is said: the chats that didn't come through are tried again without it.
+    if (speaks || broken === null) input.onTold?.(bot.botId);
     if (broken !== null) throw broken;
-    input.onTold?.(bot.botId);
     return chats.length;
   };
 
