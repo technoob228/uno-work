@@ -33,6 +33,8 @@ const MARK: Readonly<
 
 /** So many names of one row are read at a glance; one or two more are not worth hiding. */
 const NAMES = 6;
+/** Longer names don't run on in one line of text: each stands on its own. */
+const LONG_NAME = 32;
 
 interface Opens {
   /** Which of these tasks the panel can open: the rest are only read. */
@@ -71,6 +73,7 @@ function Row(props: Opens & { readonly row: DigestRow }) {
   const Icon = mark?.icon;
   const shown = whole || items.length <= NAMES + 2 ? items : items.slice(0, NAMES);
   const alone = items.length === 1;
+  const stacked = !alone && shown.some(({ title }) => title.length > LONG_NAME);
   return (
     <li
       data-state={row.state ?? undefined}
@@ -91,12 +94,18 @@ function Row(props: Opens & { readonly row: DigestRow }) {
             row.state === "working" ? "text-muted-foreground" : "font-medium text-foreground",
           )}
         >
-          {shown.map((item, index) => (
-            <Fragment key={item.taskId}>
-              {index > 0 ? ", " : null}
-              <Name {...props} item={item} alone={alone} />
-            </Fragment>
-          ))}
+          {shown.map((item, index) =>
+            stacked ? (
+              <span key={item.taskId} className="mt-1.5 block first:mt-0">
+                <Name {...props} item={item} alone={false} />
+              </span>
+            ) : (
+              <Fragment key={item.taskId}>
+                {index > 0 ? ", " : null}
+                <Name {...props} item={item} alone={alone} />
+              </Fragment>
+            ),
+          )}
           {shown.length < items.length ? (
             <>
               {" "}

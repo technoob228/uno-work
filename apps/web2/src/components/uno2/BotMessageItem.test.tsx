@@ -139,6 +139,15 @@ describe("a summary of tasks in one message", () => {
     expect(one.replace(/<[^>]*>/g, "")).toContain("Check 4, Check 5 and 94 more");
   });
 
+  it("long names of one row stand each on its own line, without commas between them", () => {
+    const names = ["Rename the photos of the winter catalogue", "Letter"];
+    const items = names.map((title) => ({ task_id: title, title, state: "working" }));
+    const html = seen(draw("Working.", { digest: { items } }));
+    expect(count(html, "<li ")).toBe(1);
+    expect(html).toContain(">Letter<");
+    expect(html).not.toContain(", ");
+  });
+
   it("without them it is the text as it came", () => {
     const html = seen(draw(text));
     expect(html).not.toContain("bot-digest");
