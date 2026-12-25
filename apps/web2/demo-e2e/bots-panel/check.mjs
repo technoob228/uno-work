@@ -315,6 +315,7 @@ const checks = {
     const { page } = scene;
     await openPanel(page);
     await sane(page, "odd list");
+    await id(page, "tasks-needs-you").getByTestId("task-rows-more").click();
     const need = id(page, "need-n_odd");
     is((await need.innerText()).includes("Think of a number"), "the words of an unknown need");
     is(!(await need.innerText()).includes("Send the thought"), "a button nobody knows");

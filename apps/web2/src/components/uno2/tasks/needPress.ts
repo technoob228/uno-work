@@ -14,7 +14,7 @@ import { CREATE_BOT_CARD } from "../preparedBot.logic";
 import { attempt } from "../useTaskApp";
 
 /** The need is still there after this long: the buttons come back. */
-const TAKEN_BACK_MS = 20_000;
+export const TAKEN_BACK_MS = 20_000;
 
 /** By `bot need`: the value that was pressed. */
 const usePressed = create<{ readonly by: Readonly<Record<string, string>> }>(() => ({ by: {} }));

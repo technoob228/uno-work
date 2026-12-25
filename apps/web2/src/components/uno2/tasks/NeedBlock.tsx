@@ -15,7 +15,7 @@ import { directionOf, type Need, type NeedStep } from "../../../uno2/taskWork.lo
 import { ChoiceOptions, choiceAnswer, pressedAmong } from "../BotCards";
 import { BotMonogram, PrimaryButton, QuietButton, TextAction } from "../uno2Layout";
 import { useTaskPageActions } from "../useTaskApp";
-import { useNeedPress } from "./needPress";
+import { TAKEN_BACK_MS, useNeedPress } from "./needPress";
 import { WordsBox } from "./PanelComposer";
 import { useShowCard } from "./showCard";
 import { draftKey, draftOf, useTasksTabStore } from "./tasksTabStore";
@@ -68,12 +68,17 @@ function ShowStep(props: {
 function AnswerStep(props: {
   readonly group: TaskAppGroup;
   readonly step: Extract<NeedStep, { type: "answer" }>;
+  /** The question in words: an older service has no number for it. */
+  readonly asked: string;
   /** The box for words. A task's card has one of its own, at the bottom. */
   readonly box: "none" | "open" | "asked";
 }) {
   const { group, step, box } = props;
   const actions = useTaskPageActions(group);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{ readonly to: string; readonly answer: string } | null>(
+    null,
+  );
+  const asked = `${step.questionId ?? ""} ${props.asked}`;
   const { options } = step;
   // A numbered button names its question itself.
   const question = questionOfOptions(options) ? undefined : step.questionId;
@@ -82,14 +87,18 @@ function AnswerStep(props: {
       {options.length > 0 ? (
         <ChoiceOptions
           options={options}
-          selected={pressedAmong(options, picked)}
+          selected={pressedAmong(options, picked?.to === asked ? picked.answer : null)}
           busy={actions.busy}
           testId={`need-options-${group.task.id}`}
           onChoose={(option) => {
             const answer = choiceAnswer(option);
-            setPicked(answer);
+            const mine = { to: asked, answer };
+            const free = () => setPicked((now) => (now === mine ? null : now));
+            setPicked(mine);
             void actions.tell(answer, question).then((sent) => {
-              if (sent !== "sent") setPicked(null);
+              // Taken, and the question is still there long after: the buttons come back.
+              if (sent === "sent") setTimeout(free, TAKEN_BACK_MS);
+              else free();
             });
           }}
         />
@@ -223,7 +232,7 @@ export function NeedBlock(props: {
             ) : step.type === "show" ? (
               <ShowStep botId={bot.id} step={step} />
             ) : (
-              <AnswerStep group={asking} step={step} box={box} />
+              <AnswerStep group={asking} step={step} asked={need.text} box={box} />
             )}
           </div>
         )}

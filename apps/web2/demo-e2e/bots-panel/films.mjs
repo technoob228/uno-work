@@ -55,6 +55,15 @@ const openPanel = async (page, { press }) => {
 };
 const tab = (page, name) => page.locator("[data-preview-tab]:visible", { hasText: name }).first();
 
+/** To a tab by its name: in the row when it stands there, else through the list of all tabs. */
+const pressTab = async (page, name, { press }) => {
+  if ((await tab(page, name).count()) === 0) {
+    await press(id(page, "bot-panel-all-tabs"));
+    return press(page.getByRole("menuitem", { name }));
+  }
+  return press(tab(page, name));
+};
+
 /** A picture the bot has made: drawn here once, stored by the stand as a png. */
 async function drawn(svg, width, height) {
   const sheet = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2 });
@@ -224,12 +233,11 @@ const films = {
     await press(id(page, "task-chip-report").nth(1));
     await page.getByText("Two receipts have no VAT number").waitFor();
     await pause(1_500);
-    await press(tab(page, "price-list.csv"));
+    await pressTab(page, "price-list.csv", { press });
     await pause(1_300);
-    const report = tab(page, "VAT for November");
-    await press(report);
+    await pressTab(page, "VAT for November", { press });
     await pause(1_100);
-    await press(report.getByRole("button", { name: /^Close/ }));
+    await press(tab(page, "VAT for November").getByRole("button", { name: /^Close/ }));
     await id(page, "task-row-t_prices").waitFor();
     await pause(2_200);
   },
@@ -344,7 +352,7 @@ const films = {
     await press(id(page, "task-chip-report").last());
     await page.getByText("Two receipts have no VAT number").waitFor();
     await pause(1_700);
-    await press(tab(page, "Delivery map"));
+    await pressTab(page, "Delivery map", { press });
     await pause(1_900);
   },
 };

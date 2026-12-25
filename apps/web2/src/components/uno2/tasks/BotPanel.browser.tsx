@@ -389,6 +389,22 @@ describe("what needs the person", () => {
     expect(sent.map(({ body }) => body)).toEqual([{ text: "Warm", question_id: "card_7" }]);
   });
 
+  it("the next question of an older service is not answered by the button of the last one", async () => {
+    const options = [{ label: "Yes" }, { label: "No" }];
+    const asks = (waiting_question: string) =>
+      task("ask", { status: "waiting_user", waiting_question, waiting_options: options });
+    tasks = [asks("Send the letter?")];
+    await openPanel();
+    const needs = byId("tasks-needs-you");
+    await needs.getByRole("button", { name: "Yes" }).click();
+    await expect.element(needs.getByRole("button", { name: "No" })).toBeDisabled();
+    // The window looks again only when the task already asks something else.
+    tasks = [asks("To the partners too?")];
+    await lookAgain();
+    await expect.element(needs).toHaveTextContent("To the partners too?");
+    await expect.element(needs.getByRole("button", { name: "No" })).toBeEnabled();
+  });
+
   it("what waits by itself isn't there", async () => {
     tasks = [
       task("limit", {
