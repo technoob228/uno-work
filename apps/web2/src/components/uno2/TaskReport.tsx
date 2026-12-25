@@ -18,7 +18,6 @@ import {
   taskOutcome,
 } from "../../uno2/taskApp.logic";
 import type { BotMessage } from "../../uno2/types";
-import { activeModelOf, taskHeadline } from "../../uno2/workPanel.logic";
 import { StatusDot } from "./uno2Layout";
 
 export interface ChatTasks {
@@ -133,33 +132,25 @@ export function TaskReportCard(props: {
 }) {
   const { group } = props;
   const { task, title, outcome } = group;
-  const line = taskHeadline(group) ?? plainHumanTaskLine(outcome.text ?? undefined);
-  const model = activeModelOf(task);
+  const line = plainHumanTaskLine(outcome.text ?? undefined);
   return (
     <button
       type="button"
       onClick={() => props.onOpen(task.id)}
       data-testid={`task-report-${task.id}`}
       data-state={outcome.state}
-      title="Open in the right panel"
+      title="Open the task"
       // ui-primitives-ok: a whole card that opens the task, not a button with its own look
-      className="flex w-full min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 text-left transition-colors hover:bg-muted/50"
+      className="flex w-full min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border bg-card px-3.5 py-3 text-left transition-colors hover:bg-muted/50"
     >
       <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center justify-between gap-2">
-          <span className="truncate text-sm font-medium text-foreground">{title}</span>
-          {model ? (
-            <span className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-1.5 py-px text-2xs font-medium text-muted-foreground">
-              {model}
-            </span>
-          ) : null}
-        </span>
+        <span className="block truncate text-sm font-medium text-foreground">{title}</span>
         {line ? (
-          <span className="mt-0.5 line-clamp-2 text-[0.8125rem] leading-relaxed break-words text-muted-foreground">
+          <span className="mt-0.5 line-clamp-3 text-[0.8125rem] leading-relaxed break-words text-muted-foreground">
             {line}
           </span>
         ) : null}
-        <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
           <StatusDot tone={outcomeTone(outcome)} />
           {groupLabel(group, Boolean(task.closed_at))}
         </span>

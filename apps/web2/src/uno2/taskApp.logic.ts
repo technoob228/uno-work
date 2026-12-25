@@ -251,28 +251,25 @@ export function taskOutcome(task: BotTask): TaskOutcome {
   });
   switch (task.status) {
     case "waiting_user":
-      return outcome("waiting", task.needs_you?.text.trim() || meaningfulText(task.waiting_question));
+      return outcome("waiting", meaningfulText(task.waiting_question));
     case "queued":
     case "running":
-      return outcome("working", task.waiting?.text.trim() || workingStep(task));
+      return outcome("working", workingStep(task));
     case "failed":
       return outcome("failed", failureReason(task));
     case "done": {
       const own = new Set([task.title, task.wish ?? ""].map(normalized));
-      const text = [task.headline, task.result, task.summary]
+      const text = [task.result, task.summary]
         .map((raw) => meaningfulText(withoutBareLinks(raw ?? "")))
         // Repeating the request back is not a result.
         .find((candidate) => candidate !== null && !own.has(normalized(candidate)));
       const stoppedEarly = /reached step budget/i.test(`${task.result ?? ""} ${task.summary}`);
       if (stoppedEarly) return outcome("failed", text ?? null);
-      const hasStructuredDeliverable =
-        (task.deliverables?.length ?? 0) > 0 || Boolean(task.report);
       // Only looking answers a question: a file or an address in the words is a source, not something made.
       const made =
-        hasStructuredDeliverable ||
-        (task.mode === "micro" || task.only_looked
+        task.mode === "micro" || task.only_looked
           ? hasProof({ ...proof, links: [] })
-          : hasProof(proof) || FILE_NAME_RE.test(text ?? ""));
+          : hasProof(proof) || FILE_NAME_RE.test(text ?? "");
       if (made) return outcome("ready", text ?? null);
       return outcome(text || hasProof(proof) ? "answered" : "no_proof", text ?? null);
     }
@@ -637,65 +634,13 @@ export function outcomeTone(outcome: TaskOutcome): "ok" | "attention" | "off" {
   return "off";
 }
 
-export interface WorkCounts {
-  /** Actively running/queued task groups (excluding `waiting` limit/queue tasks and `needs_you`). */
-  readonly working: number;
-  /** Unique requests needing the person, deduplicated by `needs_you.id` (8 tasks with 1 permission = 1). */
-  readonly needsYou: number;
-}
-
-function taskNeedsUserKey(botId: string, task: BotTask): string | null {
-  if (task.closed_at || task.waiting) return null;
-  if (task.needs_you) return `${botId}:${task.needs_you.id}`;
-  if (task.status === "waiting_user") return `${botId}:legacy:${task.id}`;
-  return null;
-}
-
-function groupIsActivelyWorking(group: TaskAppGroup): boolean {
-  if (group.parts.length > 0) {
-    return group.parts.some(
-      (part) =>
-        !part.closed_at &&
-        !part.waiting &&
-        !part.needs_you &&
-        (part.status === "running" || part.status === "queued"),
-    );
-  }
-  const { task } = group;
-  return (
-    !task.closed_at &&
-    !task.waiting &&
-    !task.needs_you &&
-    (task.status === "running" || task.status === "queued")
-  );
-}
-
-/**
- * Single source of truth for working and needs-you counters across the header
- * pill, the `Tasks` tab badge, and the panel's orchestrator strip.
- * Eight tasks sharing one `needs_you.id` count as 1 request; `waiting`
- * (limit/queue) tasks count as neither working nor needing the person.
- */
-export function summarizeWorkCounts(groups: readonly TaskAppGroup[]): WorkCounts {
-  let working = 0;
-  const needKeys = new Set<string>();
-  for (const group of groups) {
-    if (groupIsActivelyWorking(group)) working += 1;
-    const candidates = group.parts.length > 0 ? group.parts : [group.task];
-    for (const candidate of candidates) {
-      const key = taskNeedsUserKey(group.bot.id, candidate);
-      if (key) needKeys.add(key);
-    }
-  }
-  return { working, needsYou: needKeys.size };
-}
-
-/** The quiet line in the bot's header: counts active working groups and deduplicated `needs_you` requests. */
+/** The quiet line in the bot's header: every row of Now is counted. Null when there are none. */
 export function taskPillLabel(now: readonly TaskAppGroup[]): string | null {
-  const { working, needsYou } = summarizeWorkCounts(now);
+  const working = now.filter((group) => group.outcome.state === "working").length;
+  const forYou = now.length - working;
   const parts = [
     working > 0 ? `${working} working` : null,
-    needsYou > 0 ? `${needsYou} for you` : null,
+    forYou > 0 ? `${forYou} for you` : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
 }

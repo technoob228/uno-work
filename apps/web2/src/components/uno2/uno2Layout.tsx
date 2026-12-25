@@ -113,7 +113,7 @@ export function Uno2PageHeader(props: {
  * already draws its own top border (`SettingsRow`, older custom rows) then
  * lands on the same line instead of doubling it.
  */
-export const UNO2_SECTION_BODY_CLASS =
+const UNO2_SECTION_BODY_CLASS =
   "overflow-hidden rounded-xl border border-border bg-card text-card-foreground [&>*+*]:border-t [&>*+*]:border-border";
 
 /**
