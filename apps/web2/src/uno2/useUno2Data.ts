@@ -260,6 +260,18 @@ const taskStates = (tasks: readonly BotTask[] | undefined) =>
     )
     .join();
 
+/**
+ * A line of the talk comes before the list of the tasks it speaks of: until that is read again,
+ * they are as the talk has them. Else a new question would stand closed for a moment.
+ */
+export function asTalkHasThem(
+  tasks: readonly BotTask[],
+  active: readonly BotTask[],
+): readonly BotTask[] {
+  const now = new Map(active.map((task) => [task.id, task]));
+  return tasks.map((task) => now.get(task.id) ?? task);
+}
+
 export function useBotStream(botId: string | null, options?: { readonly fastPoll?: boolean }) {
   const fastPoll = options?.fastPoll === true;
   const queryClient = useQueryClient();
@@ -270,7 +282,12 @@ export function useBotStream(botId: string | null, options?: { readonly fastPoll
       const stream = await getSharedFluidBotsClient().getStream(botId!, { limit: 50 });
       // The chat is asked more often: a task open beside it must not show the question before.
       if (before && taskStates(before.active_tasks) !== taskStates(stream.active_tasks)) {
+        queryClient.setQueryData<readonly BotTask[]>(
+          uno2QueryKeys.botTasks(botId!),
+          (tasks) => tasks && asTalkHasThem(tasks, stream.active_tasks),
+        );
         void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId!) });
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks });
       }
       return stream;
     },
