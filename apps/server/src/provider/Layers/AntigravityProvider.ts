@@ -11,7 +11,7 @@
  *
  * @module AntigravityProvider
  */
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import nodePath from "node:path";
@@ -25,6 +25,7 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import type * as EffectAcpSchema from "effect-acp/schema";
 
+import { OWN_CHECK_ENV } from "../../economy/commandScan.ts";
 import {
   ANTIGRAVITY_DISPLAY_NAME,
   type AntigravityAuthState,
@@ -271,6 +272,30 @@ export interface AntigravityShortSession {
 }
 
 const STDERR_TAIL = 4_000;
+const END_GRACE_MS = 1_500;
+
+/** Asks the program and all it has started to end, then ends whatever is left: one that hangs must not stay. */
+async function endWithAll(child: ChildProcess): Promise<void> {
+  const signal = (name: NodeJS.Signals | 0): boolean => {
+    try {
+      if (process.platform === "win32" || child.pid === undefined) return child.kill(name);
+      return process.kill(-child.pid, name);
+    } catch {
+      return false; // nobody is left
+    }
+  };
+  const until = Date.now() + END_GRACE_MS;
+  if (!signal("SIGTERM")) return;
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const left =
+      process.platform === "win32"
+        ? child.exitCode === null && child.signalCode === null
+        : signal(0);
+    if (!left) return;
+  }
+  signal("SIGKILL");
+}
 
 /**
  * `initialize` → `authenticate` → `session/new` in an empty folder, then
@@ -290,9 +315,11 @@ export async function probeAntigravityConfigOptions(input: {
   const launch = await prepareAntigravityLaunch(input.environment);
   const child = spawn(input.executable, [...launch.acpArgs], {
     cwd,
-    env: launch.environment,
+    env: { ...launch.environment, [OWN_CHECK_ENV]: "1" },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
+    // A group of its own, so that what it starts goes with it (`endWithAll`).
+    detached: process.platform !== "win32",
   });
   const pending = new Map<number, (message: { result?: unknown; error?: unknown }) => void>();
   let buffer = "";
@@ -377,7 +404,7 @@ export async function probeAntigravityConfigOptions(input: {
       exited,
     ]);
   } finally {
-    child.kill();
+    await endWithAll(child);
     await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
   }
 }

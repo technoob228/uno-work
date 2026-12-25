@@ -12,8 +12,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { vi } from "vitest";
+
 import { BrowserBridgeTest } from "../../browserBridge.ts";
 import { ServerConfig } from "../../config.ts";
+import { noteIdleSleep, notePersonSeen, resetPersonSignal } from "../../economy/personSignal.ts";
 import { antigravityTokenFile } from "../acp/AntigravityAcpSupport.ts";
 import { NoOpProviderEventLoggers, ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
@@ -154,4 +157,38 @@ it.live("without the network the sign-in is still there", () =>
       }),
     );
   }),
+);
+
+it.live.skipIf(!quiet)(
+  "asks again later only when the computer is in use, if it sleeps when idle",
+  () =>
+    Effect.gen(function* () {
+      const computer = yield* makeComputer("");
+      const realNow = Date.now.bind(Date);
+      let ahead = 0;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + ahead);
+      resetPersonSignal();
+      yield* withDriver(computer, (instance) =>
+        Effect.gen(function* () {
+          const snapshot = instance.snapshot;
+          const wait = (ms: number) => Effect.promise(() => new Promise((r) => setTimeout(r, ms)));
+          // The first look is over once its models are there.
+          for (let i = 0; i < 100; i++) {
+            if ((yield* snapshot.getSnapshot).models.some((m) => m.slug === "gemini-4-neon")) break;
+            yield* wait(100);
+          }
+          yield* Effect.promise(() => computer.google("ended"));
+          noteIdleSleep(600_000);
+          ahead = 31 * 60_000;
+          yield* snapshot.refreshUnasked ?? snapshot.refresh;
+          yield* wait(1_500);
+          assert.equal((yield* snapshot.getSnapshot).auth.status, "authenticated");
+          notePersonSeen(Date.now());
+          yield* snapshot.refreshUnasked ?? snapshot.refresh;
+          assert.equal((yield* shows(instance, "unauthenticated")).status, "error");
+        }),
+      );
+      clock.mockRestore();
+      resetPersonSignal();
+    }),
 );

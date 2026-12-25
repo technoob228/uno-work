@@ -68,6 +68,7 @@ import {
   type ProviderInstance,
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
+import { computerInUse } from "../../economy/personSignal.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import { makeAntigravitySignInTrace } from "../signInTrace.ts";
 
@@ -75,6 +76,8 @@ const DRIVER_KIND = ProviderDriverKind.make(ANTIGRAVITY_DRIVER_KIND);
 const SNAPSHOT_REFRESH_INTERVAL = Duration.minutes(5);
 /** How often a short session asks whether Google still accepts the stored sign-in. */
 const SIGN_IN_LOOK_INTERVAL_MS = 30 * 60_000;
+/** On a computer that sleeps when idle, only this soon after the person or some work was seen: a little over one check. */
+const IN_USE_WITHIN_MS = 6 * 60_000;
 
 export type AntigravityDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -232,7 +235,9 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           status.snapshot.status === "ready" &&
           (shortSession?.executable !== status.executable
             ? observed === undefined || quietLooks
-            : quietLooks && Date.now() - shortSession.at >= SIGN_IN_LOOK_INTERVAL_MS)
+            : quietLooks &&
+              Date.now() - shortSession.at >= SIGN_IN_LOOK_INTERVAL_MS &&
+              computerInUse(Date.now(), IN_USE_WITHIN_MS))
         ) {
           void lookInside(status.executable, status.version);
         }
