@@ -10,16 +10,26 @@
  *
  * @module myComputer/botHandsHttp
  */
-import { Effect, Option } from "effect";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import { promises as fsp } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import * as NodeStream from "@effect/platform-node/NodeStream";
+import { Effect, Layer, Option, Stream } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
 import { isLoopbackIp } from "../auth/loopbackPeer.ts";
 import { makeBotHands, MAX_COMMAND_CHARS, MAX_TIMEOUT_S, type BotHands } from "./botHands.ts";
+import { makeBotHandsFiles, type BotHandsFiles } from "./botHandsFiles.ts";
 import { botPassesOf } from "./botPass.ts";
-import { MyComputerService } from "./MyComputerService.ts";
+import { MAX_FILE_BYTES } from "./myComputerCore.ts";
+import { MyComputerService, type MyComputerShape } from "./MyComputerService.ts";
 import { macSideOf } from "./macSideOf.ts";
 
 export const BOT_HANDS_PATH = "/api/internal/my-computer/bot";
+export const BOT_HANDS_FILE_PATH = "/api/internal/my-computer/bot/file";
 
 /** An executor's shell gives up after two minutes by itself. */
 const WAIT_MS = 100_000;
@@ -76,6 +86,21 @@ function isJsonContentType(raw: string | undefined): boolean {
   const media = raw.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   return media === "application/json";
 }
+
+function isOctetStreamContentType(raw: string | undefined): boolean {
+  if (typeof raw !== "string") return false;
+  const media = raw.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return media === "application/octet-stream";
+}
+
+function bearerPass(raw: string | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const match = /^Bearer\s+(\S+)$/i.exec(raw.trim());
+  return match?.[1] ?? null;
+}
+
+const PASS_REFUSED_MESSAGE =
+  "This task has no right to the person's computer, or its time is over. Don't look for another way: say so in one sentence.";
 
 /** From this computer and past no proxy: loopback socket, loopback Host, no proxy/browser headers. */
 export function calledHere(request: {
@@ -154,7 +179,23 @@ export const botHandsRoute = (
 ) => {
   /** One per daemon: its commands outlive the request that started them. */
   let hands: { readonly of: object; readonly made: BotHands } | null = null;
-  return HttpRouter.add(
+  let files: { readonly of: object; readonly made: BotHandsFiles } | null = null;
+
+  const depsOf = (api: MyComputerShape) => ({
+    api,
+    macSide: macSideOf(api),
+    ...(options?.accessCheckMs === undefined ? {} : { accessCheckMs: options.accessCheckMs }),
+    ...(options?.now === undefined ? {} : { now: options.now }),
+  });
+
+  const filesOf = (api: MyComputerShape): BotHandsFiles => {
+    if (files === null || files.of !== api.core) {
+      files = { of: api.core, made: makeBotHandsFiles(depsOf(api)) };
+    }
+    return files.made;
+  };
+
+  const commandRoute = HttpRouter.add(
     "POST",
     BOT_HANDS_PATH,
     Effect.gen(function* () {
@@ -198,24 +239,14 @@ export const botHandsRoute = (
             )
           : null;
       if (pass === null) {
-        return say(
-          403,
-          "This task has no right to the person's computer, or its time is over. Don't look for another way: say so in one sentence.",
-        );
+        return say(403, PASS_REFUSED_MESSAGE);
       }
       const asked = parseBotAsked(body);
       if (asked === null) return say(400, "Give a command of up to 20,000 characters.");
       if (hands === null || hands.of !== service.value.core) {
         hands = {
           of: service.value.core,
-          made: makeBotHands({
-            api: service.value,
-            macSide: macSideOf(service.value),
-            ...(options?.accessCheckMs === undefined
-              ? {}
-              : { accessCheckMs: options.accessCheckMs }),
-            ...(options?.now === undefined ? {} : { now: options.now }),
-          }),
+          made: makeBotHands(depsOf(service.value)),
         };
       }
       const { made } = hands;
@@ -235,6 +266,164 @@ export const botHandsRoute = (
         : HttpServerResponse.jsonUnsafe(answer);
     }),
   );
+
+  const fileGetRoute = HttpRouter.add(
+    "GET",
+    BOT_HANDS_FILE_PATH,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      if (!here(request)) return HttpServerResponse.empty({ status: 404 });
+      const service = yield* Effect.serviceOption(MyComputerService);
+      if (Option.isNone(service)) {
+        return say(503, "This Uno Work can't reach the person's own computers.");
+      }
+      const rawPass = bearerPass(request.headers["authorization"]);
+      const pass =
+        rawPass !== null
+          ? yield* Effect.promise(() => botPassesOf(service.value.core).read(rawPass))
+          : null;
+      if (pass === null) return say(403, PASS_REFUSED_MESSAGE);
+
+      const url = HttpServerRequest.toURL(request);
+      if (Option.isNone(url)) return say(400, "Invalid request URL.");
+      const remotePath = url.value.searchParams.get("path");
+      if (
+        remotePath === null ||
+        remotePath.trim() === "" ||
+        remotePath.length > 4_096 ||
+        // oxlint-disable-next-line no-control-regex -- resolver reads one path per line
+        /[\u0000-\u001f]/.test(remotePath)
+      ) {
+        return say(400, "Give a valid file path.");
+      }
+
+      const result = yield* Effect.promise(() =>
+        filesOf(service.value).get(pass, { path: remotePath }),
+      );
+      if (result.state === "refused") return say(result.status, result.message);
+      if (result.bytes === 0) {
+        yield* Effect.promise(() => result.cleanup());
+        return HttpServerResponse.empty({
+          status: 200,
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-length": "0",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
+      const stream = NodeStream.fromReadable({
+        evaluate: () => fs.createReadStream(result.tempFile),
+        onError: (cause) => cause,
+      }).pipe(Stream.ensuring(Effect.promise(() => result.cleanup())));
+      return HttpServerResponse.stream(stream, {
+        status: 200,
+        contentType: "application/octet-stream",
+        contentLength: result.bytes,
+        headers: {
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          ...(result.redacted ? { "x-uno-redacted": "1" } : {}),
+        },
+      });
+    }),
+  );
+
+  const filePutRoute = HttpRouter.add(
+    "PUT",
+    BOT_HANDS_FILE_PATH,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      if (!here(request)) return HttpServerResponse.empty({ status: 404 });
+      if (!isOctetStreamContentType(request.headers["content-type"])) {
+        return say(415, "Content-Type must be application/octet-stream.");
+      }
+      if (request.headers["transfer-encoding"] !== undefined) {
+        return say(413, `The file is too large (up to ${MAX_FILE_BYTES} bytes).`);
+      }
+      const rawLength = request.headers["content-length"];
+      const declared =
+        rawLength !== undefined && /^\d+$/.test(rawLength.trim()) ? Number(rawLength) : Number.NaN;
+      if (!Number.isSafeInteger(declared) || declared < 0 || declared > MAX_FILE_BYTES) {
+        return say(413, `The file is too large (up to ${MAX_FILE_BYTES} bytes).`);
+      }
+      const service = yield* Effect.serviceOption(MyComputerService);
+      if (Option.isNone(service)) {
+        return say(503, "This Uno Work can't reach the person's own computers.");
+      }
+      const rawPass = bearerPass(request.headers["authorization"]);
+      const pass =
+        rawPass !== null
+          ? yield* Effect.promise(() => botPassesOf(service.value.core).read(rawPass))
+          : null;
+      if (pass === null) return say(403, PASS_REFUSED_MESSAGE);
+
+      const url = HttpServerRequest.toURL(request);
+      if (Option.isNone(url)) return say(400, "Invalid request URL.");
+      const remotePath = url.value.searchParams.get("path");
+      if (
+        remotePath === null ||
+        remotePath.trim() === "" ||
+        remotePath.length > 4_096 ||
+        // oxlint-disable-next-line no-control-regex -- resolver reads one path per line
+        /[\u0000-\u001f]/.test(remotePath)
+      ) {
+        return say(400, "Give a valid file path.");
+      }
+      const forceParam = url.value.searchParams.get("force");
+      const force = forceParam === "1" || forceParam === "true";
+
+      const tempFile = path.join(
+        os.tmpdir(),
+        `uno-bot-put-${process.pid}-${randomBytes(8).toString("hex")}.tmp`,
+      );
+      return yield* Effect.gen(function* () {
+        const fh = yield* Effect.tryPromise(() => fsp.open(tempFile, "wx", 0o600)).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (fh === null) return say(500, "Couldn't stage the uploaded file.");
+        let received = 0;
+        let tooLarge = false;
+        const streamed = yield* Stream.runForEach(request.stream, (chunk) =>
+          Effect.tryPromise(async () => {
+            received += chunk.byteLength;
+            if (received > MAX_FILE_BYTES) {
+              tooLarge = true;
+              throw new Error("TOO_LARGE");
+            }
+            if (chunk.byteLength > 0) {
+              await fh.write(chunk);
+            }
+          }),
+        ).pipe(
+          Effect.ensuring(Effect.promise(() => fh.close().catch(() => undefined))),
+          Effect.result,
+        );
+        if (streamed._tag === "Failure") {
+          return tooLarge
+            ? say(413, `The file is too large (up to ${MAX_FILE_BYTES} bytes).`)
+            : say(400, "Couldn't read upload body.");
+        }
+        if (received !== declared) {
+          return say(400, "Upload body length did not match Content-Length.");
+        }
+        const result = yield* Effect.promise(() =>
+          filesOf(service.value).put(pass, {
+            path: remotePath,
+            localFile: tempFile,
+            size: received,
+            force,
+          }),
+        );
+        return result.state === "refused"
+          ? say(result.status, result.message)
+          : HttpServerResponse.jsonUnsafe(result);
+      }).pipe(Effect.ensuring(Effect.promise(() => fsp.unlink(tempFile).catch(() => undefined))));
+    }),
+  );
+
+  return Layer.mergeAll(commandRoute, fileGetRoute, filePutRoute);
 };
 
 export const botHandsRouteLayer = botHandsRoute();

@@ -20,11 +20,78 @@ function maxSeq(messages: readonly Pick<BotMessage, "seq">[]): number {
   return max;
 }
 
-/** Something the panel can show: a bot doc or an address. */
+/** Something the panel can show: a bot doc, an address, a task or a task report. */
 export function isOpenablePanelAction(
   action: BotPanelAction | undefined,
-): action is BotPanelAction & ({ doc_id: string } | { url: string }) {
-  return action?.action === "open" && Boolean(action.doc_id || action.url);
+): action is BotPanelAction &
+  ({ readonly doc_id: string } | { readonly url: string } | { readonly task_id: string }) {
+  return action?.action === "open" && Boolean(action.doc_id || action.url || action.task_id);
+}
+
+export type AgentPanelDecision = "already_open" | "focus" | "notify";
+
+/**
+ * Decides how to handle a newly arrived agent `panel_action`:
+ * - `"already_open"`: that exact doc/tab/task is already visible in front of the person (refresh quietly, no banner).
+ * - `"focus"`: the panel is closed or idle on the Tasks list and nothing is being edited: open and focus it.
+ * - `"notify"`: the person is typing, editing, or reading another tab or a task: open quietly in the background and offer it.
+ */
+export function decideAgentPanelAction(state: {
+  readonly panelOpen: boolean;
+  readonly activeView: "tasks" | "tab";
+  readonly activeTabId: string | null;
+  readonly activeTaskId: string | null;
+  readonly incomingTabId: string | null;
+  readonly incomingTaskId: string | null;
+  readonly userTypingInPanel: boolean;
+  readonly hasDirtyActiveEditor: boolean;
+}): AgentPanelDecision {
+  if (
+    state.panelOpen &&
+    state.activeView === "tab" &&
+    state.incomingTabId !== null &&
+    state.activeTabId === state.incomingTabId
+  ) {
+    return "already_open";
+  }
+  if (
+    state.panelOpen &&
+    state.activeView === "tasks" &&
+    state.incomingTaskId !== null &&
+    state.incomingTabId === null &&
+    state.activeTaskId === state.incomingTaskId
+  ) {
+    return "already_open";
+  }
+  // A task's page is read like a tab is.
+  if (state.panelOpen && state.activeView === "tasks" && state.activeTaskId !== null) {
+    return "notify";
+  }
+  return shouldAutoFocusAgentTab({
+    panelOpen: state.panelOpen,
+    activeView: state.activeView,
+    userTypingInPanel: state.userTypingInPanel,
+    hasDirtyActiveEditor: state.hasDirtyActiveEditor,
+  })
+    ? "focus"
+    : "notify";
+}
+
+/**
+ * Decides whether a newly arrived agent `panel_action` may take focus right now,
+ * or should open quietly in the background with a calm banner instead.
+ * Never steals focus when the person is typing/editing in the panel or reading
+ * another artifact/report tab.
+ */
+export function shouldAutoFocusAgentTab(state: {
+  readonly panelOpen: boolean;
+  readonly activeView: "tasks" | "tab";
+  readonly userTypingInPanel: boolean;
+  readonly hasDirtyActiveEditor: boolean;
+}): boolean {
+  if (state.userTypingInPanel || state.hasDirtyActiveEditor) return false;
+  if (state.panelOpen && state.activeView === "tab") return false;
+  return true;
 }
 
 /**

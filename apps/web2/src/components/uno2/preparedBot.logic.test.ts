@@ -57,6 +57,16 @@ describe("preparedBot", () => {
     });
     const opened = { ...laptop, botAllowedFolders: ["~/work"] };
     expect(computerText("en", opened).folders).toBe("Open folders: ~/work");
+    // Whole home ~ is shown in words, not as a bare tilde.
+    expect(computerText("ru", { ...laptop, botAllowedFolders: ["~"] }).folders).toBe(
+      "Открыта вся домашняя папка",
+    );
+    expect(computerText("en", { ...laptop, botAllowedFolders: ["~"] }).folders).toBe(
+      "Whole home folder is open",
+    );
+    expect(computerText("en", { ...laptop, botAllowedFolders: ["~", "/Volumes/Data"] }).folders).toBe(
+      "Open folders: whole home folder, /Volumes/Data",
+    );
     // Bots are switched off there: nothing is open, whatever is written.
     expect(computerText("ru", { ...opened, botExecEnabled: false }).folders).toBe(
       "Открытых папок нет. К каждой бот попросит доступ.",

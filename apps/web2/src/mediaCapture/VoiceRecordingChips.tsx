@@ -41,60 +41,75 @@ function clipTooltip(clip: VoiceRecordingDraft): string {
   return parts.join("\n");
 }
 
-/** Calm removable chips shown in a composer when raw voice clips are ready to attach. */
+/** Several takes saved together are one chip: the least finished of them speaks for all. */
+function asOneClip(clips: ReadonlyArray<VoiceRecordingDraft>): VoiceRecordingDraft {
+  const first = clips[0]!;
+  if (clips.length === 1) return first;
+  const slowest = (["saving-local", "failed", "syncing-drive", "saved-local"] as const)
+    .map((status) => clips.find((clip) => clip.status === status))
+    .find((clip) => clip !== undefined);
+  return {
+    ...(slowest ?? first),
+    name: `${clips.length} recordings`,
+    durationMs: clips.reduce((sum, clip) => sum + clip.durationMs, 0),
+  };
+}
+
+/** The calm removable chip shown in a composer when voice recordings go with the message. */
 export function VoiceRecordingChips(props: {
   readonly threadKey: string;
   readonly clips: ReadonlyArray<VoiceRecordingDraft>;
 }) {
   const remove = useVoiceRecordingStore((state) => state.remove);
   if (props.clips.length === 0) return null;
+  const clip = asOneClip(props.clips);
   return (
-    <>
-      {props.clips.map((clip) => (
-        <span
-          key={clip.id}
-          data-testid="voice-recording-chip"
-          data-status={clip.status}
-          title={clipTooltip(clip)}
-          className="inline-flex h-7 max-w-80 items-center gap-1.5 rounded-lg border border-border/80 bg-background ps-2 pe-1 text-xs text-foreground"
-        >
-          {clip.status === "saving-local" ? (
-            <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
-          ) : clip.status === "failed" ? (
-            <TriangleAlertIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-          ) : (
-            <MicIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          )}
-          <span className="truncate font-medium">{clipStatusLabel(clip)}</span>
-          {clip.durationMs > 0 ? (
-            <span className="shrink-0 text-muted-foreground tabular-nums">
-              {formatClock(clip.durationMs)}
-            </span>
-          ) : null}
-          {clip.status === "syncing-drive" ? (
-            <LoaderCircleIcon
-              aria-label="Syncing to Uno Drive"
-              className="size-3 shrink-0 animate-spin text-muted-foreground/70"
-            />
-          ) : clip.status === "saved" ? (
-            <CheckIcon
-              aria-label="Synced to Uno Drive"
-              className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
-            />
-          ) : null}
-          <button
-            type="button"
-            aria-label={`Remove ${clip.name}`}
-            title="Send without attaching raw audio"
-            data-testid="voice-recording-chip-remove"
-            onClick={() => remove(props.threadKey, clip.id)}
-            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <XIcon className="size-3" />
-          </button>
+    <span
+      data-testid="voice-recording-chip"
+      data-status={clip.status}
+      title={clipTooltip(clip)}
+      className="inline-flex h-7 max-w-80 items-center gap-1.5 rounded-lg border border-border/80 bg-background ps-2 pe-1 text-xs text-foreground"
+    >
+      {clip.status === "saving-local" ? (
+        <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+      ) : clip.status === "failed" ? (
+        <TriangleAlertIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+      ) : (
+        <MicIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      )}
+      <span className="truncate font-medium">{clipStatusLabel(clip)}</span>
+      {props.clips.length > 1 ? (
+        <span className="shrink-0 text-muted-foreground">{clip.name}</span>
+      ) : null}
+      {clip.durationMs > 0 ? (
+        <span className="shrink-0 text-muted-foreground tabular-nums">
+          {formatClock(clip.durationMs)}
         </span>
-      ))}
-    </>
+      ) : null}
+      {clip.status === "syncing-drive" ? (
+        <LoaderCircleIcon
+          aria-label="Syncing to Uno Drive"
+          className="size-3 shrink-0 animate-spin text-muted-foreground/70"
+        />
+      ) : clip.status === "saved" ? (
+        <CheckIcon
+          aria-label="Synced to Uno Drive"
+          className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+        />
+      ) : null}
+      <button
+        type="button"
+        aria-label={`Remove ${clip.name}`}
+        title="Send without attaching raw audio"
+        data-testid="voice-recording-chip-remove"
+        onClick={() => {
+          for (const { id } of props.clips) remove(props.threadKey, id);
+        }}
+        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        <XIcon className="size-3" />
+      </button>
+    </span>
   );
 }
 

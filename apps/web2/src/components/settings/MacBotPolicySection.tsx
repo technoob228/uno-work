@@ -54,11 +54,18 @@ export function MacBotPolicySection(props: {
       });
   };
 
+  const hasWholeHome = record.botAllowedFolders.some((folder) => folder === "~" || folder === "~/");
   const nextFolders = addToList(record.botAllowedFolders, folderDraft);
   const addFolder = () => {
     if (!nextFolders) return;
     save({ botAllowedFolders: nextFolders });
     setFolderDraft("");
+  };
+  const openWholeHome = () => {
+    const external = record.botAllowedFolders.filter(
+      (folder) => folder !== "~" && folder !== "~/" && !folder.startsWith("~/"),
+    );
+    save({ botAllowedFolders: ["~", ...external] });
   };
 
   return (
@@ -69,7 +76,7 @@ export function MacBotPolicySection(props: {
         {!foldersOnly ? (
           <SettingsRow
             title={`Allow bots on ${label}`}
-            description="General tasks always run in Uno cloud. Only bots you allow in Bot Settings → Access → Computers can work here, and only in the folders below."
+            description="General tasks always run in Uno cloud. Only bots you allow in Bot Settings → Access → Computers can work here. Passwords, Keychain, SSH keys, and .env files stay closed."
             control={
               <Switch
                 checked={record.botExecEnabled}
@@ -88,36 +95,61 @@ export function MacBotPolicySection(props: {
           }
           data-testid="mac-bot-folders"
         >
-          <div className="text-xs font-medium text-foreground">Allowed folders for bots</div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-foreground">Allowed folders for bots</div>
+            {!hasWholeHome ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={update.isPending}
+                data-testid={`mac-bot-open-whole-home-${record.id}`}
+                onClick={openWholeHome}
+              >
+                Open the whole home folder
+              </Button>
+            ) : null}
+          </div>
           <p className="mt-0.5 text-2xs text-muted-foreground">
-            Bots can only work inside these folders on {label}. Everything outside requires
-            confirmation.
+            Bots read and start tasks in these folders on {label}. Commands they run are not
+            limited to these folders and run without asking. Passwords, Keychain, SSH keys, and
+            .env files stay closed.
           </p>
           {record.botAllowedFolders.length === 0 ? (
             <p className="mt-2 text-xs text-muted-foreground">No folders added yet.</p>
           ) : (
             <ul className="mt-2 flex flex-col gap-1">
-              {record.botAllowedFolders.map((folder) => (
-                <li key={folder} className="flex min-h-7 items-center gap-2">
-                  <code className="min-w-0 flex-1 truncate font-mono text-xs" title={folder}>
-                    {folder}
-                  </code>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    disabled={update.isPending}
-                    aria-label={`Remove ${folder}`}
-                    className="text-muted-foreground hover:text-foreground"
-                    onClick={() =>
-                      save({
-                        botAllowedFolders: record.botAllowedFolders.filter((f) => f !== folder),
-                      })
-                    }
-                  >
-                    <XIcon />
-                  </Button>
-                </li>
-              ))}
+              {record.botAllowedFolders.map((folder) => {
+                const isWholeHome = folder === "~" || folder === "~/";
+                const shown = isWholeHome ? "Whole home folder" : folder;
+                return (
+                  <li key={folder} className="flex min-h-7 items-center gap-2">
+                    {isWholeHome ? (
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                        {shown}
+                      </span>
+                    ) : (
+                      <code className="min-w-0 flex-1 truncate font-mono text-xs" title={folder}>
+                        {folder}
+                      </code>
+                    )}
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={update.isPending}
+                      aria-label={`Remove ${shown}`}
+                      className="text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        save({
+                          botAllowedFolders: record.botAllowedFolders.filter((f) => f !== folder),
+                        })
+                      }
+                    >
+                      <XIcon />
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           <form

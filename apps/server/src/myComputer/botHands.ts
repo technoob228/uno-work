@@ -27,7 +27,7 @@ import {
 } from "../chatRequests/macSide.ts";
 import { rootsHere } from "./botLook.ts";
 import type { BotPass } from "./botPass.ts";
-import { closedToBots } from "./closedToBots.ts";
+import { closedBotPath, inspectGlobPath, isHomeOrAncestor } from "./botClosedPaths.ts";
 import { MyComputerFailure } from "./myComputerCore.ts";
 import type { MyComputerShape } from "./MyComputerService.ts";
 import { STOPPED_MESSAGE } from "./trust/decide.ts";
@@ -95,25 +95,6 @@ export interface BotHands {
 }
 
 // ── Keys, passwords, keychain and closed-to-bots.json ────────────────────
-
-const SAFE_DEVICES = new Set([
-  "/dev/null",
-  "/dev/stdout",
-  "/dev/stderr",
-  "/dev/tty",
-  "/dev/zero",
-  "/dev/stdin",
-]);
-
-const isSafeDevice = (normalized: string) =>
-  SAFE_DEVICES.has(normalized) || normalized.startsWith("/dev/fd/");
-
-/** What closes `raw` for bots (skipping safe devices like `/dev/null`), or null. */
-export function closedBotPath(raw: string, home: string): string | null {
-  const norm = normalizePosix(raw);
-  if (isSafeDevice(norm)) return null;
-  return closedToBots(norm, home);
-}
 
 const SECRET_PROGRAMS: Readonly<Record<string, string>> = {
   security: "the keychain (security)",
@@ -216,6 +197,85 @@ const FIND_SENSITIVE_EXEC = new Set([
 ]);
 /** Searching a project's files is everyday work, the same as `grep -r`. */
 const FIND_SEARCH_EXEC = new Set(["grep", "egrep", "fgrep", "rg"]);
+const GREP_PROGRAMS = new Set(["grep", "egrep", "fgrep", "ggrep"]);
+const ALWAYS_RECURSIVE_SEARCH_PROGRAMS = new Set(["rg", "ag", "ack", "pt", "sift", "ug", "ugrep"]);
+const GREP_VALUE_FLAGS = new Set([
+  "-e",
+  "--regexp",
+  "-f",
+  "--file",
+  "-m",
+  "--max-count",
+  "-A",
+  "--after-context",
+  "-B",
+  "--before-context",
+  "-C",
+  "--context",
+  "-d",
+  "--directories",
+  "-D",
+  "--devices",
+  "--include",
+  "--exclude",
+  "--exclude-from",
+  "--exclude-dir",
+  "--label",
+  "--binary-files",
+  "--color",
+  "--colour",
+]);
+const RG_VALUE_FLAGS = new Set([
+  "-e",
+  "--regexp",
+  "-f",
+  "--file",
+  "-g",
+  "--glob",
+  "--iglob",
+  "-t",
+  "--type",
+  "-T",
+  "--type-not",
+  "--type-add",
+  "--type-clear",
+  "-A",
+  "--after-context",
+  "-B",
+  "--before-context",
+  "-C",
+  "--context",
+  "-m",
+  "--max-count",
+  "-d",
+  "--max-depth",
+  "--maxdepth",
+  "-M",
+  "--max-columns",
+  "-j",
+  "--threads",
+  "--color",
+  "--colors",
+  "--encoding",
+  "-E",
+  "--engine",
+  "--ignore-file",
+  "--pre",
+  "--pre-glob",
+  "--replace",
+  "-r",
+  "--sort",
+  "--sortr",
+  "-G",
+  "--ignore",
+  "--ignore-dir",
+  "--path-to-ignore",
+  "-W",
+  "--width",
+]);
+const BROAD_SEARCH_MESSAGE =
+  "recursive search across the whole home folder; search inside a specific folder (such as ~/Downloads, ~/Documents, or a project folder) instead";
+
 const FIND_SECRET_PATTERN_RE =
   /(^|[._*-])(env|key|rsa|dsa|ecdsa|ed25519|pem|secret|passw|cred|token)|^\.\*$/i;
 const INLINE_OBFUSCATED_OR_ENV_RE =
@@ -616,6 +676,7 @@ export interface BotSecretScan {
   readonly paths: ReadonlyArray<string>;
   readonly deleteTargets: ReadonlySet<string>;
   readonly archiveTargets: ReadonlySet<string>;
+  readonly searchTargets: ReadonlySet<string>;
 }
 
 /**
@@ -628,6 +689,7 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
   const paths = new Set<string>();
   const deleteTargets = new Set<string>();
   const archiveTargets = new Set<string>();
+  const searchTargets = new Set<string>();
   let blocked: string | null = null;
   let catastrophic: string | null = null;
 
@@ -664,17 +726,9 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
       const at = text.search(/[*?[]/);
       const lastSlash = text.lastIndexOf("/", at);
       const prefix = lastSlash < 0 ? "." : text.slice(0, lastSlash) || "/";
-      const component = text.slice(lastSlash + 1);
       addCandidate(prefix, baseCwd, false);
-      if (component.startsWith(".")) {
-        const concrete = component.replace(/[*?[].*$/, "");
-        if (concrete === "." || concrete === "") {
-          setBlocked("hidden files pattern (.*)");
-        } else {
-          const sample = `${prefix === "/" ? "" : prefix}/${concrete}`;
-          addCandidate(sample, baseCwd, false);
-        }
-      }
+      const globReason = inspectGlobPath(text, baseCwd, home);
+      if (globReason !== null) setBlocked(globReason);
       return;
     }
     if (text.startsWith("@")) {
@@ -685,7 +739,13 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
     const eq = text.indexOf("=");
     if (eq > 0 && eq < text.length - 1) {
       const val = text.slice(eq + 1).replace(/^[@<]/, "");
-      if (val.length > 0) addCandidate(val, baseCwd, true);
+      if (val.length > 0) {
+        addCandidate(val, baseCwd, true);
+        if (/[*?[]/.test(val)) {
+          const globReason = inspectGlobPath(val, baseCwd, home);
+          if (globReason !== null) setBlocked(globReason);
+        }
+      }
     } else if (text.startsWith("-") && !text.startsWith("--") && text.length > 2) {
       const hasFilePrefix = text[2] === "@" || text[2] === "<";
       const attached = text.slice(2).replace(/^[@<]/, "");
@@ -744,6 +804,82 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
     }
   };
 
+  const checkSearchRoot = (rawOrWord: string | Word, baseCwd: string) => {
+    if (typeof rawOrWord !== "string" && rawOrWord.brace) {
+      for (const variant of expandSimpleBraces(rawOrWord.text)) {
+        checkSearchRoot({ ...rawOrWord, text: variant, brace: false }, baseCwd);
+      }
+      return;
+    }
+    let raw = typeof rawOrWord === "string" ? rawOrWord : rawOrWord.text;
+    if (typeof rawOrWord !== "string" && rawOrWord.glob) {
+      const at = raw.search(/[*?[]/);
+      const lastSlash = raw.lastIndexOf("/", at);
+      raw = lastSlash < 0 ? "." : raw.slice(0, lastSlash) || "/";
+    }
+    if (raw === "-") return;
+    const abs = addCandidate(raw, baseCwd, false);
+    if (abs !== null) {
+      searchTargets.add(abs);
+      if (isHomeOrAncestor(abs, home)) {
+        setBlocked(BROAD_SEARCH_MESSAGE);
+      }
+    }
+  };
+
+  const checkRecursiveSearch = (prog: string, args: ReadonlyArray<Word>, baseCwd: string) => {
+    const isGrep = GREP_PROGRAMS.has(prog);
+    if (isGrep) {
+      const recursive =
+        args.some((a) => a.text === "--recursive" || a.text === "--dereference-recursive") ||
+        hasBundledShortFlag(args, ["r", "R"]);
+      if (!recursive) return;
+    }
+    const valueFlags = isGrep ? GREP_VALUE_FLAGS : RG_VALUE_FLAGS;
+    const pos: Array<Word> = [];
+    let hasPatternFlag = false;
+    let afterDash = false;
+    for (let idx = 0; idx < args.length; idx += 1) {
+      const arg = args[idx]!;
+      const text = arg.text;
+      if (!afterDash && text === "--") {
+        afterDash = true;
+        continue;
+      }
+      if (!afterDash && text.startsWith("-") && text.length > 1) {
+        if (
+          text === "-e" ||
+          text === "--regexp" ||
+          text.startsWith("--regexp=") ||
+          text === "-f" ||
+          text === "--file" ||
+          text.startsWith("--file=") ||
+          (!isGrep && text === "--files")
+        ) {
+          hasPatternFlag = true;
+        } else if (!text.startsWith("--") && /[ef]$/.test(text.slice(1))) {
+          hasPatternFlag = true;
+          idx += 1;
+          continue;
+        } else if (!text.startsWith("--") && /[ef]/.test(text.slice(1))) {
+          hasPatternFlag = true;
+          continue;
+        }
+        if (valueFlags.has(text)) {
+          idx += 1;
+        }
+        continue;
+      }
+      pos.push(arg);
+    }
+    const targets = hasPatternFlag ? pos : pos.slice(1);
+    if (targets.length === 0) {
+      checkSearchRoot(baseCwd, baseCwd);
+    } else {
+      for (const target of targets) checkSearchRoot(target, baseCwd);
+    }
+  };
+
   const checkGit = (args: ReadonlyArray<Word>, baseCwd: string) => {
     const gitValueFlags = new Set([
       "-C",
@@ -753,6 +889,7 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
       "--namespace",
       "--config-env",
     ]);
+    let gitCwd = baseCwd;
     let subIdx = 0;
     while (subIdx < args.length) {
       const text = args[subIdx]!.text;
@@ -761,6 +898,18 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
         break;
       }
       if (!text.startsWith("-")) break;
+      if (text === "-C" && args[subIdx + 1] !== undefined) {
+        const resolved = absoluteRaw(args[subIdx + 1]!.text, gitCwd, home, false);
+        if (resolved !== null) gitCwd = resolved;
+        subIdx += 2;
+        continue;
+      }
+      if (text.startsWith("-C") && text.length > 2) {
+        const resolved = absoluteRaw(text.slice(2), gitCwd, home, true);
+        if (resolved !== null) gitCwd = resolved;
+        subIdx += 1;
+        continue;
+      }
       subIdx += gitValueFlags.has(text) ? 2 : 1;
     }
     const sub = args[subIdx]?.text.toLowerCase() ?? "";
@@ -779,6 +928,53 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
         }
       }
     }
+    if (sub === "grep") {
+      const gitGrepValueFlags = new Set([
+        "-e",
+        "-f",
+        "-m",
+        "--max-count",
+        "-A",
+        "-B",
+        "-C",
+        "--threads",
+        "--max-depth",
+        "--parent-basename",
+        "-O",
+        "--open-files-in-pager",
+      ]);
+      const pos: Array<Word> = [];
+      const afterDashArgs: Array<Word> = [];
+      let hasPatternFlag = false;
+      let afterDash = false;
+      for (let idx = 0; idx < subArgs.length; idx += 1) {
+        const arg = subArgs[idx]!;
+        const text = arg.text;
+        if (!afterDash && text === "--") {
+          afterDash = true;
+          continue;
+        }
+        if (afterDash) {
+          afterDashArgs.push(arg);
+          continue;
+        }
+        if (text.startsWith("-") && text.length > 1) {
+          if (text === "-e" || text === "-f" || text.startsWith("--file=")) {
+            hasPatternFlag = true;
+          }
+          if (gitGrepValueFlags.has(text)) idx += 1;
+          continue;
+        }
+        pos.push(arg);
+      }
+      const targets =
+        afterDashArgs.length > 0 ? afterDashArgs : hasPatternFlag ? pos : pos.slice(1);
+      if (targets.length === 0) {
+        checkSearchRoot(gitCwd, gitCwd);
+      } else {
+        for (const target of targets) checkSearchRoot(target, gitCwd);
+      }
+    }
     for (const arg of subArgs) {
       const text = arg.text;
       if (
@@ -787,21 +983,134 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
         !/^[^/\s]+@[^/\s]+:/.test(text)
       ) {
         const afterColon = text.slice(text.lastIndexOf(":") + 1);
-        if (afterColon.length > 0) addCandidate(afterColon, baseCwd, true);
+        if (afterColon.length > 0) addCandidate(afterColon, gitCwd, true);
       }
+    }
+  };
+
+  const downstreamXargsProgs = (
+    segments: ReadonlyArray<Segment>,
+    segIdx: number,
+  ): Array<string> => {
+    const progs: Array<string> = [];
+    for (let k = segIdx + 1; k < segments.length && segments[k]!.piped; k += 1) {
+      const nextRaw = [...segments[k]!.words];
+      while (nextRaw.length > 0 && KEYWORDS.has(nextRaw[0]!.text) && !nextRaw[0]!.quoted) {
+        nextRaw.shift();
+      }
+      const firstProg = nextRaw[0] ? baseNameOf(nextRaw[0].text).toLowerCase() : "";
+      if (firstProg === "xargs" || firstProg === "parallel") {
+        const nextUnwrapped = unwrapCommand(nextRaw);
+        const nextProg = nextUnwrapped.words[0]
+          ? baseNameOf(nextUnwrapped.words[0].text).toLowerCase()
+          : "";
+        if (nextProg) progs.push(nextProg);
+      }
+    }
+    return progs;
+  };
+
+  const checkFd = (
+    args: ReadonlyArray<Word>,
+    baseCwd: string,
+    segments: ReadonlyArray<Segment>,
+    segIdx: number,
+  ) => {
+    const fdValueFlags = new Set([
+      "-d",
+      "--max-depth",
+      "--min-depth",
+      "--exact-depth",
+      "-t",
+      "--type",
+      "-e",
+      "--extension",
+      "-E",
+      "--exclude",
+      "--ignore-file",
+      "-c",
+      "--color",
+      "-j",
+      "--threads",
+      "-S",
+      "--size",
+      "--changed-within",
+      "--changed-before",
+      "-o",
+      "--owner",
+      "--base-directory",
+    ]);
+    const execProgs: Array<string> = [...downstreamXargsProgs(segments, segIdx)];
+    const searchPaths: Array<Word> = [];
+    const pos: Array<Word> = [];
+    let afterDash = false;
+    for (let idx = 0; idx < args.length; idx += 1) {
+      const arg = args[idx]!;
+      const text = arg.text;
+      if (!afterDash && text === "--") {
+        afterDash = true;
+        continue;
+      }
+      if (
+        !afterDash &&
+        (text === "-x" || text === "--exec" || text === "-X" || text === "--exec-batch")
+      ) {
+        const subWords: Array<Word> = [];
+        let j = idx + 1;
+        while (j < args.length && args[j]!.text !== ";") {
+          subWords.push(args[j]!);
+          j += 1;
+        }
+        idx = j;
+        if (subWords.length > 0) {
+          const unwrapped = unwrapCommand(subWords);
+          const subProg = unwrapped.words[0]
+            ? baseNameOf(unwrapped.words[0].text).toLowerCase()
+            : "";
+          if (subProg) execProgs.push(subProg);
+        }
+        continue;
+      }
+      if (!afterDash && text === "--search-path" && args[idx + 1] !== undefined) {
+        searchPaths.push(args[idx + 1]!);
+        idx += 1;
+        continue;
+      }
+      if (!afterDash && text.startsWith("-") && text.length > 1) {
+        if (fdValueFlags.has(text)) idx += 1;
+        continue;
+      }
+      pos.push(arg);
+    }
+    if (!execProgs.some((p) => FIND_SENSITIVE_EXEC.has(p))) return;
+    const roots = searchPaths.length > 0 ? searchPaths : pos.slice(1);
+    if (roots.length === 0) {
+      checkSearchRoot(baseCwd, baseCwd);
+    } else {
+      for (const root of roots) checkSearchRoot(root, baseCwd);
     }
   };
 
   const checkFind = (
     args: ReadonlyArray<Word>,
     baseCwd: string,
-    nextSeg: Segment | undefined,
+    segments: ReadonlyArray<Segment>,
+    segIdx: number,
     depth: number,
   ) => {
     const roots: Array<Word> = [];
     let i = 0;
     while (i < args.length) {
       const text = args[i]!.text;
+      if (text === "-f" && args[i + 1] !== undefined) {
+        roots.push(args[i + 1]!);
+        i += 2;
+        continue;
+      }
+      if (/^-[HLPEXdsx]+$/.test(text)) {
+        i += 1;
+        continue;
+      }
       if (text.startsWith("-") || text === "(" || text === "!" || text === ",") break;
       roots.push(args[i]!);
       i += 1;
@@ -812,7 +1121,7 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
         : [{ text: baseCwd, dynamic: false, glob: false, brace: false, quoted: false }];
 
     const patterns: Array<string> = [];
-    const execProgs: Array<string> = [];
+    const execProgs: Array<string> = [...downstreamXargsProgs(segments, segIdx)];
     let hasDelete = false;
 
     for (; i < args.length; i += 1) {
@@ -850,31 +1159,23 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
       for (const root of rootList) checkDeleteWord(root, baseCwd);
     }
 
-    if (nextSeg !== undefined && nextSeg.piped) {
-      const nextRaw = [...nextSeg.words];
-      while (nextRaw.length > 0 && KEYWORDS.has(nextRaw[0]!.text) && !nextRaw[0]!.quoted) {
-        nextRaw.shift();
-      }
-      if (nextRaw[0] !== undefined && baseNameOf(nextRaw[0].text).toLowerCase() === "xargs") {
-        const nextUnwrapped = unwrapCommand(nextRaw);
-        const nextProg = nextUnwrapped.words[0]
-          ? baseNameOf(nextUnwrapped.words[0].text).toLowerCase()
-          : "";
-        if (nextProg) execProgs.push(nextProg);
-      }
-    }
-
     const runsSensitiveExec = execProgs.some((p) => FIND_SENSITIVE_EXEC.has(p));
     if (runsSensitiveExec) {
+      let broadRoot = false;
       const dangerousRoot = rootList.some((root) => {
         const abs = absoluteRaw(root.text, baseCwd, home, false);
-        return abs !== null && isCatastrophicArchiveTarget(abs, baseCwd, home);
+        if (abs === null) return false;
+        searchTargets.add(abs);
+        if (isHomeOrAncestor(abs, home)) broadRoot = true;
+        return isCatastrophicArchiveTarget(abs, baseCwd, home);
       });
       const secretPattern = patterns.some((pat) => FIND_SECRET_PATTERN_RE.test(pat));
       const dumpsFiles = execProgs.some(
         (p) => FIND_SENSITIVE_EXEC.has(p) && !FIND_SEARCH_EXEC.has(p),
       );
-      if (dangerousRoot || secretPattern || (dumpsFiles && patterns.length === 0)) {
+      if (broadRoot) {
+        setBlocked(BROAD_SEARCH_MESSAGE);
+      } else if (dangerousRoot || secretPattern || (dumpsFiles && patterns.length === 0)) {
         setBlocked("bulk file access via find");
       }
     }
@@ -892,7 +1193,6 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
 
     for (let segIdx = 0; segIdx < parsed.segments.length; segIdx += 1) {
       const segment = parsed.segments[segIdx]!;
-      const nextSegment = parsed.segments[segIdx + 1];
       const rawWords = [...segment.words];
       while (rawWords.length > 0 && KEYWORDS.has(rawWords[0]!.text) && !rawWords[0]!.quoted) {
         rawWords.shift();
@@ -1142,7 +1442,15 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
       }
 
       if (prog === "find") {
-        checkFind(args, currentCwd, nextSegment, depth);
+        checkFind(args, currentCwd, parsed.segments, segIdx, depth);
+      }
+
+      if (prog === "fd" || prog === "fdfind") {
+        checkFd(args, currentCwd, parsed.segments, segIdx);
+      }
+
+      if (GREP_PROGRAMS.has(prog) || ALWAYS_RECURSIVE_SEARCH_PROGRAMS.has(prog)) {
+        checkRecursiveSearch(prog, args, currentCwd);
       }
 
       if (prog === "git") {
@@ -1251,6 +1559,7 @@ export function scanBotCommandSecrets(command: string, cwd: string, home: string
     paths: [...paths],
     deleteTargets,
     archiveTargets,
+    searchTargets,
   };
 }
 
@@ -1289,8 +1598,7 @@ export function makeBotHands(deps: BotHandsDeps): BotHands {
     const settings = await trust.settings();
     if (options?.home !== undefined) {
       const caseInsensitive = computer.os !== "linux";
-      const consoleRoots = rootsHere(pass.folders, bots.folders, options.home, caseInsensitive);
-      const roots = rootsHere(consoleRoots, settings.allowedFolders, options.home, caseInsensitive);
+      const roots = rootsHere(pass.folders, bots.folders, options.home, caseInsensitive);
       if (roots.length === 0) {
         throw new Refusal(
           "The person closed these folders to bots. Nothing runs there. Say so in one sentence; don't try another way.",
@@ -1449,6 +1757,14 @@ export function makeBotHands(deps: BotHandsDeps): BotHands {
               "blocked",
               reason,
               `Keys and passwords are closed to bots: archiving or copying ${normalizePosix(real)}. Don't try another way.`,
+            );
+          }
+          if (scan.searchTargets.has(rawPath) && isHomeOrAncestor(real, facts.home)) {
+            const reason = `keys and passwords are closed to bots (${BROAD_SEARCH_MESSAGE})`;
+            return refuse(
+              "blocked",
+              reason,
+              `Keys and passwords are closed to bots: ${BROAD_SEARCH_MESSAGE}. Don't try another way.`,
             );
           }
         }

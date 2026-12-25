@@ -26,6 +26,15 @@ export type Plan =
   | { kind: "drive-ls"; folder: string; json: boolean }
   | { kind: "guide"; topic: string }
   | { kind: "mac"; stdin: boolean; body: Record<string, unknown> }
+  | {
+      kind: "mac-get";
+      pass: string;
+      remote: string;
+      dest: string;
+      destIsDirHint: boolean;
+      force: boolean;
+    }
+  | { kind: "mac-put"; pass: string; local: string; remote: string; force: boolean }
   /** Git projects in the person's Uno cloud (git-remote-uno.mjs). */
   | { kind: "project-ls"; json: boolean }
   | { kind: "project-sync"; dir: string; name: string | null }

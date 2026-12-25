@@ -378,6 +378,48 @@ describe("uno mac", () => {
       stdin: false,
       body: { pass, stop: "AbCdEf123456" },
     });
+    expect(planCommand(["mac", "--pass", pass, "--get", "~/Downloads/plan.pdf"], where)).toEqual({
+      kind: "mac-get",
+      pass,
+      remote: "~/Downloads/plan.pdf",
+      dest: "/home/me/projects/site/plan.pdf",
+      destIsDirHint: false,
+      force: false,
+    });
+    expect(
+      planCommand(
+        ["mac", "--pass", pass, "--get", "~/Downloads/plan.pdf", "out/", "--force"],
+        where,
+      ),
+    ).toEqual({
+      kind: "mac-get",
+      pass,
+      remote: "~/Downloads/plan.pdf",
+      dest: "/home/me/projects/site/out/plan.pdf",
+      destIsDirHint: true,
+      force: true,
+    });
+    expect(
+      planCommand(["mac", "--pass", pass, "--put", "./out.pdf", "~/Downloads/out.pdf"], where),
+    ).toEqual({
+      kind: "mac-put",
+      pass,
+      local: "/home/me/projects/site/out.pdf",
+      remote: "~/Downloads/out.pdf",
+      force: false,
+    });
+    expect(
+      planCommand(
+        ["mac", "--pass", pass, "--put", "./out.pdf", "~/Downloads/out.pdf", "--force"],
+        where,
+      ),
+    ).toEqual({
+      kind: "mac-put",
+      pass,
+      local: "/home/me/projects/site/out.pdf",
+      remote: "~/Downloads/out.pdf",
+      force: true,
+    });
 
     for (const argv of [
       ["mac"],
@@ -388,6 +430,13 @@ describe("uno mac", () => {
       ["mac", "--pass", pass, "--wait", "id1", "extra"],
       ["mac", "--pass", pass, "--wait", "id1", "--cwd", "~/p"],
       ["mac", "--pass", pass, "--timeout", "0", "ls"],
+      ["mac", "--pass", pass, "--force", "ls"],
+      ["mac", "--pass", pass, "--get", "~/Downloads/"],
+      ["mac", "--pass", pass, "--get", "~/Downloads/a.pdf", "b", "c"],
+      ["mac", "--pass", pass, "--get", "~/Downloads/a.pdf", "--cwd", "~/p"],
+      ["mac", "--pass", pass, "--put", "./a.pdf"],
+      ["mac", "--pass", pass, "--put", "./a.pdf", "~/Downloads/"],
+      ["mac", "--pass", pass, "--get", "~/a", "--put", "./b", "~/c"],
     ]) {
       expect(planCommand(argv, where), argv.join(" ")).toMatchObject({ kind: "usage-error" });
     }
@@ -512,6 +561,141 @@ describe("uno mac", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("transfers binary and 0-byte files with --get/--put, respects --force and Cyrillic names", async () => {
+    const files = new Map<string, Buffer>();
+    const binary = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe, 0x01, 0x02, 0x03]);
+    files.set("~/Downloads/отчёт 2026.pdf", binary);
+    files.set("~/Downloads/empty.bin", Buffer.alloc(0));
+    let oldDaemon = false;
+
+    const server = http.createServer((req, res) => {
+      if (oldDaemon) {
+        res.writeHead(404, { "content-type": "text/plain" });
+        res.end("Not found");
+        return;
+      }
+      const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      const remotePath = reqUrl.searchParams.get("path") ?? "";
+      if (req.headers.authorization !== `Bearer ${pass}`) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ state: "refused", message: "Bad pass." }));
+        return;
+      }
+      if (req.method === "GET" && reqUrl.pathname === "/api/internal/my-computer/bot/file") {
+        const data = files.get(remotePath);
+        if (!data) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ state: "refused", message: "No such file." }));
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "content-length": String(data.length),
+        });
+        res.end(data);
+        return;
+      }
+      if (req.method === "PUT" && reqUrl.pathname === "/api/internal/my-computer/bot/file") {
+        const force = reqUrl.searchParams.get("force") === "1";
+        const chunks: Array<Buffer> = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          if (files.has(remotePath) && !force) {
+            res.writeHead(409, { "content-type": "application/json" });
+            res.end(JSON.stringify({ state: "refused", message: "Already exists." }));
+            return;
+          }
+          const buf = Buffer.concat(chunks);
+          files.set(remotePath, buf);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ state: "done", path: remotePath, bytes: buf.length }));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "uno-mac-files-"));
+    const home = path.join(workDir, "home");
+    const cwd = path.join(workDir, "work");
+    fs.mkdirSync(path.join(home, ".uno", "sdk"), { recursive: true });
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.writeFileSync(path.join(home, ".uno", "sdk", "daemon.json"), JSON.stringify({ url }));
+
+    try {
+      const execMac = (args: string[]) =>
+        new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+          const child = spawn(process.execPath, [cli, "mac", ...args], {
+            cwd,
+            env: { HOME: home, PATH: process.env.PATH ?? "" },
+          });
+          let stdout = "";
+          let stderr = "";
+          child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+          child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+          child.on("close", (status) => resolve({ status, stdout, stderr }));
+        });
+
+      // --get to default destination (current dir, same basename with spaces & Cyrillic)
+      const got = await execMac(["--pass", pass, "--get", "~/Downloads/отчёт 2026.pdf"]);
+      expect(got.status).toBe(0);
+      const savedPath = path.join(cwd, "отчёт 2026.pdf");
+      expect(got.stdout).toContain(savedPath);
+      expect(got.stdout).toContain("10 B");
+      expect(fs.readFileSync(savedPath).equals(binary)).toBe(true);
+
+      // Refuses overwrite without --force, overwrites with --force
+      const noForceGet = await execMac(["--pass", pass, "--get", "~/Downloads/отчёт 2026.pdf"]);
+      expect(noForceGet.status).toBe(1);
+      expect(noForceGet.stderr).toContain("--force");
+      const forceGet = await execMac([
+        "--pass",
+        pass,
+        "--get",
+        "~/Downloads/отчёт 2026.pdf",
+        "--force",
+      ]);
+      expect(forceGet.status).toBe(0);
+
+      // 0-byte --get and --put
+      const emptyGet = await execMac(["--pass", pass, "--get", "~/Downloads/empty.bin"]);
+      expect(emptyGet.status).toBe(0);
+      expect(fs.readFileSync(path.join(cwd, "empty.bin")).length).toBe(0);
+
+      // --put binary file and overwrite check
+      const putOk = await execMac(["--pass", pass, "--put", savedPath, "~/Downloads/итог.pdf"]);
+      expect(putOk.status).toBe(0);
+      expect(putOk.stdout).toContain("~/Downloads/итог.pdf");
+      expect(files.get("~/Downloads/итог.pdf")?.equals(binary)).toBe(true);
+
+      const putDup = await execMac(["--pass", pass, "--put", savedPath, "~/Downloads/итог.pdf"]);
+      expect(putDup.status).toBe(126);
+      expect(putDup.stderr).toContain("Already exists.");
+
+      const putForce = await execMac([
+        "--pass",
+        pass,
+        "--put",
+        path.join(cwd, "empty.bin"),
+        "~/Downloads/итог.pdf",
+        "--force",
+      ]);
+      expect(putForce.status).toBe(0);
+      expect(files.get("~/Downloads/итог.pdf")?.length).toBe(0);
+
+      // Old daemon returning plain 404 → clear message
+      oldDaemon = true;
+      const oldRes = await execMac(["--pass", pass, "--get", "~/Downloads/other.pdf"]);
+      expect(oldRes.status).toBe(1);
+      expect(oldRes.stderr).toContain("too old");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(workDir, { recursive: true, force: true });
     }
   });
 });
