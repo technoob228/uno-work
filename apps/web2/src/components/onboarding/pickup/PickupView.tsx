@@ -449,6 +449,7 @@ export function CloudTerms(
           onChange={props.keys.onChange}
           disabled={props.going}
           centered
+          over
         />
       ) : null}
     </div>

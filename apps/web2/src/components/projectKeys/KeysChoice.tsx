@@ -6,7 +6,7 @@
  * @module components/projectKeys/KeysChoice
  */
 import { ChevronRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import {
@@ -32,19 +32,26 @@ export function KeysChoice(props: {
   readonly draft: KeysDraft;
   readonly onChange: (draft: KeysDraft) => void;
   readonly disabled?: boolean | undefined;
-  /** On a whole screen (the entry): the line is centered and the list opens over it. */
+  /** The screen's text is centered (the entry); the list itself never is. */
   readonly centered?: boolean | undefined;
+  /** By the button at the bottom: the list opens over the screen instead of pushing it away. */
+  readonly over?: boolean | undefined;
 }) {
   const { projects, draft, onChange } = props;
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
   const line = keysLine(draft, projects);
+  const shown = open && !props.disabled && line !== null;
+  // In a dialog the list opens below the fold.
+  useEffect(() => {
+    if (shown) listRef.current?.scrollIntoView({ block: "nearest" });
+  }, [shown]);
   const reading = keysReading(projects);
   const unknown = projects.filter((project) => project.look === null);
   if (line === null && unknown.length === 0) {
     return reading ? <p data-testid="keys-reading">Keys: looking…</p> : null;
   }
-  const shown = open && !props.disabled && line !== null;
   const list = (
     <KeysList
       projects={projects}
@@ -58,7 +65,7 @@ export function KeysChoice(props: {
   );
   const action = (
     <TextAction
-      {...(props.centered ? {} : { onClick: () => setOpen((was) => !was) })}
+      {...(props.over ? {} : { onClick: () => setOpen((was) => !was) })}
       aria-expanded={shown}
       aria-controls={listId}
       className={LINE_ACTION}
@@ -78,7 +85,7 @@ export function KeysChoice(props: {
           {props.disabled ? null : (
             <>
               {" · "}
-              {props.centered ? (
+              {props.over ? (
                 <Popover open={shown} onOpenChange={setOpen}>
                   <PopoverTrigger render={action} />
                   <PopoverPopup
@@ -97,8 +104,9 @@ export function KeysChoice(props: {
           )}
         </p>
       ) : null}
-      {shown && !props.centered ? (
+      {shown && !props.over ? (
         <div
+          ref={listRef}
           id={listId}
           className="w-full min-w-0 overflow-hidden rounded-xl border border-border bg-background"
         >
