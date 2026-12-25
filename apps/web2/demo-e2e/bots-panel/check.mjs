@@ -551,19 +551,19 @@ const checks = {
     const { page, stand } = scene;
     await openPanel(page);
     await id(page, "need-own-words").click();
-    await id(page, "task-feedback").fill("Neither: write about");
+    await id(page, "task-feedback").first().fill("Neither: write about");
     // To the card and back: the same words are in its box.
     await id(page, "need-ask-card_7").getByTestId("need-task").click();
     is(
-      (await id(page, "task-feedback").inputValue()) === "Neither: write about",
+      (await id(page, "task-feedback").first().inputValue()) === "Neither: write about",
       "the words stayed in the list",
     );
     await id(page, "task-back").click();
     is(
-      (await id(page, "task-feedback").inputValue()) === "Neither: write about",
+      (await id(page, "task-feedback").first().inputValue()) === "Neither: write about",
       "the words stayed in the card",
     );
-    await id(page, "task-feedback").fill("Neither: write about the first snow");
+    await id(page, "task-feedback").first().fill("Neither: write about the first snow");
     await page.keyboard.press("Enter");
     await until(
       () => stand.requests.some(({ path }) => path.endsWith("/t_letter/steer")),
