@@ -386,6 +386,26 @@ describe("a chat a bot leads", () => {
     );
   });
 
+  it("a bot that talks with the person meanwhile is asked again soon, and the chat stays quiet", async () => {
+    let calls = 0;
+    await run(
+      {
+        ...asksToRun(),
+        answer: () => ({ status: (calls += 1) < 9 ? 425 : 200, body: { error: "BOT_BUSY" } }),
+      },
+      async ({ events, hand, push, unreached, until }) => {
+        await hand();
+        await until(() => events.length === 9);
+        await quiet();
+        expect(events).toHaveLength(9);
+        expect(new Set(events.map((event) => event.event_id)).size).toBe(1);
+        // Longer than a line that is down would be waited for.
+        expect(unreached).toEqual([]);
+        expect(await Effect.runPromise(push.botAsksFor!(THREAD_ID))).toBe(true);
+      },
+    );
+  });
+
   it("asks the person itself while the bot can't be told, and is quiet again when it can", async () => {
     let up = false;
     await run(

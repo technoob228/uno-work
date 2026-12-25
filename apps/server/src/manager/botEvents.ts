@@ -48,6 +48,9 @@ import type { SettledProbe } from "./threadSettlement.ts";
 const MAX_RETRIES = 5;
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 60_000;
+/** A bot that talks with the person is asked again soon; after two minutes of that the chat speaks itself too. */
+const SOON_MS = 3_000;
+const SOON_RETRIES = 40;
 const ATTEMPTS_CAP = 512;
 const LIFECYCLE_MAX_ATTEMPTS = 3;
 /** A chat stopped by its plan's limit learns when it goes on a moment later (PlanResumeService). */
@@ -172,7 +175,8 @@ export const makeBotEvents = (deps: {
         Effect.gen(function* () {
           for (let attempt = 1; attempt <= LIFECYCLE_MAX_ATTEMPTS; attempt += 1) {
             const outcome = yield* post(event);
-            if (outcome !== "again" || attempt >= LIFECYCLE_MAX_ATTEMPTS) return;
+            const later = outcome === "again" || outcome === "soon";
+            if (!later || attempt >= LIFECYCLE_MAX_ATTEMPTS) return;
             const delayMs = Math.min(RETRY_MAX_MS, retryBaseMs * 2 ** (attempt - 1));
             yield* Effect.sleep(Duration.millis(delayMs));
           }
@@ -193,6 +197,7 @@ export const makeBotEvents = (deps: {
           new Set(set).add(threadId),
         ]);
         if (!known) yield* PubSub.publish(unreachedNews, ThreadId.make(threadId));
+        return !known;
       });
     const markReached = (threadId: string) =>
       Ref.update(unreachedRef, (set) => {
@@ -227,17 +232,20 @@ export const makeBotEvents = (deps: {
       readonly botKey: string;
       readonly threadId: string;
       readonly event: ReturnType<typeof buildBotThreadEvent>;
-      readonly refused: boolean;
+      readonly outcome: "soon" | "again" | "refused";
     }) =>
       Effect.gen(function* () {
-        const { botKey, threadId, event } = input;
+        const { botKey, threadId, event, outcome } = input;
         const attempts = ((yield* Ref.get(attemptsRef)).get(botKey)?.attempts ?? 0) + 1;
         const nowMs = yield* Clock.currentTimeMillis;
+        const enough = attempts >= (outcome === "soon" ? SOON_RETRIES : MAX_RETRIES);
+        const delayMs =
+          outcome === "soon" && !enough
+            ? Math.min(SOON_MS, retryBaseMs * attempts)
+            : Math.min(RETRY_MAX_MS, retryBaseMs * 2 ** Math.min(attempts - 1, 20));
         // What the service won't take is not sent for ever; a line that is down comes back.
         const nextRetryAtMs =
-          input.refused && attempts >= MAX_RETRIES
-            ? Number.POSITIVE_INFINITY
-            : nowMs + Math.min(RETRY_MAX_MS, retryBaseMs * 2 ** Math.min(attempts - 1, 20));
+          outcome === "refused" && enough ? Number.POSITIVE_INFINITY : nowMs + delayMs;
         yield* Ref.update(attemptsRef, (map) => {
           const next = new Map(map).set(botKey, { attempts, nextRetryAtMs });
           if (next.size > ATTEMPTS_CAP) {
@@ -247,8 +255,7 @@ export const makeBotEvents = (deps: {
           return next;
         });
         if (Number.isFinite(nextRetryAtMs)) yield* lookAgainAt(threadId, nextRetryAtMs);
-        if (attempts !== MAX_RETRIES) return;
-        yield* markUnreached(threadId);
+        if (!enough || !(yield* markUnreached(threadId))) return;
         yield* Effect.logWarning("bot-handed: the bot can't be told, the chat asks itself").pipe(
           Effect.annotateLogs({
             botId: event.bot_id,
@@ -278,7 +285,7 @@ export const makeBotEvents = (deps: {
             const outcome = yield* post(event);
             yield* outcome === "sent" || outcome === "closed"
               ? delivered(botKey, threadId, event.bot_id, outcome === "closed")
-              : failed({ botKey, threadId, event, refused: outcome === "refused" });
+              : failed({ botKey, threadId, event, outcome });
           }).pipe(
             Effect.ensuring(
               Ref.update(inFlightRef, (set) => {

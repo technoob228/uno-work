@@ -438,14 +438,16 @@ export const botEventIdOf = (key: string): string =>
   `evt_${crypto.createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 
 /**
- * What became of an event: "sent"; "again" — the line or the service is down,
- * worth another try; "refused" — it won't be taken; "closed" — the bot or its
- * work is gone, nobody leads the chat any more.
+ * What became of an event: "sent"; "soon" — the bot is talking with somebody
+ * and takes it in a moment; "again" — the line or the service is down, worth
+ * another try; "refused" — it won't be taken; "closed" — the bot or its work
+ * is gone, nobody leads the chat any more.
  */
-export type BotEventOutcome = "sent" | "again" | "refused" | "closed";
+export type BotEventOutcome = "sent" | "soon" | "again" | "refused" | "closed";
 
 const BOT_GONE = new Set(["ATTACHED_TASK_NOT_FOUND", "BOT_NOT_FOUND"]);
-const WORTH_ANOTHER_TRY = new Set([401, 408, 409, 425, 429]);
+const TOO_EARLY = 425;
+const WORTH_ANOTHER_TRY = new Set([401, 408, 409, 429]);
 
 export function botEventOutcome(status: number, body: unknown): BotEventOutcome {
   const rec = asRecord(body);
@@ -455,6 +457,7 @@ export function botEventOutcome(status: number, body: unknown): BotEventOutcome 
       : "sent";
   }
   if (status === 404 && BOT_GONE.has(String(rec?.["error"] ?? ""))) return "closed";
+  if (status === TOO_EARLY) return "soon";
   return status >= 500 || WORTH_ANOTHER_TRY.has(status) ? "again" : "refused";
 }
 
@@ -504,7 +507,7 @@ export const postBotThreadEvent = (input: {
     );
     if (response === null) return "again";
     const body = yield* Effect.promise(() => response.json().catch(() => null));
-    if (!response.ok) {
+    if (!response.ok && response.status !== TOO_EARLY) {
       yield* Effect.logWarning("bot-handed: console rejected thread event").pipe(
         Effect.annotateLogs({
           botId: input.event.bot_id,
