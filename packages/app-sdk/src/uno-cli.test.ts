@@ -564,6 +564,7 @@ describe("uno mac", () => {
     }
   });
 
+  // A dozen starts of the program, one after another: a busy machine needs more than the usual 5 s.
   it("transfers binary and 0-byte files with --get/--put, respects --force and Cyrillic names", async () => {
     const files = new Map<string, Buffer>();
     const binary = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe, 0x01, 0x02, 0x03]);
@@ -697,5 +698,5 @@ describe("uno mac", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(workDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
