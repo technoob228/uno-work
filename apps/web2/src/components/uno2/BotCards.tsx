@@ -17,6 +17,7 @@ import { CalendarClockIcon, CheckIcon, ExternalLinkIcon, KeyRoundIcon, PanelRigh
 import { useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { ACTION_TEXT, actionShownOf } from "../../uno2/actionShown";
 import {
   formatScheduleTimezone,
   sanitizeScheduleLabel,
@@ -38,6 +39,7 @@ import type {
 import { Textarea } from "../ui/textarea";
 import { AccessCard } from "./AccessCard";
 import { ACCESS_CARD, accessCardAsk } from "./accessCard.logic";
+import { ActionShown } from "./ActionShown";
 import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { BotPreviewChoice } from "./BotPreviewChoice";
 import { PersonalText } from "./PersonalText";
@@ -110,6 +112,8 @@ export function ChoiceOptions(props: {
   readonly testId?: string;
   /** A permission between the bot's words: small buttons. */
   readonly compact?: boolean;
+  /** Something goes out on it: no "Recommended" beside Allow. */
+  readonly noAdvice?: boolean;
 }) {
   const options = withContentKeys(
     orderedOptions(props.options),
@@ -156,7 +160,7 @@ export function ChoiceOptions(props: {
               </span>
               {chosen ? (
                 <CheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />
-              ) : option.recommended && !locked ? (
+              ) : option.recommended && !locked && !props.noAdvice ? (
                 <span className="mt-0.5 shrink-0 rounded-full bg-primary/12 px-2 py-0.5 text-[10.5px] font-medium text-primary">
                   Recommended
                 </span>
@@ -359,6 +363,9 @@ function ChoiceCardView(props: {
     }
   };
 
+  const shows = props.personal ? null : actionShownOf(props.card);
+  const words = ACTION_TEXT[shows?.lang ?? "en"];
+
   // Words read on the person's computer come without anything drawn beside them.
   if (!props.personal && hasPreviews(props.card)) {
     return (
@@ -400,7 +407,9 @@ function ChoiceCardView(props: {
           />
         ) : (
           <span className="min-w-0 flex-1 truncate text-muted-foreground">
-            {questionParts(props.card).ask}
+            {shows
+              ? [shows.ask, shows.rows[0]?.join(": ")].filter(Boolean).join(" ")
+              : questionParts(props.card).ask}
           </span>
         )}
         {selectedLabel ? (
@@ -409,7 +418,7 @@ function ChoiceCardView(props: {
           </span>
         ) : (
           <span className="shrink-0 text-muted-foreground" data-testid="bot-choice-closed">
-            Closed
+            {words.closed}
           </span>
         )}
         <button
@@ -417,7 +426,7 @@ function ChoiceCardView(props: {
           onClick={() => setExpanded(true)}
           className="shrink-0 cursor-pointer text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
-          Details
+          {words.details}
         </button>
       </div>
     );
@@ -448,7 +457,7 @@ function ChoiceCardView(props: {
           />
         ) : (
           <p className="whitespace-pre-line text-sm font-medium leading-snug text-foreground">
-            {displayQuestion}
+            {shows ? shows.ask : displayQuestion}
           </p>
         )}
         {locked && expanded ? (
@@ -457,11 +466,12 @@ function ChoiceCardView(props: {
             onClick={() => setExpanded(false)}
             className="shrink-0 cursor-pointer text-[11px] font-medium text-muted-foreground hover:text-foreground"
           >
-            Hide
+            {words.hide}
           </button>
         ) : null}
       </div>
-      {details && !props.personal && !scheduled ? (
+      {shows ? <ActionShown shows={shows} /> : null}
+      {details && !shows && !props.personal && !scheduled ? (
         <p className="mt-1 max-w-prose whitespace-pre-line text-xs leading-relaxed text-muted-foreground">
           {details}
         </p>
@@ -534,17 +544,18 @@ function ChoiceCardView(props: {
             closed={closed}
             busy={busy}
             compact={permission}
+            noAdvice={shows !== null}
             onChoose={(option) => void choose(option)}
           />
         </div>
       )}
       {selected && !busy ? (
         <p className="mt-2.5 text-xs text-muted-foreground">
-          {props.card.task_id ? "Answered · the task picked up from here." : "Answered."}
+          {props.card.task_id ? words.answeredTask : words.answered}
         </p>
       ) : closed && !selected ? (
         <p className="mt-2.5 text-xs text-muted-foreground" data-testid="bot-choice-closed">
-          Closed
+          {words.closed}
         </p>
       ) : null}
     </section>

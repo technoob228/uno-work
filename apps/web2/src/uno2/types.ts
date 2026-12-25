@@ -284,6 +284,19 @@ export interface BotChoiceCardMeta {
   /** The person's request the access is for, in their words. */
   readonly said?: string;
   readonly lang?: "ru" | "en";
+  /** `connector_approval`: what the service will do, in parts. */
+  readonly shows?: BotActionShown;
+}
+
+/** What a connected service will do on Allow. The same stands in the card's question in words. */
+export interface BotActionShown {
+  readonly ask: string;
+  readonly kind?: "mail";
+  readonly lang?: "ru" | "en";
+  /** The name of a field and what stands in it, to the letter. */
+  readonly rows: readonly (readonly [string, string])[];
+  /** The texts that go out, whole. */
+  readonly texts?: readonly (readonly [string, string])[];
 }
 
 // ── Interactive cards on bot messages ────────────────────────────────────────
@@ -305,6 +318,8 @@ export interface BotChoiceCard {
   readonly options: readonly BotChoiceOption[];
   readonly selected?: string;
   readonly closed?: boolean;
+  /** The question of an approval shown once more. The approval itself has it in `meta`. */
+  readonly shows?: BotActionShown;
   readonly meta?: BotChoiceCardMeta;
 }
 
