@@ -1134,7 +1134,12 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           const shell = yield* shellOf(watch.threadId);
           let untold = false;
           if (shell !== null && botLeads(shell) && shell.archivedAt === null) {
-            untold = yield* bots.tellResolved({ shell, sentKeys, working: settled === null, nowMs });
+            untold = yield* bots.tellResolved({
+              shell,
+              sentKeys,
+              working: settled === null,
+              nowMs,
+            });
           }
           if (settled === null) {
             settledChats.delete(watch.threadId);
