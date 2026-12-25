@@ -288,6 +288,8 @@ export const HTML_RENDER_SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 const KEY_DOWN_METHOD = "t3/notifications/keydown";
 const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
+const PRESSED_METHOD = "uno/notifications/pressed";
+const FOCUS_METHOD = "uno/notifications/focus";
 
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   if (typeof data !== "object" || data === null) return undefined;
@@ -298,6 +300,21 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
       ? (params as { height?: unknown }).height
       : undefined;
   return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
+}
+
+/**
+ * Asked when the focus came into the page. A press is told before the answer,
+ * so an answer alone means that the page took the focus by itself.
+ */
+export const HTML_RENDER_FOCUS_QUESTION = { jsonrpc: "2.0", method: FOCUS_METHOD } as const;
+
+/** `pressed`: the person has just pressed in the page. `answered`: all it had to say is said. */
+export function readHtmlRenderFocus(data: unknown): "pressed" | "answered" | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0") return undefined;
+  if (method === PRESSED_METHOD) return "pressed";
+  return method === FOCUS_METHOD ? "answered" : undefined;
 }
 
 export function readHtmlRenderLinkRequest(data: unknown):
@@ -710,8 +727,20 @@ export const HTML_RENDER_CSP = [
 
 const escapeAttribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-/** Passes the page's messages to the app and back; it has no other job. */
-const FRAME_RELAY_SCRIPT = `(function(){var f=document.getElementById("page");window.addEventListener("message",function(e){if(e.source===f.contentWindow)window.parent.postMessage(e.data,"*");else if(e.source===window.parent&&f.contentWindow)f.contentWindow.postMessage(e.data,"*");});})();`;
+/**
+ * Passes the page's messages to the app and back. A press goes on only when the
+ * browser confirms a gesture in this frame, so a page can't report one itself.
+ */
+const FRAME_RELAY_SCRIPT = `(function(){var f=document.getElementById("page"),u=navigator.userActivation;window.addEventListener("message",function(e){var d=e.data;if(e.source===f.contentWindow){if(d&&d.method===${JSON.stringify(PRESSED_METHOD)}&&u&&!u.isActive)return;window.parent.postMessage(d,"*");}else if(e.source===window.parent&&f.contentWindow)f.contentWindow.postMessage(d,"*");});})();`;
+
+/**
+ * A page opens beside the message box, where the person may be typing, so it
+ * takes the focus only when they press in it or come by Tab. Until then its
+ * `focus()` does nothing and `select()` only marks the text; once the focus is
+ * inside, both work as usual. What gets past this the app gives back. A click
+ * a script makes on a label comes to its field as a real one (`own`).
+ */
+const PAGE_FOCUS_SCRIPT = `(function(){var p=0,own=0,w=window.parent;if(w===window)return;["pointerdown","pointerup","click"].forEach(function(n){window.addEventListener(n,function(e){if(!e.isTrusted){own++;setTimeout(function(){own--;},0);return;}if(own)return;p++;setTimeout(function(){p--;},0);w.postMessage({jsonrpc:"2.0",method:${JSON.stringify(PRESSED_METHOD)}},"*");},true);});window.addEventListener("message",function(e){if(e.source===w&&e.data&&e.data.method===${JSON.stringify(FOCUS_METHOD)})w.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FOCUS_METHOD)}},"*");});function may(){return p>0||document.hasFocus();}function wrap(o,n,f){var was=o&&o[n];if(typeof was!=="function")return;Object.defineProperty(o,n,{value:function(){if(may())return was.apply(this,arguments);if(f)f(this);},writable:true,configurable:true});}wrap(window,"focus");[window.HTMLElement,window.SVGElement,window.MathMLElement].forEach(function(c){wrap(c&&c.prototype,"focus");});[HTMLInputElement,HTMLTextAreaElement].forEach(function(c){wrap(c.prototype,"select",function(t){try{t.setSelectionRange(0,t.value.length);}catch(e){}});});})();`;
 
 /**
  * WebRTC is the one way out a page policy does not cover in Chrome, so it is
@@ -746,7 +775,7 @@ export function withHtmlRenderTheme(page: string, theme: HtmlRenderTheme): strin
 }
 
 const guardedPage = (pageHtml: string) =>
-  `<!doctype html><script>${PAGE_GUARD_SCRIPT}</script>${pageHtml}`;
+  `<!doctype html><script>${PAGE_GUARD_SCRIPT}${PAGE_FOCUS_SCRIPT}</script>${pageHtml}`;
 
 /**
  * The document the app puts in its frame: a small outer page that sets the

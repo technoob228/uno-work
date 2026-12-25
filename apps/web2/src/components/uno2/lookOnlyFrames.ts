@@ -1,6 +1,6 @@
 /**
- * Pages that are only looked at never have the focus. A script in a page can
- * ask for it at any time, and `inert` does not stop that: the person would go
+ * Pages that are only looked at never have the focus. A page can still get it,
+ * say by a dialog that opens, and `inert` does not stop that: the person would go
  * on typing and the message box would stay empty. The focus goes straight back
  * to where it was, and a page that goes on taking it is stopped.
  *

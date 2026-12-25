@@ -254,6 +254,60 @@ addEventListener("message", (event) => received.push(event.data));
   });
 });
 
+describe("the focus of a page", () => {
+  it("is taken by a press, not by the page", { timeout: 30_000 }, async (context) => {
+    if (browser === null) {
+      context.skip();
+      return;
+    }
+    // From an address, as the app is: Chrome 159 quits over such a frame in a blank tab.
+    const app = createServer((_request, response) => {
+      response.setHeader("content-type", "text/html");
+      response.end(`<!doctype html><textarea id="box"></textarea>
+<iframe id="page" sandbox="${HTML_RENDER_SANDBOX}" style="display:block;width:400px;height:200px"></iframe>
+<script>window.received = []; addEventListener("message", (event) => received.push(event.data));</script>`);
+    });
+    const page = await browser.newPage();
+    try {
+      await page.goto(`http://127.0.0.1:${await listen(app)}/`);
+      await page.click("#box");
+      const doc = htmlRenderFrameDocument(
+        injectHtmlRenderBootstrap(`<!doctype html><html><body>
+<input id="field" autofocus style="position:absolute;left:10px;top:10px;width:200px;height:30px">
+<script>
+field.oninput = () => parent.postMessage({ typed: field.value }, "*");
+setInterval(() => {
+  field.focus(); field.select(); window.focus();
+  parent.postMessage({ jsonrpc: "2.0", method: "uno/notifications/pressed" }, "*");
+}, 20);
+parent.postMessage({ ready: true }, "*");
+</script></body></html>`),
+      );
+      await page.evaluate(`document.getElementById("page").srcdoc = ${JSON.stringify(doc)}`);
+      await page.waitForFunction("received.some((message) => message.ready)");
+      await page.keyboard.type("all of it stays here", { delay: 25 });
+      expect(await page.inputValue("#box")).toBe("all of it stays here");
+      const pressed = `received.filter(({ method }) => method === "uno/notifications/pressed").length`;
+      expect(await page.evaluate(pressed)).toBe(0);
+
+      const frame = (await page.locator("#page").boundingBox())!;
+      await page.mouse.click(frame.x + 60, frame.y + 25);
+      await page.keyboard.type("x");
+      await page.waitForFunction(`received.some((message) => message.typed === "x")`);
+      expect(await page.evaluate(pressed)).toBeGreaterThan(0);
+
+      // Once left, it does not come back by itself.
+      await page.click("#box");
+      await page.keyboard.press("End");
+      await page.keyboard.type(", and this too", { delay: 25 });
+      expect(await page.inputValue("#box")).toBe("all of it stays here, and this too");
+    } finally {
+      await page.close();
+      app.close();
+    }
+  });
+});
+
 describe("the agent's preview", () => {
   it(
     "is a real picture of the page, with what was blocked",

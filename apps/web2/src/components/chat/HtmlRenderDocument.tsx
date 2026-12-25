@@ -23,6 +23,7 @@ import {
   htmlRenderThemeMessage,
   HTML_RENDER_SANDBOX,
   readHtmlRenderContentHeight,
+  readHtmlRenderFocus,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
@@ -53,6 +54,7 @@ import { cn, isMacPlatform } from "../../lib/utils";
 import { useOptionalPreviewPane } from "../preview/PreviewPaneContext";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+import { watchPageFocus } from "./pageFocus";
 
 /**
  * The page reports the keys, and a page script can report any key it likes,
@@ -221,11 +223,18 @@ export function HtmlRenderDocument(props: {
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (frame === null) return;
+    const focus = watchPageFocus(frame);
     const onMessage = (event: MessageEvent) => {
-      if (event.source === frame.contentWindow) onFrameMessage(frame, event);
+      if (event.source !== frame.contentWindow) return;
+      const about = readHtmlRenderFocus(event.data);
+      if (about) focus.heard(about);
+      else onFrameMessage(frame, event);
     };
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      focus.stop();
+    };
   }, []);
 
   return (
