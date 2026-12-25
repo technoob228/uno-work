@@ -55,6 +55,8 @@ const ATTEMPTS_CAP = 512;
 const LIFECYCLE_MAX_ATTEMPTS = 3;
 /** A chat stopped by its plan's limit learns when it goes on a moment later (PlanResumeService). */
 const LIMIT_SETTLE_MS = 8_000;
+/** A turn is over a moment before its last words are written down: the bot is told with them. */
+const LAST_WORDS_SETTLE_MS = 1_500;
 /**
  * A chat cut off by a restart is sent on by the daemon itself, with a note that
  * what it had asked is gone (selfUpdateTurnsRuntime): the bot does it only when
@@ -434,6 +436,11 @@ export const makeBotEvents = (deps: {
                     ? "waiting_user_input"
                     : null;
         if (eventType === null) return;
+        const wordsBy = Date.parse(turn?.completedAt ?? "") + LAST_WORDS_SETTLE_MS;
+        if (eventType === "turn_completed" && nowMs < wordsBy) {
+          yield* lookAgainAt(shell.id, wordsBy);
+          return;
+        }
         const activities = (yield* activitiesOf(shell.id)) ?? [];
         const userInputRequest =
           eventType === "waiting_user_input"

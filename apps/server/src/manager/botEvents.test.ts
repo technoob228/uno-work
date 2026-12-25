@@ -366,6 +366,25 @@ describe("a chat a bot leads", () => {
     });
   });
 
+  it("tells how a step ended with the last words of it, written down a moment after its end", async () => {
+    const ended = { ...turn("completed"), completedAt: new Date().toISOString() };
+    const over = shellOf({ session: session("ready") });
+    await run(
+      { shell: over, turns: [ended], text: "Making smaller copies." },
+      async ({ chat, events, hand, until }) => {
+        await hand();
+        await quiet();
+        expect(events).toEqual([]);
+        chat.text = "Done: the catalog opens in 1.1 seconds.";
+        await until(() => events.length === 1);
+        expect(events[0]).toMatchObject({
+          event_type: "turn_completed",
+          last_assistant_text: "Done: the catalog opens in 1.1 seconds.",
+        });
+      },
+    );
+  });
+
   it("sends an event until it is heard, always under the same id", async () => {
     let calls = 0;
     await run(
