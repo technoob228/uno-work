@@ -160,6 +160,7 @@ export function BotPanelTabStrip(props: {
               tabIndex={-1}
               aria-label={`Close ${file.name}`}
               onClick={() => closeFile(file.id)}
+              // ui-primitives-ok: the small cross of a tab, smaller than any shared button
               className={cn(
                 "grid shrink-0 cursor-pointer place-items-center rounded p-0.5 hover:bg-muted hover:opacity-100",
                 // On a tab that isn't open it lies over the name, only under the pointer.
