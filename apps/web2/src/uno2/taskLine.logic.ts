@@ -100,9 +100,10 @@ function asksOf(waiting: readonly TaskAppGroup[]): readonly Ask[] {
   for (const group of waiting) {
     const tasks = group.parts.length > 0 ? group.parts : [group.task];
     const needs = tasks.map(taskNeed).filter((need) => need !== null);
-    if (needs.length === 0) {
+    // One part of a job may wait for a permission while another has a question.
+    const asksInWords = tasks.some((task) => task.status === "waiting_user" && !taskNeed(task));
+    if (needs.length === 0 || asksInWords) {
       asks.set(`task:${groupKey(group)}`, { text: group.title, groups: [group], named: false });
-      continue;
     }
     for (const need of needs) {
       const ask = asks.get(need.id) ?? { text: need.text, groups: [], named: true };

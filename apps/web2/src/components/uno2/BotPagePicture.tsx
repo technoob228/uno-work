@@ -10,18 +10,33 @@
 import {
   HTML_RENDER_SANDBOX,
   htmlRenderFrameDocument,
+  htmlRenderTheme,
   readHtmlRenderContentHeight,
   withHtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
+import { UNO_LIGHT_THEME_COLORS } from "@t3tools/shared/themePalettes";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
-import { useHtmlRenderTheme } from "../../hooks/useHtmlRenderTheme";
 import { cn } from "../../lib/utils";
 import { botPageDocument } from "./botPage";
 import { keepFocusOut } from "./lookOnlyFrames";
 
 const WHOLE_MIN = 160;
 const WHOLE_MAX = 8_000;
+
+/** Light in the dark app too: a page that colors only its background counts on black letters. */
+const PAPER = htmlRenderTheme(UNO_LIGHT_THEME_COLORS, "light");
+
+/**
+ * The page as a browser shows a site: from edge to edge, the background of its
+ * `body` under all of it. (A page in the chat stands in a gutter instead.)
+ */
+export function sitePicture(html: string): string {
+  const page = withHtmlRenderTheme(botPageDocument(html), PAPER);
+  const open = page.indexOf('<style id="t3-theme">');
+  const end = open < 0 ? -1 : page.indexOf("</style>", open);
+  return end < 0 ? page : `${page.slice(0, end)}html{padding:0;background:none}${page.slice(end)}`;
+}
 
 /** The size of a box on screen, kept up to date. Zero before the first look. */
 function useBoxSize() {
@@ -47,7 +62,6 @@ export function BotPagePicture(props: {
   /** All of the page, as tall as it is; else the top of it, as much as the box holds. */
   readonly whole?: { readonly height: number } | undefined;
 }) {
-  const theme = useHtmlRenderTheme();
   const [boxRef, box] = useBoxSize();
   const [stopped, setStopped] = useState(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -58,10 +72,7 @@ export function BotPagePicture(props: {
   const [loaded, setLoaded] = useState(false);
   const [tall, setTall] = useState(props.whole?.height ?? 0);
   const { html } = props;
-  const page = useMemo(
-    () => htmlRenderFrameDocument(withHtmlRenderTheme(botPageDocument(html), theme)),
-    [html, theme],
-  );
+  const page = useMemo(() => htmlRenderFrameDocument(sitePicture(html)), [html]);
 
   const scale = props.whole ? Math.min(1, box.width / props.width) : box.width / props.width;
   const height = props.whole ? tall : scale > 0 ? box.height / scale : 0;
@@ -87,7 +98,8 @@ export function BotPagePicture(props: {
   return (
     <div
       ref={boxRef}
-      className={cn("overflow-hidden", props.whole ? "w-full" : "size-full")}
+      // ui-primitives-ok: paper under somebody's page, white in both themes
+      className={cn("overflow-hidden bg-white", props.whole ? "w-full" : "size-full")}
       style={props.whole ? { height: Math.ceil(tall * (scale || 1)) } : undefined}
     >
       {scale > 0 ? (
@@ -111,8 +123,7 @@ export function BotPagePicture(props: {
             transform: `scale(${scale})`,
             transformOrigin: "0 0",
             marginInlineStart: Math.max(0, (box.width - props.width * scale) / 2),
-            // Match the blank document's scheme to avoid a white flash, then follow the app.
-            colorScheme: loaded ? theme.appearance : "normal",
+            colorScheme: "light",
           }}
           data-testid="bot-page-picture"
         />

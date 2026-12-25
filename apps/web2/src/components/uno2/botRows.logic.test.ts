@@ -39,6 +39,15 @@ const read = (...messages: BotMessage[]) =>
   );
 
 describe("what of a bot's chat is on screen", () => {
+  it("a summary told by the service stays, also when all its tasks are over", () => {
+    const summary = said("system", "Two are over", {
+      task_ids: ["file", "fell"],
+      digest: { items: [{ task_id: "file", title: "Job file", state: "done" }] },
+    } as Partial<BotMessage>);
+    expect(read(summary)).toEqual(["> note: Two are over"]);
+    expect(endsWithoutWords([summary], groupOf, 0)).toEqual([]);
+  });
+
   it("the end of a task is not a line of the chat, the bot's words about it are", () => {
     expect(
       read(

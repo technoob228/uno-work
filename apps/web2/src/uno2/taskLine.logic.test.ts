@@ -58,6 +58,16 @@ describe("describeTaskLine", () => {
     expect(describeTaskLine([], [])).toBeNull();
   });
 
+  it("a question in one part of a job isn't lost behind the permission another part waits for", () => {
+    const part = { mode: "parallel_burst", burst_id: "b1", goal: "Rollout" } as Partial<BotTask>;
+    const now = rows(
+      task("a", "waiting_user", { ...part, ...allow }),
+      task("b", "waiting_user", { ...part, waiting_question: "Which day?" }),
+    );
+    expect(now).toHaveLength(1);
+    expect(line(now, [])).toBe("attention: 2 things need you");
+  });
+
   it("tells another go after a fall from the first one", () => {
     const second_try = { error: "HTTP 502", at: "2026-12-22T09:30:00Z" };
     expect(line(rows(task("Build", "running", { second_try })), [])).toBe("Trying again: Build");

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BotChoiceCard, BotChoiceOption } from "../../uno2/types";
 import { BotCards } from "./BotCards";
+import { sitePicture } from "./BotPagePicture";
 
 const drawn = (card: Partial<BotChoiceCard>, personal = false) =>
   renderToStaticMarkup(
@@ -43,5 +44,16 @@ describe("a question", () => {
 
   it("with words read on the person's computer never has anything drawn beside them", () => {
     expect(drawn({ options: options(page) }, true)).toBe(drawn({ options: options() }, true));
+  });
+});
+
+describe("a page to look at", () => {
+  it("is a site on white paper: black letters, its background from edge to edge, its own styles last", () => {
+    const own = "<style>html{background:#123}</style>";
+    const html = sitePicture(`<!doctype html><head>${own}</head><body>Hi</body>`);
+    expect(html).toContain(":root{color-scheme:light;");
+    const paper = html.indexOf("html{padding:0;background:none}</style>");
+    expect(paper).toBeGreaterThan(html.indexOf("html{box-sizing:border-box;padding:8px"));
+    expect(html.indexOf(own)).toBeGreaterThan(paper);
   });
 });

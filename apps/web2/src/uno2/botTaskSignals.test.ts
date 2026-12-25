@@ -31,6 +31,24 @@ describe("what a task needs or waits for", () => {
   });
 });
 
+describe("the words of a summary", () => {
+  it("a question about a task stays, a row said twice does not", () => {
+    const items = messageDigest(
+      message({
+        items: [
+          { task_id: "a", title: "Price page", state: "done", line: "12 loaves" },
+          { task_id: "b", title: "Opening day", state: "needs_you", line: "Friday or now?" },
+        ],
+      }),
+    );
+    const text =
+      "Ready.\n\n- Price page: 12 loaves\n- Opening day: Friday or now?\n- Should I publish the price page today?";
+    expect(wordsBesideDigest(text, items)).toBe(
+      "Ready.\n\n- Should I publish the price page today?",
+    );
+  });
+});
+
 describe("the summary in one message", () => {
   const items = [
     { task_id: "a", title: "Price page", state: "done", line: "12 loaves" },

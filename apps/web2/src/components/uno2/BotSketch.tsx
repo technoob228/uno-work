@@ -259,7 +259,7 @@ export function BotSketch(props: {
             <span className="hidden @lg/bot-stream:inline">Open in panel</span>
           </Button>
         ) : null}
-        {drawing?.kind === "page" || drawing?.kind === "diagram" ? (
+        {drawing?.kind === "page" || (drawing?.kind === "diagram" && !failed.has(shown.id)) ? (
           <Button
             size="icon-xs"
             variant="ghost"

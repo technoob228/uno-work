@@ -147,6 +147,25 @@ describe("how much taller the next one will be", () => {
     expect(growth(picture, picture)).toBeGreaterThan(0);
     expect(growth(undefined, table(5))).toBe(growth(picture, table(5)));
   });
+
+  it("a diagram with more steps is taller, unless it is drawn sideways", () => {
+    const steps = (way: string, count: number) =>
+      sketchesOf([
+        said(1, [
+          block({
+            kind: "sketch",
+            format: "mermaid",
+            card_key: "order",
+            card_version: 1,
+            source: [`flowchart ${way}`, ..."abcdefgh".slice(0, count)].join("\n"),
+          }),
+        ]),
+      ]).get("order")!.current;
+    const little = growth(steps("TD", 3), steps("TD", 3));
+    expect(growth(steps("TD", 3), steps("TD", 5))).toBeGreaterThan(150);
+    expect(growth(steps("TD", 5), steps("TD", 3))).toBe(little);
+    expect(growth(steps("LR", 3), steps("LR", 5))).toBe(little);
+  });
 });
 
 describe("where a drawing stands", () => {
