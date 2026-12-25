@@ -4,6 +4,9 @@ import type {
   DesktopUpdateState,
 } from "@t3tools/contracts";
 
+import { compareCliVersions } from "@t3tools/contracts";
+
+import { doesVersionMatchDesktopUpdateChannel } from "./updateChannels.ts";
 import { getCanRetryAfterDownloadFailure, nextStatusAfterDownloadFailure } from "./updateState.ts";
 
 export function createInitialDesktopUpdateState(
@@ -29,10 +32,34 @@ export function createInitialDesktopUpdateState(
   };
 }
 
+/**
+ * An update is downloaded and waits for a restart. Whatever a later check or a
+ * later download comes to, it stays that way until a newer one is downloaded
+ * whole: the restart button neither goes away nor blinks.
+ */
+export function isUpdateReady(state: DesktopUpdateState): boolean {
+  return state.status === "downloaded" && state.downloadedVersion !== null;
+}
+
+/**
+ * A check found `version`: is it worth downloading in place of the ready one?
+ * The updater compares with the version that runs, so it offers the ready
+ * version again on every check, and an older one when the feed was turned back.
+ */
+export function shouldReplaceReadyUpdate(state: DesktopUpdateState, version: string): boolean {
+  return (
+    isUpdateReady(state) &&
+    state.downloadedVersion !== null &&
+    doesVersionMatchDesktopUpdateChannel(version, state.channel) &&
+    compareCliVersions(version, state.downloadedVersion) > 0
+  );
+}
+
 export function reduceDesktopUpdateStateOnCheckStart(
   state: DesktopUpdateState,
   checkedAt: string,
 ): DesktopUpdateState {
+  if (isUpdateReady(state)) return state;
   return {
     ...state,
     status: "checking",
@@ -49,6 +76,7 @@ export function reduceDesktopUpdateStateOnCheckFailure(
   message: string,
   checkedAt: string,
 ): DesktopUpdateState {
+  if (isUpdateReady(state)) return { ...state, checkedAt };
   return {
     ...state,
     status: "error",
@@ -65,6 +93,7 @@ export function reduceDesktopUpdateStateOnUpdateAvailable(
   version: string,
   checkedAt: string,
 ): DesktopUpdateState {
+  if (isUpdateReady(state)) return { ...state, checkedAt };
   return {
     ...state,
     status: "available",
@@ -82,6 +111,7 @@ export function reduceDesktopUpdateStateOnNoUpdate(
   state: DesktopUpdateState,
   checkedAt: string,
 ): DesktopUpdateState {
+  if (isUpdateReady(state)) return { ...state, checkedAt };
   return {
     ...state,
     status: "up-to-date",
@@ -112,6 +142,7 @@ export function reduceDesktopUpdateStateOnDownloadFailure(
   state: DesktopUpdateState,
   message: string,
 ): DesktopUpdateState {
+  if (isUpdateReady(state)) return state;
   return {
     ...state,
     status: nextStatusAfterDownloadFailure(state),
@@ -126,6 +157,7 @@ export function reduceDesktopUpdateStateOnDownloadProgress(
   state: DesktopUpdateState,
   percent: number,
 ): DesktopUpdateState {
+  if (isUpdateReady(state)) return state;
   return {
     ...state,
     status: "downloading",
