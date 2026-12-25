@@ -24,6 +24,7 @@ import { useState } from "react";
 
 import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
 import { synthesizeHumanTasks, useHumanTasks } from "../../uno2/humanTasksApi";
+import { chatDecision } from "../../uno2/ledChats";
 import { requestNewTaskHint } from "../../uno2/newTaskHint";
 import type { TaskAppGroup } from "../../uno2/taskApp.logic";
 import type { BotProfile, BotSchedule, BotTask, HumanTaskItem } from "../../uno2/types";
@@ -294,6 +295,8 @@ function CurrentTaskRow(props: {
   const actions = useTaskPageActions(group);
   const [picked, setPicked] = useState<string | null>(null);
   const options = group.outcome.state === "waiting" ? (group.task.waiting_options ?? []) : [];
+  // What a press allows stands whole above it: the row's own line is short.
+  const allows = options.some((option) => chatDecision(option.value ?? "") !== null);
   return (
     <TaskRow
       group={group}
@@ -301,6 +304,14 @@ function CurrentTaskRow(props: {
       onOpen={props.onOpen}
       aside={<TaskRowMenu group={group} onOpen={props.onOpen} />}
     >
+      {allows ? (
+        <p
+          data-testid={`home-task-request-${group.task.id}`}
+          className="mb-2 max-h-40 overflow-y-auto text-xs leading-relaxed break-words whitespace-pre-wrap text-foreground"
+        >
+          {group.task.waiting_question}
+        </p>
+      ) : null}
       {options.length > 0 ? (
         <ChoiceOptions
           options={options}

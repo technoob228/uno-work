@@ -13,6 +13,7 @@ import {
   type ChatRequest,
   chatRequestOf,
   type LedChats,
+  OPENS_THE_CHAT,
   questionOfPress,
 } from "./ledChats";
 import { bareAnswer } from "./questionNumber";
@@ -31,6 +32,9 @@ const sleep = (ms: number) => new Promise<void>((done) => void setTimeout(done, 
 
 /** Buttons that are about the chat and answer nothing in it: the service has a way for them. */
 const ABOUT_THE_CHAT = /^(?:open_thread_for|release_attached_thread)/;
+
+/** A request too long for its card has no Allow there, only the button of the service. */
+const TOO_LONG = "It’s too long to show here. Open this chat under Chats to read it all and answer.";
 
 const AGAIN = /^\/v1\/bots\/([^/]+)\/tasks\/([^/]+)\/(?:retry|reject)$/;
 
@@ -98,6 +102,9 @@ export function withLedChats(
     botId: string,
     input: SendBotMessageInput,
   ): Promise<SendBotMessageResponse | null> => {
+    if (input.card_id && bareAnswer(input.text) === OPENS_THE_CHAT) {
+      throw new PlainWordsError(TOO_LONG);
+    }
     const decision = input.card_id ? chatDecision(input.text) : null;
     if (!decision) return null;
     const taskId = chats.taskOfCard(input.card_id!);
@@ -130,6 +137,7 @@ export function withLedChats(
       const decision = input.cancel ? null : chatDecision(input.text);
       if (decision) return press(botId, taskId, decision, questionOfPress(input.text));
       const text = bareAnswer(input.text);
+      if (!input.cancel && text === OPENS_THE_CHAT) throw new PlainWordsError(TOO_LONG);
       if (input.cancel || !text || !chats.leads(taskId) || ABOUT_THE_CHAT.test(text)) {
         return client.steerTask(botId, taskId, input);
       }

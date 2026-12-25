@@ -81,6 +81,39 @@ describe("a request of a chat, in the bot's own chat", () => {
     expect(row!.options).toEqual(BUTTONS);
   });
 
+  it("a long request comes whole, or has no button that allows it", () => {
+    const long = `echo ${"a".repeat(600)} && rm -rf build`;
+    const cut = `Запустить команду?\n${long.slice(0, 380)}…`;
+    const of = (detail: string) => {
+      const request = { request_id: "apr-1", allow: "Разрешить", deny: "Не разрешать", detail };
+      return new LedChats().withButtons({
+        card: card({ question: cut, meta: { ...card().meta, detail } }),
+        task: {
+          ...waiting,
+          waiting_question: cut,
+          attached_thread: { ...waiting.attached_thread, approval: request },
+        },
+        row: { id: "task:shop:t1", question: cut, options: card().options },
+      });
+    };
+    const whole = of(long);
+    expect(whole.card).toMatchObject({
+      question: `Запустить команду?\n${long}`,
+      options: BUTTONS,
+    });
+    expect(whole.task).toMatchObject({
+      waiting_question: `Запустить команду?\n${long}`,
+      waiting_options: BUTTONS,
+    });
+    expect(whole.row.options).toEqual(card().options);
+    // The end is not known here at all, or it belongs to something else.
+    for (const detail of [`${long.slice(0, 500)}…`, "npm test", ""]) {
+      const shown = of(detail);
+      expect(shown.card.options).toEqual(card().options);
+      expect(shown.task.waiting_options).toEqual(card().options);
+    }
+  });
+
   it("answered with a button of the service, it reads as it was", () => {
     const said = card({ selected: "open_thread_for_approval@card_1", closed: true });
     expect(new LedChats().withButtons(said)).toBe(said);
@@ -191,6 +224,19 @@ describe("the press", () => {
     await expect(client.steerTask("shop", "t1", pressed)).rejects.toThrow("isn’t answering");
     await client.steerTask("shop", "t1", pressed);
     expect(answer).toHaveBeenLastCalledWith(expect.anything(), "decline");
+  });
+
+  it("a request too long for its card says where to answer it, and sends nothing", async () => {
+    const s = service(waiting);
+    const answer = vi.fn(async () => undefined);
+    const client = withLedChats(s.base, new LedChats(), answer, atOnce);
+    const pressed = { text: "open_thread_for_approval@card_1" };
+    await expect(client.steerTask("shop", "t1", pressed)).rejects.toThrow("under Chats");
+    await expect(
+      client.sendMessage("shop", { ...pressed, card_id: "card_1" }),
+    ).rejects.toThrow("under Chats");
+    expect(answer).not.toHaveBeenCalled();
+    expect(s.posts()).toEqual([]);
   });
 
   it("from a place that sends messages: the same press, and still no message", async () => {

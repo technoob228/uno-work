@@ -17,7 +17,7 @@ import type { BotChoiceOption, BotTask, BotTaskAttachedThread } from "./types";
 
 /** `meta.kind` of the service's card for such a request, and the value of its first button. */
 const REQUEST_CARD = "attached_thread_approval";
-const OPENS_THE_CHAT = "open_thread_for_approval";
+export const OPENS_THE_CHAT = "open_thread_for_approval";
 
 const PRESS = { accept: "allow_chat_request", decline: "deny_chat_request" } as const;
 export type ChatDecision = keyof typeof PRESS;
@@ -92,6 +92,28 @@ function isOption(value: unknown): value is BotChoiceOption {
   return isRecord(value) && typeof value.label === "string";
 }
 
+const isCut = (words: string) => words.endsWith("…");
+
+/** Its words are cut short: nobody can allow what they don't see the end of. */
+function isCutShort(owner: Fields): boolean {
+  return isCut(text(owner.question) || text(owner.waiting_question) || text(owner.summary));
+}
+
+/** The whole of what a request is about, when it came beside words that were cut short. */
+function wholeWords(owner: Fields): Fields {
+  const key = text(owner.question) ? "question" : "waiting_question";
+  const words = text(owner[key]);
+  if (!isCut(words)) return owner;
+  const chat = isRecord(owner.attached_thread) ? owner.attached_thread.approval : undefined;
+  const request =
+    isRecord(owner.meta) && owner.meta.kind === REQUEST_CARD ? owner.meta : isRecord(chat) ? chat : {};
+  const detail = text(request.detail);
+  const [title = ""] = words.split("\n", 1);
+  const known = words.slice(title.length, -1).trim();
+  if (!detail || isCut(detail) || !known || !detail.startsWith(known)) return owner;
+  return { ...owner, [key]: `${title}\n${detail}` };
+}
+
 /** The buttons under one question: a request of a chat gets its two, the rest stay as they came. */
 function buttonsOf(owner: Fields, list: readonly unknown[]): readonly unknown[] {
   if (!list.every(isOption)) return list;
@@ -101,7 +123,7 @@ function buttonsOf(owner: Fields, list: readonly unknown[]): readonly unknown[] 
   const isRequest =
     (kind === undefined || kind === REQUEST_CARD) &&
     options.some((option) => bareAnswer(option.value ?? "") === OPENS_THE_CHAT);
-  if (isRequest && number) {
+  if (isRequest && number && !isCutShort(owner)) {
     // Answered with one of the service's own buttons (Telegram, an older app): it reads as it was.
     const selected = text(owner.selected);
     if (selected && options.some((option) => isAnswer(option, selected))) return list;
@@ -165,11 +187,12 @@ export class LedChats {
     }
     if (!isRecord(node)) return node;
     this.#remember(node);
-    let next: Record<string, unknown> | null = null;
+    const whole = wholeWords(node);
+    let next: Record<string, unknown> | null = whole === node ? null : { ...whole };
     for (const [key, value] of Object.entries(node)) {
       const said =
         (key === "options" || key === "waiting_options") && Array.isArray(value)
-          ? buttonsOf(node, value)
+          ? buttonsOf(whole, value)
           : this.#walk(value);
       if (said !== value) (next ??= { ...node })[key] = said;
     }
