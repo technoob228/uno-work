@@ -66,6 +66,10 @@ const alone = async (work: () => Promise<unknown>): Promise<void> => {
 };
 
 const reasonOf = (error: unknown): string => {
+  // They have pressed already: the line coming back is enough (`online` below).
+  if (globalThis.navigator?.onLine === false) {
+    return "You’re offline. Your bots go on by themselves when you’re back.";
+  }
   const text = error instanceof Error ? error.message.trim() : "";
   // What the service says about itself is for the log; the person needs what to do.
   return /HTTP \d|fetch|network|time|reach/i.test(text) || !text
