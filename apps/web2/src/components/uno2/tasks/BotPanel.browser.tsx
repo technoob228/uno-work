@@ -331,6 +331,28 @@ describe("tasks in the chat", () => {
     await expect.poll(() => shown("task-page")?.textContent).toContain("The pricing page is ready");
   });
 
+  it("the row under the beginning of a long result opens all of it, not the card", async () => {
+    const row = { task_id: "prices", title: "Pricing page", state: "done", line: "The beginning" } as const;
+    messages = [
+      said(1, {
+        text: "All 14 prices match.",
+        digest: { updated_at: AT, items: [row] },
+        panel_action: { action: "open", kind: "report", title: "Report", task_id: "prices" },
+      }),
+      // Without a report to open the row leads to the task, as before.
+      said(2, { text: "The same.", digest: { updated_at: AT, items: [row] } }),
+    ];
+    await render(<App />);
+    const pressRow = (at: number) =>
+      userEvent.click(document.querySelectorAll('[data-testid="bot-digest-prices"]')[at]!);
+    await expect.element(byId("bot-digest-prices").first()).toBeVisible();
+    await pressRow(0);
+    await expect.element(page.getByText("All 14 match.")).toBeVisible();
+    expect(shown("task-page")).toBeUndefined();
+    await pressRow(1);
+    await expect.poll(() => shown("task-page")?.textContent).toContain("The pricing page is ready");
+  });
+
   it("a report opened by the bot itself is a result already seen", async () => {
     tasks = [task("map", { title: "Map" })];
     await render(<App />);
