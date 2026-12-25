@@ -40,7 +40,7 @@ function OutgoingText(props: {
         </p>
         {isLongText(text) ? (
           <TextAction
-            className="mt-2"
+            className="mt-2 text-foreground hover:text-primary"
             aria-expanded={open}
             aria-controls={id}
             onClick={() => setOpen(!open)}
