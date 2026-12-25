@@ -7,6 +7,7 @@
  * @module components/uno2/botRows.logic
  */
 import { dedupeChoiceCardText } from "../../uno2/botStreamState";
+import { messageDigest } from "../../uno2/botTaskSignals";
 import { groupKey, type TaskAppGroup } from "../../uno2/taskApp.logic";
 import type { TaskEnd } from "../../uno2/taskLine.logic";
 import type { BotMessage, BotTask } from "../../uno2/types";
@@ -73,12 +74,13 @@ function rowOf(
     return { message, kind: "bot", words };
   }
   // The end of a task: the bot tells of it, and the panel shows what came out.
-  if (isTaskReport(message, groupOf)) return null;
+  const summary = messageDigest(message).length > 0;
+  if (!summary && isTaskReport(message, groupOf)) return null;
   if (!extras && !message.task_ids?.length) {
     return message.text.trim() ? { message, kind: "caption", words: message.text } : null;
   }
   const words = noteWords(message, taskById);
-  return words || extras ? { message, kind: "note", words } : null;
+  return words || extras || summary ? { message, kind: "note", words } : null;
 }
 
 export function botRows(
@@ -114,7 +116,10 @@ export function endsWithoutWords(
     const atMs = Date.parse(message.created_at);
     if (atMs < sinceMs) break;
     if (message.sender === "user" || !message.task_ids?.length) continue;
-    const silent = isTaskReport(message, groupOf) && !isAnswerInWords(message, groupOf);
+    const silent =
+      messageDigest(message).length === 0 &&
+      isTaskReport(message, groupOf) &&
+      !isAnswerInWords(message, groupOf);
     if (!silent && !message.text.trim()) continue;
     for (const id of message.task_ids) {
       const group = groupOf(id);

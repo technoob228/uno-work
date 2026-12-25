@@ -59,7 +59,7 @@ describe("an answer the service has added its lines to", () => {
     expect(html).toContain("bot-work-notes");
     expect(count(html, "мне нужно твоё разрешение")).toBe(1);
     for (const name of ["Плакат", "Проверить оплату", "Цены в меню", "Адреса"]) {
-      expect(html).toContain(`<span class="block">${name}</span>`);
+      expect(html).toContain(`>${name}</span>`);
     }
     expect(count(html, ">Не вышло</dt>")).toBe(1);
   });

@@ -117,11 +117,14 @@ const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,
 export function wordsBesideDigest(text: string, items: readonly DigestItem[]): string {
   if (items.length === 0) return text;
   const titles = items.map((item) => letters(item.title)).filter(Boolean);
+  const lines = items.map((item) => letters(item.line)).filter(Boolean);
   return text
     .split("\n")
     .filter((line) => {
       if (!LIST_LINE.test(line)) return true;
       const said = letters(line);
+      // A question about a task is not its row, unless the row asks the very same.
+      if (/[?？]\W*$/u.test(line) && !lines.some((row) => said.includes(row))) return true;
       return !titles.some((title) => said.includes(title));
     })
     .join("\n")

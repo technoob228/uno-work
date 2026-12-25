@@ -306,10 +306,24 @@ const TABLE_ROW_PX = 38;
 /** A picture's height is known only when it is drawn: room for one more line in it. */
 const PICTURE_PX = 40;
 
+/** One more step in a diagram drawn from the top down: the step and its arrow. */
+const DIAGRAM_STEP_PX = 85;
+
 /** How much taller the new version may be than the one on screen, as far as one can tell beforehand. */
 export function growth(before: SketchVersion | undefined, now: SketchVersion): number {
-  if (before?.drawing?.kind !== "table" || now.drawing?.kind !== "table") return PICTURE_PX;
-  return (now.drawing.table.rows.length - before.drawing.table.rows.length) * TABLE_ROW_PX;
+  const was = before?.drawing;
+  const is = now.drawing;
+  if (was?.kind === "table" && is?.kind === "table") {
+    return (is.table.rows.length - was.table.rows.length) * TABLE_ROW_PX;
+  }
+  if (was?.kind === "diagram" && is?.kind === "diagram") {
+    const lines = (source: string) => source.split("\n").filter((line) => line.trim()).length;
+    const steps = lines(is.source) - lines(was.source);
+    // One drawn sideways gets wider, not taller.
+    const sideways = /^\s*(?:flowchart|graph)\s+(?:LR|RL)\b/m.test(is.source);
+    return Math.max(PICTURE_PX, sideways ? 0 : steps * DIAGRAM_STEP_PX);
+  }
+  return PICTURE_PX;
 }
 
 /** Drawings that have got a new version since. */
