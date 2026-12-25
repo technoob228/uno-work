@@ -8,6 +8,7 @@ import {
   newsOnScreen,
   readSeen,
   rememberSeen,
+  tasksOnScreen,
   untoldResults,
   workFaceState,
 } from "./taskLine.logic";
@@ -68,12 +69,23 @@ describe("describeTaskLine", () => {
     expect(line(now, [])).toBe("attention: 2 things need you");
   });
 
-  it("two questions of one job are two things, not two tasks", () => {
-    const part = (n: number, waiting_question: string) =>
-      task(`p${n}`, "waiting_user", { burst_id: "b", goal: "Rollout", waiting_question });
-    expect(line(rows(part(1, "Which day?"), part(2, "Who?")), [])).toBe(
-      "attention: 2 things need you",
-    );
+  it("says the number of the panel's Needs you", () => {
+    const part = (n: number, more: Partial<BotTask>) =>
+      task(`p${n}`, "waiting_user", { burst_id: "b", burst_index: n, goal: "Rollout", ...more });
+    const eight = Array.from({ length: 8 }, (_, n) => task(`Check ${n}`, "waiting_user", allow));
+    const cases = [
+      rows(...eight),
+      rows(...eight, task("Rollout", "waiting_user")),
+      rows(part(1, { waiting_question: "Which day?" }), part(2, { waiting_question: "Who?" })),
+      rows(part(1, allow), part(2, allow), part(3, { waiting_question: "Which day?" })),
+    ];
+    const said = cases.map((now) => [needCount(now), line(now, [])]);
+    expect(said).toEqual([
+      [1, "attention: Needs you: Allow commands on “demo-work” | 8 tasks"],
+      [2, "attention: 2 things need you"],
+      [2, "attention: 2 things need you"],
+      [2, "attention: 2 things need you"],
+    ]);
   });
 
   it("tells another go after a fall from the first one", () => {
@@ -258,9 +270,13 @@ describe("freshFailures", () => {
     expect(newsOnScreen(failures, { taskId: "other" })).toEqual(["other"]);
   });
 
-  it("counts the report open in the panel, of this very try", () => {
+  it("counts the report open in the panel: of this bot, and of this very try", () => {
+    const report = { botId: "scout", taskId: "page" };
     const results = rows(ready("page"), ready("other"));
-    expect(newsOnScreen(results, { taskId: "page", report: true })).toEqual(["page"]);
+    expect(newsOnScreen(results, tasksOnScreen("scout", null, report))).toEqual(["page"]);
+    expect(tasksOnScreen("scout", "list", report)).toBe("list");
+    expect(tasksOnScreen("scout", null, { ...report, botId: "rye" })).toBeNull();
+    expect(tasksOnScreen("scout", null, null)).toBeNull();
     // The person reads why the first try fell: that the second one fell too is still news.
     const tries = rows(
       task("second", "failed", { retry_of: "first", created_at: "2026-12-22T09:10:00Z" }),

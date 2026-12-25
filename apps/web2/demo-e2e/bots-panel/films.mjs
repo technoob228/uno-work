@@ -325,6 +325,15 @@ const films = {
 
   /** The list by its filters, a task from the box under it, a report, and back. */
   async "filters-and-box"({ page, stand }, { press, write }) {
+    await openPanel(page, { press });
+    await pause(1_600);
+    await press(id(page, "task-filter-done"));
+    await pause(1_900);
+    await press(id(page, "tasks-needs-elsewhere"));
+    await pause(1_300);
+    await press(id(page, "need-press").first());
+    await pause(1_500);
+    // Allow is a message too: what the box brings is scripted once it is answered.
     stand.script.push(() => {
       stand.addTask({
         id: "t_sign",
@@ -343,14 +352,6 @@ const films = {
       });
       return { text: "On it, with the hours in large letters.", task_ids: ["t_sign"] };
     });
-    await openPanel(page, { press });
-    await pause(1_600);
-    await press(id(page, "task-filter-done"));
-    await pause(1_900);
-    await press(id(page, "tasks-needs-elsewhere"));
-    await pause(1_300);
-    await press(id(page, "need-press").first());
-    await pause(1_500);
     await press(id(page, "task-filter-all"));
     await pause(1_600);
     await press(id(page, "task-filter-active"));
