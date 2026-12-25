@@ -14,6 +14,8 @@
  *
  *   - not the daemon and not its direct children (harness servers, terminal
  *     shells, the browser — the long-lived furniture);
+ *   - not a check of the daemon's own (`OWN_CHECK_ENV` in its environment) or
+ *     what that has started: nobody waits for it;
  *   - not a registered app (`UNO_WORK_APP` in its environment): apps wake the
  *     computer on request, or ask to stay on with `"runs": "always"`;
  *   - not a server: a program listening on a TCP port (a dev server the agent
@@ -35,6 +37,22 @@ import { readdir, readFile, readlink } from "node:fs/promises";
 
 import { APP_MARKER_ENV } from "../machineApps/removeRegisteredApp.ts";
 
+/**
+ * Set for a short program the daemon starts to look at something (is this
+ * sign-in still accepted?). Inherited by all it starts, so none of it keeps
+ * the computer awake.
+ */
+export const OWN_CHECK_ENV = "UNO_WORK_OWN_CHECK";
+
+/** Reads from `/proc/<pid>/environ` whose process this is: an app's or a check's is not a command. */
+export function isAppOrOwnCheck(environ: string): boolean {
+  return environ
+    .split("\u0000")
+    .some(
+      (entry) => entry.startsWith(`${APP_MARKER_ENV}=`) || entry.startsWith(`${OWN_CHECK_ENV}=`),
+    );
+}
+
 export interface ScannedProc {
   readonly pid: number;
   readonly ppid: number;
@@ -42,7 +60,7 @@ export interface ScannedProc {
   readonly comm: string;
   /** Command line, spaces for NULs, clipped. */
   readonly cmdline: string;
-  /** Started by the daemon as a registered app (or forked from one). */
+  /** Started by the daemon as a registered app or a check of its own (or forked from one). */
   readonly app: boolean;
   /** Holds a listening TCP socket. */
   readonly listening: boolean;
@@ -291,9 +309,7 @@ export async function scanWorkCommands(selfPid: number = process.pid): Promise<C
       .slice(0, 400);
     const furniture = pid === selfPid || parsed.ppid === selfPid;
     const environ = furniture ? null : await readText(`/proc/${pid}/environ`);
-    const app =
-      environ !== null &&
-      environ.split("\u0000").some((entry) => entry.startsWith(`${APP_MARKER_ENV}=`));
+    const app = environ !== null && isAppOrOwnCheck(environ);
     const listening = furniture || app ? false : await holdsListeningSocket(pid, inodes);
     procs.push({ pid, ppid: parsed.ppid, comm: parsed.comm, cmdline, app, listening });
   }

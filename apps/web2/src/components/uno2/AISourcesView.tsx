@@ -11,6 +11,7 @@
  *
  * @module components/uno2/AISourcesView
  */
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLinkIcon, KeyRoundIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -35,10 +36,16 @@ import { AntigravityIcon, ClaudeAI, OpenAI, UnoIcon } from "../Icons";
 import { Meter } from "../computer/computerUi";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../myuno/myUnoQueries";
 import { SettingsSection } from "../settings/settingsLayout";
+import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
-import { AddAISourceDialog, type ConnectChoice } from "./AddAISourceDialog";
+import {
+  AddAISourceDialog,
+  type ConnectChoice,
+  SignInOnComputerDialog,
+  type SignInPlaceOnComputer,
+} from "./AddAISourceDialog";
 import { MoreMenuTrigger, TextAction, Uno2Page, Uno2PageHeader, Uno2Row } from "./uno2Layout";
 
 export {
@@ -98,7 +105,9 @@ export function planStateLine(plan: YourAiPlan, nowMs: number, checking = false)
     case "local":
       return `On ${plan.place.kind === "computer" ? ownComputerName(plan.place.name) : "your computer"} · bots can use it only through that computer`;
     case "signin":
-      return "Sign in needed";
+      return plan.place.kind === "computer"
+        ? `Sign in needed on ${ownComputerName(plan.place.name)}`
+        : "Sign in needed";
     case "starting":
       return "Starting";
     case "paused":
@@ -112,6 +121,20 @@ export function planStateLine(plan: YourAiPlan, nowMs: number, checking = false)
 
 /** Plans saved before 0.0.225 call every Mac "Mac": say whose. */
 const ownComputerName = (name: string) => (name === "Mac" ? "your Mac" : name);
+
+/** Where a plan that lost its sign-in gets it back: the computer it is signed in on, never another one. */
+function signInPlaceOf(plan: YourAiPlan): SignInPlaceOnComputer | null {
+  if (plan.family !== "gemini" || plan.place.kind !== "computer" || !plan.place.environmentId) {
+    return null;
+  }
+  return {
+    environmentId: plan.place.environmentId as EnvironmentId,
+    computerName: ownComputerName(plan.place.name),
+    driver: "antigravity",
+    planTitle: plan.title,
+    sourceId: plan.sourceId,
+  };
+}
 
 /** The plan "Add AI plan" opens on for a family; Grok has none yet. */
 const CONNECT_CHOICE: Readonly<Partial<Record<AiFamily, ConnectChoice>>> = {
@@ -172,10 +195,13 @@ function PlanRow(props: {
   readonly checking: boolean;
   readonly busy: boolean;
   readonly onSignIn: (family: AiFamily) => void;
+  /** Signs in anew on the computer the plan lives on. */
+  readonly onSignInThere: (place: SignInPlaceOnComputer) => void;
   readonly onPause: (paused: boolean) => void;
   readonly onRemove: () => void;
 }) {
   const { plan } = props;
+  const there = signInPlaceOf(plan);
   const attention = plan.state === "signin" || plan.state === "resting";
   const account = planAccount(plan.title, plan.account);
   return (
@@ -194,12 +220,14 @@ function PlanRow(props: {
       trailing={
         <>
           {plan.state === "signin" ? (
-            <TextAction
-              onClick={() => props.onSignIn(plan.family)}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => (there ? props.onSignInThere(there) : props.onSignIn(plan.family))}
               data-testid={`your-ai-sign-in-${plan.key}`}
             >
               Sign in
-            </TextAction>
+            </Button>
           ) : (
             <PlanLimits plan={plan} />
           )}
@@ -307,6 +335,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
   const yourAi = useYourAi(nowMs);
   const { updateSource, deleteSource } = useAISourcesMutations();
   const busy = updateSource.isPending || deleteSource.isPending;
+  const [signInAt, setSignInAt] = useState<SignInPlaceOnComputer | null>(null);
   const waits = Object.values(yourAi.waits);
   const nothingYet = yourAi.plans.length === 0 && yourAi.keys.length === 0;
   const grey = nothingYet && waits.includes("loading");
@@ -340,6 +369,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
               onSignIn={(family) =>
                 props.onAdd(CONNECT_CHOICE[family] ?? "claude")
               }
+              onSignInThere={setSignInAt}
               onPause={(paused) => plan.sourceId && pause(plan.sourceId, paused)}
               onRemove={() => plan.sourceId && remove(plan.sourceId, plan.title)}
             />
@@ -391,6 +421,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
           ) : null}
         </div>
       </SettingsSection>
+      <SignInOnComputerDialog place={signInAt} onClose={() => setSignInAt(null)} />
     </div>
   );
 }

@@ -24,10 +24,12 @@ import {
   antigravityLoginArgs,
   antigravityLoginResponse,
   antigravityModeFor,
+  antigravityPreflight,
   antigravityProcessEnvironment,
   antigravityRefusePrompt,
   antigravityTokenFile,
   antigravityToolOutlivesPrompt,
+  canLookAtSignInQuietly,
   describeAntigravityAuth,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
@@ -35,6 +37,8 @@ import {
   hasAntigravityToken,
   isAntigravityPendingQuestionMediaError,
   isAntigravitySignInRequiredText,
+  noteAntigravitySignInWorks,
+  noteAntigravityStartFailure,
   isAntigravityVersionSupported,
   legacyAntigravityFamily,
   makeAntigravitySessionUpdateTransform,
@@ -117,7 +121,19 @@ describe("Antigravity code sign-in", () => {
         "No browser is available here (this is a remote (SSH) session). Run `agy acp --login`",
       ),
     ).toBe(true);
-    expect(isAntigravitySignInRequiredText("Rate limit exceeded")).toBe(false);
+    expect(
+      isAntigravitySignInRequiredText(
+        'oauth2: "invalid_grant" "Token has been expired or revoked."',
+      ),
+    ).toBe(true);
+    for (const other of [
+      "Rate limit exceeded",
+      "dial tcp: lookup oauth2.googleapis.com: no such host",
+      "authentication failed or timed out",
+      "context deadline exceeded",
+    ]) {
+      expect(isAntigravitySignInRequiredText(other)).toBe(false);
+    }
   });
 });
 
@@ -222,6 +238,38 @@ describe("Antigravity sign-in state", () => {
     expect(await antigravityCredentialStore(signedOut, "linux")).toBe("file");
     expect(await antigravityCredentialStore(signedOut, "darwin")).toBe("keyring");
     expect(await antigravityCredentialStore(signedIn, "darwin")).toBe("file");
+  });
+
+  it("doesn't call a sign-in that Google has ended signed in, until there is another one", async () => {
+    const env = await home(JSON.stringify({ token: { refresh_token: "r" } }));
+    const state = () => probeAntigravityAuth(env, "linux");
+    expect(await noteAntigravityStartFailure(env, "no such host")).toBe(false);
+    expect((await state()).status).toBe("authenticated");
+    expect(await noteAntigravityStartFailure(env, "Authentication required")).toBe(true);
+    expect(await state()).toMatchObject({
+      status: "unauthenticated",
+      type: "google-file",
+      refused: true,
+    });
+    expect(await antigravityPreflight(env)).toContain("has ended");
+    // A key of the person's own needs no Google sign-in.
+    const withKey = { ...env, [ANTIGRAVITY_API_KEY_ENV]: "k" };
+    expect((await probeAntigravityAuth(withKey, "linux")).status).toBe("authenticated");
+    expect(await noteAntigravityStartFailure(withKey, "Authentication required")).toBe(false);
+    // The file is written anew: by Uno Work, a terminal, anybody.
+    await writeFile(antigravityTokenFile(env), JSON.stringify({ token: { refresh_token: "new" } }));
+    expect((await state()).status).toBe("authenticated");
+    // Refused, and then a session opens all the same.
+    await noteAntigravityStartFailure(env, "Authentication required");
+    expect(noteAntigravitySignInWorks(env)).toBe(true);
+    expect((await state()).status).toBe("authenticated");
+  });
+
+  it("looks for an ended sign-in by itself only where no browser can pop up", () => {
+    expect(canLookAtSignInQuietly({}, "linux")).toBe(true);
+    expect(canLookAtSignInQuietly({ DISPLAY: ":0" }, "linux")).toBe(false);
+    expect(canLookAtSignInQuietly({}, "darwin")).toBe(false);
+    expect(canLookAtSignInQuietly({}, "win32")).toBe(false);
   });
 
   it("authenticates with the key or Agent Platform when configured", () => {
