@@ -83,6 +83,7 @@ import { ServerConfig } from "../../config.ts";
 import { isUnoGatewayBillingDetail, normalizeUnoBillingErrorMessage } from "../unoBilling.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
+import { harnessHostPlan, spawnHostedClaude } from "../../harnessHost/harnessHost.ts";
 import { spawnSandboxedProcess, type HarnessSandboxSpec } from "../../sandbox/harnessSandbox.ts";
 import { claudeSandboxExtras } from "../../sandbox/harnessSandboxExtras.ts";
 import {
@@ -3173,6 +3174,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }),
           }
         : undefined;
+      // The agent and its sign-in on another computer (harnessHost/harnessHost.ts).
+      const hostPlan = sandboxSpec ? null : harnessHostPlan("claude", claudeEnvironment);
       const modelSelection =
         input.modelSelection?.instanceId === boundInstanceId ? input.modelSelection : undefined;
       const caps = getClaudeModelCapabilities(modelSelection?.model);
@@ -3306,6 +3309,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         },
         ...(input.cwd ? { additionalDirectories: [input.cwd] } : {}),
         ...(Object.keys(extraArgs).length > 0 ? { extraArgs } : {}),
+        ...(hostPlan
+          ? {
+              spawnClaudeCodeProcess: (spawnOptions) =>
+                spawnHostedClaude(hostPlan, {
+                  ...spawnOptions,
+                  onExit: (code, stderrTail) => {
+                    launch.stderr = stderrTail;
+                    if (code === 0 || code === null) return;
+                    runFork(
+                      Effect.logWarning("claude.host.exit", {
+                        threadId,
+                        code,
+                        stderr: stderrTail.slice(-1_000),
+                      }),
+                    );
+                  },
+                }),
+            }
+          : {}),
         ...(sandboxSpec
           ? {
               spawnClaudeCodeProcess: (spawnOptions) =>

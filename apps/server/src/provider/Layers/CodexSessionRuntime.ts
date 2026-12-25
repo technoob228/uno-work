@@ -30,6 +30,7 @@ import * as EffectCodexSchema from "effect-codex-app-server/schema";
 import { buildCodexInitializeParams } from "./CodexProvider.ts";
 import { killWithDeadline } from "../childProcessDeadline.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
+import { harnessHostPlan, hostedCommand } from "../../harnessHost/harnessHost.ts";
 import {
   prepareSandboxHost,
   sandboxedCommand,
@@ -893,6 +894,10 @@ export const makeCodexSessionRuntime = (
           }),
       });
     }
+    // The agent and its sign-in on another computer (harnessHost/harnessHost.ts).
+    const hostPlan = sandboxSpec
+      ? null
+      : harnessHostPlan("codex", env as NodeJS.ProcessEnv, appServerArgs);
     const command = sandboxSpec
       ? sandboxedCommand(
           sandboxSpec,
@@ -900,7 +905,9 @@ export const makeCodexSessionRuntime = (
           appServerArgs,
           (env as NodeJS.ProcessEnv).PATH,
         )
-      : { command: options.binaryPath, args: appServerArgs };
+      : hostPlan
+        ? hostedCommand(hostPlan, "codex", appServerArgs, options.cwd)
+        : { command: options.binaryPath, args: appServerArgs };
     const child = yield* spawner
       .spawn(
         ChildProcess.make(command.command, [...command.args], {
