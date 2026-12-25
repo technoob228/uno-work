@@ -194,7 +194,7 @@ function BotTargetStrip(props: {
         aria-pressed={directActive}
         onClick={() => props.onDirect(!directActive)}
         data-testid="home-target-direct"
-        title="Start a direct coding thread"
+        title="Chat with an agent directly, without a bot"
         className={cn(
           "ms-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all",
           directActive
@@ -203,8 +203,8 @@ function BotTargetStrip(props: {
         )}
       >
         <SquareTerminalIcon className="size-3.5 shrink-0" />
-        <span className="hidden sm:inline">Direct thread</span>
-        <span className="sm:hidden">Direct</span>
+        <span className="hidden sm:inline">New chat</span>
+        <span className="sm:hidden">Chat</span>
       </button>
       {props.botsSignInNeeded ? (
         <TextAction onClick={props.onSignIn} data-testid="home-bots-sign-in">
