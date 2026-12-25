@@ -38,6 +38,39 @@ const read = (...messages: BotMessage[]) =>
     ({ kind, words, startsTurn }) => `${startsTurn ? "> " : ""}${kind}: ${words}`,
   );
 
+describe("a press on a button", () => {
+  const card = {
+    id: "access-1",
+    kind: "choice",
+    question: "Allow?",
+    options: [
+      { label: "Разрешить", value: "allow_access" },
+      { label: "Не сейчас", value: "deny_access" },
+    ],
+  };
+  const asked = said("bot", "One thing", { cards: [card] } as Partial<BotMessage>);
+
+  const press = (value: string, cardId: string) =>
+    said("user", value, { card_id: cardId } as Partial<BotMessage>);
+
+  it("reads as the button did, not as its value", () => {
+    expect(read(asked, press("allow_access", "access-1"))[1]).toBe("person: Разрешить");
+    expect(read(asked, press("deny_access", "access-1"))[1]).toBe("person: Не сейчас");
+    const [, row] = botRows([asked, press("allow_access", "access-1")], groupOf, taskById);
+    expect(row!.message.text).toBe("Разрешить");
+  });
+
+  it("is in plain words when its card is not in the chat", () => {
+    expect(read(press("allow_access", "access-9"))).toEqual(["person: Allow"]);
+    expect(read(press("deny_access", "access-9"))).toEqual(["person: Not now"]);
+  });
+
+  it("leaves the person's own words alone", () => {
+    const own = said("user", "allow_access");
+    expect(botRows([own], groupOf, taskById)[0]!.message).toBe(own);
+  });
+});
+
 describe("what of a bot's chat is on screen", () => {
   it("the end of a task is not a line of the chat, the bot's words about it are", () => {
     expect(

@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  acceptLine,
+  askingTasks,
   canAccept,
   failureReason,
   fileLabel,
   findTaskGroup,
   groupLabel,
   groupTasks,
+  knownAs,
+  needCount,
   resultLead,
   taskOutcome,
   taskPillLabel,
@@ -71,7 +73,6 @@ describe("taskOutcome: what came out of a task", () => {
       files: ["/v1/artifacts/uno/files/price%20list.csv"],
     });
     expect(fileLabel(outcome.files[0]!)).toBe("price list.csv");
-    expect(acceptLine(outcome)).toContain("the page, picture and file above");
   });
 
   it("an answer in words was read in the chat: nothing to accept", () => {
@@ -84,7 +85,6 @@ describe("taskOutcome: what came out of a task", () => {
   it("a file the words only name is a result too", () => {
     const outcome = taskOutcome(task("a", "done", { result: "Письмо готово: shop/letter.md." }));
     expect(outcome.state).toBe("ready");
-    expect(acceptLine(outcome)).toContain("the file above");
     const words = "Версия 2.0 вышла вчера, см. п. 3.md5 нет.";
     expect(taskOutcome(task("a", "done", { result: words })).state).toBe("answered");
   });
@@ -274,7 +274,7 @@ describe("groupTasks", () => {
     expect(list[0]!.attempts.map((t) => t.id)).toEqual(["old"]);
     const { now } = taskSections(list, { now: NOW });
     expect(now.map((group) => group.task.id)).toContain("asks");
-    expect(taskPillLabel(now)).toBe("1 working · 1 for you");
+    expect(taskPillLabel(now)).toBe("1 working · 1 needs you");
   });
 
   it("a link to a helper's task opens it, though the list doesn't show it", () => {
@@ -297,6 +297,73 @@ describe("groupTasks", () => {
     expect(list).toHaveLength(1);
     expect(list[0]!.title).toBe("Six checks");
     expect(list[0]!.outcome.text).toBe("1 of 2 parts done, 1 didn't finish");
+  });
+});
+
+describe("what hidden work needs from the person is asked by the task they know", () => {
+  const need = (id: string) =>
+    ({ id, kind: "answer", text: `Question ${id}?`, since: ago(1) }) as const;
+  const asks = (id: string, parent: string, needId = id) =>
+    task(id, "waiting_user", { parent_task_id: parent, needs_you: need(needId) });
+  const asked = (group: ReturnType<typeof groups>[number]) => askingTasks(group).map(({ id }) => id);
+
+  it("however deep it was started; the list still has the one task", () => {
+    const list = groups(
+      task("shop", "running"),
+      task("page", "running", { parent_task_id: "shop" }),
+      asks("photo", "page"),
+    );
+    expect(list.map((group) => group.task.id)).toEqual(["shop"]);
+    expect(asked(list[0]!)).toEqual(["photo"]);
+    expect(needCount(list)).toBe(1);
+    expect(taskPillLabel(list)).toBe("1 working · 1 needs you");
+    const [photo] = askingTasks(list[0]!);
+    expect(knownAs(list[0]!, photo!)).toEqual({ id: "shop", title: "Task shop" });
+  });
+
+  it("many helpers on one thing are one task that waits, and so is the task itself", () => {
+    const [group] = groups(task("shop", "running"), asks("a", "shop", "x"), asks("b", "shop", "x"));
+    expect(asked(group!)).toEqual(["a"]);
+    const [same] = groups(
+      task("shop", "waiting_user", { needs_you: need("x") }),
+      asks("a", "shop", "x"),
+      asks("b", "shop", "y"),
+    );
+    expect(asked(same!)).toEqual(["shop", "b"]);
+  });
+
+  it("a part of a job has helpers too", () => {
+    const burst = { burst_id: "b", burst_title: "Two pages" };
+    const [group] = groups(
+      task("one", "running", { ...burst, burst_index: 0 }),
+      task("two", "running", { ...burst, burst_index: 1 }),
+      asks("photo", "two"),
+    );
+    expect(asked(group!)).toEqual(["photo"]);
+    expect(knownAs(group!, askingTasks(group!)[0]!).title).toBe("Two pages");
+  });
+
+  it("without a task at work to ask for it, it has a row of its own", () => {
+    const list = groups(
+      task("over", "done", { ...PAGE, closed_at: ago(1) }),
+      asks("late", "over"),
+      asks("lost", "nowhere"),
+      asks("a", "b"),
+      asks("b", "a"),
+      task("quiet", "waiting_user", { silent: true, needs_you: need("quiet") }),
+    );
+    const own = list.filter(({ outcome }) => outcome.state === "waiting");
+    expect(own.map((group) => group.task.id).toSorted()).toEqual(["a", "b", "late", "lost", "quiet"]);
+    expect(taskSections(list, { now: NOW }).now).toHaveLength(5);
+  });
+
+  it("an older service asks for its helpers in the chat: their question stays out of the list", () => {
+    const list = groups(
+      task("shop", "running"),
+      task("photo", "waiting_user", { parent_task_id: "shop", waiting_question: "Which one?" }),
+    );
+    expect(list).toHaveLength(1);
+    expect(needCount(list)).toBe(0);
   });
 });
 
@@ -351,25 +418,31 @@ describe("taskSections: what matters now, and nothing lost", () => {
 describe("taskPillLabel", () => {
   const label = (...tasks: BotTask[]) =>
     taskPillLabel(taskSections(groups(...tasks), { now: NOW }).now);
-  it("counts active work and deduplicated needs-you requests; silent otherwise", () => {
+  it("counts work and what waits for the person; silent otherwise", () => {
     expect(label()).toBeNull();
-    expect(label(task("page", "done", PAGE))).toBeNull();
+    expect(label(task("page", "done", PAGE))).toBe("1 to look at");
     expect(label(task("words", "done", { result: "Three chats today." }))).toBeNull();
-    expect(label(task("a", "running"), task("b", "waiting_user", { waiting_question: "Ship?" }))).toBe(
-      "1 working · 1 for you",
+    expect(label(task("a", "running"), task("b", "failed"))).toBe("1 working · 1 to look at");
+  });
+
+  it("work that stands until its time isn't going on", () => {
+    const waiting = { reason: "limit", text: "Claude is at its limit" } as const;
+    expect(label(task("a", "running"), task("b", "queued", { waiting }))).toBe("1 working");
+    expect(label(task("b", "queued", { waiting }))).toBe("1 paused");
+    // A job in parts goes on while any of its parts does.
+    const part = { burst_id: "b", burst_title: "Two checks" };
+    const parts = [task("p1", "queued", { ...part, waiting }), task("p2", "running", part)];
+    expect(label(...parts)).toBe("1 working");
+    expect(groupLabel(groups(...parts)[0]!, false)).toBe("Working on it");
+    const [stands] = groups(task("p1", "queued", { ...part, waiting }), task("p2", "failed", part));
+    expect(groupLabel(stands!, false)).toBe("Waits for the limit");
+  });
+
+  it("what the bot can't do without the person goes before a result to look at", () => {
+    const ask = { waiting_question: "Send it?" };
+    expect(label(task("page", "done", PAGE), task("a", "waiting_user", ask))).toBe("1 needs you");
+    expect(label(task("a", "waiting_user", ask), task("b", "waiting_user", ask))).toBe(
+      "2 need you",
     );
-    const shared = {
-      id: "acc-1",
-      kind: "access" as const,
-      text: "Allow studio",
-      since: ago(0),
-    };
-    expect(
-      label(
-        task("acc1", "waiting_user", { needs_you: shared }),
-        task("acc2", "waiting_user", { needs_you: shared }),
-        task("lim", "running", { waiting: { reason: "limit", text: "Claude limit" } }),
-      ),
-    ).toBe("1 for you");
   });
 });

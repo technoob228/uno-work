@@ -58,12 +58,41 @@ function noteWords(message: BotMessage, taskById: ReadonlyMap<string, BotTask>):
   return title ? words.slice(title.length + 1).trim() : words;
 }
 
+/** A button's own value, never meant to be read: `allow_access`. */
+const PRESSED = new Map([
+  ["allow_access", "Allow"],
+  ["deny_access", "Not now"],
+]);
+
+/**
+ * What the person said. A press can be kept as the value of its button: then
+ * it reads as the button did, or in plain words when the card is not here.
+ */
+function personWords(message: BotMessage, messages: readonly BotMessage[]): string {
+  const value = message.text.trim();
+  // The service names the card a press was on.
+  const cardId = (message as { readonly card_id?: unknown }).card_id;
+  const plain = cardId ? PRESSED.get(value) : undefined;
+  if (!plain) return message.text;
+  const card = messages.flatMap(({ cards }) => cards ?? []).find(({ id }) => id === cardId);
+  const options = card?.kind === "choice" ? card.options : [];
+  return options.find((option) => option.value === value)?.label.trim() || plain;
+}
+
 function rowOf(
   message: BotMessage,
+  messages: readonly BotMessage[],
   groupOf: GroupOf,
   taskById: ReadonlyMap<string, BotTask>,
 ): Omit<BotRow, "startsTurn"> | null {
-  if (message.sender === "user") return { message, kind: "person", words: message.text };
+  if (message.sender === "user") {
+    const words = personWords(message, messages);
+    return {
+      message: words === message.text ? message : { ...message, text: words },
+      kind: "person",
+      words,
+    };
+  }
   // The summary of its work is the bot's own words, whoever wrote it down.
   if (message.sender === "bot" || messageDigest(message).length > 0) {
     return { message, kind: "bot", words: dedupeChoiceCardText(message.text, message.cards) };
@@ -91,7 +120,7 @@ export function botRows(
   const rows: BotRow[] = [];
   let botSpeaks = false;
   for (const message of messages) {
-    const row = rowOf(message, groupOf, taskById);
+    const row = rowOf(message, messages, groupOf, taskById);
     if (!row) continue;
     const bots = row.kind === "bot" || row.kind === "note";
     rows.push({ ...row, startsTurn: bots && !botSpeaks });

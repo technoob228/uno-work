@@ -89,7 +89,8 @@ export function useTaskLine(props: {
     return () => window.clearTimeout(timer);
   }, [nextAt]);
 
-  return describeTaskLine(now, failures, results);
+  const line = describeTaskLine(now, failures, results);
+  return line && untold.length > 0 ? { ...line, tellsOver: true } : line;
 }
 
 export function BotTaskLine(props: {

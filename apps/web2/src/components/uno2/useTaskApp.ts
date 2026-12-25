@@ -6,16 +6,15 @@
  *
  * @module components/uno2/useTaskApp
  */
-import { useMemo } from "react";
+import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 
 import type { AnswerSent } from "../../uno2/answerDraft";
 import { botErrorText } from "../../uno2/botErrorText";
 import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
-import { useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
 import { useHumanTaskActions } from "../../uno2/humanTasksApi";
 import { useLater, useLaterActions } from "../../uno2/laterApi";
 import { addLater, type LaterItem, laterMessage } from "../../uno2/laterList.logic";
-import { activePanelBShowcase, buildShowcaseTasks } from "../../uno2/panelBShowcase";
 import { questionOver } from "../../uno2/questionNumber";
 import { useBurstActions } from "../../uno2/sharedBoardApi";
 import {
@@ -26,9 +25,11 @@ import {
 } from "../../uno2/taskApp.logic";
 import type { BotProfile, BotSchedule, BotTask } from "../../uno2/types";
 import {
+  uno2QueryKeys,
   useAllBotSchedules,
   useAllBotTasksMap,
   useBotMutations,
+  useBotTasks,
   useFluidBots,
 } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
@@ -64,23 +65,56 @@ export interface TaskAppData {
 
 const NO_BOTS: readonly BotProfile[] = [];
 
-export function useTaskApp(enabled = true): TaskAppData {
+type TasksByBot = Readonly<Record<string, readonly BotTask[]>>;
+
+/**
+ * A bot's own list is asked for more often than the one of all bots, and an answer to it comes
+ * back there first. The header, the line under the chat and the panel all read the one of all
+ * bots: it follows, so none of them says something else.
+ */
+export function useTasksInStep(botId: string | null): void {
+  const cache = useQueryClient();
+  const own = useBotTasks(botId).data;
+  useEffect(() => {
+    if (!botId || !own) return;
+    const follow = () => {
+      const all = cache.getQueriesData<TasksByBot>({ queryKey: uno2QueryKeys.allBotTasks });
+      const ownKey = uno2QueryKeys.botTasks(botId);
+      const ownAt = cache.getQueryState(ownKey)?.dataUpdatedAt ?? 0;
+      for (const [key, map] of all) {
+        const there = map?.[botId];
+        if (!map || !there || replaceEqualDeep(there, own) === there) continue;
+        const updatedAt = cache.getQueryState(key)?.dataUpdatedAt ?? 0;
+        // Newer than the bot's own: that one is asked again. Nothing at all is what a bot that
+        // didn't answer looks like there: no news.
+        if (updatedAt > ownAt && there.length > 0) {
+          void cache.invalidateQueries({ queryKey: ownKey }, { cancelRefetch: false });
+          continue;
+        }
+        cache.setQueryData<TasksByBot>(key, { ...map, [botId]: own }, { updatedAt });
+      }
+    };
+    follow();
+    return cache.getQueryCache().subscribe(({ type, query }) => {
+      if (type === "updated" && query.queryKey[2] === uno2QueryKeys.allBotTasks[2]) follow();
+    });
+  }, [botId, cache, own]);
+}
+
+/** `botId`: the bot whose own list is on screen. It says when it didn't load. */
+export function useTaskApp(enabled = true, botId: string | null = null): TaskAppData {
   const botsQuery = useFluidBots({ enabled });
   const bots = enabled ? (botsQuery.data ?? NO_BOTS) : NO_BOTS;
   const tasks = useAllBotTasksMap(bots);
+  const ownQuery = useBotTasks(enabled ? botId : null);
+  const own = ownQuery.data;
+  const tasksByBot = useMemo(
+    () => (botId && own ? { ...tasks.data, [botId]: own } : tasks.data),
+    [botId, own, tasks.data],
+  );
   const laterQuery = useLater(bots);
   const schedulesQuery = useAllBotSchedules(bots);
-  const resolvedNeedsYouIds = useBotWorkPanelStore((s) => s.resolvedNeedsYouIds);
-  const showcaseMode = activePanelBShowcase();
-
-  const effectiveTasksByBot = useMemo(() => {
-    if (!showcaseMode) return tasks.data;
-    const base: Record<string, readonly BotTask[]> = { ...tasks.data };
-    base["scout"] = buildShowcaseTasks(showcaseMode, resolvedNeedsYouIds);
-    return base;
-  }, [resolvedNeedsYouIds, showcaseMode, tasks.data]);
-
-  const groups = useMemo(() => groupTasks(bots, effectiveTasksByBot), [bots, effectiveTasksByBot]);
+  const groups = useMemo(() => groupTasks(bots, tasksByBot), [bots, tasksByBot]);
   const byBot = laterQuery.data?.byBot;
   const scheduleGroups = schedulesQuery.data;
   return useMemo(() => {
@@ -98,15 +132,15 @@ export function useTaskApp(enabled = true): TaskAppData {
     return {
       bots,
       groups,
-      tasksByBot: effectiveTasksByBot,
+      tasksByBot,
       sections: taskSections(groups, { now, parked }),
       parked,
       later: open
         .filter(({ item }) => !item.taskId)
         .toSorted((a, b) => b.item.at.localeCompare(a.item.at)),
       schedules,
-      loading: tasks.isLoading || botsQuery.isLoading,
-      failed: showcaseMode === "panel-b-offline" || tasks.isError || botsQuery.isError,
+      loading: (botId ? ownQuery.isLoading : tasks.isLoading) || botsQuery.isLoading,
+      failed: (botId ? ownQuery.isError : tasks.isError) || botsQuery.isError,
       signInNeeded: botsQuery.signInNeeded && bots.length === 0,
       laterFailed: laterQuery.isError || laterQuery.data?.failed === true,
     };
@@ -115,15 +149,17 @@ export function useTaskApp(enabled = true): TaskAppData {
     botsQuery.isError,
     botsQuery.isLoading,
     botsQuery.signInNeeded,
+    botId,
     byBot,
-    effectiveTasksByBot,
     groups,
     laterQuery.data?.failed,
     laterQuery.isError,
+    ownQuery.isError,
+    ownQuery.isLoading,
     scheduleGroups,
-    showcaseMode,
     tasks.isError,
     tasks.isLoading,
+    tasksByBot,
   ]);
 }
 
