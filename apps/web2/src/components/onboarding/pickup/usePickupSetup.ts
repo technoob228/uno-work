@@ -356,7 +356,11 @@ export function usePickupSetup(input: {
     ai: aiReady || aiPending ? "ready" : "none",
     recheckAi: yourAi.refetch,
     botsProblem:
-      existing || bots.errorUpdateCount === 0 ? null : bots.signInNeeded ? "sign-in" : "unread",
+      existing || bots.errorUpdateCount === 0
+        ? null
+        : bots.signInNeeded || bots.authRequired
+          ? "sign-in"
+          : "unread",
     retryBots,
     reading,
     plan,
