@@ -35,6 +35,7 @@ import {
   type BotThreadApprovalRequest,
   type BotThreadEvent,
   type BotThreadEventType,
+  type BotThreadResolvedRequest,
   type BotThreadUserInputQuestion,
   type BotThreadUserInputRequest,
   type ManagerPendingApprovalSummary,
@@ -45,6 +46,7 @@ import { Data, Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
 import { deriveAgentThreadStatus } from "../agentThreads/logic.ts";
+import { isAskCardRequest } from "../assistants/askCards.ts";
 import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
 import { redactOnboardingText } from "../onboarding/secretRedactor.ts";
@@ -67,9 +69,12 @@ export const BOT_HANDED_MAX_TEXT_CHARS = 32_000;
 export const BOT_EVENT_LAST_ASSISTANT_MAX_CHARS = 4_000;
 export const BOT_EVENT_SUMMARY_MAX_CHARS = 600;
 export const BOT_EVENT_ERROR_MAX_CHARS = 1_000;
+export const BOT_EVENT_REQUEST_MAX_CHARS = 4_000;
 export const BOT_EVENT_TIMEOUT_MS = 10_000;
 export const BOT_PULL_EVERY_MS = 3_000;
 export const BOT_PULL_PAUSED_EVERY_MS = 15_000;
+/** `reason` of a release: the bot has told the person how the work ended, nobody has asked for the chat. */
+export const BOT_FINISHED = "finished";
 
 export type BotHandedFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -115,51 +120,105 @@ const requestIdOfPayload = (payload: unknown): string | null => {
   return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
 };
 
+type RequestActivity = Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">;
+
+const REQUEST_KINDS = {
+  approval: {
+    asked: "approval.requested",
+    answered: "approval.resolved",
+    failed: "provider.approval.respond.failed",
+  },
+  question: {
+    asked: "user-input.requested",
+    answered: "user-input.resolved",
+    failed: "provider.user-input.respond.failed",
+  },
+} as const;
+
+/** The answer had nowhere to go: the agent that asked is gone, and so is what it asked. */
+const AGENT_GONE = /(?:stale|unknown) pending|no active provider session/i;
+
+function openRequests<A extends RequestActivity>(
+  activities: ReadonlyArray<A>,
+  kind: keyof typeof REQUEST_KINDS,
+): ReadonlyArray<A> {
+  const { asked, answered, failed } = REQUEST_KINDS[kind];
+  const over = new Set<string>();
+  for (const activity of activities) {
+    if (activity.kind !== answered && activity.kind !== failed) continue;
+    const id = requestIdOfPayload(activity.payload);
+    if (id === null) continue;
+    const detail = asRecord(activity.payload)?.["detail"];
+    if (activity.kind === answered || AGENT_GONE.test(typeof detail === "string" ? detail : "")) {
+      over.add(id);
+    }
+  }
+  return activities.filter((activity) => {
+    if (activity.kind !== asked) return false;
+    const id = requestIdOfPayload(activity.payload);
+    return id === null || !over.has(id);
+  });
+}
+
 /**
  * Unresolved `user-input.requested` activities (oldest-to-newest order).
  */
-export function activeUserInputActivities(
-  activities: ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">>,
-): ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">> {
-  const resolvedIds = new Set<string>();
-  for (const activity of activities) {
-    if (activity.kind === "user-input.resolved") {
-      const id = requestIdOfPayload(activity.payload);
-      if (id !== null) resolvedIds.add(id);
-    }
-  }
-  const active: Array<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">> = [];
-  for (const activity of activities) {
-    if (activity.kind !== "user-input.requested") continue;
-    const id = requestIdOfPayload(activity.payload);
-    if (id !== null && resolvedIds.has(id)) continue;
-    active.push(activity);
-  }
-  return active;
-}
+export const activeUserInputActivities = <A extends RequestActivity>(
+  activities: ReadonlyArray<A>,
+): ReadonlyArray<A> => openRequests(activities, "question");
 
 /**
  * Unresolved `approval.requested` activities.
  */
-export function activeApprovalActivities(
-  activities: ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">>,
-): ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">> {
-  const resolvedIds = new Set<string>();
-  for (const activity of activities) {
-    if (activity.kind === "approval.resolved") {
-      const id = requestIdOfPayload(activity.payload);
-      if (id !== null) resolvedIds.add(id);
-    }
-  }
-  const active: Array<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">> = [];
-  for (const activity of activities) {
-    if (activity.kind !== "approval.requested") continue;
-    const id = requestIdOfPayload(activity.payload);
-    if (id !== null && resolvedIds.has(id)) continue;
-    active.push(activity);
-  }
-  return active;
+export const activeApprovalActivities = <A extends RequestActivity>(
+  activities: ReadonlyArray<A>,
+): ReadonlyArray<A> => openRequests(activities, "approval");
+
+/**
+ * Open requests nobody waits for any more: a restart took the agent that asked
+ * (`agentSince`: when the one that lives now was started, null when there is
+ * none). A question card of the daemon itself outlives a restart.
+ */
+export function lostRequests(
+  activities: ReadonlyArray<RequestActivity & { readonly createdAt: string }>,
+  agentSince: string | null,
+): ReadonlyArray<{ readonly requestId: string; readonly kind: keyof typeof REQUEST_KINDS }> {
+  return (["approval", "question"] as const).flatMap((kind) =>
+    openRequests(activities, kind).flatMap((activity) => {
+      const requestId = requestIdOfPayload(activity.payload);
+      if (requestId === null || isAskCardRequest(requestId)) return [];
+      return agentSince === null || activity.createdAt < agentSince ? [{ requestId, kind }] : [];
+    }),
+  );
 }
+
+// ── Several questions in one request ────────────────────────────────────
+// The bot puts them to the person one card at a time, and the chat's agent
+// gets all the answers together. Kept in memory: after a restart of the daemon
+// the agent's request is gone too.
+
+const PARTIAL_ANSWERS_CAP = 200;
+const partialAnswers = new Map<string, Readonly<Record<string, unknown>>>();
+/** Chats whose next question waits to be asked: the push loop looks at them at once. */
+const askNextThreads = new Set<string>();
+
+export const answeredSoFar = (requestId: string): number =>
+  Object.keys(partialAnswers.get(requestId) ?? {}).length;
+
+export function takeAskNextThreads(): ReadonlyArray<string> {
+  if (askNextThreads.size === 0) return [];
+  const threads = [...askNextThreads];
+  askNextThreads.clear();
+  return threads;
+}
+
+const keepPartialAnswers = (requestId: string, answers: Readonly<Record<string, unknown>>) => {
+  partialAnswers.delete(requestId);
+  partialAnswers.set(requestId, answers);
+  if (partialAnswers.size <= PARTIAL_ANSWERS_CAP) return;
+  const oldest = partialAnswers.keys().next().value;
+  if (oldest !== undefined) partialAnswers.delete(oldest);
+};
 
 function parseUserInputQuestions(payload: unknown): ReadonlyArray<BotThreadUserInputQuestion> {
   const rec = asRecord(payload);
@@ -206,7 +265,10 @@ export function extractPendingUserInputRequest(
   if (latest === undefined) return undefined;
   const requestId = requestIdOfPayload(latest.payload);
   if (requestId === null) return undefined;
-  const questions = parseUserInputQuestions(latest.payload);
+  const answered = partialAnswers.get(requestId) ?? {};
+  const questions = parseUserInputQuestions(latest.payload).filter(
+    (question) => !(question.id in answered),
+  );
   return {
     request_id: requestId,
     questions:
@@ -242,10 +304,15 @@ export function extractPendingApprovalRequest(
             : typeof rec?.["requestKind"] === "string"
               ? rec["requestKind"]
               : undefined;
+      const kind = typeof rec?.["requestKind"] === "string" ? rec["requestKind"] : undefined;
+      const whole = typeof rec?.["wholeDetail"] === "string" ? rec["wholeDetail"] : detail;
+      const exactly = redactAndClip(whole, BOT_EVENT_REQUEST_MAX_CHARS);
       return {
         request_id: requestId,
         summary: redactAndClip(summaryText, BOT_EVENT_SUMMARY_MAX_CHARS) ?? "Approval required",
         ...(toolNameRaw ? { tool_name: toolNameRaw.slice(0, 120) } : {}),
+        ...(kind !== undefined ? { kind: kind.slice(0, 40) } : {}),
+        ...(exactly !== undefined ? { detail: exactly } : {}),
       };
     }
   }
@@ -254,6 +321,33 @@ export function extractPendingApprovalRequest(
   return {
     request_id: fallback.requestId,
     summary: "Approval required",
+  };
+}
+
+/** How a request the bot was told of ended; null while it still waits. */
+export function resolvedRequestOf(
+  activities: ReadonlyArray<Pick<OrchestrationThreadActivity, "kind" | "summary" | "payload">>,
+  requestId: string,
+  kind: BotThreadResolvedRequest["kind"],
+): BotThreadResolvedRequest | null {
+  const waiting =
+    kind === "approval"
+      ? activeApprovalActivities(activities)
+      : activeUserInputActivities(activities);
+  if (waiting.some((activity) => requestIdOfPayload(activity.payload) === requestId)) return null;
+  const answer = activities.findLast(
+    (activity) =>
+      activity.kind === (kind === "approval" ? "approval.resolved" : "user-input.resolved") &&
+      requestIdOfPayload(activity.payload) === requestId,
+  );
+  // "cancel": the step was stopped, nobody answered the request itself.
+  const decision = kind === "approval" ? asRecord(answer?.payload)?.["decision"] : undefined;
+  return {
+    request_id: requestId,
+    kind,
+    ...(typeof decision === "string" && decision !== "cancel"
+      ? { decision: decision.slice(0, 40) }
+      : {}),
   };
 }
 
@@ -271,6 +365,9 @@ export interface BuildBotThreadEventInput {
   readonly lastAssistantText?: string | null | undefined;
   readonly userInputRequest?: BotThreadUserInputRequest | undefined;
   readonly approvalRequest?: BotThreadApprovalRequest | undefined;
+  readonly resolvedRequest?: BotThreadResolvedRequest | undefined;
+  readonly resumeAt?: string | undefined;
+  readonly needsPerson?: string | undefined;
   readonly errorMessage?: string | null | undefined;
   readonly turnCount?: number | undefined;
   readonly timestamp?: string | undefined;
@@ -291,6 +388,7 @@ export function buildBotThreadEvent(input: BuildBotThreadEventInput): BotThreadE
       ? redactAndClip(lastAssistantText, BOT_EVENT_SUMMARY_MAX_CHARS)
       : undefined);
   const errorMessage = redactAndClip(input.errorMessage, BOT_EVENT_ERROR_MAX_CHARS);
+  const needsPerson = redactAndClip(input.needsPerson, BOT_EVENT_SUMMARY_MAX_CHARS);
   return {
     event_id: input.eventId ?? `evt_${crypto.randomUUID()}`,
     event_type: input.eventType,
@@ -306,6 +404,9 @@ export function buildBotThreadEvent(input: BuildBotThreadEventInput): BotThreadE
     ...(lastAssistantText !== undefined ? { last_assistant_text: lastAssistantText } : {}),
     ...(input.userInputRequest !== undefined ? { user_input_request: input.userInputRequest } : {}),
     ...(input.approvalRequest !== undefined ? { approval_request: input.approvalRequest } : {}),
+    ...(input.resolvedRequest !== undefined ? { resolved_request: input.resolvedRequest } : {}),
+    ...(input.resumeAt !== undefined ? { resume_at: input.resumeAt } : {}),
+    ...(needsPerson !== undefined ? { needs_person: needsPerson } : {}),
     ...(errorMessage !== undefined ? { error_message: errorMessage } : {}),
     ...(input.turnCount !== undefined && input.turnCount >= 0
       ? { turn_count: Math.trunc(input.turnCount) }
@@ -334,21 +435,49 @@ export function daemonComputerId(
   return "local";
 }
 
+/** The same event sent again (a lost answer, a slow bot) keeps its id: the bot does it once. */
+export const botEventIdOf = (key: string): string =>
+  `evt_${crypto.createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
+
+/**
+ * What became of an event: "sent"; "soon" — the bot is talking with somebody
+ * and takes it in a moment; "again" — the line or the service is down, worth
+ * another try; "refused" — it won't be taken; "closed" — the bot or its work
+ * is gone, nobody leads the chat any more.
+ */
+export type BotEventOutcome = "sent" | "soon" | "again" | "refused" | "closed";
+
+const BOT_GONE = new Set(["ATTACHED_TASK_NOT_FOUND", "BOT_NOT_FOUND"]);
+const TOO_EARLY = 425;
+const WORTH_ANOTHER_TRY = new Set([401, 408, 409, 429]);
+
+export function botEventOutcome(status: number, body: unknown): BotEventOutcome {
+  const rec = asRecord(body);
+  if (status >= 200 && status < 300) {
+    return rec?.["ignored"] === true && rec["reason"] === "task_closed_or_released"
+      ? "closed"
+      : "sent";
+  }
+  if (status === 404 && BOT_GONE.has(String(rec?.["error"] ?? ""))) return "closed";
+  if (status === TOO_EARLY) return "soon";
+  return status >= 500 || WORTH_ANOTHER_TRY.has(status) ? "again" : "refused";
+}
+
 /**
  * Send one `BotThreadEvent` to the console relay:
  * `POST /api/v1/work/bots/{botId}/thread-events`.
  * Never throws; bounded by `BOT_EVENT_TIMEOUT_MS`.
  */
-export const sendBotThreadEvent = (input: {
+export const postBotThreadEvent = (input: {
   readonly event: BotThreadEvent;
   readonly token: string;
   readonly baseUrl?: string | undefined;
   readonly fetchImpl?: BotHandedFetchLike | undefined;
   readonly timeoutMs?: number | undefined;
-}): Effect.Effect<boolean> =>
+}): Effect.Effect<BotEventOutcome> =>
   Effect.gen(function* () {
     const token = input.token.trim();
-    if (token.length === 0) return false;
+    if (token.length === 0) return "again";
     const baseUrl = (input.baseUrl ?? controlPlaneBaseUrl()).replace(/\/+$/, "");
     const url = `${baseUrl}/api/v1/work/bots/${encodeURIComponent(input.event.bot_id)}/thread-events`;
     const fetchFn = input.fetchImpl ?? fetch;
@@ -378,8 +507,9 @@ export const sendBotThreadEvent = (input: {
         ),
       ),
     );
-    if (response === null) return false;
-    if (!response.ok) {
+    if (response === null) return "again";
+    const body = yield* Effect.promise(() => response.json().catch(() => null));
+    if (!response.ok && response.status !== TOO_EARLY) {
       yield* Effect.logWarning("bot-handed: console rejected thread event").pipe(
         Effect.annotateLogs({
           botId: input.event.bot_id,
@@ -388,10 +518,16 @@ export const sendBotThreadEvent = (input: {
           status: response.status,
         }),
       );
-      return false;
     }
-    return true;
+    return botEventOutcome(response.status, body);
   });
+
+export const sendBotThreadEvent = (
+  input: Parameters<typeof postBotThreadEvent>[0],
+): Effect.Effect<boolean> =>
+  postBotThreadEvent(input).pipe(
+    Effect.map((outcome) => outcome === "sent" || outcome === "closed"),
+  );
 
 // ── Reverse channel host (Bot 2.0 → Daemon) ─────────────────────────────
 
@@ -457,6 +593,24 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
           },
           { origin },
         );
+        // Its work is over and the bot has told of it: Done, as the person would press it. A chat
+        // that can't be done with (they have just written there) is simply on their list again.
+        if (req.reason === BOT_FINISHED) {
+          yield* deps.engine
+            .dispatch(
+              {
+                type: "thread.settle",
+                commandId: CommandId.make(`bot-handed:settle:${newId()}`),
+                threadId,
+              },
+              { origin },
+            )
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logDebug("bot-handed: a finished chat stays on the list", { cause }),
+              ),
+            );
+        }
         return {
           status: 200,
           body: {
@@ -602,11 +756,10 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
           );
         }
 
-        const activeInputs = activeUserInputActivities(activities);
-        const matchesUserInput = activeInputs.some(
+        const asked = activeUserInputActivities(activities).find(
           (activity) => requestIdOfPayload(activity.payload) === requestId,
         );
-        if (!matchesUserInput) {
+        if (asked === undefined) {
           return fail(
             409,
             "user_input_request_mismatch",
@@ -614,13 +767,33 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
           );
         }
 
+        // One of several questions is answered: the rest goes to the person first.
+        const questions = parseUserInputQuestions(asked.payload).map((question) => question.id);
+        const known = questions.some((id) => id in req.answers!);
+        const answers = known ? { ...partialAnswers.get(requestId), ...req.answers } : req.answers;
+        const left = known ? questions.filter((id) => !(id in answers)) : [];
+        if (left.length > 0) {
+          keepPartialAnswers(requestId, answers);
+          askNextThreads.add(threadIdStr);
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              action: "answer_user_input",
+              thread_id: threadIdStr,
+              request_id: requestId,
+              questions_left: left.length,
+            },
+          };
+        }
+        partialAnswers.delete(requestId);
         yield* deps.engine.dispatch(
           {
             type: "thread.user-input.respond",
             commandId: CommandId.make(`bot-handed:input:${newId()}`),
             threadId,
             requestId: ApprovalRequestId.make(requestId),
-            answers: req.answers,
+            answers,
             createdAt: nowIso,
           },
           { origin },

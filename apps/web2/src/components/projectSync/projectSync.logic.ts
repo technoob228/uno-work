@@ -266,3 +266,20 @@ export function arrivalsToBring(
     return tried.has(tryKey) ? [] : [{ ...project, tryKey }];
   });
 }
+
+/**
+ * Projects the person still has to decide about, by computer. Decided a moment
+ * ago on another screen: only those too big to go unasked.
+ */
+export const openQuestions = (
+  statuses: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly status: ProjectSyncSnapshot | undefined;
+  }>,
+  decided: boolean,
+): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly titles: readonly string[] }> =>
+  statuses.flatMap(({ environmentId, status }) => {
+    const about = status?.askAbout ?? [];
+    if (about.length === 0 || (decided && status?.askKind !== "big")) return [];
+    return [{ environmentId, titles: about.map((item) => item.title) }];
+  });

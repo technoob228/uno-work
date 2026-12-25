@@ -741,7 +741,8 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     if (result.state !== "busy") entry.held = [...(result.held ?? [])];
     if (result.ok) entry.lastSyncedAt = new Date(deps.timers.now()).toISOString();
     link?.ran(projectId, startedAt, result);
-    if (result.ok && entry.name && cloud) {
+    // Turned off while the copy was on its way ("Only on this computer"): its keys stay here.
+    if (result.ok && entry.name && cloud && stillOn(entry)) {
       await syncKeys(projectId, entry, pendingUpload.delete(projectId)).catch((error) =>
         deps.log("warn", "project sync: keys didn't sync", {
           project: entry.name,
@@ -783,6 +784,9 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     return deps.teams.keys(entry.team.id);
   };
 
+  /** Asked anew after every wait: "Only on this computer" may come at any moment. */
+  const stillOn = (entry: Stored): boolean => entry.enabled;
+
   /**
    * Keys of the project between this computer and the vault. New or
    * changed keys in the vault are written into `.env` (merging: keys only
@@ -804,6 +808,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
         if (there.has(key) || secretNameProblem(key) !== null) continue;
         const value = envValue(local, key);
         if (!value) continue;
+        if (!stillOn(entry)) return;
         const saved = await deps.vault.set(name, key, value);
         entry.keyVersions[key] = saved.version;
         uploaded += 1;
@@ -862,6 +867,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     store[projectId] = entry;
     entry.enabled = false;
     entry.state = "off";
+    pendingUpload.delete(projectId);
     scheduler.cancel(projectId);
     stopWatch(projectId);
     await persist();

@@ -6,7 +6,7 @@
  */
 import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import { Context } from "effect";
-import type { Effect } from "effect";
+import type { Effect, Stream } from "effect";
 
 import type { ChatOutcomeSeen, ChatReadInput } from "../chatReads.ts";
 
@@ -84,6 +84,14 @@ export interface AssistantPushServiceShape {
    * "finished" / "failed" notices (Telegram forwarder, Inbox) stay quiet.
    */
   readonly reportsOutcomeOf: (threadId: ThreadId) => Effect.Effect<boolean>;
+  /**
+   * A Bot 2.0 leads this chat and shows the person what it asks in its own
+   * chat: no Inbox item and no notice of this chat beside it. False while the
+   * bot can't be told. Absent in test wirings.
+   */
+  readonly botAsksFor?: (threadId: ThreadId) => Effect.Effect<boolean>;
+  /** Chats whose bot could not be told: they ask the person themselves again. */
+  readonly botUnreached?: Stream.Stream<ThreadId>;
   /**
    * A letter for a handler here about a chat of ANOTHER computer handed to it
    * ("Hand to…" across computers, `remoteComputers/handedRemote.ts`): one

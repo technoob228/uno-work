@@ -332,7 +332,12 @@ export function derivePendingApprovals(
         : payload
           ? requestKindFromRequestType(payload.requestType)
           : null;
-    const detail = payload && typeof payload.detail === "string" ? payload.detail : undefined;
+    const line = payload && typeof payload.detail === "string" ? payload.detail : undefined;
+    // Cut for lists: here a person allows it, so all of it is shown.
+    const detail =
+      line?.endsWith("...") && typeof payload?.wholeDetail === "string"
+        ? payload.wholeDetail
+        : line;
 
     if (activity.kind === "approval.requested" && requestId) {
       openByRequestId.set(requestId, {

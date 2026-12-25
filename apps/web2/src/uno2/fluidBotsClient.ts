@@ -33,6 +33,8 @@ import {
   OnboardingJournalVersionConflictError,
 } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
+import { LedChats } from "./ledChats";
+import { withLedChats } from "./ledChatsClient";
 import { type OwnStorageKind, ownStorage } from "./ownStorage";
 import { samplesAllowed, samplesOnly } from "./sampleData";
 import { answersInWords } from "./questionNumber";
@@ -623,9 +625,11 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       throw new Error("Bot service returned an invalid response", { cause: error });
     }
   };
+  const chats = new LedChats();
+  const shown = <T>(data: T): T => answersInWords(chats.withButtons(data));
   /** Everything the window shows of the bots comes through here (and `sendMessageStream`). */
   const requestJson = async <T>(...request: Parameters<typeof requestRaw<T>>): Promise<T> =>
-    answersInWords(await requestRaw<T>(...request));
+    shown(await requestRaw<T>(...request));
 
   const workerRoles = (tier: "coder" | "deep" | undefined) =>
     tier
@@ -634,7 +638,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
 
   const bot = (botId: string) => `/v1/bots/${enc(botId)}`;
 
-  return {
+  const client: FluidBotsClient = {
     getMode: () => mode,
     getBaseUrl: () => baseUrl,
     getApiKey: () => apiKey,
@@ -788,14 +792,14 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
               }
               if (sse.done) {
                 mode = "live";
-                resolve(answersInWords(sse.done));
+                resolve(shown(sse.done));
                 return;
               }
               if (rawAll.trim()) {
                 try {
                   const parsed = JSON.parse(rawAll) as SendBotMessageResponse;
                   mode = "live";
-                  resolve(answersInWords(parsed));
+                  resolve(shown(parsed));
                   return;
                 } catch {
                   // fall through
@@ -864,7 +868,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       const ct = response.headers.get("content-type")?.toLowerCase() ?? "";
       if (!ct.includes("text/event-stream") || !response.body) {
         mode = "live";
-        return answersInWords((await response.json()) as SendBotMessageResponse);
+        return shown((await response.json()) as SendBotMessageResponse);
       }
       const sse = {
         buf: "",
@@ -889,7 +893,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       if (sse.error) throw new Error(sse.error);
       if (!sse.done) throw new Error("Bot stream ended without a reply.");
       mode = "live";
-      return answersInWords(sse.done);
+      return shown(sse.done);
     },
     recordMessages(botId: string, items: readonly RecordBotMessageItem[]) {
       const clean = items.slice(0, 10);
@@ -1278,6 +1282,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       });
     },
   };
+  return withLedChats(client, chats);
 }
 
 let sharedFluidBotsClient: FluidBotsClient | null = null;

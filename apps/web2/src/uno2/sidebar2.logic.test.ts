@@ -224,6 +224,11 @@ describe("sidebar2.logic", () => {
     expect(resolveWorkbenchExpanded({ ...onBots, threadWasOpen: true })).toBe(true);
     expect(resolveWorkbenchExpanded({ ...onBots, noBots: true })).toBe(true);
     expect(resolveWorkbenchExpanded({ ...onBots, userChoice: false, noBots: true })).toBe(false);
+    // The Developer layout keeps it open until bots lead the chats; the person can still open it.
+    expect(resolveWorkbenchExpanded({ ...onBots, openByLayout: true })).toBe(true);
+    const led = { ...onBots, openByLayout: true, ledByBots: true };
+    expect(resolveWorkbenchExpanded(led)).toBe(false);
+    expect(resolveWorkbenchExpanded({ ...led, userChoice: true })).toBe(true);
   });
 });
 

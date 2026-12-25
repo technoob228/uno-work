@@ -140,7 +140,7 @@ function setupStatusFromError(error: unknown): CanonReadStatus {
   return "error";
 }
 
-function profileRequest(scan: SetupScanV1): OnboardingProfileRequestV1 | null {
+export function profileRequest(scan: SetupScanV1): OnboardingProfileRequestV1 | null {
   if (scan.rules.length === 0 && scan.memory.length === 0 && scan.sample_messages.length === 0) {
     return null;
   }

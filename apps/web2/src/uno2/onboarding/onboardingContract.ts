@@ -313,7 +313,8 @@ export interface OnboardingProposalV1 {
   /** Projects for bots the person already has: added to theirs, nothing else changes. */
   readonly bot_extensions?: readonly BotExtension[] | undefined;
   readonly workspace_ui: {
-    readonly preset: "default" | "founder" | "developer" | "minimal";
+    /** Without one the sidebar stays as the person has it. */
+    readonly preset?: "default" | "founder" | "developer" | "minimal" | undefined;
     readonly pinned_items: readonly OnboardingProposedPinnedItem[];
     readonly starter_widgets: readonly OnboardingProposedStarterWidget[];
   };

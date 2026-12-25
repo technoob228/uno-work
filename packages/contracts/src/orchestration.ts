@@ -526,8 +526,19 @@ export const BotThreadApprovalRequest = Schema.Struct({
   request_id: Schema.String,
   summary: Schema.String,
   tool_name: Schema.optional(Schema.String),
+  /** What it is about ("command", "file-change", "file-read") and exactly what: the bot asks in the person's words. */
+  kind: Schema.optional(Schema.String),
+  detail: Schema.optional(Schema.String),
 });
 export type BotThreadApprovalRequest = typeof BotThreadApprovalRequest.Type;
+
+/** A request the bot was told of waits no longer, wherever it was answered. No `decision`: nobody answered, it was taken back. */
+export const BotThreadResolvedRequest = Schema.Struct({
+  request_id: Schema.String,
+  kind: Schema.Literals(["approval", "question"]),
+  decision: Schema.optional(Schema.String),
+});
+export type BotThreadResolvedRequest = typeof BotThreadResolvedRequest.Type;
 
 export const BotThreadEvent = Schema.Struct({
   event_id: Schema.String,
@@ -544,7 +555,13 @@ export const BotThreadEvent = Schema.Struct({
   last_assistant_text: Schema.optional(Schema.NullOr(Schema.String)),
   user_input_request: Schema.optional(BotThreadUserInputRequest),
   approval_request: Schema.optional(BotThreadApprovalRequest),
+  /** With `human_resumed`: only this request is over, the chat was the bot's all the time. */
+  resolved_request: Schema.optional(BotThreadResolvedRequest),
   error_message: Schema.optional(Schema.NullOr(Schema.String)),
+  /** With `error`: this computer sends the chat on by itself then (the plan's limit renews). */
+  resume_at: Schema.optional(IsoDateTime),
+  /** With `turn_completed`: the chat's agent called the person or left a card for them, in its words. */
+  needs_person: Schema.optional(Schema.String),
   turn_count: Schema.optional(NonNegativeInt),
   timestamp: IsoDateTime,
 });

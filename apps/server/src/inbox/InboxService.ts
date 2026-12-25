@@ -198,7 +198,36 @@ export const makeInboxService = (options: { readonly filePath?: string } = {}) =
         if (changed) yield* commit(next);
       });
 
-    const handleAction = (action: InboxAgentAction) =>
+    /** A bot leads the chat and shows the person what it asks in its own chat. */
+    const botAsksFor = (threadId: ThreadId) =>
+      push?.botAsksFor === undefined ? Effect.succeed(false) : push.botAsksFor(threadId);
+
+    /**
+     * Handed to a bot: what the chat has asked so far is the bot's to show, and
+     * its items stop being news. Back from the bot, or the bot can't be told:
+     * what still waits is asked here again.
+     */
+    const followHandler = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        if (yield* botAsksFor(threadId)) {
+          yield* markRead(
+            (item) => item.open?.kind === "thread" && item.open.threadId === threadId,
+          );
+          return;
+        }
+        const shell = yield* threadShell(threadId);
+        if (shell === null || shell.archivedAt !== null) return;
+        // Paused by the person's own message there: they are in the chat already.
+        if (shell.handler?.pausedByHuman === true) return;
+        const kind = shell.hasPendingApprovals
+          ? "agent.approval"
+          : shell.hasPendingUserInput
+            ? "agent.input"
+            : null;
+        if (kind !== null) yield* handleAction({ type: "post", threadId, kind, detail: null });
+      });
+
+    const handleAction = (action: InboxAgentAction): Effect.Effect<void> =>
       Effect.gen(function* () {
         if (action.type === "resolve") {
           const kinds = new Set<InboxItemKind>(action.kinds);
@@ -218,6 +247,7 @@ export const makeInboxService = (options: { readonly filePath?: string } = {}) =
         const shell = yield* threadShell(action.threadId);
         // Archived or deleted chats don't come back through the Inbox.
         if (shell === null || shell.archivedAt !== null) return;
+        if (yield* botAsksFor(action.threadId)) return;
         if (action.type === "call") {
           // A question-like item: "Needs you", a banner even in front, the badge.
           yield* post({
@@ -304,6 +334,8 @@ export const makeInboxService = (options: { readonly filePath?: string } = {}) =
         for (const id of ids) everSeen.add(id);
         pendingSeen.set(threadId, { everSeen, lastIds: ids });
         if (action === null) return;
+        // The bot reads the chat's list itself, with its last answer.
+        if (action.type !== "resolve" && (yield* botAsksFor(threadId))) return;
         const groupKey = inboxPendingGroupKey(threadId);
         if (action.type === "resolve") {
           yield* markRead((item) => item.groupKey === groupKey);
@@ -339,6 +371,12 @@ export const makeInboxService = (options: { readonly filePath?: string } = {}) =
             });
             for (const action of actions) yield* handleAction(action);
             yield* syncPending(event);
+            if (event.type === "thread.handler-changed") {
+              const bots = [event.payload.handler, event.payload.previousHandler];
+              if (bots.some((handler) => handler?.kind === "bot")) {
+                yield* followHandler(event.payload.threadId);
+              }
+            }
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("inbox: failed on an orchestration event", {
@@ -350,6 +388,10 @@ export const makeInboxService = (options: { readonly filePath?: string } = {}) =
         ),
       ),
     );
+
+    if (push?.botUnreached !== undefined) {
+      yield* Effect.forkScoped(push.botUnreached.pipe(Stream.runForEach(followHandler)));
+    }
 
     // ── Snoozes ───────────────────────────────────────────────────────────
     yield* Effect.forkScoped(

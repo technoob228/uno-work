@@ -163,6 +163,26 @@ export function sidebarAgentPlacement(input: {
 const newestFirst = (left: TaskSummary, right: TaskSummary) =>
   (right.updatedAt ?? right.createdAt).localeCompare(left.updatedAt ?? left.createdAt);
 
+/**
+ * A 2.0 bot leads this chat and asks the person in its own: here it says
+ * nothing. Until they write in the chat themselves, then the bot steps aside.
+ */
+export function isLedByBot(thread: Pick<TaskSummary, "handler">): boolean {
+  return thread.handler?.kind === "bot" && thread.handler.pausedByHuman !== true;
+}
+
+/** Those chats in the sidebar: out of the list, folded, newest first. A pinned one stays. */
+export function takeLedChats<T extends TaskSummary>(
+  chats: ReadonlyArray<T>,
+): { readonly led: ReadonlyArray<T>; readonly rest: ReadonlyArray<T> } {
+  const led = chats.filter(
+    (chat) => isLedByBot(chat) && chat.pinnedAt === null && chat.archivedAt === null,
+  );
+  if (led.length === 0) return { led, rest: chats };
+  const taken = new Set(led);
+  return { led: led.toSorted(newestFirst), rest: chats.filter((chat) => !taken.has(chat)) };
+}
+
 /** The chats behind the "Agents' chats" button: threads, then subagents, newest first. */
 export function groupAgentChats<T extends TaskSummary>(
   chats: ReadonlyArray<T>,

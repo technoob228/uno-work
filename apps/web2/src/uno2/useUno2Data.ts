@@ -231,10 +231,12 @@ export function useAllBotTasksMap(bots: readonly BotProfile[]) {
 
 /** The bot looks at finished work and may add a word of its own: the talk stays live this long after its last line. */
 const JUST_SAID_MS = 2 * 60_000;
+/** With work going on the next line often follows at once: a chat just taken over asks for an Allow. */
+const FOLLOWS_MS = 20_000;
 
 /**
- * Poll faster while waiting for a queued reply / live interim (2s), while tasks run and right
- * after the last line (5s).
+ * Poll faster while waiting for a queued reply / live interim and for what follows the last line
+ * (2s), while tasks run and for a while after the last line (5s).
  */
 export function streamRefetchMs(
   data: BotStreamResponse | undefined,
@@ -244,6 +246,7 @@ export function streamRefetchMs(
   if (fastPoll || data?.live_interim) return 2_000;
   if (!data) return 30_000;
   const said = Date.parse(data.messages.at(-1)?.created_at ?? "");
+  if (data.active_tasks.length > 0 && Math.abs(now - said) < FOLLOWS_MS) return 2_000;
   const live =
     data.active_tasks.length > 0 || (data.bursts?.length ?? 0) > 0 || now - said < JUST_SAID_MS;
   return live ? 5_000 : 30_000;
@@ -257,6 +260,18 @@ const taskStates = (tasks: readonly BotTask[] | undefined) =>
     )
     .join();
 
+/**
+ * A line of the talk comes before the list of the tasks it speaks of: until that is read again,
+ * they are as the talk has them. Else a new question would stand closed for a moment.
+ */
+export function asTalkHasThem(
+  tasks: readonly BotTask[],
+  active: readonly BotTask[],
+): readonly BotTask[] {
+  const now = new Map(active.map((task) => [task.id, task]));
+  return tasks.map((task) => now.get(task.id) ?? task);
+}
+
 export function useBotStream(botId: string | null, options?: { readonly fastPoll?: boolean }) {
   const fastPoll = options?.fastPoll === true;
   const queryClient = useQueryClient();
@@ -267,7 +282,12 @@ export function useBotStream(botId: string | null, options?: { readonly fastPoll
       const stream = await getSharedFluidBotsClient().getStream(botId!, { limit: 50 });
       // The chat is asked more often: a task open beside it must not show the question before.
       if (before && taskStates(before.active_tasks) !== taskStates(stream.active_tasks)) {
+        queryClient.setQueryData<readonly BotTask[]>(
+          uno2QueryKeys.botTasks(botId!),
+          (tasks) => tasks && asTalkHasThem(tasks, stream.active_tasks),
+        );
         void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId!) });
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks });
       }
       return stream;
     },
