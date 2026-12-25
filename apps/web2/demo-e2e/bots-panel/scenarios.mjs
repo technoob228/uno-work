@@ -702,6 +702,17 @@ const NEW_FIELDS = new Set([
 const asOldService = (item) =>
   Object.fromEntries(Object.entries(item).filter(([key]) => !NEW_FIELDS.has(key)));
 
+/** The same talk about a longer list: it names tasks that are in the list. */
+function talkAbout(tasks, now) {
+  const titles = new Map(mainTasks(now).map((item) => [item.id, `${item.title} `]));
+  const inList = (id) => tasks.find((item) => item.title.startsWith(titles.get(id)))?.id;
+  return messages(now).flatMap((message) => {
+    if (!message.task_ids) return [message];
+    const task_ids = message.task_ids.flatMap((id) => inList(id) ?? []);
+    return task_ids.length > 0 ? [{ ...message, task_ids }] : [];
+  });
+}
+
 const SCENARIOS = {
   main: (now) => ({ tasks: mainTasks(now), messages: messages(now), schedules: schedules(now) }),
   /** Eight tasks stand because of one missing permission. */
@@ -750,8 +761,8 @@ const SCENARIOS = {
     messages: messages(now),
     schedules: schedules(now),
   }),
-  thirty: (now) => ({
-    tasks: Array.from({ length: 30 }, (_, i) => {
+  thirty: (now) => {
+    const tasks = Array.from({ length: 30 }, (_, i) => {
       const base = mainTasks(now)[i % 6];
       const streams = [SHOP, LETTERS, BOOKS, undefined];
       return {
@@ -763,12 +774,12 @@ const SCENARIOS = {
         ...(base.needs_you ? { needs_you: { ...base.needs_you, id: `ask-${i}` } } : {}),
         updated_at: iso(now - (i + 1) * MIN),
       };
-    }),
-    messages: messages(now),
-  }),
+    });
+    return { tasks, messages: talkAbout(tasks, now) };
+  },
   /** One bot with a thousand: a hundred at work, forty to look at, the rest over. */
-  thousand: (now) => ({
-    tasks: Array.from({ length: 1_000 }, (_, i) => {
+  thousand: (now) => {
+    const tasks = Array.from({ length: 1_000 }, (_, i) => {
       const kinds = mainTasks(now);
       const base =
         i < 100 ? kinds[1 + (i % 2)] : i < 108 ? kinds[6 + (i % 3)] : kinds[i % 2 ? 0 : 5];
@@ -783,9 +794,9 @@ const SCENARIOS = {
         updated_at: iso(now - (i + 1) * 5 * MIN),
         ...(over ? { closed_at: iso(now - i * 4 * MIN) } : {}),
       };
-    }),
-    messages: messages(now),
-  }),
+    });
+    return { tasks, messages: talkAbout(tasks, now) };
+  },
   long: (now) => ({
     tasks: mainTasks(now).map((item) => ({
       ...item,
