@@ -87,6 +87,16 @@ export type TasksOnScreen =
 const isInNow = ({ outcome }: TaskAppGroup) =>
   outcome.state === "failed" || outcome.state === "ready";
 
+/** A report open beside Tasks says what came of its task, as a page in Tasks does. */
+export function tasksOnScreen(
+  botId: string | null,
+  tasks: TasksOnScreen,
+  report: { readonly botId: string; readonly taskId: string } | null,
+): TasksOnScreen {
+  if (tasks) return tasks;
+  return report && report.botId === botId ? { taskId: report.taskId, report: true } : null;
+}
+
 /**
  * The news the person is looking at. A page opened on an earlier try shows the
  * newest one; a report is of its own try only.

@@ -76,7 +76,7 @@ import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { drawnNow } from "../../uno2/botSketches";
 import { findTaskGroup, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
-import { workFaceState } from "../../uno2/taskLine.logic";
+import { tasksOnScreen, workFaceState } from "../../uno2/taskLine.logic";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import {
   getSharedFluidBotsClient,
@@ -1293,12 +1293,14 @@ export function FluidBotView(props: {
   // Tasks come back on the card they were left on: then it is on screen, not the list.
   const cardInPanel = reviewOpen ? reviewedTask : keptCard ? { taskId: keptCard } : null;
   const tasksOpen = reviewOpen || (panel.open && !panel.activeTab);
-  // A report open beside Tasks says what came of its task, as its card does.
   const { activeTab } = panel;
   const reportOf =
     activeTab && isReportTab(activeTab, allTasks) ? taskOfTab(activeTab, allTasks)?.id : undefined;
-  const reportInPanel = reportOf ? { taskId: reportOf, report: true } : null;
-  const shownInPanel = tasksOpen ? (cardInPanel ?? NEWS_IN[taskFilter]) : reportInPanel;
+  const shownInPanel = tasksOnScreen(
+    botId,
+    tasksOpen ? (cardInPanel ?? NEWS_IN[taskFilter]) : null,
+    botId && reportOf ? { botId, taskId: reportOf } : null,
+  );
   const taskLine = useTaskLine({
     botId: botId ?? "",
     now: taskSections.now,
