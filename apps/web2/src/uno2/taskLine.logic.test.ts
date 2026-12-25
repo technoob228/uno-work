@@ -59,7 +59,7 @@ describe("describeTaskLine", () => {
   });
 
   it("a question in one part of a job isn't lost behind the permission another part waits for", () => {
-    const part = { mode: "parallel_burst", burst_id: "b1", goal: "Rollout" } as Partial<BotTask>;
+    const part: Partial<BotTask> = { burst_id: "b1", goal: "Rollout" };
     const now = rows(
       task("a", "waiting_user", { ...part, ...allow }),
       task("b", "waiting_user", { ...part, waiting_question: "Which day?" }),
