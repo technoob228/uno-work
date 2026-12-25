@@ -104,7 +104,7 @@ describe("a request of a chat, in the bot's own chat", () => {
     expect(new LedChats().withButtons(plain)).toBe(plain);
   });
 
-  it("a yes and a no that come with the question alone are its buttons in every list", () => {
+  it("answers that come with the question alone are its buttons in every list", () => {
     const { waiting_options: _none, ...task } = waiting;
     const options = [
       { label: "Да", value: "Да@card_1" },

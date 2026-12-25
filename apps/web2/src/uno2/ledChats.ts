@@ -120,9 +120,9 @@ function buttonsOf(owner: Fields, list: readonly unknown[]): readonly unknown[] 
 }
 
 /**
- * A yes and a no come with the question alone (`needs_you.action`): in the
- * task's own list a number typed to the bot would pick one of them. As buttons
- * they stand wherever the question does.
+ * The answers a chat's question has in its own words come with the question
+ * alone (`needs_you.action`): for the bot it stays an open one, that any words
+ * answer. As buttons they stand wherever the question does.
  */
 function buttonsOfQuestion(task: Fields): readonly unknown[] | undefined {
   if (task.waiting_options !== undefined || task.status !== "waiting_user") return undefined;
