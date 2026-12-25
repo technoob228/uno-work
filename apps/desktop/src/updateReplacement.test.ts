@@ -81,6 +81,8 @@ interface Release {
   broken?: boolean;
   /** Half of the file comes, then nothing. */
   stalled?: boolean;
+  /** The whole length comes, but it isn't the file the feed promised. */
+  spoiled?: boolean;
 }
 
 const bytesOf = (version: string) => `app ${version} `.repeat(20_000);
@@ -114,7 +116,9 @@ beforeEach(async () => {
       );
     }
     requested.push(pathname);
-    const body = bytesOf(release.version);
+    const body = release.spoiled
+      ? bytesOf(release.version).replaceAll("app", "???")
+      : bytesOf(release.version);
     response.writeHead(200, { "content-length": body.length });
     if (!release.broken && !release.stalled) return response.end(body);
     response.write(body.slice(0, body.length / 2), () => {
@@ -244,6 +248,15 @@ describe.each(["darwin", "win32"] as const)("a newer version over a ready one, %
     ).done;
     expect(updater.downloadedUpdateHelper.cacheDir).toContain("next-0.0.242");
     updater.server?.close();
+  });
+
+  it("installs the ready one after the newer came spoiled", async () => {
+    const updater = await startApp(platform);
+    await getReady(updater, "0.0.240");
+    const { done } = await replaceWith(updater, { version: "0.0.242", spoiled: true });
+    await expect(done).rejects.toThrow("checksum mismatch");
+    expect(await nextFolders()).toEqual([]);
+    expect(await restart(updater, platform)).toBe(bytesOf("0.0.240"));
   });
 
   it("installs the ready one after the disk got full", async () => {
