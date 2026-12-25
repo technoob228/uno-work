@@ -1132,8 +1132,9 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             Effect.orElseSucceed(() => null),
           );
           const shell = yield* shellOf(watch.threadId);
+          let untold = false;
           if (shell !== null && botLeads(shell) && shell.archivedAt === null) {
-            yield* bots.tellResolved({ shell, sentKeys, working: settled === null, nowMs });
+            untold = yield* bots.tellResolved({ shell, sentKeys, working: settled === null, nowMs });
           }
           if (settled === null) {
             settledChats.delete(watch.threadId);
@@ -1152,7 +1153,15 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           // A Bot 2.0 leads it: the news goes to the bot, never to the local outbox.
           if (shell?.handler?.kind === "bot" && typeof shell.handler.botId === "string") {
             if (botLeads(shell)) {
-              yield* bots.lookAt({ shell, settled, since: watch.since, sentKeys, nowMs });
+              yield* bots.lookAt({
+                shell,
+                settled,
+                since: watch.since,
+                sentKeys,
+                stoppedTurn: state.hold?.stoppedTurns?.[watch.threadId],
+                untold,
+                nowMs,
+              });
             }
             continue;
           }
