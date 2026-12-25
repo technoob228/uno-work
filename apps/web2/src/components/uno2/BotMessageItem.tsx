@@ -8,7 +8,7 @@
 import { useNavigate } from "@tanstack/react-router";
 
 import { answerParts, ownWords, withLineBreaks } from "../../uno2/botAnswerText";
-import { digestView } from "../../uno2/botDigest";
+import { type DigestRow, digestView } from "../../uno2/botDigest";
 import { seenText } from "../../uno2/personalMessage";
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
 import { MessageCopyButton } from "../chat/MessageCopyButton";
@@ -31,6 +31,8 @@ export interface BotRowActions {
   readonly onSendPrompt: BotPromptSender;
   readonly onOpenDoc: (docId: string) => void;
   readonly onOpenTask: (taskId: string) => void;
+  /** Its report itself, where the message holds only the beginning of it. */
+  readonly onOpenReport?: (taskId: string) => void;
   /** Something is opened in the row: it grows down, the chat lets go of its end. */
   readonly onUnfold?: () => void;
 }
@@ -54,6 +56,21 @@ export function messageFallbackLine(msg: Pick<BotMessage, "route">): string | nu
   return until
     ? `Answered by Uno AI · your plan is resting until ${until}`
     : "Answered by Uno AI · your plan couldn't answer";
+}
+
+/**
+ * A result too long for the chat stands there as its beginning with one row
+ * under it, and the message names the report it is of: the row opens that.
+ */
+export function reportUnder(
+  message: Pick<BotMessage, "panel_action">,
+  rows: readonly DigestRow[],
+): string | null {
+  const action = message.panel_action;
+  const only = rows.length === 1 && rows[0]!.items.length === 1 ? rows[0]!.items[0]! : null;
+  return only && action?.action === "open" && action.kind === "report" && action.task_id === only.taskId
+    ? only.taskId
+    : null;
 }
 
 /** The bot's answer as it is read; Copy gives the text as it came. */
@@ -105,6 +122,7 @@ export function MessageItem(props: {
 
   const own = ownWords(message);
   const { words, rows } = digestView(message, props.words, own);
+  const report = reportUnder(message, rows);
   // Nothing loads by itself in an answer from the person's computer.
   const blocks = message.private ? [] : (message.blocks ?? []);
   const cards = message.cards ?? [];
@@ -118,7 +136,11 @@ export function MessageItem(props: {
         <BotDigestList
           rows={rows}
           canOpen={(taskId) => props.taskById.has(taskId)}
-          onOpen={actions.onOpenTask}
+          onOpen={(taskId) =>
+            taskId === report && actions.onOpenReport
+              ? actions.onOpenReport(taskId)
+              : actions.onOpenTask(taskId)
+          }
           onUnfold={actions.onUnfold}
         />
       ) : null}

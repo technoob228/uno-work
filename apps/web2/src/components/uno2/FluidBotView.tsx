@@ -78,6 +78,7 @@ import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { drawnNow } from "../../uno2/botSketches";
 import { findTaskGroup, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
 import { tasksOnScreen, workFaceState } from "../../uno2/taskLine.logic";
+import { hasReport, reportTitle } from "../../uno2/taskWork.logic";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import {
   getSharedFluidBotsClient,
@@ -166,6 +167,7 @@ import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
 import { NEWS_IN, showTasksOfLine, useTaskFilter } from "./tasks/taskFilter";
 import { isReportTab, taskOfTab } from "./tasks/taskTabs";
 import { useTasksTabStore } from "./tasks/tasksTabStore";
+import { useOpenArtifact } from "./tasks/useOpenArtifact";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
 export { TASK_STATUS_LABEL } from "./BotTaskTrace";
@@ -382,6 +384,7 @@ export function FluidBotView(props: {
   const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const openReview = useBotReviewPanelStore((state) => state.openReview);
   const openTaskPage = useBotReviewPanelStore((state) => state.openTask);
+  const openArtifact = useOpenArtifact();
   const taskFilter = useTaskFilter(botId ?? "");
   const keptCard = useTasksTabStore((state) => (botId ? state.cards[botId] : undefined));
   const closeReview = useBotReviewPanelStore((state) => state.closeReview);
@@ -1183,6 +1186,12 @@ export function FluidBotView(props: {
     onSendPrompt: sendPrompt,
     onOpenDoc: openDoc,
     onOpenTask: openTask,
+    onOpenReport: (taskId) => {
+      const task = taskById.get(taskId);
+      if (task && hasReport(task) && openArtifact) {
+        openArtifact(task, { title: reportTitle(task), target: { type: "report" } });
+      } else openTask(taskId);
+    },
     onUnfold: timelineFollow.release,
   });
   const unsentActions = useStableActions({ sendAgain, discardUnsent });
