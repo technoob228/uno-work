@@ -8,6 +8,7 @@
  *
  * @module uno2/taskWork.logic
  */
+import { allowsAction } from "./actionShown";
 import type { BotChoiceOption, BotTask, BotTaskStatus, TaskReportRef, TaskRun } from "./types";
 
 // ── Words and addresses ─────────────────────────────────────────────────────
@@ -204,6 +205,8 @@ export interface Need {
   readonly text: string;
   /** Shown whole: a press allows exactly this. */
   readonly detail: string | null;
+  /** A service does it on Allow: the task's question to the letter, and the words over it. */
+  readonly allows?: { readonly question: string; readonly about: string | null };
   readonly sinceMs: number;
   readonly step: NeedStep;
 }
@@ -260,6 +263,35 @@ function stepOf(raw: unknown, task: BotTask): NeedStep {
   }
 }
 
+/**
+ * What a service will do on Allow, from the task's own question: the detail beside
+ * it may come reworded, and a letter is never cut. Words before the question are
+ * known by the lines the detail has more. Null: another kind of question.
+ */
+function allowedBy(
+  task: BotTask,
+  text: string,
+  rawDetail: unknown,
+  step: NeedStep,
+): Pick<Need, "detail" | "allows"> | null {
+  const question = task.waiting_question;
+  if (step.type !== "answer" || !allowsAction(step.options)) return null;
+  if (typeof question !== "string" || task.status !== "waiting_user") return null;
+  const [ask = "", ...rest] = question.trim().split("\n");
+  const body = rest.join("\n").trim();
+  if (!body || oneLine(ask) !== text) return null;
+  const lines = typeof rawDetail === "string" ? rawDetail.trim().split("\n") : [];
+  const before = paragraphs(
+    lines.slice(0, Math.max(0, lines.length - body.split("\n").length)).join("\n"),
+  );
+  const about = before && before !== text ? before : null;
+  const whole = paragraphs(body, Number.POSITIVE_INFINITY);
+  return {
+    detail: about ? `${about}\n\n${whole}` : whole,
+    allows: { question, about },
+  };
+}
+
 /** What this task can't go on without, or null while it goes on by itself. */
 export function needOf(task: BotTask): Need | null {
   if (!isOpenTask(task)) return null;
@@ -268,13 +300,15 @@ export function needOf(task: BotTask): Need | null {
   if (raw && text) {
     const kind = String(raw["kind"]);
     const detail = paragraphs(raw["detail"]);
+    const step = stepOf(raw["action"], task);
     return {
       id: idOf(raw["id"]) || `task:${task.id}`,
       kind: NEED_KINDS.has(kind) ? (kind as Need["kind"]) : "other",
       text,
       detail: detail && detail !== text ? detail : null,
+      ...allowedBy(task, text, raw["detail"], step),
       sinceMs: time(raw["since"]) ?? time(task.updated_at) ?? 0,
-      step: stepOf(raw["action"], task),
+      step,
     };
   }
   if (task.status !== "waiting_user") return null;

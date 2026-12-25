@@ -218,6 +218,41 @@ describe("needOf: what it can't go on without", () => {
     });
   });
 
+  it("what a service will do is told to the letter and never cut", () => {
+    const body = `To: anna@kim.example\n\nMessage:\n${"See computer:12, please.\n".repeat(200)}The end.`;
+    const asks = (detail: string, waiting_question = `Send this email?\n${body}`) =>
+      needOf(
+        task({
+          status: "waiting_user",
+          waiting_question,
+          needs_you: {
+            id: "card_1",
+            kind: "answer",
+            text: "Send this email?",
+            detail,
+            since: AT,
+            action: {
+              type: "answer",
+              question_id: "card_1",
+              options: [{ label: "Allow once", value: "approve_connector_action@card_1" }],
+            },
+          },
+        }),
+      )!;
+    const question = `Send this email?\n${body}`;
+    // The detail beside it comes with the names of computers put into words.
+    const reworded = body.replaceAll("computer:12", "the computer");
+    expect(asks(reworded)).toMatchObject({ detail: body, allows: { question, about: null } });
+    expect(asks(question)).toMatchObject({ detail: body, allows: { about: null } });
+    expect(asks(`Two letters came.\n\n${reworded}`)).toMatchObject({
+      detail: `Two letters came.\n\n${body}`,
+      allows: { question, about: "Two letters came." },
+    });
+    // Another question than the one it says it asks: as it came.
+    expect(asks("To: bob", "Delete it?\nFile: a.txt")).toMatchObject({ detail: "To: bob" });
+    expect(asks("To: bob", "Delete it?\nFile: a.txt").allows).toBeUndefined();
+  });
+
   it("an older service has only the question", () => {
     const old = task({
       status: "waiting_user",
