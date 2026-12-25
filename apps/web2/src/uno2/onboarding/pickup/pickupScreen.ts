@@ -119,12 +119,14 @@ export function botLine(
   return `${does} and sends a short summary at ${MORNING.replace(/^0/, "")} every morning.${apps}`;
 }
 
-/** Projects and their keys leave the computer: said in full, before the press. */
-export function cloudLine(projects: number): string | null {
+/** Projects leave the computer: said in full, before the press. `keys`: how many of their keys go too. */
+export function cloudLine(projects: number, keys: number): string | null {
   if (projects === 0) return null;
-  return projects === 1
-    ? "One project goes to your private Uno cloud with the keys from its .env files. Bots can use those keys there without asking."
-    : `${projects} projects go to your private Uno cloud with the keys from their .env files. Bots can use those keys there without asking.`;
+  const go =
+    projects === 1
+      ? "One project goes to your private Uno cloud."
+      : `${projects} projects go to your private Uno cloud.`;
+  return keys === 0 ? go : `${go} Bots can use the keys you send there without asking.`;
 }
 
 interface CloudChoice {

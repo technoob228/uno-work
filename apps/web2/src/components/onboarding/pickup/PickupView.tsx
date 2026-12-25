@@ -32,6 +32,8 @@ import {
   restLines,
   shownBots,
 } from "../../../uno2/onboarding/pickup/pickupScreen";
+import { countAll, type KeysDraft, type KeysProject, keysReading } from "../../../projectKeys/keysDraft";
+import { KeysChoice } from "../../projectKeys/KeysChoice";
 import { Checkbox } from "../../ui/checkbox";
 import { BotMonogram, TextAction } from "../../uno2/uno2Layout";
 import { AccessChip } from "../canon/AccessChip";
@@ -58,6 +60,12 @@ export interface PickupViewProps {
     readonly inCloud?: boolean | undefined;
   }[];
   readonly onToggleProject: (key: string, on: boolean) => void;
+  /** Which of their keys go along. */
+  readonly keys: {
+    readonly projects: readonly KeysProject[];
+    readonly draft: KeysDraft;
+    readonly onChange: (draft: KeysDraft) => void;
+  };
   /** Computers that didn't answer, and those with an Uno Work too old for it. */
   readonly later: readonly string[];
   readonly outdated: readonly string[];
@@ -120,7 +128,7 @@ export function PickupView(props: PickupViewProps) {
       }
     : {
         label: needsAi ? "Connect your AI" : pressLabel(screen, count, going),
-        disabled: screen === "reading" || going,
+        disabled: screen === "reading" || going || keysReading(goingKeys(props)),
         testId: needsAi ? "pickup-connect-ai" : "pickup-press",
         onPress: needsAi ? props.onConnectAi : props.onPress,
         onReturn: false,
@@ -373,14 +381,25 @@ function Terms(props: PickupViewProps & { readonly plan: PickupPlan }) {
       data-testid="pickup-fine-print"
     >
       {learns ? <p className="max-w-md">{learns}</p> : null}
-      <CloudTerms projects={props.projects} going={props.going} onToggleProject={props.onToggleProject} />
+      <CloudTerms
+        projects={props.projects}
+        keys={props.keys}
+        going={props.going}
+        onToggleProject={props.onToggleProject}
+      />
     </div>
   );
 }
 
+/** Keys of a project that stays aren't asked about: they stay with it. */
+const goingKeys = (props: Pick<PickupViewProps, "projects" | "keys">): readonly KeysProject[] =>
+  props.keys.projects.filter((project) =>
+    props.projects.some((one) => one.on && one.key === project.key),
+  );
+
 /** Which projects leave for the cloud, with their keys. The same words for a computer that comes back later. */
 export function CloudTerms(
-  props: Pick<PickupViewProps, "projects" | "going" | "onToggleProject"> & {
+  props: Pick<PickupViewProps, "projects" | "keys" | "going" | "onToggleProject"> & {
     /** The list is open from the start. */
     readonly open?: boolean | undefined;
   },
@@ -388,7 +407,8 @@ export function CloudTerms(
   const [choosing, setChoosing] = useState(props.open ?? false);
   const { projects } = props;
   if (projects.length === 0) return null;
-  const cloud = cloudLine(projects.filter((project) => project.on).length);
+  const going = goingKeys(props);
+  const cloud = cloudLine(projects.filter((project) => project.on).length, countAll(props.keys.draft, going).on);
   const stay = stayLine(projects);
   return (
     <div className="flex w-full flex-col items-center gap-3">
@@ -422,6 +442,15 @@ export function CloudTerms(
         )}
       </p>
       {cloud && stay ? <p className="max-w-md">{stay}</p> : null}
+      {going.length > 0 ? (
+        <KeysChoice
+          projects={going}
+          draft={props.keys.draft}
+          onChange={props.keys.onChange}
+          disabled={props.going}
+          centered
+        />
+      ) : null}
     </div>
   );
 }

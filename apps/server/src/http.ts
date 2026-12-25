@@ -723,12 +723,14 @@ export const secretsResultRouteLayer = HttpRouter.add(
       return HttpServerResponse.text("Invalid result payload.", { status: 400 });
     }
     const decline = input.decline === true;
+    // The person sent the key from the computer that had it: it comes with the project.
+    const arrived = !decline && input.arrived === true;
     const value = decline
       ? undefined
       : typeof input.value === "string"
         ? input.value.trim()
         : undefined;
-    if (!decline && (value === undefined || value.length === 0)) {
+    if (!decline && !arrived && (value === undefined || value.length === 0)) {
       return HttpServerResponse.text("Invalid result payload.", { status: 400 });
     }
     if (value !== undefined && value.length > SECRET_VALUE_MAX_LENGTH) {
@@ -740,6 +742,30 @@ export const secretsResultRouteLayer = HttpRouter.add(
     const pending = yield* browserBridge.peekSecretRequest(credentials);
     if (!pending) {
       return HttpServerResponse.jsonUnsafe({ ok: false }, { status: 404 });
+    }
+
+    if (arrived) {
+      const projectSync = yield* Effect.serviceOption(ProjectSyncService);
+      const here =
+        Option.isSome(projectSync) && pending.targetFile === ".env"
+          ? yield* projectSync.value
+              .keyArrived(expandHomePath(pending.cwd), pending.name)
+              .pipe(Effect.orElseSucceed(() => false))
+          : false;
+      if (!here) {
+        return HttpServerResponse.jsonUnsafe(
+          { ok: false, error: `${pending.name} hasn't arrived yet. Try again in a moment.` },
+          { status: 409 },
+        );
+      }
+      yield* browserBridge.completeSecretRequest({
+        ...credentials,
+        outcome: { ok: true, name: pending.name, file: pending.targetFile },
+      });
+      return HttpServerResponse.jsonUnsafe(
+        { ok: true, name: pending.name, file: pending.targetFile },
+        { status: 200 },
+      );
     }
 
     if (decline || value === undefined) {

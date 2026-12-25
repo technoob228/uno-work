@@ -30,6 +30,8 @@ import {
   selectProjectsAcrossEnvironments,
   useStore,
 } from "../../../store";
+import type { KeysAnswer, KeysProject } from "../../../projectKeys/keysDraft";
+import { useProjectKeys } from "../../../projectKeys/useProjectKeys";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import { getSharedFluidBotsClient } from "../../../uno2/fluidBotsClient";
 import { canonAccountKey } from "../../../uno2/onboarding/canon/canonDraft";
@@ -128,6 +130,8 @@ export interface PickupSetup {
   /** Null until enough is known to show it. */
   readonly plan: PickupPlan | null;
   readonly computers: readonly ConnectedComputer[];
+  /** Key names of the projects that may go to the cloud, by `projectKey`. */
+  readonly keys: readonly KeysProject[];
   /** Names of the connected apps the main bot gets. */
   readonly apps: readonly string[];
   /** The chats as they are now, for a plan that has been on the screen for a while. */
@@ -393,6 +397,11 @@ export function usePickupSetup(input: {
     },
     [account, plan],
   );
+  const keys = useProjectKeysAt(plan ? projectsToSync(plan) : [], {
+    all,
+    reading,
+    storeProjects,
+  });
   const retryBots = useCallback(() => void refetchBots(), [refetchBots]);
   return {
     account,
@@ -409,6 +418,7 @@ export function usePickupSetup(input: {
     reading,
     plan,
     computers: all,
+    keys,
     apps: connected.map(connectorTitle),
     planNow,
     start,
@@ -433,7 +443,8 @@ export type AtPress = {
 };
 
 const restOf = (job: PickupJob, at: AtPress): RestDeps => ({
-  syncProjects: (projects) => syncProjects(projects, new Set(job.keptProjects), at),
+  syncProjects: (projects) =>
+    syncProjects(projects, new Set(job.keptProjects), job.keys ?? {}, at),
   bringSetup: (bots) => bringSetup(bots, job.lang, at),
   update: updatePickupJob,
 });
@@ -469,13 +480,31 @@ export function projectsAt(projects: readonly PickupProject[], kept: ReadonlySet
   };
 }
 
+/** Key names of these projects, each read by its own computer. */
+export function useProjectKeysAt(
+  projects: readonly PickupProject[],
+  at: AtPress,
+): readonly KeysProject[] {
+  const { deps, environmentOf } = projectsAt(projects, new Set(), at);
+  return useProjectKeys(
+    projects.map((project) => ({
+      key: projectKey(project),
+      title: project.title,
+      environmentId: environmentOf(project.computerId),
+      projectId: deps.findLocalProjectIdByPath(project.path, project.computerId),
+      folder: project.path,
+    })),
+  );
+}
+
 /** The agreed projects go to the cloud behind the bot's chat. */
 export async function syncProjects(
   projects: readonly PickupProject[],
   kept: ReadonlySet<string>,
+  keys: Readonly<Record<string, KeysAnswer>>,
   at: AtPress,
 ): Promise<readonly PickupProject[]> {
-  const { stuck, waiting } = await syncPickupProjects(projectsAt(projects, kept, at));
+  const { stuck, waiting } = await syncPickupProjects({ ...projectsAt(projects, kept, at), keys });
   if (stuck.length === 0) return waiting;
   toastManager.add({
     type: "info",

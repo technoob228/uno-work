@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { onboardingProjectSelectionKey } from "../../../uno2/onboarding/onboardingContract";
 import { UNO_AI_STATE_LINE } from "../../../uno2/onboarding/canon/canonFlow";
 import { botReason, extensionReason } from "../../../uno2/onboarding/teamDesign";
 import { CanonBotDetails, CanonExtensionDetails } from "./CanonBotDetails";
@@ -342,7 +343,7 @@ describe("canonical setup screens", () => {
 
   it("the last screen says what Start does: what moves, what stays, the keys, how bots live", () => {
     const html = screen("start");
-    expect(html).toContain("4 projects and their keys go to your private Uno cloud");
+    expect(html).toContain("4 projects go to your private Uno cloud");
     expect(html).toContain('data-testid="team-cloud-billing-api"');
     expect(html).toMatch(/aria-pressed="false"[^>]*data-testid="team-cloud-old-notes"/);
     expect(html).toContain("One project stays only on your computer.");
@@ -354,6 +355,35 @@ describe("canonical setup screens", () => {
     expect(html.match(/Bots are always on/g)).toHaveLength(1);
     expect(html).toContain("They work on your computer while it’s on.");
     expect(html).toContain('data-testid="canon-launch"');
+  });
+
+  it("Start names how many keys go, only of the projects that go", () => {
+    const props = canonFixture("start", { desktop: false, advanced: null });
+    const keys = ["DATABASE_URL", "STRIPE_SECRET_KEY"].map((name) => ({
+      name,
+      choice: "new" as const,
+    }));
+    const keyOf = (slug: string) =>
+      onboardingProjectSelectionKey(
+        props.start!.proposal.projects.find((project) => project.slug === slug)!,
+      );
+    const html = render(
+      <CanonOnboardingView
+        {...props}
+        start={{
+          ...props.start!,
+          keys: {
+            ...props.start!.keys,
+            projects: [
+              { key: keyOf("billing-api"), title: "billing-api", look: { keys, stay: [] } },
+              { key: keyOf("old-notes"), title: "old-notes", look: { keys, stay: [] } },
+            ],
+            draft: { later: false, ticks: { [keyOf("billing-api")]: { STRIPE_SECRET_KEY: false } } },
+          },
+        }}
+      />,
+    );
+    expect(html).toContain("Keys: 1 of 2");
   });
 
   it("after a Start that was cut short, it doesn't say that nothing has changed", () => {

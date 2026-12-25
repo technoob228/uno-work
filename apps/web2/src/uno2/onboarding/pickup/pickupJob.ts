@@ -9,6 +9,7 @@
  * @module uno2/onboarding/pickup/pickupJob
  */
 import { randomUUID } from "../../../lib/utils";
+import type { KeysAnswer } from "../../../projectKeys/keysDraft";
 import { ownStorage } from "../../ownStorage";
 import type { PickupProject } from "./pickupPlan";
 import type { GivenChat } from "./pickupRun";
@@ -77,6 +78,8 @@ export interface PickupJob {
   readonly keptChats: readonly string[];
   /** Projects the person keeps off the cloud (`projectKey`). */
   readonly keptProjects: readonly string[];
+  /** Which keys go with a project (`projectKey`), names only. A project that isn't here waits with its keys. */
+  readonly keys?: Readonly<Record<string, KeysAnswer>> | undefined;
 }
 
 /** The chats have their bots, but what goes on behind them isn't over. */
@@ -90,6 +93,15 @@ const strings = (value: unknown): readonly string[] =>
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const keysOf = (raw: Record<string, unknown>): Record<string, KeysAnswer> =>
+  Object.fromEntries(
+    Object.entries(raw).flatMap(([key, answer]) =>
+      isRecord(answer)
+        ? [[key, { send: strings(answer["send"]), keep: strings(answer["keep"]) }] as const]
+        : [],
+    ),
+  );
 
 const untoldOf = (raw: Record<string, unknown>): Record<string, readonly GivenChat[]> =>
   Object.fromEntries(
@@ -155,6 +167,7 @@ export function parsePickupJob(text: string | null, now: number = Date.now()): P
         : {}),
       keptChats: strings(raw["keptChats"]),
       keptProjects: strings(raw["keptProjects"]),
+      ...(isRecord(raw["keys"]) ? { keys: keysOf(raw["keys"]) } : {}),
     };
   } catch {
     return null;
@@ -217,6 +230,7 @@ export const newPickupJob = (input: {
   readonly later: readonly LaterComputer[];
   readonly keptChats: Iterable<string>;
   readonly keptProjects: Iterable<string>;
+  readonly keys?: Readonly<Record<string, KeysAnswer>> | undefined;
 }): PickupJob => ({
   id: `press-${randomUUID()}`,
   at: Date.now(),
@@ -227,4 +241,5 @@ export const newPickupJob = (input: {
   later: input.later,
   keptChats: [...input.keptChats],
   keptProjects: [...input.keptProjects],
+  ...(input.keys ? { keys: input.keys } : {}),
 });

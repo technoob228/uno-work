@@ -123,6 +123,7 @@ import {
 } from "./unoPersonalAi.ts";
 import { CredentialsVaultService } from "./credentialsVault.ts";
 import { ProjectSyncService } from "./projectSync/ProjectSyncService.ts";
+import { ProjectKeysRpcLayer } from "./projectSync/wsHandlers.ts";
 import { MyComputerRpcLayer } from "./myComputer/wsHandlers.ts";
 import { ComputersRpcLayer } from "./computers/wsHandlers.ts";
 import { ChatRequestsRpcLayer } from "./chatRequests/wsHandlers.ts";
@@ -418,6 +419,9 @@ const makeWsRpcLayer = (
                 ? file.content
                 : Buffer.from(file.content, "base64").toString("utf8"),
             ),
+            // Keys the person keeps on this computer stay out of the copy. A check
+            // that fails leaves the whole file here.
+            Effect.flatMap((text) => projectSync.withoutKept(folder, text)),
             Effect.catch(() => Effect.succeed(null)),
           ),
         writeEnvFile: (folder: string, text: string, name = ".env") =>
@@ -1774,22 +1778,6 @@ const makeWsRpcLayer = (
           observeRpcEffect(WS_METHODS.projectSyncAnswerOld, projectSync.answerOld(turnOn), {
             "rpc.aggregate": "projectSync",
           }),
-        [WS_METHODS.projectSecretsList]: ({ projectId }) =>
-          observeRpcEffect(WS_METHODS.projectSecretsList, projectSync.secretsList(projectId), {
-            "rpc.aggregate": "projectSync",
-          }),
-        [WS_METHODS.projectSecretsSet]: ({ projectId, name, value }) =>
-          observeRpcEffect(
-            WS_METHODS.projectSecretsSet,
-            projectSync.secretSet(projectId, name, value),
-            { "rpc.aggregate": "projectSync" },
-          ),
-        [WS_METHODS.projectSecretsRemove]: ({ projectId, name }) =>
-          observeRpcEffect(
-            WS_METHODS.projectSecretsRemove,
-            projectSync.secretRemove(projectId, name),
-            { "rpc.aggregate": "projectSync" },
-          ),
         [WS_METHODS.workspaceGetState]: (_input) =>
           observeRpcEffect(WS_METHODS.workspaceGetState, workspaceRegistry.getState, {
             "rpc.aggregate": "workspace",
@@ -3175,6 +3163,7 @@ export const makeWsRpcHandlersLayer = (
     Layer.merge(ComputersRpcLayer),
     Layer.merge(ChatRequestsRpcLayer),
     Layer.merge(TeamRpcLayer),
+    Layer.merge(ProjectKeysRpcLayer),
     Layer.merge(PullRequestsRpcLayer),
     Layer.merge(TranscriptionStreamRpcLayer),
     Layer.merge(UnoVisionRpcLayer),

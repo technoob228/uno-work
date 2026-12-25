@@ -30,6 +30,7 @@ import path from "node:path";
 
 import {
   isAssistantProjectId,
+  type ProjectKeysLook,
   type ProjectSecretsList,
   type ProjectSyncArrival,
   type ProjectSyncConflict,
@@ -49,6 +50,18 @@ import { NO_PROJECT_FOLDER } from "@t3tools/shared/noProject";
 
 import { projectFolderOfCopy } from "../parallelChats/parallelGit.ts";
 import { secretNameProblem, upsertEnvContent } from "../secretsEnv.ts";
+import { otherKeyFiles } from "./projectKeyFiles.ts";
+import {
+  choiceOf,
+  chosen,
+  emptyRecord,
+  mayLeave,
+  parseKeyRecords,
+  privateValues,
+  sendableKeys,
+  withoutName,
+  type KeyRecord,
+} from "./projectKeyChoice.ts";
 import type { CloudProjectsApi } from "./cloudApi.ts";
 import { createCloudLink, type CloudLink } from "./cloudLink.ts";
 import {
@@ -60,6 +73,7 @@ import {
   envNames,
   envValue,
   mergeEnvContent,
+  withoutEnvNames,
   type SchedulerTimers,
   type SyncTrigger,
 } from "./projectSyncRules.ts";
@@ -192,6 +206,11 @@ export interface SyncEngine {
     ctx: EngineCtx,
   ) => Promise<boolean>;
   readonly defaultName: (dir: string) => string;
+  /** Runs a sync that also holds back files with one of these values inside. */
+  readonly withPrivateValues: <A>(
+    values: ReadonlyArray<string>,
+    run: () => Promise<A>,
+  ) => Promise<A>;
 }
 
 export interface ProjectRef {
@@ -251,6 +270,8 @@ interface Stored {
   conflict: ProjectSyncConflict | null;
   /** Vault version of each key last written into `.env` here. */
   keyVersions: Record<string, number>;
+  /** Keys of `.env` nobody has decided about yet (see `projectKeyChoice.ts`). */
+  keysWaiting?: number;
   /** Files with something that looks like a key inside, waiting here (names only). */
   held?: ReadonlyArray<string>;
   /** Turned on by itself (a new folder in ~/projects), not by the person. */
@@ -309,11 +330,8 @@ export function personName(account: {
 }
 
 /** Remove every active assignment of `name` from a dotenv file. */
-export function removeEnvName(content: string, name: string): string {
-  const pattern = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`);
-  const kept = content.split("\n").filter((line) => !pattern.test(line));
-  return kept.join("\n");
-}
+export const removeEnvName = (content: string, name: string): string =>
+  withoutEnvNames(content, new Set([name]));
 
 let tmpCounter = 0;
 
@@ -382,12 +400,15 @@ export function isAutoSyncableFolderPath(dirPath: string, homePath: string): boo
 export function createProjectSyncCore(deps: ProjectSyncDeps) {
   const storeFile = path.join(deps.stateDir, STORE_FILE);
   let store: Record<string, Stored> = {};
+  /** What the person said about each project's keys, by project id. */
+  let keyRecords: Record<string, KeyRecord> = {};
+  /** Each project's keys are read, sent and written by one at a time. */
+  const keyWork = new Map<string, Promise<unknown>>();
   const notes: Notes = { since: null, introSeen: false, askedOld: false, cloudSeen: null };
   let loading: Promise<void> | null = null;
   const watchers = new Map<string, () => void>();
   const quietUntil = new Map<string, number>();
   const pendingResolve = new Map<string, "mine" | "theirs" | "dismiss">();
-  const pendingUpload = new Set<string>();
   const pendingRestore = new Map<
     string,
     { version: string; files: ReadonlyArray<string> | null }
@@ -461,7 +482,9 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     try {
       const raw = JSON.parse(await readFile(storeFile, "utf8")) as Partial<Notes> & {
         projects?: unknown;
+        keys?: unknown;
       };
+      keyRecords = parseKeyRecords(raw.keys);
       if (raw.projects && typeof raw.projects === "object") {
         store = raw.projects as Record<string, Stored>;
       }
@@ -486,7 +509,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     saving = saving.then(() =>
       writePrivate(
         storeFile,
-        `${JSON.stringify({ version: 1, ...notes, projects: store }, null, 2)}\n`,
+        `${JSON.stringify({ version: 1, ...notes, projects: store, keys: keyRecords }, null, 2)}\n`,
       ).catch((error) =>
         deps.log("warn", "project sync: couldn't save its state", { error: String(error) }),
       ),
@@ -606,7 +629,6 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       // Inside (or around) one that started syncing a moment ago.
       if (link?.live() && notByDefault(dir, deps.home, syncedDirs()) !== null) continue;
       store[project.id] = { ...newEntry(dir), enabled: true, state: "empty", auto: true };
-      pendingUpload.add(project.id);
       startWatch(project.id, dir);
       scheduler.schedule(project.id, "app-start");
     }
@@ -640,6 +662,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       held: entry.enabled ? (entry.held ?? []) : [],
       host: entry.host ?? null,
       ...(entry.team ? { team: entry.team } : {}),
+      keysWaiting: entry.enabled && !entry.team ? (entry.keysWaiting ?? 0) : 0,
     };
   };
 
@@ -697,15 +720,26 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       ...(entry.team ? { team: entry.team.id } : {}),
       ...allowBig,
     };
+    // Keys the person keeps here stay out of the files that leave, too.
+    const hidden = entry.team
+      ? []
+      : privateValues(
+          await readEnv(dir),
+          keyRecords[projectId],
+          (name) => entry.keyVersions[name] !== undefined,
+        );
+    const run = (sync: () => Promise<EngineResult>) => engine.withPrivateValues(hidden, sync);
     let result: EngineResult;
     const keep = pendingResolve.get(projectId);
     pendingResolve.delete(projectId);
     const restore = pendingRestore.get(projectId);
     pendingRestore.delete(projectId);
     if (keep && entry.name) {
-      result = await engine.resolveConflict({ dir, name: entry.name, keep, ...allowBig }, ctx);
+      const name = entry.name;
+      result = await run(() => engine.resolveConflict({ dir, name, keep, ...allowBig }, ctx));
     } else if (restore && entry.name) {
-      result = await engine.restoreVersion({ dir, name: entry.name, ...restore, ...allowBig }, ctx);
+      const name = entry.name;
+      result = await run(() => engine.restoreVersion({ dir, name, ...restore, ...allowBig }, ctx));
       // The person's click is answered directly: it says nothing about the project's sync.
       if (!result.ok) {
         lastRun.set(projectId, result);
@@ -713,9 +747,10 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       }
     } else if (entry.name) {
       // Ours already: it may (re)join the cloud's history (a moved folder).
-      result = await engine.syncProject({ dir, name: entry.name, adopt: true, ...toHost }, ctx);
+      const name = entry.name;
+      result = await run(() => engine.syncProject({ dir, name, adopt: true, ...toHost }, ctx));
     } else {
-      result = await firstSync(engine, dir, ctx, toHost);
+      result = await run(() => firstSync(engine, dir, ctx, toHost));
     }
     lastRun.set(projectId, result);
     quietUntil.set(projectId, deps.timers.now() + OWN_WRITES_QUIET_MS);
@@ -743,7 +778,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     link?.ran(projectId, startedAt, result);
     // Turned off while the copy was on its way ("Only on this computer"): its keys stay here.
     if (result.ok && entry.name && cloud && stillOn(entry)) {
-      await syncKeys(projectId, entry, pendingUpload.delete(projectId)).catch((error) =>
+      await syncKeys(projectId, entry).catch((error) =>
         deps.log("warn", "project sync: keys didn't sync", {
           project: entry.name,
           reason: error instanceof Error ? error.message : String(error),
@@ -787,54 +822,134 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
   /** Asked anew after every wait: "Only on this computer" may come at any moment. */
   const stillOn = (entry: Stored): boolean => entry.enabled;
 
+  const readEnv = (dir: string) => readFile(path.join(dir, ".env"), "utf8").catch(() => "");
+
+  const oneAtATime = <A>(projectId: string, work: () => Promise<A>): Promise<A> => {
+    const next = (keyWork.get(projectId) ?? Promise.resolve()).then(work, work);
+    keyWork.set(
+      projectId,
+      next.catch(() => undefined),
+    );
+    return next;
+  };
+
   /**
-   * Keys of the project between this computer and the vault. New or
-   * changed keys in the vault are written into `.env` (merging: keys only
-   * this computer has stay). `upload`: keys of `.env` the vault doesn't have
-   * yet go there (turning sync on); never in someone else's project, whose
-   * keys are its owner's to add.
+   * The only way a key gets out of this computer. Asked right before each
+   * send: the person may have said "keep it here", or turned the project off,
+   * while the one before was on its way. False: it stayed.
    */
-  async function syncKeys(projectId: string, entry: Stored, upload: boolean) {
-    const name = entry.name;
-    if (!name) return;
-    const envFile = path.join(entry.dir, ".env");
-    const local = await readFile(envFile, "utf8").catch(() => "");
-    const vault = keysOf(entry);
-    let remote = await vault.list(name);
-    if (upload && !entry.team) {
-      const there = new Set(remote.map((secret) => secret.name));
-      let uploaded = 0;
-      for (const key of envNames(local)) {
-        if (there.has(key) || secretNameProblem(key) !== null) continue;
-        const value = envValue(local, key);
-        if (!value) continue;
-        if (!stillOn(entry)) return;
-        const saved = await deps.vault.set(name, key, value);
-        entry.keyVersions[key] = saved.version;
-        uploaded += 1;
-      }
-      if (uploaded > 0) remote = await vault.list(name);
-    }
-    const present = new Set(envNames(local));
-    const changed = remote
-      .filter(
-        (secret) => entry.keyVersions[secret.name] !== secret.version || !present.has(secret.name),
-      )
-      .map((secret) => secret.name);
-    if (changed.length === 0) return;
-    const values = await vault.reveal(name, changed);
-    const merged = mergeEnvContent(local, values);
-    if (merged.content !== local) {
-      await writePrivate(envFile, merged.content);
-      await keepEnvOutOfGit(entry.dir);
-    }
-    for (const secret of remote) {
-      if (changed.includes(secret.name) && secret.name in values) {
-        entry.keyVersions[secret.name] = secret.version;
-      }
-    }
-    void projectId;
+  async function sendKey(projectId: string, entry: Stored, name: string, value: string) {
+    if (!entry.name || entry.team || !stillOn(entry)) return false;
+    if (!mayLeave(keyRecords[projectId], name)) return false;
+    const saved = await deps.vault.set(entry.name, name, value);
+    entry.keyVersions[name] = saved.version;
+    const due = keyRecords[projectId]?.due;
+    if (due) delete due[name];
+    return true;
   }
+
+  /**
+   * A copy of `.env` without the keys the person keeps here and the new ones
+   * they haven't seen. Never asked about this project's keys: the whole copy,
+   * as they asked for it.
+   */
+  const onlyLetGo = (projectId: string, text: string): string => {
+    const record = keyRecords[projectId];
+    if (!record?.asked) return text;
+    const travelled = store[projectId]?.keyVersions ?? {};
+    const stay = envNames(text).filter(
+      (name) =>
+        record.keep.includes(name) || !(mayLeave(record, name) || travelled[name] !== undefined),
+    );
+    return withoutEnvNames(text, new Set(stay));
+  };
+
+  /** The person gave this key by hand (typed it in): it may go, unless they keep it here. */
+  const letGo = (projectId: string, name: string) => {
+    const record = keyRecords[projectId] ?? emptyRecord();
+    keyRecords[projectId] = record;
+    if (record.keep.includes(name)) return false;
+    if (!record.send.includes(name)) record.send.push(name);
+    return true;
+  };
+
+  /** Keys they let go that the vault doesn't have yet. True: something went. */
+  async function sendDue(
+    projectId: string,
+    entry: Stored,
+    local: string,
+    there: ReadonlySet<string>,
+  ) {
+    let went = false;
+    for (const [name, how] of Object.entries(keyRecords[projectId]?.due ?? {})) {
+      const value = envValue(local, name);
+      if (!value || secretNameProblem(name) !== null || (how === "fill" && there.has(name))) {
+        delete keyRecords[projectId]?.due[name];
+        continue;
+      }
+      if (await sendKey(projectId, entry, name, value)) went = true;
+    }
+    return went;
+  }
+
+  const countWaiting = (projectId: string, entry: Stored, local: string, vault: Set<string>) => {
+    entry.keysWaiting = entry.team
+      ? 0
+      : sendableKeys(local).filter(
+          (name) =>
+            choiceOf(name, {
+              record: keyRecords[projectId],
+              vault,
+              travelled: entry.keyVersions[name] !== undefined,
+            }) === "new",
+        ).length;
+  };
+
+  /**
+   * Keys of the project between this computer and the vault. Out: those the
+   * person let go. In: new or changed keys of the vault are written into `.env`
+   * (merging: keys only this computer has stay, and so do the ones they keep
+   * here). Nothing goes out to someone else's project, whose keys are its
+   * owner's to add. `all`: read every key of the vault again.
+   */
+  const syncKeys = (projectId: string, entry: Stored, all = false) =>
+    oneAtATime(projectId, async () => {
+      const name = entry.name;
+      if (!name) return;
+      const envFile = path.join(entry.dir, ".env");
+      const local = await readEnv(entry.dir);
+      const vault = keysOf(entry);
+      let remote = await vault.list(name);
+      if (
+        !entry.team &&
+        (await sendDue(projectId, entry, local, new Set(remote.map((secret) => secret.name))))
+      ) {
+        remote = await vault.list(name);
+      }
+      countWaiting(projectId, entry, local, new Set(remote.map((secret) => secret.name)));
+      if (!stillOn(entry)) return;
+      const present = new Set(envNames(local));
+      const record = keyRecords[projectId];
+      const changed = remote
+        .filter((secret) => !record?.keep.includes(secret.name) && !record?.due[secret.name])
+        .filter(
+          (secret) =>
+            all || entry.keyVersions[secret.name] !== secret.version || !present.has(secret.name),
+        )
+        .map((secret) => secret.name);
+      if (changed.length === 0) return;
+      const values = await vault.reveal(name, changed);
+      const merged = mergeEnvContent(local, values);
+      if (merged.content !== local) {
+        await writePrivate(envFile, merged.content);
+        await keepEnvOutOfGit(entry.dir);
+      }
+      for (const secret of remote) {
+        if (changed.includes(secret.name) && secret.name in values) {
+          entry.keyVersions[secret.name] = secret.version;
+        }
+      }
+    });
 
   /** A folder with its own git: make sure `.env` can't be committed by accident. */
   async function keepEnvOutOfGit(dir: string) {
@@ -852,6 +967,60 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     );
   }
 
+  const secretsList = async (projectId: string): Promise<ProjectSecretsList> => {
+    await load();
+    const project = await projectOf(projectId);
+    if (!project) throw new ProjectSyncFailure("This project isn't on this computer.");
+    const entry = store[projectId];
+    const local = await readEnv(folderOf(project));
+    const fileNames = new Set(envNames(local));
+    const synced = !!entry?.enabled && !!entry.name;
+    let vaultNames: Set<string> | null = null;
+    let vaultError: string | null = null;
+    if (synced) {
+      try {
+        vaultNames = new Set((await keysOf(entry).list(entry.name!)).map((secret) => secret.name));
+        countWaiting(projectId, entry, local, vaultNames);
+      } catch (error) {
+        vaultError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    const sendable = new Set(sendableKeys(local));
+    const names = [...new Set([...fileNames, ...(vaultNames ?? [])])].toSorted();
+    return {
+      projectId: projectId as ProjectSecretsList["projectId"],
+      synced,
+      secrets: names.map((name) => ({
+        name,
+        inVault: vaultNames?.has(name) ?? false,
+        inFile: fileNames.has(name),
+        // Someone else's project: its owner chooses. An empty or reserved name never travels.
+        ...(entry?.team || !sendable.has(name)
+          ? {}
+          : {
+              choice: choiceOf(name, {
+                record: keyRecords[projectId],
+                vault: vaultNames,
+                travelled: entry?.keyVersions[name] !== undefined,
+              }),
+            }),
+      })),
+      vaultError,
+    };
+  };
+
+  /** The project a folder belongs to, a chat's own copy of it included. */
+  const projectForFolder = async (cwd: string) => {
+    await load();
+    const asked = path.resolve(expandHome(deps.home, cwd));
+    const folder = (await projectFolderOfCopy(asked)) ?? asked;
+    for (const project of await deps.projects()) {
+      const dir = folderOf(project);
+      if (folder === dir || folder.startsWith(`${dir}${path.sep}`)) return project.id;
+    }
+    return null;
+  };
+
   const ensureAvailable = async () => {
     if (!(await deps.available())) throw new ProjectSyncFailure(UNAVAILABLE);
   };
@@ -867,7 +1036,6 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     store[projectId] = entry;
     entry.enabled = false;
     entry.state = "off";
-    pendingUpload.delete(projectId);
     scheduler.cancel(projectId);
     stopWatch(projectId);
     await persist();
@@ -893,7 +1061,9 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     entry.enabled = true;
     entry.dir = dir;
     entry.state = "syncing";
-    pendingUpload.add(projectId);
+    // What they let go before goes along again; the vault's own value wins.
+    const record = keyRecords[projectId];
+    for (const name of record?.send ?? []) record!.due[name] ??= "fill";
     await persist();
     startWatch(projectId, dir);
     await scheduler.runNow(projectId);
@@ -1076,7 +1246,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       })
       .finally(() => arriving.delete(dir));
     quietUntil.set(projectId, deps.timers.now() + OWN_WRITES_QUIET_MS);
-    await syncKeys(projectId, entry, false).catch((error) =>
+    await syncKeys(projectId, entry).catch((error) =>
       deps.log("warn", "project sync: keys didn't arrive", {
         project: name,
         reason: error instanceof Error ? error.message : String(error),
@@ -1491,38 +1661,125 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
 
     // ── Keys ────────────────────────────────────────────────────────────
 
-    secretsList: async (projectId: string): Promise<ProjectSecretsList> => {
+    secretsList,
+
+    /** Key names of projects and folders before anything goes: `.env`'s, and which files never do. */
+    keysLook: async (
+      targets: ReadonlyArray<{
+        readonly projectId?: string | undefined;
+        readonly folder?: string | undefined;
+      }>,
+    ): Promise<ProjectKeysLook> => {
+      await load();
+      const known = new Map((await deps.projects()).map((project) => [project.id, project]));
+      return {
+        projects: await Promise.all(
+          targets.map(async ({ projectId, folder }) => {
+            const project = projectId ? known.get(projectId) : undefined;
+            const asked = project
+              ? folderOf(project)
+              : folder
+                ? path.resolve(expandHome(deps.home, folder))
+                : null;
+            if (asked === null) return { keys: [], stay: [] };
+            const id =
+              project?.id ?? [...known.values()].find((one) => folderOf(one) === asked)?.id;
+            const entry = id ? store[id] : undefined;
+            const names = sendableKeys(await readEnv(asked));
+            return {
+              keys: names.map((name) => ({
+                name,
+                choice: choiceOf(name, {
+                  record: id ? keyRecords[id] : undefined,
+                  vault: null,
+                  travelled: entry?.keyVersions[name] !== undefined,
+                }),
+              })),
+              stay: await otherKeyFiles(asked),
+            };
+          }),
+        ),
+      };
+    },
+
+    /**
+     * The person's answer about a project's keys. Also for a project that
+     * isn't made yet: what they said is there before anything finds the
+     * project and starts syncing it.
+     */
+    keysChoose: async (
+      projectId: string,
+      answer: { readonly send: ReadonlyArray<string>; readonly keep: ReadonlyArray<string> },
+    ): Promise<ProjectSecretsList | null> => {
+      await load();
+      const entry = store[projectId];
+      if (entry?.team) {
+        throw new ProjectSyncFailure(`${entry.team.owner} chooses this project's keys.`);
+      }
+      const synced = !!entry?.enabled && !!entry.lastSyncedAt;
+      const before = keyRecords[projectId];
+      keyRecords[projectId] = chosen(before, answer, (name) =>
+        // A key that travels already keeps the value it travels with; one that was
+        // held here goes with the value it has here.
+        synced && (before?.keep.includes(name) || entry.keyVersions[name] === undefined)
+          ? "replace"
+          : "fill",
+      );
+      // Kept before anything is sent: a crash in between must not lose a "keep it here".
+      await persist();
+      if (entry?.enabled && entry.name) {
+        await syncKeys(projectId, entry).catch((error) =>
+          deps.log("warn", "project sync: chosen keys didn't go yet", {
+            project: entry.name,
+            reason: error instanceof Error ? error.message : String(error),
+          }),
+        );
+        await persist();
+      }
+      return (await projectOf(projectId)) ? secretsList(projectId) : null;
+    },
+
+    /** Take kept keys out of the vault, by the person's own yes. `.env` here isn't touched. */
+    keysForget: async (projectId: string, names: ReadonlyArray<string>) => {
+      await load();
+      const entry = store[projectId];
+      if (!entry?.name || entry.team) return;
+      const project = entry.name;
+      await oneAtATime(projectId, async () => {
+        for (const name of names) {
+          if (!keyRecords[projectId]?.keep.includes(name)) {
+            throw new ProjectSyncFailure(`Keep ${name} on this computer first, then remove it.`);
+          }
+          await deps.vault.remove(project, name);
+          delete entry.keyVersions[name];
+        }
+      });
+      await persist();
+    },
+
+    /** The `.env` for a copy the person asked for ("Move project"), without the kept keys. */
+    envCopy: async (projectId: string): Promise<{ readonly text: string | null }> => {
       await load();
       const project = await projectOf(projectId);
       if (!project) throw new ProjectSyncFailure("This project isn't on this computer.");
-      const dir = path.resolve(expandHome(deps.home, project.workspaceRoot));
-      const entry = store[projectId];
-      const fileNames = new Set(
-        envNames(await readFile(path.join(dir, ".env"), "utf8").catch(() => "")),
-      );
-      const synced = !!entry?.enabled && !!entry.name;
-      let vaultNames = new Set<string>();
-      let vaultError: string | null = null;
-      if (synced) {
-        try {
-          vaultNames = new Set(
-            (await keysOf(entry).list(entry.name!)).map((secret) => secret.name),
-          );
-        } catch (error) {
-          vaultError = error instanceof Error ? error.message : String(error);
-        }
-      }
-      const names = [...new Set([...fileNames, ...vaultNames])].toSorted();
-      return {
-        projectId: projectId as ProjectSecretsList["projectId"],
-        synced,
-        secrets: names.map((name) => ({
-          name,
-          inVault: vaultNames.has(name),
-          inFile: fileNames.has(name),
-        })),
-        vaultError,
-      };
+      const text = await readFile(path.join(folderOf(project), ".env"), "utf8").catch(() => null);
+      return { text: text === null ? null : onlyLetGo(projectId, text) };
+    },
+
+    /** A `.env*` text that goes along with a chat to another computer. */
+    withoutKept: async (folder: string, text: string): Promise<string> => {
+      const projectId = await projectForFolder(folder);
+      return projectId ? onlyLetGo(projectId, text) : text;
+    },
+
+    /** The key is in the project's `.env` here after a look at the vault (a request it answers). */
+    keyArrived: async (folder: string, name: string): Promise<boolean> => {
+      const projectId = await projectForFolder(folder);
+      const entry = projectId ? store[projectId] : undefined;
+      if (!projectId || !entry?.enabled || !entry.name) return false;
+      await syncKeys(projectId, entry);
+      await persist();
+      return !!envValue(await readEnv(entry.dir), name);
     },
 
     /** Settings → project keys, and `request_secret`'s answer: the `.env` here and, when synced, the vault. */
@@ -1538,13 +1795,15 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       await writePrivate(envFile, upsertEnvContent(local, name, value));
       await keepEnvOutOfGit(dir);
       const entry = store[projectId];
-      if (entry?.enabled && entry.name && !entry.team) {
-        const saved = await deps.vault.set(entry.name, name, value).catch((error) => {
+      if (entry?.enabled && !entry.team && letGo(projectId, name)) {
+        // Before the project's first copy there is no name to keep it under yet.
+        if (!entry.name) keyRecords[projectId]!.due[name] = "replace";
+        await persist();
+        await sendKey(projectId, entry, name, value).catch((error) => {
           throw new ProjectSyncFailure(
             `Saved on this computer, but not for your other computers: ${error instanceof Error ? error.message : String(error)}`,
           );
         });
-        entry.keyVersions[name] = saved.version;
         await persist();
       }
     },
@@ -1574,13 +1833,16 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       if (entry?.enabled && entry.name && !entry.team) {
         await deps.vault.remove(entry.name, name);
         delete entry.keyVersions[name];
-        await persist();
       }
+      const record = keyRecords[projectId];
+      if (record) keyRecords[projectId] = withoutName(record, name);
+      await persist();
     },
 
     /**
      * A secret `request_secret` just wrote into a folder: when that folder is
-     * a synced project and the file its `.env`, it travels too. Best-effort.
+     * a synced project and the file its `.env`, it travels too, unless the
+     * person has chosen this project's keys and not this one. Best-effort.
      */
     secretWritten: async (input: { cwd: string; file: string; name: string; value: string }) => {
       await load();
@@ -1592,10 +1854,17 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
         ([, entry]) => entry.enabled && entry.name && !entry.team && entry.dir === cwd,
       );
       if (!found) return;
-      const [, entry] = found;
+      const [projectId, entry] = found;
+      const record = keyRecords[projectId];
+      if (record?.asked && !record.send.includes(input.name)) {
+        // Shown on the project as a new key: it waits for their word.
+        if (!record.keep.includes(input.name)) await secretsList(projectId);
+        await persist();
+        return;
+      }
+      if (!letGo(projectId, input.name)) return;
       try {
-        const saved = await deps.vault.set(entry.name!, input.name, input.value);
-        entry.keyVersions[input.name] = saved.version;
+        await sendKey(projectId, entry, input.name, input.value);
         await persist();
       } catch (error) {
         deps.log("warn", "project sync: a requested key didn't reach the vault", {
@@ -1606,17 +1875,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       }
     },
 
-    /** The synced project a folder belongs to (agents' `project_keys`). */
-    projectForFolder: async (cwd: string) => {
-      await load();
-      const asked = path.resolve(expandHome(deps.home, cwd));
-      const folder = (await projectFolderOfCopy(asked)) ?? asked;
-      for (const project of await deps.projects()) {
-        const dir = path.resolve(expandHome(deps.home, project.workspaceRoot));
-        if (folder === dir || folder.startsWith(`${dir}${path.sep}`)) return project.id;
-      }
-      return null;
-    },
+    projectForFolder,
 
     /** Re-read the vault into `.env` now (agents' `project_keys load`). */
     loadKeys: async (projectId: string) => {
@@ -1627,8 +1886,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
           "This project isn't on all your computers, so its keys are only in its .env here.",
         );
       }
-      entry.keyVersions = {};
-      await syncKeys(projectId, entry, false);
+      await syncKeys(projectId, entry, true);
       await persist();
     },
 

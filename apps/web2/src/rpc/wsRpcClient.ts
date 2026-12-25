@@ -363,6 +363,10 @@ export interface WsRpcClient {
     readonly secretsList: RpcUnaryMethod<typeof WS_METHODS.projectSecretsList>;
     readonly secretsSet: RpcUnaryMethod<typeof WS_METHODS.projectSecretsSet>;
     readonly secretsRemove: RpcUnaryMethod<typeof WS_METHODS.projectSecretsRemove>;
+    readonly keysLook: RpcUnaryMethod<typeof WS_METHODS.projectSecretsLook>;
+    readonly keysChoose: RpcUnaryMethod<typeof WS_METHODS.projectSecretsChoose>;
+    readonly keysForget: RpcUnaryMethod<typeof WS_METHODS.projectSecretsForget>;
+    readonly envCopy: RpcUnaryMethod<typeof WS_METHODS.projectSecretsEnvCopy>;
   };
   /**
    * Workspace registry. Every mutating call answers with the full state, so a
@@ -942,6 +946,14 @@ export function createWsRpcClient(transport: WsTransport): WsRpcClient {
         transport.request((client) => client[WS_METHODS.projectSecretsSet](input)),
       secretsRemove: (input) =>
         transport.request((client) => client[WS_METHODS.projectSecretsRemove](input)),
+      keysLook: (input) =>
+        transport.request((client) => client[WS_METHODS.projectSecretsLook](input)),
+      keysChoose: (input) =>
+        transport.request((client) => client[WS_METHODS.projectSecretsChoose](input)),
+      keysForget: (input) =>
+        transport.request((client) => client[WS_METHODS.projectSecretsForget](input)),
+      envCopy: (input) =>
+        transport.request((client) => client[WS_METHODS.projectSecretsEnvCopy](input)),
     },
     workspace: {
       getState: () => transport.request((client) => client[WS_METHODS.workspaceGetState]({})),

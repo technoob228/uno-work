@@ -102,6 +102,11 @@ export const ProjectSyncEntry = Schema.Struct({
    * edits since 14:00"). Absent from older computers.
    */
   dirtySince: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Keys of this computer's `.env` the person hasn't decided about yet: they
+   * stay here until then. Absent from older computers.
+   */
+  keysWaiting: Schema.optional(Schema.Number),
 });
 export type ProjectSyncEntry = typeof ProjectSyncEntry.Type;
 
@@ -286,6 +291,14 @@ export const ProjectSyncArrival = Schema.Struct({
 });
 export type ProjectSyncArrival = typeof ProjectSyncArrival.Type;
 
+/**
+ * What the person decided about a key of this computer's `.env`. `send`: it
+ * goes to their private Uno vault. `keep`: it doesn't leave this computer.
+ * `new`: nobody has decided, so it doesn't leave either.
+ */
+export const ProjectKeyChoice = Schema.Literals(["send", "keep", "new"]);
+export type ProjectKeyChoice = typeof ProjectKeyChoice.Type;
+
 /** A project key by name; values never cross to the client. */
 export const ProjectSecretEntry = Schema.Struct({
   name: Schema.String,
@@ -293,6 +306,8 @@ export const ProjectSecretEntry = Schema.Struct({
   inVault: Schema.Boolean,
   /** In this computer's `.env` of the project. */
   inFile: Schema.Boolean,
+  /** What the person said about it on this computer. Absent from older computers. */
+  choice: Schema.optional(ProjectKeyChoice),
 });
 export type ProjectSecretEntry = typeof ProjectSecretEntry.Type;
 
@@ -318,6 +333,57 @@ export const ProjectSecretRemoveInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
 });
 export type ProjectSecretRemoveInput = typeof ProjectSecretRemoveInput.Type;
+
+const ProjectKeyNames = Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
+  Schema.isMaxLength(2_000),
+);
+
+/** Which projects' keys to list before anything is sent: known ones by id, a folder by its path. */
+export const ProjectKeysLookInput = Schema.Struct({
+  targets: Schema.Array(
+    Schema.Struct({
+      projectId: Schema.optional(ProjectId),
+      folder: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
+    }),
+  ).check(Schema.isMaxLength(500)),
+});
+export type ProjectKeysLookInput = typeof ProjectKeysLookInput.Type;
+
+/** A project's key files by name, with the names inside. Values never cross to the client. */
+export const ProjectKeysLook = Schema.Struct({
+  /** In the order of `targets`. */
+  projects: Schema.Array(
+    Schema.Struct({
+      /** Keys of `.env` that can travel. */
+      keys: Schema.Array(Schema.Struct({ name: Schema.String, choice: ProjectKeyChoice })),
+      /** Other key files of the folder: nothing in them ever travels. */
+      stay: Schema.Array(Schema.Struct({ file: Schema.String, keys: Schema.Number })),
+    }),
+  ),
+});
+export type ProjectKeysLook = typeof ProjectKeysLook.Type;
+
+/**
+ * The person's choice, kept per project on this computer. A key named in
+ * neither list stays undecided: it was not on the screen they answered.
+ */
+export const ProjectKeysChooseInput = Schema.Struct({
+  projectId: ProjectId,
+  send: ProjectKeyNames,
+  keep: ProjectKeyNames,
+});
+export type ProjectKeysChooseInput = typeof ProjectKeysChooseInput.Type;
+
+/** Take keys the person keeps here out of the vault. They stay in this computer's `.env`. */
+export const ProjectKeysForgetInput = Schema.Struct({
+  projectId: ProjectId,
+  names: ProjectKeyNames,
+});
+export type ProjectKeysForgetInput = typeof ProjectKeysForgetInput.Type;
+
+/** The project's `.env` for a copy the person asked for, without the keys they keep here. */
+export const ProjectEnvCopy = Schema.Struct({ text: Schema.NullOr(Schema.String) });
+export type ProjectEnvCopy = typeof ProjectEnvCopy.Type;
 
 /** The one line under every place keys are entered (decision 22.10). */
 export const PROJECT_KEYS_LINE = "Keys travel with the project, never in its files.";

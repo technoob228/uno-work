@@ -136,16 +136,13 @@ export function MoveProjectToBoxDialog({
         },
         cloneRepository: (input) =>
           ensureEnvironmentApi(targetId).sourceControl.cloneRepository(input),
-        readSourceFile: async (absolutePath) => {
-          try {
-            const file = await ensureEnvironmentApi(project.environmentId).filesystem.readFile({
-              path: absolutePath,
-            });
-            return { content: file.content, encoding: file.encoding };
-          } catch {
-            // A missing `.env` is the common case, not an error worth failing on.
-            return null;
-          }
+        readSourceFile: async () => {
+          // Its own computer gives the `.env`, without the keys kept there. No answer:
+          // nothing is copied, and the result says so.
+          const { text } = await ensureEnvironmentApi(
+            project.environmentId,
+          ).projectSync.envCopy({ projectId: project.id });
+          return text === null ? null : { content: text, encoding: "utf8" };
         },
         writeTargetFile: (input) => ensureEnvironmentApi(targetId).projects.writeFile(input),
         createProject: async ({ cwd, title }) => {

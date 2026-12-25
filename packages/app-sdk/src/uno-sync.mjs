@@ -110,6 +110,7 @@ export {
   heldMessage,
   isKeyFile,
   readConflict,
+  withPrivateValues,
 } from "./uno-sync-base.mjs";
 
 /** Snapshot repositories of folders without git: <home>/.uno/sync/<name>.git */

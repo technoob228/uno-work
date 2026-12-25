@@ -232,38 +232,75 @@ export function createSyncScheduler(input: {
 
 // ── Keys in `.env` ──────────────────────────────────────────────────────
 
-/** The active `NAME=value` assignments of a dotenv file (last one wins), raw values. */
-export function envNames(content: string): ReadonlyArray<string> {
-  const names = new Set<string>();
-  for (const line of content.split("\n")) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
-    if (match?.[1]) names.add(match[1]);
-  }
-  return [...names];
+export interface EnvEntry {
+  readonly name: string;
+  /** Unquoted the way `formatEnvValue` writes it. */
+  readonly value: string;
+  /** Its lines: the first one, and the one after the last. */
+  readonly from: number;
+  readonly to: number;
 }
 
-/** The value of one assignment, unquoted the way `formatEnvValue` writes it. */
-export function envValue(content: string, name: string): string | null {
-  let found: string | null = null;
-  const pattern = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=(.*)$`);
-  for (const line of content.split("\n")) {
-    const match = pattern.exec(line);
-    if (!match) continue;
-    const raw = (match[1] ?? "").trim();
-    if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
-      found = raw
-        .slice(1, -1)
-        .replace(/\\n/g, "\n")
-        .replace(/\\r/g, "\r")
-        .replace(/\\"/g, '"')
-        .replace(/\\\\/g, "\\");
-    } else if (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2) {
-      found = raw.slice(1, -1);
-    } else {
-      found = raw.replace(/\s+#.*$/, "");
+const ASSIGNMENT = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/;
+
+const closes = (text: string, quote: string) =>
+  quote === '"' ? /(?:^|[^\\])(?:\\\\)*"/.test(text) : text.includes(quote);
+
+/**
+ * The active assignments of a dotenv file, in order. A quoted value may take
+ * several lines (a certificate): what's inside it is never read as a name.
+ */
+export function envEntries(content: string): ReadonlyArray<EnvEntry> {
+  const lines = content.split("\n");
+  const entries: EnvEntry[] = [];
+  for (let at = 0; at < lines.length; at += 1) {
+    const match = ASSIGNMENT.exec(lines[at]!);
+    if (!match?.[1]) continue;
+    let raw = (match[2] ?? "").trim();
+    let to = at + 1;
+    const quote = raw[0];
+    if ((quote === '"' || quote === "'" || quote === "`") && !closes(raw.slice(1), quote)) {
+      const end = lines.findIndex((line, index) => index > at && closes(line, quote));
+      if (end > 0) {
+        raw = [raw, ...lines.slice(at + 1, end + 1)].join("\n").trim();
+        to = end + 1;
+      }
     }
+    entries.push({ name: match[1], value: unquoted(raw), from: at, to });
+    at = to - 1;
   }
-  return found;
+  return entries;
+}
+
+function unquoted(raw: string): string {
+  if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
+    return raw
+      .slice(1, -1)
+      .replace(/\\n/g, "\n")
+      .replace(/\\r/g, "\r")
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, "\\");
+  }
+  if (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2) return raw.slice(1, -1);
+  return raw.replace(/\s+#.*$/, "");
+}
+
+/** The names a dotenv file sets. */
+export const envNames = (content: string): ReadonlyArray<string> => [
+  ...new Set(envEntries(content).map((entry) => entry.name)),
+];
+
+/** The value of one assignment; the last one wins. */
+export const envValue = (content: string, name: string): string | null =>
+  envEntries(content).findLast((entry) => entry.name === name)?.value ?? null;
+
+/** A dotenv file without these names, all lines of their values included. */
+export function withoutEnvNames(content: string, names: ReadonlySet<string>): string {
+  const gone = envEntries(content).filter((entry) => names.has(entry.name));
+  return content
+    .split("\n")
+    .filter((_line, at) => !gone.some((entry) => at >= entry.from && at < entry.to))
+    .join("\n");
 }
 
 /**

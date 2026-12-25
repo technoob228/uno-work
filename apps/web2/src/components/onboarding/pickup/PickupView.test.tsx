@@ -7,6 +7,7 @@ import type {
   PickupBot,
   PickupPlan,
 } from "../../../uno2/onboarding/pickup/pickupPlan";
+import { EMPTY_DRAFT, type KeysDraft, putOff } from "../../../projectKeys/keysDraft";
 import { PickupView, type PickupViewProps } from "./PickupView";
 
 const chat = (threadId: string, reason: LiveReason): LiveChat => ({
@@ -41,6 +42,18 @@ const plan = (bots: readonly PickupBot[], plansWaiting = 0): PickupPlan => ({
   plansWaiting,
 });
 
+const keys = (names: readonly string[] | null, draft: KeysDraft = EMPTY_DRAFT) => ({
+  projects: [
+    {
+      key: "shop",
+      title: "Shop",
+      look: names && { keys: names.map((name) => ({ name, choice: "new" as const })), stay: [] },
+    },
+  ],
+  draft,
+  onChange: vi.fn(),
+});
+
 const show = (more: Partial<PickupViewProps> = {}) => {
   const html = renderToStaticMarkup(
     <PickupView
@@ -50,6 +63,7 @@ const show = (more: Partial<PickupViewProps> = {}) => {
       onKeepChat={vi.fn()}
       projects={[{ key: "shop", title: "Shop", on: true }]}
       onToggleProject={vi.fn()}
+      keys={keys(["STRIPE_KEY", "MAIL_KEY"])}
       later={[]}
       outdated={[]}
       apps={[]}
@@ -90,12 +104,25 @@ describe("the entry on one screen", () => {
   it("says what leaves for the cloud, keys included, before the press", () => {
     const { words } = show();
     expect(words).toContain("Hand over 2 chats");
-    expect(words).toContain("private Uno cloud with the keys from its .env files");
+    expect(words).toContain("One project goes to your private Uno cloud.");
+    expect(words).toContain("Keys: 2 of 2 · Choose");
     expect(words).toContain("without asking");
     expect(words).toContain("Choose projects");
     expect(words).toContain("1 needs you");
     const none = show({ projects: [{ key: "shop", title: "Shop", on: false }] }).words;
     expect(none).toContain("Your projects stay on their computers.");
+    expect(none).not.toContain("Keys:");
+  });
+
+  it("no keys, no line; put off, it says so; a computer that can't list them, says what happens", () => {
+    expect(show({ keys: keys([]) }).words).not.toMatch(/keys/i);
+    const later = show({ keys: keys(["STRIPE_KEY"], putOff(EMPTY_DRAFT)) }).words;
+    expect(later).toContain("Keys: later");
+    expect(later).not.toContain("without asking");
+    expect(show({ keys: keys(null) }).words).toContain("An older Uno Work sends all of them.");
+    // Not known yet what would go: the press waits for it.
+    const reading = { ...keys([]), projects: [{ key: "shop", title: "Shop", look: undefined }] };
+    expect(press(show({ keys: reading }).html)![0]).toContain("disabled");
   });
 
   it("a chat the person keeps is out of the count and says so", () => {

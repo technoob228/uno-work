@@ -36,6 +36,7 @@ import { answerFileRpc, demoFileHttpHandlers } from "./demoFiles";
 import { answerFolderRpc } from "./demoFolders";
 import { answerThreadSearchRpc } from "./threadSearchDemo";
 import { demoTraceDiagnostics } from "./demoTraceDiagnostics";
+import { answerProjectKeysRpc } from "./projectKeysDemo";
 import { addSecretRequest } from "../secretRequestStore";
 import {
   demoBrowserLiveInitial,
@@ -326,6 +327,8 @@ function resolveUnary(machine: DemoMachine, body: NormalizedWsRpcRequestBody): u
   if (DEMO_ASSIST) {
     const lcAnswer = // T51: landing on all computers, with its team (teamCollabDemo.ts).
       answerTeamCollabRpc(machine.key, String(tag), body) ??
+      // Which keys of a project go to the cloud (projectKeysDemo.ts).
+      answerProjectKeysRpc(machine.key, String(tag), body) ??
       answerLifecycleRpc(machine, String(tag), body);
     if (lcAnswer !== undefined) return lcAnswer;
   }

@@ -6,6 +6,7 @@ import { applyOnboardingProposal, buildInitialReviewSelections } from "./onboard
 import {
   buildFallbackOnboardingProposal,
   createDefaultQuizAnswers,
+  onboardingProjectSelectionKey,
   type OnboardingScanManifestV1,
 } from "./onboardingContract";
 import {
@@ -58,11 +59,11 @@ describe("onboarding project sync computer targeting (Finding 1)", () => {
 
     const apiA: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
     const apiB: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
 
     // Only computer A already has /code/app registered; scan came from computer B.
@@ -132,7 +133,7 @@ describe("onboarding project sync computer targeting (Finding 1)", () => {
     const envA = "env-a" as EnvironmentId;
     const apiA: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
 
     // Computer B disappeared; only computer A remains in computers and storeProjects.
@@ -190,7 +191,7 @@ describe("the first copy of a project to the cloud", () => {
       computers: [{ id: "mac", environmentId: envId }],
       readEnvApi: () => ({
         orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-        projectSync: { setEnabled },
+        projectSync: { keysChoose: async () => ({}), setEnabled },
       }),
       createProjectId: () => projectId,
       createCommandId: () => "cmd" as CommandId,
@@ -212,7 +213,7 @@ describe("onboarding project path normalization and deduplication (Finding 6)", 
     const envMac = "env-mac" as EnvironmentId;
     const apiMac: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
 
     const manifestMac: OnboardingScanManifestV1 = {
@@ -286,7 +287,7 @@ describe("onboarding project path normalization and deduplication (Finding 6)", 
     const envMac = "env-mac" as EnvironmentId;
     const apiMac: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
 
     const manifestMac: OnboardingScanManifestV1 = {
@@ -352,11 +353,11 @@ describe("same-name projects across different computers (Finding 7)", () => {
     const envB = "env-box-b" as EnvironmentId;
     const apiA: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
     const apiB: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
 
     const manifestA: OnboardingScanManifestV1 = {
@@ -486,7 +487,7 @@ describe("path normalization edge cases & sync counter accuracy (Findings 7 & 9)
     const envMac = "env-mac" as EnvironmentId;
     const apiMac: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
 
     const manifestMac: OnboardingScanManifestV1 = {
@@ -560,7 +561,7 @@ describe("path normalization edge cases & sync counter accuracy (Findings 7 & 9)
     const envMac = "env-mac" as EnvironmentId;
     const apiMac: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
 
     // Older scanner: NO home_dir in manifest, even though store has another user's project path!
@@ -649,7 +650,7 @@ describe("path normalization edge cases & sync counter accuracy (Findings 7 & 9)
     let connected = true;
     const apiA: OnboardingSyncEnvironmentApi = {
       orchestration: { dispatchCommand: vi.fn(async () => ({})) },
-      projectSync: { setEnabled: vi.fn(async () => ({})) },
+      projectSync: { keysChoose: vi.fn(async () => ({})), setEnabled: vi.fn(async () => ({})) },
     };
 
     const syncDeps = createOnboardingProjectSyncDeps({
@@ -690,5 +691,65 @@ describe("path normalization edge cases & sync counter accuracy (Findings 7 & 9)
     expect(apiA.projectSync.setEnabled).not.toHaveBeenCalled();
     expect(res.syncedProjectCount).toBe(0);
     expect(res.skippedProjects).toEqual(["app"]);
+  });
+});
+
+describe("the keys the person ticked, told before a project starts going", () => {
+  const environmentId = "env-a" as EnvironmentId;
+  const projectId = "proj-1" as ProjectId;
+  const start = async (keysChoose: OnboardingSyncEnvironmentApi["projectSync"]["keysChoose"]) => {
+    const calls: string[] = [];
+    const deps = createOnboardingProjectSyncDeps({
+      storeProjects: [{ id: projectId, environmentId, cwd: "/code/app" }],
+      computers: [{ id: "comp-a", environmentId, kind: "cloud_vm" }],
+      readEnvApi: () => ({
+        orchestration: { dispatchCommand: async () => ({}) },
+        projectSync: {
+          keysChoose: async (input) => {
+            calls.push(`keys ${input.send.join()} | ${input.keep.join()}`);
+            return keysChoose(input);
+          },
+          setEnabled: async () => void calls.push("on"),
+        },
+      }),
+      createProjectId: () => projectId,
+      createCommandId: () => "cmd" as CommandId,
+    });
+    const manifest = makeManifest("comp-a", "Box A", "/code/app");
+    const quiz = { ...createDefaultQuizAnswers(), team_split: "lean" as const };
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [manifest],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [{ id: "comp-a", label: "Box A", kind: "cloud_vm", box_id: 1 }],
+      connected_connectors: [],
+      existing_bot_ids: ["uno"],
+    });
+    const result = await applyOnboardingProposal({
+      proposal,
+      selections: buildInitialReviewSelections(proposal),
+      quiz,
+      manifests: [manifest],
+      projectKeys: {
+        [onboardingProjectSelectionKey(proposal.projects[0]!)]: {
+          send: ["STRIPE_KEY"],
+          keep: ["BANK_TOKEN"],
+        },
+      },
+      deps: { botsClient: createDemoFluidBotsStore(), ...deps, refreshUi: async () => undefined },
+    });
+    return { calls, result };
+  };
+
+  it("the answer first, then the switch", async () => {
+    const { calls, result } = await start(async () => ({}));
+    expect(calls).toEqual(["keys STRIPE_KEY | BANK_TOKEN", "on"]);
+    expect(result.syncedProjectCount).toBe(1);
+  });
+
+  it("an answer the computer didn't take: the project doesn't start", async () => {
+    const { calls, result } = await start(() => Promise.reject(new Error("away")));
+    expect(calls).toEqual(["keys STRIPE_KEY | BANK_TOKEN"]);
+    expect(result.syncedProjectCount).toBe(0);
   });
 });

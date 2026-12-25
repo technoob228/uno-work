@@ -56,6 +56,11 @@ export interface OnboardingSyncEnvironmentApi {
     }) => Promise<unknown>;
   };
   readonly projectSync: {
+    readonly keysChoose: (input: {
+      readonly projectId: ProjectId;
+      readonly send: readonly string[];
+      readonly keep: readonly string[];
+    }) => Promise<unknown>;
     readonly setEnabled: (input: {
       readonly projectId: ProjectId;
       readonly enabled: boolean;
@@ -133,7 +138,7 @@ export function createOnboardingProjectSyncDeps(
   input: CreateOnboardingProjectSyncDepsInput,
 ): Pick<
   OnboardingApplyDeps,
-  "findLocalProjectIdByPath" | "createLocalProject" | "enableProjectSync"
+  "findLocalProjectIdByPath" | "createLocalProject" | "enableProjectSync" | "chooseProjectKeys"
 > {
   const projectEnvById = new Map<ProjectId, EnvironmentId>(
     input.storeProjects.map((p) => [p.id, p.environmentId] as const),
@@ -211,6 +216,12 @@ export function createOnboardingProjectSyncDeps(
       projectEnvById.set(projectId, targetEnvId);
       projectIdByKey.set(key, projectId);
       return projectId;
+    },
+    chooseProjectKeys: async (projectId, answer) => {
+      const envId = projectEnvById.get(projectId);
+      const envApi = envId ? input.readEnvApi(envId) : undefined;
+      if (!envApi) throw new Error("its computer is away");
+      await envApi.projectSync.keysChoose({ projectId, ...answer });
     },
     enableProjectSync: async (projectId) => {
       const envId = projectEnvById.get(projectId);

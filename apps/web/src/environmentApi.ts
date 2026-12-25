@@ -165,6 +165,10 @@ export function createEnvironmentApi(rpcClient: WsRpcClient): EnvironmentApi {
       secretsList: rpcClient.projectSync.secretsList,
       secretsSet: rpcClient.projectSync.secretsSet,
       secretsRemove: rpcClient.projectSync.secretsRemove,
+      keysLook: rpcClient.projectSync.keysLook,
+      keysChoose: rpcClient.projectSync.keysChoose,
+      keysForget: rpcClient.projectSync.keysForget,
+      envCopy: rpcClient.projectSync.envCopy,
     },
     workspace: {
       getState: () => rpcClient.workspace.getState(),

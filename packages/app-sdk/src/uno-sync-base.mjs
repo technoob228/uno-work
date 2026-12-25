@@ -4,7 +4,9 @@
 // leaves for keys. Zero dependencies, Node >= 18. The Uno Work daemon keeps
 // this file at ~/.uno/sdk/js/ next to uno-sync.mjs.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, openSync, writeSync } from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -38,6 +40,39 @@ export const SECRET_PATTERN = new RegExp(
 );
 /** Enough of one read kept for the next, so a key across two reads is seen whole. */
 const SCAN_OVERLAP = 96;
+
+/** Values the person keeps on this computer, for the sync that runs now (withPrivateValues). */
+const kept = /** @type {AsyncLocalStorage<string[]>} */ (new AsyncLocalStorage());
+
+/**
+ * Run a sync that also holds back files with one of `values` inside: keys of
+ * `.env` the person didn't let go, whatever they look like. In memory only:
+ * they are never written anywhere, nor given to git.
+ * @template A
+ * @param {ReadonlyArray<string>} values @param {() => Promise<A>} run
+ * @returns {Promise<A>}
+ */
+export function withPrivateValues(values, run) {
+  // The scan reads bytes as latin1: the values are looked for the same way.
+  const bytes = values
+    .filter(Boolean)
+    .map((value) => Buffer.from(value, "utf8").toString("latin1"));
+  return kept.run([...new Set(bytes)].toSorted(), run);
+}
+
+/** Tells an answer remembered for other values from one for these: too short to say anything of them. */
+const scanMark = () => {
+  const values = kept.getStore() ?? [];
+  return values.length === 0
+    ? ""
+    : createHash("sha256").update(values.join("\0")).digest("hex").slice(0, 6);
+};
+
+/** What an answer about `tip` is remembered under. */
+export const scanKey = (/** @type {string} */ tip) => {
+  const mark = scanMark();
+  return mark ? `${tip}+${mark}` : tip;
+};
 
 /** Skipped only next to a project file: elsewhere a person's own folder of that name. */
 export const BUILD_FOLDERS = ["build", "dist", "out"];
@@ -252,16 +287,20 @@ export async function objectsWithKeys(oids, at) {
   let left = 0;
   let newline = 0;
   let carry = "";
+  const values = kept.getStore() ?? [];
+  const overlap = values.reduce((most, value) => Math.max(most, value.length), SCAN_OVERLAP);
+  const hasKey = (/** @type {string} */ text) =>
+    SECRET_PATTERN.test(text) || values.some((value) => text.includes(value));
   for await (const chunk of child.stdout) {
     let offset = 0;
     while (offset < chunk.length) {
       if (left > 0) {
         const take = Math.min(left, chunk.length - offset);
         const text = chunk.toString("latin1", offset, offset + take);
-        if (blob !== null && !found.has(blob) && SECRET_PATTERN.test(carry + text)) {
+        if (blob !== null && !found.has(blob) && hasKey(carry + text)) {
           found.add(blob);
         }
-        carry = (carry + text).slice(-SCAN_OVERLAP);
+        carry = (carry + text).slice(-overlap);
         left -= take;
         offset += take;
         if (left === 0) newline = 1;
@@ -382,10 +421,11 @@ export async function keysLeavingWith(tip, gitDir, at, remote = null) {
     .readFile(scanFile(gitDir, remote), "utf8")
     .then((text) => JSON.parse(text))
     .catch(() => null);
-  if (seen?.tip === tip && Array.isArray(seen.held)) return seen.held;
+  const key = scanKey(tip);
+  if (seen?.tip === key && Array.isArray(seen.held)) return seen.held;
   const result = await keysIn([tip, "--not", remote ? `--remotes=${remote}` : "--remotes"], at);
   await fsp
-    .writeFile(scanFile(gitDir, remote), JSON.stringify({ tip, held: result }))
+    .writeFile(scanFile(gitDir, remote), JSON.stringify({ tip: key, held: result }))
     .catch(() => {});
   return result;
 }

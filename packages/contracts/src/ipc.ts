@@ -16,6 +16,11 @@ import type {
 import type {
   ProjectSecretRemoveInput,
   ProjectSecretSetInput,
+  ProjectEnvCopy,
+  ProjectKeysChooseInput,
+  ProjectKeysForgetInput,
+  ProjectKeysLook,
+  ProjectKeysLookInput,
   ProjectSecretsList,
   ProjectSyncAnswerInput,
   ProjectSyncConnectHostInput,
@@ -1702,6 +1707,12 @@ export interface EnvironmentApi {
     secretsList: (input: ProjectSyncProjectInput) => Promise<ProjectSecretsList>;
     secretsSet: (input: ProjectSecretSetInput) => Promise<ProjectSecretsList>;
     secretsRemove: (input: ProjectSecretRemoveInput) => Promise<ProjectSecretsList>;
+    /** Key names of projects and folders, before anything is sent. */
+    keysLook: (input: ProjectKeysLookInput) => Promise<ProjectKeysLook>;
+    keysChoose: (input: ProjectKeysChooseInput) => Promise<ProjectSecretsList>;
+    /** Out of the vault, only by the person's own confirmation. */
+    keysForget: (input: ProjectKeysForgetInput) => Promise<ProjectSecretsList>;
+    envCopy: (input: ProjectSyncProjectInput) => Promise<ProjectEnvCopy>;
   };
   /** "Connect my computer": the person's own computers, reached through the Uno console. */
   myComputer: {

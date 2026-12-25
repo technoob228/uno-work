@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { answersFor, EMPTY_DRAFT, type KeysDraft } from "../../../projectKeys/keysDraft";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import { canonAccountKey } from "../../../uno2/onboarding/canon/canonDraft";
@@ -38,7 +39,7 @@ import {
   DialogTitle,
 } from "../../ui/dialog";
 import { CloudTerms } from "./PickupView";
-import { keepMeanwhile, syncProjects } from "./usePickupSetup";
+import { keepMeanwhile, syncProjects, useProjectKeysAt } from "./usePickupSetup";
 
 /** Something put off is looked at again this often. */
 const LOOK_MS = 60_000;
@@ -103,6 +104,8 @@ function Question(props: {
   const [silent, setSilent] = useState(false);
   const going = projects.filter((project) => !kept.has(projectKey(project)));
   const at = { all, reading: { readings: [] }, storeProjects };
+  const keys = useProjectKeysAt(projects, at);
+  const [draft, setDraft] = useState<KeysDraft>(EMPTY_DRAFT);
   const putOff = useRef(false);
   const sending = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -121,7 +124,7 @@ function Question(props: {
       send: () => {
         if (putOff.current) return Promise.resolve(projects);
         projectsAgreed();
-        const sent = syncProjects(projects, stay, at);
+        const sent = syncProjects(projects, stay, answersFor(draft, keys), at);
         sending.current = sent;
         return sent;
       },
@@ -173,6 +176,7 @@ function Question(props: {
               on: !kept.has(projectKey(project)),
               inCloud: project.inCloud,
             }))}
+            keys={{ projects: keys, draft, onChange: setDraft }}
             onToggleProject={(key, on) => props.onKeep(key, !on)}
           />
         </DialogPanel>

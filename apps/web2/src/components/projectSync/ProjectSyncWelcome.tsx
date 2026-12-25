@@ -9,13 +9,17 @@
 import type { EnvironmentId, ProjectId, ProjectSyncSnapshot } from "@t3tools/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { readEnvironmentApi } from "../../environmentApi";
+import { ensureEnvironmentApi, readEnvironmentApi } from "../../environmentApi";
+import { answersFor, EMPTY_DRAFT, type KeysDraft, keysReading } from "../../projectKeys/keysDraft";
+import { useProjectKeys } from "../../projectKeys/useProjectKeys";
+import { KeysChoice } from "../projectKeys/KeysChoice";
 import { Button } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogPanel,
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
@@ -97,11 +101,18 @@ export function ProjectSyncWelcome(props: {
         .catch(() => undefined);
       if (introAlreadyShown()) continue;
       rememberIntroShown();
+      const waiting =
+        status.projects.find((entry) => entry.projectId === intro.projectId)?.keysWaiting ?? 0;
       toastManager.add({
         type: "info",
         title: "This project is saved and on all your computers.",
+        ...(waiting > 0
+          ? {
+              description: `${waiting === 1 ? "Its key stays" : `Its ${waiting} keys stay`} on the computer until you choose.`,
+            }
+          : {}),
         actionProps: {
-          children: "Settings",
+          children: waiting > 0 ? "Choose keys" : "Settings",
           onClick: () => onOpenSettings(environmentId, intro.projectId),
         },
       });
@@ -141,10 +152,42 @@ export function ProjectSyncWelcome(props: {
     answered,
   ]);
   const asking = open.map((one) => one.environmentId);
-  const names = open.flatMap((one) => one.titles);
+  const names = open.flatMap((one) => one.projects.map((project) => project.title));
+  const keys = useProjectKeys(
+    open.flatMap(({ environmentId, projects }) =>
+      projects.map((project) => ({
+        key: `${environmentId}:${project.projectId}`,
+        title: project.title,
+        environmentId,
+        projectId: project.projectId,
+      })),
+    ),
+  );
+  const [draft, setDraft] = useState<KeysDraft>(EMPTY_DRAFT);
+  const [failed, setFailed] = useState(false);
 
   const answer = async (turnOn: boolean) => {
     setAnswering(true);
+    setFailed(false);
+    if (turnOn) {
+      // Before anything starts: each computer lets out only the ticked keys.
+      const answers = answersFor(draft, keys);
+      const told = await Promise.allSettled(
+        open.flatMap(({ environmentId, projects }) =>
+          projects.flatMap(({ projectId }) => {
+            const answer = answers[`${environmentId}:${projectId}`];
+            return answer
+              ? [ensureEnvironmentApi(environmentId).projectSync.keysChoose({ projectId, ...answer })]
+              : [];
+          }),
+        ),
+      );
+      if (told.some((one) => one.status === "rejected")) {
+        setFailed(true);
+        setAnswering(false);
+        return;
+      }
+    }
     await Promise.all(
       asking.map((environmentId) =>
         readEnvironmentApi(environmentId)
@@ -164,15 +207,28 @@ export function ProjectSyncWelcome(props: {
           <DialogTitle>Keep your projects on all your computers?</DialogTitle>
           <DialogDescription>
             Uno can save versions of {nameList([...new Set(names)])} as you work, and keep them the
-            same on every computer of yours. Keys from .env files go to your private Uno vault, not
+            same on every computer of yours. The keys you choose go to your private Uno vault, not
             into those versions.
           </DialogDescription>
         </DialogHeader>
+        {keys.length > 0 ? (
+          <DialogPanel className="text-sm text-muted-foreground">
+            <KeysChoice projects={keys} draft={draft} onChange={setDraft} disabled={answering} />
+            {failed ? (
+              <p role="alert" className="mt-2 text-xs text-destructive">
+                A computer didn’t answer, so nothing has started. Try again.
+              </p>
+            ) : null}
+          </DialogPanel>
+        ) : null}
         <DialogFooter>
           <Button variant="outline" disabled={answering} onClick={() => void answer(false)}>
             Not now
           </Button>
-          <Button disabled={answering} onClick={() => void answer(true)}>
+          <Button
+            disabled={answering || keysReading(keys)}
+            onClick={() => void answer(true)}
+          >
             Turn on
           </Button>
         </DialogFooter>

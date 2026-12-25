@@ -30,6 +30,8 @@ import { newCommandId, newProjectId } from "../../../lib/utils";
 import { useAddComputer } from "../../../localComputer/useAddComputer";
 import { useRefreshMyComputers } from "../../../localComputer/useMyComputers";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
+import { answersFor, EMPTY_DRAFT, type KeysDraft } from "../../../projectKeys/keysDraft";
+import { useProjectKeys } from "../../../projectKeys/useProjectKeys";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import { setupComputers } from "../../../uno2/onboarding/newBotComputers";
 import { useOwnComputersGrant } from "../../uno2/OwnComputersChoice";
@@ -629,6 +631,16 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
     return [...new Set(names)];
   }, [computerEnvMap, proposal]);
 
+  const [keysDraft, setKeysDraft] = useState<KeysDraft>(EMPTY_DRAFT);
+  const projectKeys = useProjectKeys(
+    (proposal?.projects ?? []).map((project) => ({
+      key: onboardingProjectSelectionKey(project),
+      title: project.name,
+      environmentId: computerEnvMap.get(project.environment_id) ?? null,
+      folder: project.path,
+    })),
+  );
+
   const [launching, setLaunching] = useState(false);
   const [startTried, setStartTried] = useState(draft?.startTried === true);
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
@@ -712,6 +724,7 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
           manifests: snap.manifests,
           rerun,
           existingBotIds: botsBefore.map((bot) => bot.id),
+          projectKeys: answersFor(keysDraft, projectKeys),
           computers: setupComputers(computers, ownGrant.computers, ownGrant.off),
           onProgress: setApplyProgress,
           applyDeps: {
@@ -1054,6 +1067,7 @@ function CanonSetup(props: { readonly rerun?: boolean; readonly account: string 
                 applyProgress,
                 applyError,
                 onToggleProject: setup.toggleProject,
+                keys: { projects: projectKeys, draft: keysDraft, onChange: setKeysDraft },
                 onLaunch: launch,
               }
             : null

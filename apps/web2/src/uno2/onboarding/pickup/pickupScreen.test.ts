@@ -160,10 +160,10 @@ describe("what it says", () => {
   });
 
   it("the keys are named whenever a project leaves the computer", () => {
-    expect(cloudLine(0)).toBeNull();
-    expect(cloudLine(1)).toContain("the keys from its .env files");
-    expect(cloudLine(3)).toMatch(/^3 projects go to your private Uno cloud with the keys/);
-    expect(cloudLine(3)).toContain("without asking");
+    expect(cloudLine(0, 0)).toBeNull();
+    expect(cloudLine(1, 0)).toBe("One project goes to your private Uno cloud.");
+    expect(cloudLine(3, 2)).toMatch(/^3 projects go to your private Uno cloud\. Bots can use the keys/);
+    expect(cloudLine(3, 2)).toContain("without asking");
   });
 
   it("what is true of a project taken out: one that went before keeps its copy in the cloud", () => {

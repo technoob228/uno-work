@@ -8,6 +8,7 @@
  *
  * @module uno2/onboarding/canon/canonLaunch
  */
+import type { KeysAnswer } from "../../../projectKeys/keysDraft";
 import type { SetupComputers } from "../newBotComputers";
 import { withFirstDesk } from "./canonFirstDesk";
 import {
@@ -48,6 +49,8 @@ export interface CanonLaunchInput {
   readonly rerun: boolean;
   /** The bots the person had when setup started: only the agreed projects are added to them. */
   readonly existingBotIds: readonly string[];
+  /** Which keys go with each project, as ticked on the last step. */
+  readonly projectKeys?: Readonly<Record<string, KeysAnswer>> | undefined;
   /** What new bots may use, as the last step showed it. */
   readonly computers?: SetupComputers | undefined;
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
@@ -92,6 +95,7 @@ export async function launchCanonWorkspace(input: CanonLaunchInput): Promise<Can
     manifests: input.manifests,
     rerun: input.rerun,
     keepBotIds: new Set(input.existingBotIds),
+    projectKeys: input.projectKeys,
     computers: input.computers,
     ...(input.onProgress ? { onProgress: input.onProgress } : {}),
     deps: input.applyDeps,

@@ -17,6 +17,8 @@ import {
   type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
 import { howBotsLive, rankProjects } from "../../../uno2/onboarding/teamDesign";
+import type { KeysDraft, KeysProject } from "../../../projectKeys/keysDraft";
+import { KeysChoice } from "../../projectKeys/KeysChoice";
 import { BotMonogram, QuietButton } from "../../uno2/uno2Layout";
 import { AccessChip } from "./AccessChip";
 import { CanonMore, CanonScreen, CanonTitle } from "./CanonShell";
@@ -62,17 +64,23 @@ export interface CanonStartStepProps {
   readonly applyProgress: OnboardingApplyProgress | null;
   readonly applyError: string | null;
   readonly onToggleProject: (key: string, on: boolean) => void;
+  /** Which of their keys go along. */
+  readonly keys: {
+    readonly projects: readonly KeysProject[];
+    readonly draft: KeysDraft;
+    readonly onChange: (draft: KeysDraft) => void;
+  };
   readonly onLaunch: () => void;
 }
 
-/** What Start does, in one breath. The keys are named: they leave with the projects. */
+/** What Start does, in one breath. Which keys leave with the projects has its own line below. */
 function startLead(going: number, startTried: boolean): string {
   const before = startTried
     ? "The last start didn’t finish. Start again, nothing is added twice."
     : "Nothing has changed yet.";
   if (going === 0) return `${before} Your projects stay on your computer.`;
   return `${before} ${
-    going === 1 ? "One project and its keys go" : `${going} projects and their keys go`
+    going === 1 ? "One project goes" : `${going} projects go`
   } to your private Uno cloud, so bots can work while your computer is off.`;
 }
 
@@ -107,6 +115,8 @@ export function CanonStartStep(props: CanonStartStepProps) {
     };
   });
   const going = rows.filter((row) => row.on).length;
+  const on = new Set(rows.filter((row) => row.on).map((row) => row.key));
+  const goingKeys = props.keys.projects.filter((project) => on.has(project.key));
   const sorted = [...rows.filter((row) => row.offered), ...rows.filter((row) => !row.offered)];
   const known = new Set(projects.map((project) => project.slug));
   const more = rankProjects(props.manifests).filter((project) => !known.has(project.slug)).length;
@@ -138,6 +148,16 @@ export function CanonStartStep(props: CanonStartStepProps) {
       ) : null}
 
       <div className="flex flex-col items-center gap-5">
+        {goingKeys.length > 0 ? (
+          <div className="w-full max-w-md text-center text-sm text-muted-foreground">
+            <KeysChoice
+              projects={goingKeys}
+              draft={props.keys.draft}
+              onChange={props.keys.onChange}
+              centered
+            />
+          </div>
+        ) : null}
         {sorted.length > 0 ? (
           <CanonMore label="Choose projects" testId="start-projects">
             <div className="mx-auto flex max-w-md flex-col gap-4">
@@ -174,8 +194,8 @@ export function CanonStartStep(props: CanonStartStepProps) {
               // The sync writes a project's keys into .env on the person's other computers
               // (projectSyncCore syncKeys): a bot that works there needs no word for them.
               <p data-testid="start-keys">
-                Projects stay in sync between your computer and the cloud. Keys from .env files go
-                to your private Uno vault and your other computers, where bots can use them without
+                Projects stay in sync between your computer and the cloud. The keys you tick go to
+                your private Uno vault and your other computers, where bots can use them without
                 asking. Temporary computers don’t get them.
               </p>
             ) : null}

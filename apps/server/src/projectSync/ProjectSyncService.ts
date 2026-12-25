@@ -15,6 +15,8 @@ import {
   CommandId,
   ProjectId,
   ProjectSyncError,
+  type ProjectKeysLook,
+  type ProjectKeysLookInput,
   type ProjectSecretsList,
   type ProjectSyncArrival,
   type ProjectSyncEntry,
@@ -100,6 +102,28 @@ export interface ProjectSyncShape {
     projectId: string,
     name: string,
   ) => Effect.Effect<ProjectSecretsList, ProjectSyncError>;
+  /** Key names of projects and folders, before anything is sent. */
+  readonly keysLook: (
+    targets: ProjectKeysLookInput["targets"],
+  ) => Effect.Effect<ProjectKeysLook, ProjectSyncError>;
+  /** Which keys may leave this computer; every way out goes by it. */
+  readonly keysChoose: (
+    projectId: string,
+    answer: { readonly send: ReadonlyArray<string>; readonly keep: ReadonlyArray<string> },
+  ) => Effect.Effect<ProjectSecretsList, ProjectSyncError>;
+  /** Kept keys out of the vault; `.env` here stays as it is. */
+  readonly keysForget: (
+    projectId: string,
+    names: ReadonlyArray<string>,
+  ) => Effect.Effect<ProjectSecretsList, ProjectSyncError>;
+  /** The project's `.env` for a copy the person asked for, without the kept keys. */
+  readonly envCopy: (
+    projectId: string,
+  ) => Effect.Effect<{ readonly text: string | null }, ProjectSyncError>;
+  /** A `.env*` text that goes to another computer with a chat, without the kept keys. */
+  readonly withoutKept: (folder: string, text: string) => Effect.Effect<string, ProjectSyncError>;
+  /** The person sent a key another computer had: is it in this folder's `.env` now. */
+  readonly keyArrived: (folder: string, name: string) => Effect.Effect<boolean, ProjectSyncError>;
   /** `request_secret` wrote a key into a folder's `.env` (best-effort, never fails). */
   readonly secretWritten: (input: {
     cwd: string;
@@ -340,6 +364,25 @@ const make = Effect.gen(function* () {
         await core.secretRemove(projectId, name);
         return core.secretsList(projectId);
       }),
+    keysLook: (targets) => attempt(() => core.keysLook(targets)),
+    keysChoose: (projectId, answer) =>
+      attempt(
+        async () =>
+          (await core.keysChoose(projectId, answer)) ?? {
+            projectId: ProjectId.make(projectId),
+            synced: false,
+            secrets: [],
+            vaultError: null,
+          },
+      ),
+    keysForget: (projectId, names) =>
+      attempt(async () => {
+        await core.keysForget(projectId, names);
+        return core.secretsList(projectId);
+      }),
+    envCopy: (projectId) => attempt(() => core.envCopy(projectId)),
+    withoutKept: (folder, text) => attempt(() => core.withoutKept(folder, text)),
+    keyArrived: (folder, name) => attempt(() => core.keyArrived(folder, name)),
     secretWritten: (input) =>
       Effect.promise(() => core.secretWritten(input).catch(() => undefined)),
     keysForFolder,

@@ -334,14 +334,20 @@ describe("projects to decide about", () => {
 
   it("asks for every computer that has any", () => {
     expect(openQuestions(statuses, false)).toEqual([
-      { environmentId: "cloud", titles: ["notes", "site"] },
-      { environmentId: "laptop", titles: ["photos"] },
+      {
+        environmentId: "cloud",
+        projects: [
+          { projectId: "notes", title: "notes" },
+          { projectId: "site", title: "site" },
+        ],
+      },
+      { environmentId: "laptop", projects: [{ projectId: "photos", title: "photos" }] },
     ]);
   });
 
   it("doesn't ask again what the entry has just asked, but a big project still needs a yes", () => {
     expect(openQuestions(statuses, true)).toEqual([
-      { environmentId: "laptop", titles: ["photos"] },
+      { environmentId: "laptop", projects: [{ projectId: "photos", title: "photos" }] },
     ]);
   });
 });

@@ -246,6 +246,8 @@ export interface BotChoiceCardMeta {
     | "pause_schedule"
     | "confirm_onboarding"
     | "grant_secrets"
+    /** A key of `project` isn't in the cloud: `names` says which. An option `key_sent` goes on. */
+    | "missing_key"
     | "mac_offline"
     | "mac_approval"
     | "connector_approval"

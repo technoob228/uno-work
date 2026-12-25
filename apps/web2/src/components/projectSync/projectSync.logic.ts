@@ -11,24 +11,29 @@ import type {
   ProjectSyncElsewhere,
   ProjectSyncEntry,
   ProjectSyncHost,
+  ProjectSyncProjectRef,
   ProjectSyncSnapshot,
   ProjectSyncState,
   ProjectVersion,
 } from "@t3tools/contracts";
 
-export type ProjectSyncMark = "synced" | "syncing" | "conflict" | "held" | "problem" | null;
+import { newKeysLabel } from "../../projectKeys/keysDraft";
+
+export type ProjectSyncMark = "synced" | "syncing" | "conflict" | "held" | "keys" | "problem" | null;
 
 /**
  * The row's mark: nothing when the project isn't on all computers (or has
  * nothing yet). `held`: files with a key wait here; the rest of it synced.
+ * `keys`: new keys of its `.env` wait for the person's word.
  */
 export function syncMarkOf(
   state: ProjectSyncState | null | undefined,
   held?: ReadonlyArray<string>,
+  keysWaiting = 0,
 ): ProjectSyncMark {
   switch (state) {
     case "synced":
-      return (held?.length ?? 0) > 0 ? "held" : "synced";
+      return (held?.length ?? 0) > 0 ? "held" : keysWaiting > 0 ? "keys" : "synced";
     case "syncing":
       return "syncing";
     case "conflict":
@@ -51,7 +56,7 @@ export function syncLabel(entry: ProjectSyncEntry, now = Date.now()): string {
       return "Syncing…";
     case "synced":
       if ((entry.held?.length ?? 0) > 0) return entry.message;
-      return `${whereItLives(entry)}${entry.lastSyncedAt ? ` · synced ${ago(entry.lastSyncedAt, now)}` : ""}.`;
+      return `${whereItLives(entry)}${entry.lastSyncedAt ? ` · synced ${ago(entry.lastSyncedAt, now)}` : ""}.${waitingKeysLine(entry)}`;
     case "empty":
       return `${whereItLives(entry)}. Nothing to sync yet.`;
     case "conflict":
@@ -60,6 +65,11 @@ export function syncLabel(entry: ProjectSyncEntry, now = Date.now()): string {
       return entry.message || "Couldn't sync.";
   }
 }
+
+const waitingKeysLine = (entry: ProjectSyncEntry) =>
+  entry.keysWaiting
+    ? ` ${newKeysLabel(entry.keysWaiting)} ${entry.keysWaiting === 1 ? "stays" : "stay"} on the computer until you decide.`
+    : "";
 
 const whereItLives = (entry: ProjectSyncEntry) =>
   entry.team ? `Shared by ${entry.team.owner}` : "On all your computers";
@@ -277,9 +287,12 @@ export const openQuestions = (
     readonly status: ProjectSyncSnapshot | undefined;
   }>,
   decided: boolean,
-): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly titles: readonly string[] }> =>
+): ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly projects: ReadonlyArray<ProjectSyncProjectRef>;
+}> =>
   statuses.flatMap(({ environmentId, status }) => {
     const about = status?.askAbout ?? [];
     if (about.length === 0 || (decided && status?.askKind !== "big")) return [];
-    return [{ environmentId, titles: about.map((item) => item.title) }];
+    return [{ environmentId, projects: about }];
   });

@@ -38,6 +38,7 @@ import {
   getSharedFluidBotsClient,
   isOnboardingJournalVersionConflictError,
 } from "../fluidBotsClient";
+import type { KeysAnswer } from "../../projectKeys/keysDraft";
 import { samplesOnly } from "../sampleData";
 import type {
   BotArtifactBlock,
@@ -123,6 +124,8 @@ export interface OnboardingApplyDeps {
   readonly botsClient?: FluidBotsClient;
   readonly journalStore?: OnboardingJournalStore;
   readonly enableProjectSync?: (projectId: ProjectId) => Promise<boolean | void>;
+  /** Which keys leave the project's computer: told to it before the sync is on. */
+  readonly chooseProjectKeys?: (projectId: ProjectId, answer: KeysAnswer) => Promise<void>;
   readonly findLocalProjectIdByPath?: (
     path: string,
     environmentId?: string,
@@ -170,6 +173,8 @@ export interface ApplyOnboardingProposalInput {
   readonly keepBotIds?: ReadonlySet<string> | undefined;
   /** What new bots may use, as shown to the person. Without it they get temporary cloud computers only. */
   readonly computers?: SetupComputers | undefined;
+  /** The person's ticks, by `onboardingProjectSelectionKey`. A project without them waits with its keys. */
+  readonly projectKeys?: Readonly<Record<string, KeysAnswer>> | undefined;
   /** The bots say their first words themselves: no starter doc and no welcome card. */
   readonly withoutGreeting?: boolean | undefined;
   /** As soon as every bot is there; memory, schedules and the layout go on after it. */
@@ -852,6 +857,8 @@ export async function applyOnboardingProposal(
           continue;
         }
         if (syncedProjectIds.has(localProjectId)) continue;
+        const answer = input.projectKeys?.[projectKey];
+        if (answer) await deps.chooseProjectKeys?.(localProjectId, answer);
         const enabled = await deps.enableProjectSync(localProjectId);
         if (enabled === false) {
           skippedProjects.push(project.name);

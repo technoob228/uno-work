@@ -29,6 +29,8 @@ import {
   removeSecretRequest,
   useSecretRequests,
 } from "../../secretRequestStore";
+import { selectEnvironmentState, useStore } from "../../store";
+import { SendKeptKey } from "../projectKeys/SendKeptKey";
 import { Button } from "../ui/button";
 
 const SECRET_RESULT_PATH = "/api/secrets/result";
@@ -95,6 +97,37 @@ const SecretRequestCard = memo(function SecretRequestCard({
   const help = secretHelp(event.name);
   // The assistant's own bot (assistant_connect): no file, its own words.
   const assistantBot = event.purpose === "assistant-telegram-bot";
+
+  const projectId = useStore((state) =>
+    requesterThreadId
+      ? (selectEnvironmentState(state, request.environmentId).threadShellById[
+          requesterThreadId as ThreadId
+        ]?.projectId ?? null)
+      : null,
+  );
+  /** The key was sent from the computer that had it: this request takes it from the project's `.env`. */
+  const arrived = async () => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await environmentFetchJson<{ ok: boolean }>({
+          environmentId: request.environmentId,
+          pathname: SECRET_RESULT_PATH,
+          method: "POST",
+          body: { requestId: event.requestId, responseToken: event.responseToken, arrived: true },
+        });
+        removeSecretRequest(event.requestId);
+        return;
+      } catch (cause) {
+        const waiting = isEnvironmentHttpError(cause) && cause.status === 409;
+        if (!waiting || attempt === 5) {
+          throw waiting
+            ? new Error("The key is in the cloud but hasn't arrived here yet. Try again in a moment.")
+            : cause;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+      }
+    }
+  };
 
   const submit = async (decline: boolean) => {
     if (isSubmitting) return;
@@ -201,6 +234,14 @@ const SecretRequestCard = memo(function SecretRequestCard({
             {secretRequestStatusLine(agentWorking)}
           </p>
         </>
+      )}
+      {assistantBot || event.targetFile !== ".env" ? null : (
+        <SendKeptKey
+          project={projectId ? { environmentId: request.environmentId, projectId } : null}
+          name={event.name}
+          disabled={isSubmitting}
+          onSent={arrived}
+        />
       )}
       {/*
         Deliberately not a <form>: the panel renders inside the composer's

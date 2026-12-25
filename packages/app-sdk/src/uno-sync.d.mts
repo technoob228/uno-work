@@ -11,6 +11,11 @@ export declare const DEFAULT_EXCLUDES: ReadonlyArray<string>;
 export declare const SECRET_PATTERN: RegExp;
 export declare const BUILD_FOLDERS: ReadonlyArray<string>;
 
+/** Run a sync that also holds back files with one of these values inside (kept in memory only). */
+export declare function withPrivateValues<A>(
+  values: ReadonlyArray<string>,
+  run: () => Promise<A>,
+): Promise<A>;
 export declare function isKeyFile(relative: string): boolean;
 export declare function builtFolders(files: string[]): string[];
 export declare function heldMessage(files: string[]): string;

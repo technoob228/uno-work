@@ -5,6 +5,7 @@
  *
  * @module components/onboarding/canon/canonFixtures
  */
+import { EMPTY_DRAFT } from "../../../projectKeys/keysDraft";
 import type { ReactNode } from "react";
 
 import {
@@ -546,6 +547,7 @@ export function canonFixture(
           applyProgress: screen === "starting" ? STARTING : null,
           applyError: null,
           onToggleProject: noop,
+          keys: { projects: [], draft: EMPTY_DRAFT, onChange: noop },
           onLaunch: noop,
         }
       : null,

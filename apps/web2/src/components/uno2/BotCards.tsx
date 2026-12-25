@@ -40,6 +40,7 @@ import { Textarea } from "../ui/textarea";
 import { AccessCard } from "./AccessCard";
 import { ACCESS_CARD, accessCardAsk } from "./accessCard.logic";
 import { ActionShown } from "./ActionShown";
+import { SendKeptKey } from "../projectKeys/SendKeptKey";
 import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { BotPreviewChoice } from "./BotPreviewChoice";
 import { PersonalText } from "./PersonalText";
@@ -256,6 +257,32 @@ function GrantSecretsSummary(props: {
       ))}
     </div>
   );
+}
+
+/** Keys a bot lacks: each with the way to send just that one from the computer that has it. */
+function MissingKeys(props: {
+  readonly project: string;
+  readonly names: readonly string[];
+  readonly disabled: boolean;
+  readonly onSent: () => Promise<void>;
+}) {
+  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
+  return props.names
+    .filter((name) => !sent.has(name))
+    .map((name) => (
+      <SendKeptKey
+        key={name}
+        project={props.project}
+        name={name}
+        disabled={props.disabled}
+        onSent={async () => {
+          const now = new Set([...sent, name]);
+          setSent(now);
+          // The bot goes on once it has all it asked for.
+          if (props.names.every((one) => now.has(one))) await props.onSent();
+        }}
+      />
+    ));
 }
 
 function isOnboardingEditOption(option: BotChoiceOption): boolean {
@@ -484,6 +511,17 @@ function ChoiceCardView(props: {
       props.card.meta.names &&
       props.card.meta.names.length > 0 ? (
         <GrantSecretsSummary project={props.card.meta.project} names={props.card.meta.names} />
+      ) : null}
+      {props.card.meta?.kind === "missing_key" && props.card.meta.project && !closed ? (
+        <MissingKeys
+          project={props.card.meta.project}
+          names={props.card.meta.names ?? []}
+          disabled={busy}
+          onSent={async () => {
+            const goOn = props.card.options.find((option) => option.value === "key_sent");
+            if (goOn) await choose(goOn);
+          }}
+        />
       ) : null}
       {showSeparateOnboardingPreview && !editingOnboarding ? (
         <div

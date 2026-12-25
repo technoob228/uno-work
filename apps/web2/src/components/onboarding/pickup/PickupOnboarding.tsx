@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isElectron } from "../../../env";
 import { useUpdateSettings } from "../../../hooks/useSettings";
 import { selectSidebarThreadsAcrossEnvironments, useStore } from "../../../store";
+import { answersFor, EMPTY_DRAFT, type KeysDraft } from "../../../projectKeys/keysDraft";
 import { finishedBefore } from "../../../uno2/onboarding/pickup/pickupFinished";
 import {
   isLaterComputer,
@@ -103,6 +104,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
 
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const [keptProjects, setKeptProjects] = useState<ReadonlySet<string>>(new Set());
+  const [keysDraft, setKeysDraft] = useState<KeysDraft>(EMPTY_DRAFT);
   const [press, setPress] = useState<Press | null>(inFlight);
   const [going, setGoing] = useState(inFlight !== null);
   const [given, setGiven] = useState<ReadonlySet<string>>(new Set());
@@ -241,6 +243,10 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
           broken?.keptChats,
         ),
         keptProjects: stillKept(choice.projects, listed, broken?.keptProjects),
+        // Gone on with after a closed window: what they ticked at that press stands.
+        keys: choice.earlier
+          ? choice.earlier.keys
+          : { ...broken?.keys, ...answersFor(keysDraft, setup.keys) },
       }),
       ...(broken
         ? {
@@ -370,6 +376,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
           inCloud: project.inCloud,
         }))}
         onToggleProject={(key, on) => setKeptProjects((was) => toggled(was, key, !on))}
+        keys={{ projects: setup.keys, draft: keysDraft, onChange: setKeysDraft }}
         later={setup.reading.later.map((computer) => computer.name)}
         outdated={setup.reading.outdated}
         apps={setup.apps}

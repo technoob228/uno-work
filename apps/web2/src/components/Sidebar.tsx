@@ -3587,6 +3587,18 @@ export default function Sidebar() {
       try {
         const entry = await api.projectSync.setEnabled({ projectId: project.id, enabled });
         refreshProjectSync(project.environmentId, entry);
+        if (enabled && (entry.keysWaiting ?? 0) > 0) {
+          const waiting = entry.keysWaiting ?? 0;
+          toastManager.add({
+            type: "info",
+            title: waiting === 1 ? "Its key stays on the computer" : `Its ${waiting} keys stay on the computer`,
+            description: "Choose which of them go to your private Uno vault.",
+            actionProps: {
+              children: "Choose keys",
+              onClick: () => openProjectSettings(project),
+            },
+          });
+        }
         if (enabled && entry.state !== "synced" && entry.state !== "empty") {
           toastManager.add({
             type: entry.state === "conflict" ? "warning" : "error",
@@ -3604,7 +3616,7 @@ export default function Sidebar() {
         });
       }
     },
-    [refreshProjectSync, syncEntryOf],
+    [openProjectSettings, refreshProjectSync, syncEntryOf],
   );
 
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({

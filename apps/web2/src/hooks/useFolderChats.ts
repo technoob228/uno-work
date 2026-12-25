@@ -35,6 +35,7 @@ import {
 import { HOME_FOLDER_TITLE } from "../lib/homeFolder";
 import { findProjectByPath, inferProjectTitleFromPath } from "../lib/projectPaths";
 import { newCommandId, newProjectId } from "../lib/utils";
+import type { KeysAnswer } from "../projectKeys/keysDraft";
 import { pickUsableDefaultModelSelection } from "../providerModels";
 import { selectProjectsAcrossEnvironments, useStore } from "../store";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -88,6 +89,8 @@ export interface EnsureFolderProjectOptions {
   readonly defaultModelSelection?: ModelSelection | null;
   /** "Only on this computer": new projects sync by themselves unless it's said first. */
   readonly keepHere?: boolean;
+  /** Which keys of its `.env` may leave the computer, when the person was asked. */
+  readonly keys?: KeysAnswer | null;
 }
 
 /**
@@ -120,6 +123,10 @@ export async function ensureFolderProjectOn(
     // Before the project exists, so the daemon never sees it undecided. A computer
     // on an older Work refuses an id it doesn't know: the caller says it again after.
     await api.projectSync.setEnabled({ projectId, enabled: false }).catch(() => undefined);
+  }
+  if (options?.keys) {
+    // Said first as well: a project syncs by itself as soon as it is there.
+    await api.projectSync.keysChoose({ projectId, ...options.keys });
   }
   await api.orchestration.dispatchCommand({
     type: "project.create",

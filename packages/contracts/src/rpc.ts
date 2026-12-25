@@ -362,6 +362,11 @@ import {
 import {
   ProjectSecretRemoveInput,
   ProjectSecretSetInput,
+  ProjectEnvCopy,
+  ProjectKeysChooseInput,
+  ProjectKeysForgetInput,
+  ProjectKeysLook,
+  ProjectKeysLookInput,
   ProjectSecretsList,
   ProjectSyncAnswerInput,
   ProjectSyncConnectHostInput,
@@ -600,6 +605,10 @@ export const WS_METHODS = {
   projectSecretsList: "projectSecrets.list",
   projectSecretsSet: "projectSecrets.set",
   projectSecretsRemove: "projectSecrets.remove",
+  projectSecretsLook: "projectSecrets.look",
+  projectSecretsChoose: "projectSecrets.choose",
+  projectSecretsForget: "projectSecrets.forget",
+  projectSecretsEnvCopy: "projectSecrets.envCopy",
 
   // "Connect my computer" (myComputer/): the person's own computers
   myComputerStatus: "myComputer.status",
@@ -1196,6 +1205,30 @@ export const WsProjectSecretsSetRpc = Rpc.make(WS_METHODS.projectSecretsSet, {
 export const WsProjectSecretsRemoveRpc = Rpc.make(WS_METHODS.projectSecretsRemove, {
   payload: ProjectSecretRemoveInput,
   success: ProjectSecretsList,
+  error: ProjectSyncError,
+});
+
+export const WsProjectSecretsLookRpc = Rpc.make(WS_METHODS.projectSecretsLook, {
+  payload: ProjectKeysLookInput,
+  success: ProjectKeysLook,
+  error: ProjectSyncError,
+});
+
+export const WsProjectSecretsChooseRpc = Rpc.make(WS_METHODS.projectSecretsChoose, {
+  payload: ProjectKeysChooseInput,
+  success: ProjectSecretsList,
+  error: ProjectSyncError,
+});
+
+export const WsProjectSecretsForgetRpc = Rpc.make(WS_METHODS.projectSecretsForget, {
+  payload: ProjectKeysForgetInput,
+  success: ProjectSecretsList,
+  error: ProjectSyncError,
+});
+
+export const WsProjectSecretsEnvCopyRpc = Rpc.make(WS_METHODS.projectSecretsEnvCopy, {
+  payload: ProjectSyncProjectInput,
+  success: ProjectEnvCopy,
   error: ProjectSyncError,
 });
 
@@ -2898,6 +2931,17 @@ export const WsPullRequestsRpcGroup = RpcGroup.make(
   WsPullRequestsUnlinkRpc,
 );
 
+/** A project's keys, by name (projectSync.ts), apart from the main group for the same reason. */
+export const WsProjectKeysRpcGroup = RpcGroup.make(
+  WsProjectSecretsListRpc,
+  WsProjectSecretsSetRpc,
+  WsProjectSecretsRemoveRpc,
+  WsProjectSecretsLookRpc,
+  WsProjectSecretsChooseRpc,
+  WsProjectSecretsForgetRpc,
+  WsProjectSecretsEnvCopyRpc,
+);
+
 /** Live voice dictation streaming, apart from the main group to keep WsMainRpcGroup below TS recursion limits. */
 export const WsTranscriptionStreamRpcGroup = RpcGroup.make(
   WsUnoTranscribeStreamSessionRpc,
@@ -2943,9 +2987,6 @@ export const WsMainRpcGroup = RpcGroup.make(
   WsProjectSyncAnswerOldRpc,
   WsProjectSyncStartRepositoryRpc,
   WsProjectSyncConnectHostRpc,
-  WsProjectSecretsListRpc,
-  WsProjectSecretsSetRpc,
-  WsProjectSecretsRemoveRpc,
   WsWorkspaceGetStateRpc,
   WsWorkspaceRenameRpc,
   WsWorkspaceSyncMachinesRpc,
@@ -3157,6 +3198,7 @@ export const WsRpcGroup = WsMainRpcGroup.merge(
   WsTeamRpcGroup,
   WsComputersRpcGroup,
   WsPullRequestsRpcGroup,
+  WsProjectKeysRpcGroup,
   WsTranscriptionStreamRpcGroup,
 );
 

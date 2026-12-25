@@ -109,6 +109,9 @@ import {
 } from "../../navigation/newProjectStore";
 import { selectProjectsForEnvironment, useStore } from "../../store";
 import { NewChatComputerPicker } from "../chat/NewChatComputerPicker";
+import { answerFor, EMPTY_DRAFT, type KeysDraft, keysReading } from "../../projectKeys/keysDraft";
+import { useProjectKeys } from "../../projectKeys/useProjectKeys";
+import { KeysChoice } from "../projectKeys/KeysChoice";
 import { projectSyncQueryKey } from "../projectSync/useProjectSync";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -1291,6 +1294,15 @@ function FolderStep({ environmentId, home, onBack, onDone }: StepProps) {
     queryFn: () =>
       ensureEnvironmentApi(environmentId).filesystem.browse({ partialPath: `${current}/` }),
   });
+  // A folder in projects goes to the person's cloud by itself: its keys are asked about here.
+  const syncs = useProjectDestinations(environmentId).some((item) => item.kind === "uno");
+  const isProject = projectCwds.has(current);
+  const keys = useProjectKeys(
+    syncs && !atHome && !isProject
+      ? [{ key: current, title: folderDisplayName(current), environmentId, folder: current }]
+      : [],
+  );
+  const [draft, setDraft] = useState<KeysDraft>(EMPTY_DRAFT);
   const folders = (listing.data?.entries ?? []).filter(
     (entry: FilesystemBrowseEntry) =>
       entry.kind === "directory" &&
@@ -1304,7 +1316,8 @@ function FolderStep({ environmentId, home, onBack, onDone }: StepProps) {
     setError(null);
     try {
       const name = folderDisplayName(current);
-      await finish(await ensureFolderProject(current), name, current);
+      const answer = syncs && keys[0] ? answerFor(draft, keys[0]) : null;
+      await finish(await ensureFolderProject(current, undefined, { keys: answer }), name, current);
       onDone();
     } catch (cause) {
       setError(errorMessage(cause, "Couldn't make this folder a project."));
@@ -1389,11 +1402,15 @@ function FolderStep({ environmentId, home, onBack, onDone }: StepProps) {
           <LockIcon className="size-3" />
           Only folders inside your home folder. System folders are hidden.
         </p>
+        {/* Another folder, other keys: the list starts closed again. */}
+        <div key={current} className="text-xs text-muted-foreground">
+          <KeysChoice projects={keys} draft={draft} onChange={setDraft} disabled={busy} />
+        </div>
       </DialogPanel>
       <StepFooter
         error={error}
         busy={busy}
-        disabled={atHome || listing.isPending}
+        disabled={atHome || listing.isPending || keysReading(keys)}
         label={atHome ? "Open a folder first" : `Make “${folderDisplayName(current)}” a project`}
         icon={<FolderIcon />}
         hint={tildePath(current, home)}
@@ -1709,8 +1726,8 @@ function DestinationPicker(props: {
       </RadioGroup>
       {props.value.kind === "host" && !devMode ? (
         <p className="text-xs text-muted-foreground">
-          Saved versions go there by themselves. Keys from .env files go to your private Uno vault
-          instead.
+          Saved versions go there by themselves. Keys from .env files never do: the ones you choose
+          go to your private Uno vault.
         </p>
       ) : null}
     </fieldset>

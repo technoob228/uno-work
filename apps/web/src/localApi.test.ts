@@ -118,6 +118,10 @@ const rpcClientMock = {
     secretsList: vi.fn(),
     secretsSet: vi.fn(),
     secretsRemove: vi.fn(),
+    keysLook: vi.fn(),
+    keysChoose: vi.fn(),
+    keysForget: vi.fn(),
+    envCopy: vi.fn(),
   },
   filesystem: {
     browse: vi.fn(),

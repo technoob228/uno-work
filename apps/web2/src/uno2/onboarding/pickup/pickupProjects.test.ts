@@ -1,6 +1,7 @@
 import type { EnvironmentId, ProjectId, ProjectSyncSnapshot } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vitest";
 
+import type { KeysAnswer } from "../../../projectKeys/keysDraft";
 import type { PickupProject } from "./pickupPlan";
 import { keepOffCloud, syncPickupProjects } from "./pickupProjects";
 import { projectKey } from "./pickupProposal";
@@ -19,6 +20,7 @@ function world(status: Partial<ProjectSyncSnapshot> = {}, known = true) {
     status: vi.fn(async () => ({ projects: [], elsewhere: [], ...status }) as unknown as ProjectSyncSnapshot),
     setEnabled: vi.fn(async () => undefined),
     answerOld: vi.fn(async (_answer: { readonly turnOn: boolean }) => undefined),
+    keysChoose: vi.fn(async (_answer: KeysAnswer & { readonly projectId: ProjectId }) => undefined),
   };
   const deps = {
     findLocalProjectIdByPath: vi.fn((path: string) =>
@@ -27,16 +29,24 @@ function world(status: Partial<ProjectSyncSnapshot> = {}, known = true) {
     createLocalProject: vi.fn(async () => "id:created" as ProjectId),
     enableProjectSync: vi.fn(async (_id: ProjectId) => true as boolean | void),
   };
-  const at = (projects: readonly PickupProject[], kept: readonly PickupProject[] = []) => ({
+  const at = (
+    projects: readonly PickupProject[],
+    kept: readonly PickupProject[] = [],
+    keys: Readonly<Record<string, KeysAnswer>> = {},
+  ) => ({
     projects,
+    keys,
     kept: new Set(kept.map(projectKey)),
     deps,
     environmentOf: (id: string) => (id === "away" ? null : (`env-${id}` as EnvironmentId)),
     projectsKnown: () => known,
     syncApi: () => api,
   });
-  const go = (projects: readonly PickupProject[], kept?: readonly PickupProject[]) =>
-    syncPickupProjects(at(projects, kept));
+  const go = (
+    projects: readonly PickupProject[],
+    kept?: readonly PickupProject[],
+    keys?: Readonly<Record<string, KeysAnswer>>,
+  ) => syncPickupProjects(at(projects, kept, keys));
   return { api, deps, at, go };
 }
 
@@ -52,6 +62,32 @@ describe("the projects of the entry", () => {
       environmentId: "cloud",
     });
     expect(api.setEnabled).toHaveBeenCalledWith({ projectId: "id:/w/own", enabled: false });
+  });
+
+  it("the computer hears which keys go before a project starts; one that didn't hear it doesn't start", async () => {
+    const { api, deps, go } = world({
+      askAbout: [{ projectId: "id:/w/shop" as ProjectId, title: "shop" }],
+    });
+    const shop = project("shop");
+    const fresh = project("new");
+    const answer = { send: ["A"], keep: ["B"] };
+    const said: string[] = [];
+    api.keysChoose.mockImplementation(async ({ projectId }) => {
+      if (projectId === ("id:/w/shop" as ProjectId)) throw new Error("offline");
+      said.push(`keys ${projectId}`);
+    });
+    deps.enableProjectSync.mockImplementation(async (id) => {
+      said.push(`on ${id}`);
+    });
+    const end = await go([shop, fresh], [], {
+      [projectKey(shop)]: answer,
+      [projectKey(fresh)]: answer,
+    });
+    expect(said).toEqual(["keys id:created", "on id:created"]);
+    expect(api.keysChoose).toHaveBeenCalledWith({ projectId: "id:created", ...answer });
+    // Its own question isn't answered for it either: that would start it.
+    expect(api.answerOld).not.toHaveBeenCalled();
+    expect(end.stuck).toEqual(["shop"]);
   });
 
   it("one that can't start stays, and the others go", async () => {

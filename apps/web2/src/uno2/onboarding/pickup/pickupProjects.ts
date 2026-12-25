@@ -7,6 +7,7 @@
  */
 import type { EnvironmentId, ProjectId, ProjectSyncSnapshot } from "@t3tools/contracts";
 
+import type { KeysAnswer } from "../../../projectKeys/keysDraft";
 import type { OnboardingApplyDeps } from "../onboardingApply";
 import type { PickupProject } from "./pickupPlan";
 import { projectKey } from "./pickupProposal";
@@ -16,6 +17,8 @@ export interface SyncProjectsInput {
   readonly projects: readonly PickupProject[];
   /** `projectKey` of those the person keeps off the cloud. */
   readonly kept: ReadonlySet<string>;
+  /** Which keys go, by `projectKey`: told to the computer before its project starts. */
+  readonly keys: Readonly<Record<string, KeysAnswer>>;
   readonly deps: Required<
     Pick<OnboardingApplyDeps, "findLocalProjectIdByPath" | "createLocalProject" | "enableProjectSync">
   >;
@@ -30,6 +33,11 @@ export interface SyncProjectsInput {
           readonly enabled: boolean;
         }) => Promise<unknown>;
         readonly answerOld: (input: { readonly turnOn: boolean }) => Promise<unknown>;
+        readonly keysChoose: (input: {
+          readonly projectId: ProjectId;
+          readonly send: readonly string[];
+          readonly keep: readonly string[];
+        }) => Promise<unknown>;
       }
     | undefined;
 }
@@ -88,10 +96,27 @@ export async function syncPickupProjects(input: SyncProjectsInput): Promise<Sync
   const going = agreed.filter((project) => !deaf.has(project.computerId));
   const waiting = [...untold, ...agreed.filter((project) => deaf.has(project.computerId))];
 
+  // Before a project starts: its computer lets out only what it was told to.
+  const choose = async (project: PickupProject, projectId: ProjectId): Promise<void> => {
+    const answer = input.keys[projectKey(project)];
+    if (!answer) return;
+    const environmentId = input.environmentOf(project.computerId);
+    const api = environmentId ? input.syncApi(environmentId) : undefined;
+    if (!api) throw new Error("Its computer is away");
+    await within(TOLD_WAIT_MS, api.keysChoose({ projectId, ...answer }));
+  };
+  const untoldKeys = new Set<PickupProject>();
+  await Promise.all(
+    going.map(async (project) => {
+      const projectId = knownId(project);
+      if (projectId) await choose(project, projectId).catch(() => untoldKeys.add(project));
+    }),
+  );
+
   // A computer asks about its older projects ("Keep your projects on all your computers?").
   // When the entry has covered them all, its own yes starts them one after another, with no
   // window needed. The question about the too big ones stands.
-  const goingIds = new Set(going.map(knownId));
+  const goingIds = new Set(going.filter((project) => !untoldKeys.has(project)).map(knownId));
   const answered = new Set<string>();
   const environments = new Set(going.flatMap((one) => input.environmentOf(one.computerId) ?? []));
   await Promise.all(
@@ -115,6 +140,7 @@ export async function syncPickupProjects(input: SyncProjectsInput): Promise<Sync
       if (known && answered.has(known)) return;
       try {
         if (!input.environmentOf(project.computerId)) throw new Error("Its computer is away");
+        if (untoldKeys.has(project)) throw new Error("Its computer didn't take the keys' choice");
         const projectId =
           known ??
           (await deps.createLocalProject({
@@ -122,6 +148,7 @@ export async function syncPickupProjects(input: SyncProjectsInput): Promise<Sync
             title: project.title,
             environmentId: project.computerId,
           }));
+        if (projectId && !known) await choose(project, projectId);
         if (!projectId || (await deps.enableProjectSync(projectId)) === false) {
           throw new Error("Its computer didn't take it");
         }

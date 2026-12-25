@@ -4159,7 +4159,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "project_keys",
     group: "person",
     description:
-      "The keys (API keys, tokens) of this chat's project, by name — never values: which are in its .env here and which travel with the project in the Uno vault (a project On all my computers gets them in its .env on every computer by itself). load: true re-reads the vault's keys into .env now (after the person added one on another computer). Read values from .env; never print them. A missing key: request_secret.",
+      "The keys (API keys, tokens) of this chat's project, by name — never values: which are in its .env here and which travel with the project in the Uno vault (a project On all my computers gets them in its .env on every computer by itself). load: true re-reads the vault's keys into .env now (after the person added one on another computer). Read values from .env; never print them. A missing key: request_secret, by its exact name (if the person kept it on another computer, the card offers to send just that one).",
     inputSchema: {
       type: "object",
       properties: {

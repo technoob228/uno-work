@@ -7,18 +7,20 @@
  * @module projectSync/ProjectSettingsDialog
  */
 import {
-  PROJECT_KEYS_LINE,
   type EnvironmentId,
   type ProjectId,
-  type ProjectSecretsList,
   type ProjectSyncEntry,
 } from "@t3tools/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRoundIcon, RefreshCwIcon, TrashIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useDevMode } from "../../devMode";
 import { readEnvironmentApi } from "../../environmentApi";
+import { answerFor, EMPTY_DRAFT, type KeysDraft } from "../../projectKeys/keysDraft";
+import { useProjectKeys } from "../../projectKeys/useProjectKeys";
+import { KeysChoice } from "../projectKeys/KeysChoice";
+import { ProjectKeysSection, projectSecretsKey } from "../projectKeys/ProjectKeysSection";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -29,7 +31,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Input } from "../ui/input";
 import { ProjectChatSettings } from "../settings/ProjectChatSettings";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
@@ -94,7 +95,7 @@ function ProjectSettingsBody(props: { target: ProjectSettingsTarget; onClose: ()
     refetchInterval: (query) =>
       query.state.data?.projects.some((entry) => entry.state === "syncing") ? 1_500 : 15_000,
   });
-  const keysKey = ["projectSecrets", target.environmentId, target.projectId] as const;
+  const keysKey = projectSecretsKey(target.environmentId, target.projectId);
   const keys = useQuery({
     queryKey: keysKey,
     queryFn: () => api!.projectSync.secretsList({ projectId: target.projectId }),
@@ -102,14 +103,32 @@ function ProjectSettingsBody(props: { target: ProjectSettingsTarget; onClose: ()
     retry: false,
   });
   const [working, setWorking] = useState<string | null>(null);
-  const [keyName, setKeyName] = useState("");
-  const [keyValue, setKeyValue] = useState("");
+  const [draft, setDraft] = useState<KeysDraft>(EMPTY_DRAFT);
   const syncRefreshed = (next: ProjectSyncEntry) => refresh(target.environmentId, next);
 
   const entry: ProjectSyncEntry | null =
     status.data?.projects.find((item) => item.projectId === target.projectId) ?? null;
   const enabled = entry?.enabled ?? false;
   const available = status.data?.available ?? true;
+
+  // Off: which keys go is chosen here, before the switch sends anything.
+  const toSend = useProjectKeys(
+    status.data && !enabled && available
+      ? [
+          {
+            key: target.projectId,
+            title: target.name,
+            environmentId: target.environmentId,
+            projectId: target.projectId,
+          },
+        ]
+      : [],
+  );
+  const toggle = async (on: boolean) => {
+    const answer = on && toSend[0] ? answerFor(draft, toSend[0]) : null;
+    if (answer) await api!.projectSync.keysChoose({ projectId: target.projectId, ...answer });
+    return api!.projectSync.setEnabled({ projectId: target.projectId, enabled: on });
+  };
 
   const act = async (what: string, run: () => Promise<ProjectSyncEntry>) => {
     setWorking(what);
@@ -119,36 +138,6 @@ function ProjectSettingsBody(props: { target: ProjectSettingsTarget; onClose: ()
     } catch (error) {
       fail("Couldn't do that", error);
       refresh(target.environmentId);
-    } finally {
-      setWorking(null);
-    }
-  };
-
-  const setKeys = (list: ProjectSecretsList) => queryClient.setQueryData(keysKey, list);
-  const saveKey = async () => {
-    const name = keyName.trim();
-    if (!api || !name || !keyValue) return;
-    setWorking("key");
-    try {
-      setKeys(
-        await api.projectSync.secretsSet({ projectId: target.projectId, name, value: keyValue }),
-      );
-      setKeyName("");
-      setKeyValue("");
-    } catch (error) {
-      fail(`Couldn't save ${name}`, error);
-      void queryClient.invalidateQueries({ queryKey: keysKey });
-    } finally {
-      setWorking(null);
-    }
-  };
-  const removeKey = async (name: string) => {
-    if (!api) return;
-    setWorking(`remove:${name}`);
-    try {
-      setKeys(await api.projectSync.secretsRemove({ projectId: target.projectId, name }));
-    } catch (error) {
-      fail(`Couldn't remove ${name}`, error);
     } finally {
       setWorking(null);
     }
@@ -178,11 +167,15 @@ function ProjectSettingsBody(props: { target: ProjectSettingsTarget; onClose: ()
               data-testid="project-sync-switch"
               checked={enabled}
               disabled={!api || working !== null || (!available && !enabled)}
-              onCheckedChange={(checked) =>
-                void act("toggle", () =>
-                  api!.projectSync.setEnabled({ projectId: target.projectId, enabled: checked }),
-                )
-              }
+              onCheckedChange={(checked) => void act("toggle", () => toggle(checked))}
+            />
+          </div>
+          <div className="text-xs text-muted-foreground">
+            <KeysChoice
+              projects={toSend}
+              draft={draft}
+              onChange={setDraft}
+              disabled={working !== null}
             />
           </div>
           {!available && status.data?.unavailableReason ? (
@@ -282,84 +275,7 @@ function ProjectSettingsBody(props: { target: ProjectSettingsTarget; onClose: ()
           <ProjectTeamNeedsSync />
         )}
 
-        <section className="space-y-2" data-testid="project-keys">
-          <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <KeyRoundIcon className="size-4 text-muted-foreground" />
-            Keys
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {entry?.team
-              ? `${entry.team.owner} chooses which keys you get. They land in this project's .env on the computer. A key you add here stays here.`
-              : keys.data?.synced
-                ? PROJECT_KEYS_LINE
-                : "API keys and tokens of this project, in its .env on the computer. Turn on On all my computers and they travel with the project, never in its files."}
-          </p>
-          {keys.data?.vaultError ? (
-            <p className="text-xs text-amber-600">{keys.data.vaultError}</p>
-          ) : null}
-          <ul className="divide-y divide-border rounded-md border border-border">
-            {(keys.data?.secrets ?? []).length === 0 ? (
-              <li className="px-3 py-2 text-xs text-muted-foreground">No keys yet.</li>
-            ) : (
-              keys.data!.secrets.map((secret) => (
-                <li key={secret.name} className="flex items-center gap-2 px-3 py-1.5 text-xs">
-                  <code className="min-w-0 flex-1 truncate font-mono text-foreground">
-                    {secret.name}
-                  </code>
-                  <span className="shrink-0 text-muted-foreground">
-                    {secret.inVault
-                      ? entry?.team
-                        ? `from ${entry.team.owner}`
-                        : "all computers"
-                      : "the computer"}
-                  </span>
-                  {entry?.team && secret.inVault ? null : (
-                    <button
-                      type="button"
-                      aria-label={`Remove ${secret.name}`}
-                      disabled={working !== null}
-                      onClick={() => void removeKey(secret.name)}
-                      className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-                    >
-                      <TrashIcon className="size-3.5" />
-                    </button>
-                  )}
-                </li>
-              ))
-            )}
-          </ul>
-          <form
-            className="flex gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void saveKey();
-            }}
-          >
-            <Input
-              aria-label="Key name"
-              placeholder="OPENAI_API_KEY"
-              value={keyName}
-              onChange={(event) => setKeyName(event.target.value)}
-              className="w-44 font-mono"
-            />
-            <Input
-              aria-label="Key value"
-              type="password"
-              autoComplete="off"
-              placeholder="Value"
-              value={keyValue}
-              onChange={(event) => setKeyValue(event.target.value)}
-              className="min-w-0 flex-1"
-            />
-            <Button
-              type="submit"
-              size="sm"
-              disabled={!keyName.trim() || !keyValue || working !== null}
-            >
-              Save
-            </Button>
-          </form>
-        </section>
+        <ProjectKeysSection target={target} entry={entry} busy={working !== null} />
 
         <ProjectChatSettings target={target} />
       </DialogPanel>

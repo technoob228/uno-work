@@ -69,6 +69,7 @@ import {
   keysIn,
   processAlive,
   readConflict,
+  scanKey,
   treeWith,
   writeConflict,
 } from "./uno-sync-base.mjs";
@@ -668,9 +669,10 @@ async function keysLeaving(tip, gitDir, at) {
     .readFile(heldCache(gitDir), "utf8")
     .then((text) => JSON.parse(text))
     .catch(() => ({}));
-  if (Array.isArray(cache[tip])) return /** @type {string[]} */ (cache[tip]);
+  const key = scanKey(tip);
+  if (Array.isArray(cache[key])) return /** @type {string[]} */ (cache[key]);
   const held = await keysIn([tip, "--not", `--glob=${CLOUD_REFS}*`, "--remotes"], at);
-  const next = Object.fromEntries([...Object.entries(cache).slice(-49), [tip, held]]);
+  const next = Object.fromEntries([...Object.entries(cache).slice(-49), [key, held]]);
   await fsp.writeFile(heldCache(gitDir), JSON.stringify(next)).catch(() => undefined);
   return held;
 }
