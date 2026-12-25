@@ -12,7 +12,7 @@ import * as Path from "node:path";
 import type { AppUpdater } from "electron-updater";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { downloadBesideReadyUpdate, removeReplacementLeftovers } from "./updateReplacement.ts";
+import { removeReplacementLeftovers, replaceReadyUpdate } from "./updateReplacement.ts";
 
 const require = createRequire(import.meta.url);
 const requireFromUpdater = createRequire(require.resolve("electron-updater"));
@@ -46,6 +46,15 @@ class NodeHttpExecutor extends HttpExecutor {
     return Http.request(options, callback);
   }
   async download(url: URL, destination: string, options: any) {
+    if (diskFull) {
+      await FS.writeFile(destination, "half of the app");
+      throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+    }
+    if (deaf) {
+      const gate = deaf;
+      await new Promise<void>((resolve) => (gate.finish = resolve));
+      return FS.writeFile(destination, bytesOf(release.version));
+    }
     return options.cancellationToken.createPromise(
       (resolve: (path: string) => void, reject: (error: Error) => void, onCancel: unknown) => {
         const request = configureRequestOptions({
@@ -61,6 +70,10 @@ class NodeHttpExecutor extends HttpExecutor {
     );
   }
 }
+
+/** What a test makes of a download: the disk fills up, or a cancel changes nothing. */
+let diskFull = false;
+let deaf: { finish: () => void } | null = null;
 
 interface Release {
   readonly version: string;
@@ -80,6 +93,8 @@ let requested: string[];
 beforeEach(async () => {
   home = await FS.mkdtemp(Path.join(OS.tmpdir(), "uno-update-"));
   requested = [];
+  diskFull = false;
+  deaf = null;
   native = new NativeUpdater();
   require.cache[electronPath] = {
     id: electronPath,
@@ -91,7 +106,8 @@ beforeEach(async () => {
     const { pathname } = new URL(request.url!, "http://x");
     if (pathname.endsWith(".yml")) {
       const sha512 = createHash("sha512").update(bytesOf(release.version)).digest("base64");
-      const file = `Work-${release.version}.${pathname.includes("mac") ? "zip" : "exe"}`;
+      // One name for every version, as our releases have.
+      const file = `Uno-Work.${pathname.includes("mac") ? "zip" : "exe"}`;
       const size = bytesOf(release.version).length;
       return response.end(
         `version: ${release.version}\nfiles:\n  - url: ${file}\n    sha512: ${sha512}\n    size: ${size}\npath: ${file}\nsha512: ${sha512}\n`,
@@ -164,10 +180,7 @@ async function getReady(updater: AppUpdater, version: string) {
 async function replaceWith(updater: AppUpdater, next: Release) {
   release = next;
   const found = await updater.checkForUpdates();
-  return {
-    token: found!.cancellationToken!,
-    done: downloadBesideReadyUpdate(updater, next.version, found!.cancellationToken),
-  };
+  return replaceReadyUpdate(updater, next.version, found!.cancellationToken!);
 }
 
 /** What a restart installs. */
@@ -180,8 +193,20 @@ async function restart(updater: TestUpdater, platform: "darwin" | "win32"): Prom
   return native.installed!;
 }
 
-const cacheFiles = async () =>
-  (await FS.readdir(Path.join(home, "work-updater"), { recursive: true })).toSorted();
+/** The versions whose whole file lies in the updater's cache. */
+async function versionsOnDisk(): Promise<ReadonlyArray<string>> {
+  const cache = Path.join(home, "work-updater");
+  const found = new Set<string>();
+  for (const name of await FS.readdir(cache, { recursive: true })) {
+    const text = await FS.readFile(Path.join(cache, name), "utf8").catch(() => "");
+    const version = /^app (\S+) /.exec(text)?.[1];
+    if (version && text === bytesOf(version)) found.add(version);
+  }
+  return [...found].toSorted();
+}
+
+const nextFolders = async () =>
+  (await FS.readdir(Path.join(home, "work-updater"))).filter((name) => name.startsWith("next-"));
 
 describe.each(["darwin", "win32"] as const)("a newer version over a ready one, %s", (platform) => {
   it("shows why: the updater alone loses the ready one when the newer breaks off", async () => {
@@ -190,7 +215,7 @@ describe.each(["darwin", "win32"] as const)("a newer version over a ready one, %
     release = { version: "0.0.242", broken: true };
     await updater.checkForUpdates();
     await expect(updater.downloadUpdate()).rejects.toThrow();
-    expect((await cacheFiles()).filter((name) => name.includes("0.0.240"))).toEqual([]);
+    await expect(FS.readdir(Path.join(home, "work-updater", "pending"))).resolves.toEqual([]);
     updater.server?.close();
   });
 
@@ -212,7 +237,7 @@ describe.each(["darwin", "win32"] as const)("a newer version over a ready one, %
     await getReady(updater, "0.0.240");
     const { done } = await replaceWith(updater, { version: "0.0.242", broken: true });
     await expect(done).rejects.toThrow();
-    expect((await cacheFiles()).filter((name) => name.startsWith("next-"))).toEqual([]);
+    expect(await nextFolders()).toEqual([]);
     expect(await restart(updater, platform)).toBe(bytesOf("0.0.240"));
     await (
       await replaceWith(updater, { version: "0.0.242" })
@@ -221,13 +246,61 @@ describe.each(["darwin", "win32"] as const)("a newer version over a ready one, %
     updater.server?.close();
   });
 
+  it("installs the ready one after the disk got full", async () => {
+    const updater = await startApp(platform);
+    await getReady(updater, "0.0.240");
+    diskFull = true;
+    const { done } = await replaceWith(updater, { version: "0.0.242" });
+    await expect(done).rejects.toThrow("ENOSPC");
+    // The half that was written makes no trouble for the next try.
+    expect(await nextFolders()).toEqual([]);
+    expect(await restart(updater, platform)).toBe(bytesOf("0.0.240"));
+  });
+
   it("installs the ready one when the restart comes in the middle of the download", async () => {
     const updater = await startApp(platform);
     await getReady(updater, "0.0.240");
-    const { token, done } = await replaceWith(updater, { version: "0.0.242", stalled: true });
-    const outcome = expect(done).rejects.toThrow("cancelled");
-    await vi.waitFor(() => expect(requested.at(-1)).toContain("0.0.242"));
-    token.cancel();
+    const replacement = await replaceWith(updater, { version: "0.0.242", stalled: true });
+    const outcome = expect(replacement.done).rejects.toThrow("cancelled");
+    await vi.waitFor(() => expect(requested).toHaveLength(2));
+    const asked = Date.now();
+    await replacement.stop();
+    expect(Date.now() - asked).toBeLessThan(1_000);
+    await outcome;
+    expect(await restart(updater, platform)).toBe(bytesOf("0.0.240"));
+  });
+
+  it("doesn't let a download that ignores the cancel hold the restart", async () => {
+    const updater = await startApp(platform);
+    await getReady(updater, "0.0.240");
+    const downloaded = vi.fn();
+    const failed = vi.fn();
+    updater.on("update-downloaded", downloaded);
+    updater.on("error", failed);
+    deaf = { finish: () => undefined };
+    const gate = deaf;
+    const replacement = await replaceWith(updater, { version: "0.0.242" });
+    const outcome = expect(replacement.done).rejects.toThrow("cancelled");
+    await vi.waitFor(() => expect(updater.downloadedUpdateHelper.cacheDir).toContain("next-"));
+    const asked = Date.now();
+    await replacement.stop(100);
+    expect(Date.now() - asked).toBeLessThan(1_000);
+    expect(await restart(updater, platform)).toBe(bytesOf("0.0.240"));
+    // It comes after all: too late to become the update or to spoil the restart.
+    gate.finish();
+    await outcome;
+    expect(downloaded).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+    expect(await nextFolders()).toEqual([]);
+    expect(await versionsOnDisk()).toEqual(["0.0.240"]);
+  });
+
+  it("stops at once when nothing has begun", async () => {
+    const updater = await startApp(platform);
+    await getReady(updater, "0.0.240");
+    const replacement = await replaceWith(updater, { version: "0.0.242" });
+    const outcome = expect(replacement.done).rejects.toThrow("cancelled");
+    await replacement.stop();
     await outcome;
     expect(await restart(updater, platform)).toBe(bytesOf("0.0.240"));
   });
@@ -241,8 +314,7 @@ describe.each(["darwin", "win32"] as const)("a newer version over a ready one, %
     await (
       await replaceWith(updater, { version: "0.0.242" })
     ).done;
-    const files = await cacheFiles();
-    expect(files.filter((name) => /0\.0\.24[01]/.test(name))).toEqual([]);
+    expect(await versionsOnDisk()).toEqual(["0.0.242"]);
     expect(await restart(updater, platform)).toBe(bytesOf("0.0.242"));
   });
 
@@ -252,15 +324,34 @@ describe.each(["darwin", "win32"] as const)("a newer version over a ready one, %
     await (
       await replaceWith(before, { version: "0.0.242" })
     ).done;
-    before.removeAllListeners();
+    before.server?.close();
     const downloads = requested.length;
 
     const updater = await startApp(platform);
     await removeReplacementLeftovers(updater);
-    expect((await cacheFiles()).filter((name) => name.startsWith("next-"))).toEqual([]);
+    expect(await nextFolders()).toEqual([]);
     await getReady(updater, "0.0.242");
     expect(requested.length).toBe(downloads);
     expect(await restart(updater, platform)).toBe(bytesOf("0.0.242"));
+  });
+
+  it("finds both whole after the app was killed in the middle of the download", async () => {
+    const killed = await startApp(platform);
+    await getReady(killed, "0.0.240");
+    const { done } = await replaceWith(killed, { version: "0.0.242", stalled: true });
+    done.catch(() => undefined);
+    await vi.waitFor(() => expect(requested).toHaveLength(2));
+
+    const updater = await startApp(platform);
+    await removeReplacementLeftovers(updater);
+    expect(await versionsOnDisk()).toEqual(["0.0.240"]);
+    // The ready one is still good...
+    await getReady(updater, "0.0.240");
+    expect(requested).toHaveLength(2);
+    // ...and the newer comes from the start.
+    await getReady(updater, "0.0.242");
+    expect(await restart(updater, platform)).toBe(bytesOf("0.0.242"));
+    killed.server?.close();
   });
 });
 

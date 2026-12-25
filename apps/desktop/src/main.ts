@@ -43,7 +43,7 @@ import type {
   DesktopUpdateState,
   BrowserClearDataInput,
 } from "@t3tools/contracts";
-import { autoUpdater, type UpdateCheckResult } from "electron-updater";
+import { autoUpdater } from "electron-updater";
 
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { RotatingFileSink } from "@t3tools/shared/logging";
@@ -132,7 +132,12 @@ import {
   type InstallProgressEvent,
   type UnoCodeInstallErrorCode,
 } from "./unoCodeInstaller.ts";
-import { downloadBesideReadyUpdate, removeReplacementLeftovers } from "./updateReplacement.ts";
+import {
+  removeReplacementLeftovers,
+  replaceReadyUpdate,
+  type UpdateCancellationToken,
+  type UpdateReplacement,
+} from "./updateReplacement.ts";
 import { getAutoUpdateDisabledReason, shouldBroadcastDownloadProgress } from "./updateState.ts";
 import { doesVersionMatchDesktopUpdateChannel } from "./updateChannels.ts";
 import { ServerListeningDetector } from "./serverListeningDetector.ts";
@@ -1432,8 +1437,7 @@ let updateCheckInFlight = false;
 let updateDownloadInFlight = false;
 let updateInstallInFlight = false;
 /** A newer version downloading while an older one waits for a restart (updateReplacement.ts). */
-let updateReplacement: { readonly cancel: () => void; readonly settled: Promise<void> } | null =
-  null;
+let updateReplacement: UpdateReplacement | null = null;
 let updaterConfigured = false;
 let updateState: DesktopUpdateState = initialUpdateState();
 
@@ -2196,10 +2200,11 @@ async function checkForUpdates(reason: string): Promise<boolean> {
     const found = await autoUpdater.checkForUpdates();
     if (
       found?.isUpdateAvailable &&
+      found.cancellationToken &&
       !isQuitting &&
       shouldReplaceReadyUpdate(updateState, found.updateInfo.version)
     ) {
-      startUpdateReplacement(found);
+      startUpdateReplacement(found.updateInfo.version, found.cancellationToken);
     }
     return true;
   } catch (error: unknown) {
@@ -2219,13 +2224,14 @@ async function checkForUpdates(reason: string): Promise<boolean> {
  * without a word. The ready one stays installable until the newer is whole;
  * then the restart installs that ("update-downloaded" changes the version).
  */
-function startUpdateReplacement(found: UpdateCheckResult): void {
-  const { version } = found.updateInfo;
+function startUpdateReplacement(version: string, token: UpdateCancellationToken): void {
   updateDownloadInFlight = true;
   console.info(
     `[desktop-updater] Downloading ${version} in place of ${updateState.downloadedVersion}, which is ready.`,
   );
-  const settled = downloadBesideReadyUpdate(autoUpdater, version, found.cancellationToken)
+  const replacement = replaceReadyUpdate(autoUpdater, version, token);
+  updateReplacement = replacement;
+  void replacement.done
     .catch((error: unknown) => {
       console.error(
         `[desktop-updater] ${version} was not downloaded, ${updateState.downloadedVersion} stays ready: ${formatErrorMessage(error)}`,
@@ -2233,15 +2239,14 @@ function startUpdateReplacement(found: UpdateCheckResult): void {
     })
     .finally(() => {
       updateDownloadInFlight = false;
-      updateReplacement = null;
+      if (updateReplacement === replacement) updateReplacement = null;
     });
-  updateReplacement = { cancel: () => found.cancellationToken?.cancel(), settled };
 }
 
-/** Before a restart or a change of track: the updater must be back on the ready update. */
+/** Before a restart or a change of track; takes STOP_LIMIT_MS at most. */
 async function stopUpdateReplacement(): Promise<void> {
-  updateReplacement?.cancel();
-  await updateReplacement?.settled;
+  await updateReplacement?.stop();
+  updateReplacement = null;
 }
 
 async function downloadAvailableUpdate(): Promise<{
