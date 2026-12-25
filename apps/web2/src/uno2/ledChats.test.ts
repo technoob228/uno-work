@@ -254,11 +254,26 @@ describe("words on the work of a chat", () => {
     await expect(said).rejects.toBeInstanceOf(PlainWordsError);
   });
 
-  it("a stop, a button of the chat's question and any other task go as before", async () => {
+  it("a button under the chat's question is its words, said to that question", async () => {
+    const s = service(running);
+    const client = await knowing(s);
+    await client.steerTask("shop", "t1", { text: "shop@@card_4" });
+    expect(s.posts().map((call) => call.body)).toEqual([
+      { tell: { task_id: "t1", text: "shop@", question_id: "card_4" } },
+    ]);
+    const older = service(running, { "POST /v1/bots/shop/handover-import": { ok: true } });
+    await (await knowing(older)).steerTask("shop", "t1", { text: "shop@@card_4" });
+    expect(older.posts().at(-1)).toMatchObject({
+      path: "/v1/bots/shop/tasks/t1/steer",
+      body: { text: "shop@@card_4" },
+    });
+  });
+
+  it("a stop, a button about the chat itself and any other task go as before", async () => {
     const s = service(running);
     const client = await knowing(s);
     await client.steerTask("shop", "t1", { text: "", cancel: true });
-    await client.steerTask("shop", "t1", { text: "Почта@card_4", question_id: "card_4" });
+    await client.steerTask("shop", "t1", { text: "release_attached_thread@card_4" });
     await client.steerTask("shop", "t2", { text: "Короче" });
     expect(s.posts().map((call) => call.path)).toEqual([
       "/v1/bots/shop/tasks/t1/steer",

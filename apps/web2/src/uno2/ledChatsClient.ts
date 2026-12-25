@@ -15,6 +15,7 @@ import {
   type LedChats,
   questionOfPress,
 } from "./ledChats";
+import { bareAnswer } from "./questionNumber";
 import type { BotTask, SendBotMessageInput, SendBotMessageResponse } from "./types";
 
 export type AnswerChatRequest = (request: ChatRequest, decision: ChatDecision) => Promise<void>;
@@ -27,6 +28,9 @@ const onItsComputer: AnswerChatRequest = async (request, decision) =>
 const HEARD_EVERY_MS = 400;
 const HEARD_TRIES = 8;
 const sleep = (ms: number) => new Promise<void>((done) => void setTimeout(done, ms));
+
+/** Buttons that are about the chat and answer nothing in it: the service has a way for them. */
+const ABOUT_THE_CHAT = /^(?:open_thread_for|release_attached_thread)/;
 
 const AGAIN = /^\/v1\/bots\/([^/]+)\/tasks\/([^/]+)\/(?:retry|reject)$/;
 
@@ -125,13 +129,16 @@ export function withLedChats(
     async steerTask(botId, taskId, input) {
       const decision = input.cancel ? null : chatDecision(input.text);
       if (decision) return press(botId, taskId, decision, questionOfPress(input.text));
-      const text = input.text.trim();
-      // A button under the chat's question has its own way in the service.
-      if (input.cancel || !text || !chats.leads(taskId) || questionOfPress(text)) {
+      const text = bareAnswer(input.text);
+      if (input.cancel || !text || !chats.leads(taskId) || ABOUT_THE_CHAT.test(text)) {
         return client.steerTask(botId, taskId, input);
       }
-      const told = await tell(botId, taskId, { text, question_id: input.question_id });
-      if (!told) await client.sendMessage(botId, { text });
+      const button = questionOfPress(input.text);
+      const told = await tell(botId, taskId, { text, question_id: button ?? input.question_id });
+      if (!told) {
+        if (button) return client.steerTask(botId, taskId, input);
+        await client.sendMessage(botId, { text });
+      }
       return (await client.getTask(botId, taskId)).task;
     },
     async sendMessage(botId, input, options) {
