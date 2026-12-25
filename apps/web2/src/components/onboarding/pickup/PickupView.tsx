@@ -361,12 +361,12 @@ function CloudTerms(props: PickupViewProps) {
   const cloud = cloudLine(projects.filter((project) => project.on).length);
   return (
     <div
-      className="flex max-w-lg flex-col items-center gap-3 text-center text-[0.8125rem] leading-relaxed text-pretty text-muted-foreground"
+      className="flex w-full max-w-lg flex-col items-center gap-3 text-center text-[0.8125rem] leading-relaxed text-pretty text-muted-foreground"
       data-testid="pickup-fine-print"
     >
       {choosing && !props.going ? (
         <div
-          className="flex max-h-[30vh] flex-wrap justify-center gap-1.5 overflow-y-auto"
+          className="flex max-h-[30vh] w-full flex-wrap justify-center gap-1.5 overflow-y-auto"
           data-testid="pickup-projects"
         >
           {projects.map((project) => (
