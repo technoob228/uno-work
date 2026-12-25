@@ -68,7 +68,7 @@ import {
   type PickupProject,
   planPickup,
 } from "../../../uno2/onboarding/pickup/pickupPlan";
-import { syncPickupProjects } from "../../../uno2/onboarding/pickup/pickupProjects";
+import { keepOffCloud, syncPickupProjects } from "../../../uno2/onboarding/pickup/pickupProjects";
 import {
   MORNING,
   pickupProposal,
@@ -275,6 +275,9 @@ export function usePickupSetup(input: {
       );
       // The entry has just said what goes to the cloud: nothing asks or tells it again.
       if (projects.size > 0) projectsAgreed();
+      if (job.keptProjects.length > 0) {
+        void keepOff([...projects.values()], new Set(job.keptProjects), at);
+      }
 
       const started = startPickup({
         job: { ...job, projects: [...projects.values()] },
@@ -402,12 +405,8 @@ function tellStayed(count: number): void {
   });
 }
 
-/** The agreed projects go to the cloud behind the bot's chat. */
-async function syncProjects(
-  projects: readonly PickupProject[],
-  kept: ReadonlySet<string>,
-  at: AtPress,
-): Promise<void> {
+/** The computers of the projects, as they are at this moment. */
+function projectsAt(projects: readonly PickupProject[], kept: ReadonlySet<string>, at: AtPress) {
   const environments = buildComputerEnvironmentMap(at.all);
   const sync = createOnboardingProjectSyncDeps({
     storeProjects: at.storeProjects,
@@ -417,18 +416,48 @@ async function syncProjects(
     createProjectId: newProjectId,
     createCommandId: newCommandId,
   });
-  const stuck = await syncPickupProjects({
+  return {
     projects,
     kept,
     deps: sync as Required<typeof sync>,
-    environmentOf: (computerId) => environments.get(computerId) ?? null,
-    syncApi: (environmentId) => readEnvironmentApi(environmentId)?.projectSync,
-  }).catch(() => []);
-  if (stuck.length === 0) return;
+    environmentOf: (computerId: string) => environments.get(computerId) ?? null,
+    syncApi: (environmentId: EnvironmentId) => readEnvironmentApi(environmentId)?.projectSync,
+  };
+}
+
+/** The agreed projects go to the cloud behind the bot's chat. */
+async function syncProjects(
+  projects: readonly PickupProject[],
+  kept: ReadonlySet<string>,
+  at: AtPress,
+): Promise<readonly PickupProject[]> {
+  const { stuck, untold } = await syncPickupProjects(projectsAt(projects, kept, at));
+  if (stuck.length === 0) return untold;
   toastManager.add({
     type: "info",
     title: `${joinNames(stuck)} ${stuck.length === 1 ? "stays" : "stay"} on your computer for now`,
     description: "The copy to the cloud didn’t start. Turn it on later on the project’s page.",
+  });
+  return untold;
+}
+
+/**
+ * The first thing a press does: projects sync by themselves, and one the person
+ * took out must not leave while the chats are handed over. What a computer
+ * doesn't take now is told to it again behind the chats, until it does.
+ */
+async function keepOff(
+  projects: readonly PickupProject[],
+  kept: ReadonlySet<string>,
+  at: AtPress,
+): Promise<void> {
+  const untold = await keepOffCloud(projectsAt(projects, kept, at));
+  if (untold.length === 0) return;
+  toastManager.add({
+    type: "warning",
+    title: `${joinNames(untold.map((project) => project.title))}: the computer isn’t answering`,
+    description:
+      "It doesn’t know yet that this stays off the cloud. Keep Uno Work open: it is told as soon as it’s back.",
   });
 }
 

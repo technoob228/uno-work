@@ -12,8 +12,14 @@ import {
   savePickupJob,
   updatePickupJob,
 } from "./pickupJob";
-import type { LiveChat, PickupBot, PickupPlan } from "./pickupPlan";
-import { pickupLanguage, pickupProposal, pickupQuiz, projectsToSync } from "./pickupProposal";
+import type { LiveChat, PickupBot, PickupPlan, PickupProject } from "./pickupPlan";
+import {
+  pickupLanguage,
+  pickupProposal,
+  pickupQuiz,
+  projectKey,
+  projectsToSync,
+} from "./pickupProposal";
 import { handOver, type HandOverResult, type PickupWords } from "./pickupRun";
 import {
   finishRest,
@@ -174,7 +180,9 @@ describe("one press", () => {
   it("what goes on behind the chats is kept until it is over", async () => {
     const updates: PickupJob[] = [];
     let sent: () => void = () => undefined;
-    const syncProjects = vi.fn(() => new Promise<void>((resolve) => (sent = resolve)));
+    const syncProjects = vi.fn(
+      () => new Promise<readonly PickupProject[]>((resolve) => (sent = () => resolve([]))),
+    );
     const bringSetup = vi.fn(async () => {
       throw new Error("The model is busy");
     });
@@ -202,7 +210,7 @@ describe("one press", () => {
 
   it("the window was closed behind the chats: only what is left is done", async () => {
     const updates: PickupJob[] = [];
-    const syncProjects = vi.fn(async () => undefined);
+    const syncProjects = vi.fn(async () => []);
     const bringSetup = vi.fn(async () => undefined);
     await finishRest(
       { ...JOB, handed: true, projects: PLAN.projects },
@@ -211,6 +219,20 @@ describe("one press", () => {
     expect(syncProjects).toHaveBeenCalledTimes(1);
     expect(bringSetup).not.toHaveBeenCalled();
     expect(updates).toEqual([expect.objectContaining({ projects: undefined })]);
+  });
+
+  it("a project that stays on its computer is left to be told again, whatever goes wrong", async () => {
+    const [shop, own] = [PLAN.projects[0]!, { ...PLAN.projects[0]!, slug: "own", path: "/w/own" }];
+    const job = { ...JOB, handed: true, projects: [shop, own], keptProjects: [projectKey(own)] };
+    const left = async (syncProjects: () => Promise<readonly PickupProject[]>) => {
+      const updates: PickupJob[] = [];
+      const bringSetup = async () => undefined;
+      await finishRest(job, { syncProjects, bringSetup, update: (one) => updates.push(one) });
+      return updates.at(-1)!.projects;
+    };
+    await expect(left(async () => [own])).resolves.toEqual([own]);
+    await expect(left(async () => Promise.reject(new Error("offline")))).resolves.toEqual([own]);
+    await expect(left(async () => [])).resolves.toBeUndefined();
   });
 
   it("no bots, no press: the screen hears why", async () => {

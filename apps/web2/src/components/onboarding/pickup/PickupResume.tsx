@@ -96,11 +96,14 @@ async function oneAtATime(work: () => Promise<void>): Promise<void> {
 async function finish(setup: PickupSetup): Promise<void> {
   const broken = readPickupJob(setup.account);
   if (broken?.untold) await sayWhatWasLeft(broken);
-  const job = readPickupJob(setup.account);
   const { plan, reading } = setup;
-  if (job === null || plan === null) return;
-  // Every chat has its bot: first what was left behind them.
-  if (job.handed && hasRest(job)) return setup.finishRest(job);
+  const before = readPickupJob(setup.account);
+  if (before === null || plan === null) return;
+  // Every chat has its bot: first what was left behind them. A computer that is still away
+  // with a project that stays on it doesn't hold up the chats of the others.
+  if (before.handed && hasRest(before)) await setup.finishRest(before);
+  const job = readPickupJob(setup.account);
+  if (job === null) return;
 
   const back = reading.readings.flatMap(({ computer }) =>
     job.later.some((one) => isLaterComputer(one, computer)) ? [computer] : [],

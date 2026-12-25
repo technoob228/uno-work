@@ -217,6 +217,32 @@ describe("project sync on two computers", { timeout: 120_000 }, () => {
     expect(cloudBytes).not.toContain("123:abc");
   });
 
+  it("turned off while its first copy is on the way: its keys stay here", async () => {
+    const { vault, projects } = memoryVault();
+    let off: () => Promise<unknown> = async () => undefined;
+    const laptop = computer("laptop", vault, {
+      engine: (engine) => ({
+        ...engine,
+        syncProject: async (...args) => {
+          const result = await engine.syncProject(...args);
+          await off();
+          return result;
+        },
+      }),
+    });
+    const { id, dir } = laptop.addProject("own");
+    fs.writeFileSync(path.join(dir, "plan.md"), "plan\n");
+    fs.writeFileSync(path.join(dir, ".env"), "OPENAI_API_KEY=sk-1\n");
+    off = () => laptop.core.setEnabled(id, false);
+    await laptop.core.setEnabled(id, true);
+    expect(await laptop.core.entry(id)).toMatchObject({ enabled: false, state: "off" });
+    expect([...(projects.get("own")?.keys() ?? [])]).toEqual([]);
+    // Turned on again it takes them along, as ever.
+    off = async () => undefined;
+    await laptop.core.setEnabled(id, true);
+    expect([...(projects.get("own")?.keys() ?? [])]).toEqual(["OPENAI_API_KEY"]);
+  });
+
   it("a key the agent asked for (request_secret) travels when its folder is a synced project", async () => {
     const { vault, projects } = memoryVault();
     const laptop = computer("laptop", vault);

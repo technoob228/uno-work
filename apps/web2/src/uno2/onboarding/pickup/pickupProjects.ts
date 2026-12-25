@@ -10,6 +10,7 @@ import type { EnvironmentId, ProjectId, ProjectSyncSnapshot } from "@t3tools/con
 import type { OnboardingApplyDeps } from "../onboardingApply";
 import type { PickupProject } from "./pickupPlan";
 import { projectKey } from "./pickupProposal";
+import { within } from "./pickupRun";
 
 export interface SyncProjectsInput {
   readonly projects: readonly PickupProject[];
@@ -31,26 +32,53 @@ export interface SyncProjectsInput {
     | undefined;
 }
 
-/** Titles of the projects that didn't start: they stay on their computer for now. */
-export async function syncPickupProjects(input: SyncProjectsInput): Promise<readonly string[]> {
+/** A computer that takes the word this long is away. */
+const TOLD_WAIT_MS = 10_000;
+
+/**
+ * Projects sync by themselves, with their keys: one that stays on its computer
+ * has to be told so. Those whose computer didn't take it yet come back, to be
+ * told again: until then the computer may send them.
+ */
+export async function keepOffCloud(
+  input: Pick<SyncProjectsInput, "projects" | "kept" | "environmentOf" | "syncApi"> & {
+    readonly deps: Pick<SyncProjectsInput["deps"], "findLocalProjectIdByPath">;
+  },
+): Promise<readonly PickupProject[]> {
+  const told = await Promise.all(
+    input.projects
+      .filter((project) => input.kept.has(projectKey(project)))
+      .map(async (project) => {
+        const environmentId = input.environmentOf(project.computerId);
+        const api = environmentId ? input.syncApi(environmentId) : undefined;
+        if (!api) return project;
+        // Not a project of Uno Work there: nothing sends it.
+        const projectId = input.deps.findLocalProjectIdByPath(project.path, project.computerId);
+        if (!projectId) return null;
+        return within(TOLD_WAIT_MS, api.setEnabled({ projectId, enabled: false })).then(
+          () => null,
+          () => project,
+        );
+      }),
+  );
+  return told.filter((project) => project !== null);
+}
+
+export interface SyncedProjects {
+  /** Titles of those that didn't start: they stay on their computer for now. */
+  readonly stuck: readonly string[];
+  /** Kept off the cloud by the person, and their computer doesn't know it yet. */
+  readonly untold: readonly PickupProject[];
+}
+
+export async function syncPickupProjects(input: SyncProjectsInput): Promise<SyncedProjects> {
   const { deps } = input;
   const knownId = (project: PickupProject) =>
     deps.findLocalProjectIdByPath(project.path, project.computerId);
-  const kept = input.projects.filter((project) => input.kept.has(projectKey(project)));
   const going = input.projects.filter((project) => !input.kept.has(projectKey(project)));
 
-  // Projects sync by themselves: one that stays has to be told so, before anything goes.
-  await Promise.all(
-    kept.map(async (project) => {
-      const environmentId = input.environmentOf(project.computerId);
-      const projectId = knownId(project);
-      if (!environmentId || !projectId) return;
-      await input
-        .syncApi(environmentId)
-        ?.setEnabled({ projectId, enabled: false })
-        .catch(() => undefined);
-    }),
-  );
+  // Before anything goes.
+  const untold = await keepOffCloud(input);
 
   // A computer asks about its older projects ("Keep your projects on all your computers?").
   // When the entry has covered them all, its own yes starts them one after another, with no
@@ -94,5 +122,5 @@ export async function syncPickupProjects(input: SyncProjectsInput): Promise<read
       }
     }),
   );
-  return stuck;
+  return { stuck, untold };
 }

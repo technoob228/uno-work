@@ -12,6 +12,7 @@
 import type { ApplyOnboardingProposalResult } from "../onboardingApply";
 import { isLaterComputer, type LaterComputer, type NewBots, type PickupJob } from "./pickupJob";
 import type { LiveChat, PickupBot, PickupPlan, PickupProject } from "./pickupPlan";
+import { projectKey } from "./pickupProposal";
 import {
   type GivenChat,
   type GivingBot,
@@ -24,7 +25,10 @@ type Made = Pick<ApplyOnboardingProposalResult, "mainBotId" | "botIdByTempId">;
 
 /** What nobody waits for. */
 export interface RestDeps {
-  readonly syncProjects: (projects: readonly PickupProject[]) => Promise<unknown>;
+  /** Gives back those that have to be tried again: a computer that doesn't know yet what stays on it. */
+  readonly syncProjects: (
+    projects: readonly PickupProject[],
+  ) => Promise<readonly PickupProject[]>;
   /** The person's own rules, skills and memory go to the bots just made. */
   readonly bringSetup: (bots: NewBots) => Promise<unknown>;
   readonly update: (job: PickupJob) => void;
@@ -33,17 +37,30 @@ export interface RestDeps {
 /** A computer that hangs doesn't hold the rest for ever. */
 const REST_WAIT_MS = 300_000;
 
-/** Each part is tried once and then it's over: only a window closed meanwhile leaves it for later. */
+/**
+ * Each part is tried once and then it's over: only a window closed meanwhile leaves it for later,
+ * and a project that must not leave its computer, until that computer has heard so.
+ */
 export async function finishRest(job: PickupJob, deps: RestDeps): Promise<void> {
   let left = job;
-  const part = async (key: "projects" | "setup", work: Promise<unknown>): Promise<void> => {
-    await within(REST_WAIT_MS, work).catch(() => undefined);
-    left = { ...left, [key]: undefined };
+  const over = (done: Partial<PickupJob>) => {
+    left = { ...left, ...done };
     deps.update(left);
   };
+  const kept = new Set(job.keptProjects);
+  const projects = async (all: readonly PickupProject[]): Promise<void> => {
+    const again = await within(REST_WAIT_MS, deps.syncProjects(all)).catch(() =>
+      all.filter((project) => kept.has(projectKey(project))),
+    );
+    over({ projects: again.length > 0 ? again : undefined });
+  };
+  const setup = async (bots: NewBots): Promise<void> => {
+    await within(REST_WAIT_MS, deps.bringSetup(bots)).catch(() => undefined);
+    over({ setup: undefined });
+  };
   await Promise.all([
-    ...(job.projects?.length ? [part("projects", deps.syncProjects(job.projects))] : []),
-    ...(job.setup ? [part("setup", deps.bringSetup(job.setup))] : []),
+    ...(job.projects?.length ? [projects(job.projects)] : []),
+    ...(job.setup ? [setup(job.setup)] : []),
   ]);
 }
 
