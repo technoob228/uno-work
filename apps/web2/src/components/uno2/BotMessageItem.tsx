@@ -42,7 +42,7 @@ export function formatMessageFootnote(msg: BotMessage): string {
 }
 
 /**
- * Where an answer came from when it was not the chosen plan (Misha 15.12):
+ * Where an answer came from when it was not the chosen plan:
  * "Answered by Uno AI · your plan is resting until 14:20". Null — nothing to say.
  */
 export function messageFallbackLine(msg: Pick<BotMessage, "route">): string | null {

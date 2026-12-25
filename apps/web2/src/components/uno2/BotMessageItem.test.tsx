@@ -70,6 +70,34 @@ describe("an answer the service has added its lines to", () => {
   });
 });
 
+describe("a summary of tasks in one message", () => {
+  const digest = {
+    items: [
+      { task_id: "a", title: "Price page", state: "done", line: "12 loaves" },
+      { task_id: "b", title: "Letter", state: "failed", line: "The list did not open" },
+    ],
+  };
+  const text =
+    "One is ready.\n\n- **Done:** Price page. 12 loaves\n- **Failed:** Letter\n\nTry again?";
+
+  it("is rows that open their tasks, and the words round them stay", () => {
+    const taskById = new Map([["a", { id: "a" }]]);
+    const html = seen(draw(text, { digest }, { taskById }));
+    expect(html).toContain('data-testid="bot-digest-a"');
+    // A task the panel does not have is only read.
+    expect(html).not.toContain('data-testid="bot-digest-b"');
+    for (const words of ["One is ready.", "Try again?", "Price page", "The list did not open"]) {
+      expect(count(html, words)).toBe(1);
+    }
+  });
+
+  it("without them it is the text as it came", () => {
+    const html = seen(draw(text));
+    expect(html).not.toContain("bot-digest");
+    expect(count(html, "<li>")).toBe(2);
+  });
+});
+
 describe("the bot's own words", () => {
   it("keep their line breaks", () => {
     expect(count(draw("Сегодня:\nшесть заказов\nвсе оплачены"), "<br/>")).toBe(2);
