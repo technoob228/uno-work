@@ -69,6 +69,7 @@ export const BOT_HANDED_MAX_TEXT_CHARS = 32_000;
 export const BOT_EVENT_LAST_ASSISTANT_MAX_CHARS = 4_000;
 export const BOT_EVENT_SUMMARY_MAX_CHARS = 600;
 export const BOT_EVENT_ERROR_MAX_CHARS = 1_000;
+export const BOT_EVENT_REQUEST_MAX_CHARS = 4_000;
 export const BOT_EVENT_TIMEOUT_MS = 10_000;
 export const BOT_PULL_EVERY_MS = 3_000;
 export const BOT_PULL_PAUSED_EVERY_MS = 15_000;
@@ -304,7 +305,8 @@ export function extractPendingApprovalRequest(
               ? rec["requestKind"]
               : undefined;
       const kind = typeof rec?.["requestKind"] === "string" ? rec["requestKind"] : undefined;
-      const exactly = redactAndClip(detail, BOT_EVENT_ERROR_MAX_CHARS);
+      const whole = typeof rec?.["wholeDetail"] === "string" ? rec["wholeDetail"] : detail;
+      const exactly = redactAndClip(whole, BOT_EVENT_REQUEST_MAX_CHARS);
       return {
         request_id: requestId,
         summary: redactAndClip(summaryText, BOT_EVENT_SUMMARY_MAX_CHARS) ?? "Approval required",

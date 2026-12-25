@@ -92,10 +92,21 @@ function isOption(value: unknown): value is BotChoiceOption {
   return isRecord(value) && typeof value.label === "string";
 }
 
-const isCut = (words: string) => words.endsWith("…");
+/** The chat's own computer marks a cut with three dots, and only in a long line: `go test ./...` is whole. */
+const CUT_BY_COMPUTER_FROM = 180;
+const isCut = (words: string) =>
+  words.endsWith("…") || (words.length >= CUT_BY_COMPUTER_FROM && words.endsWith("..."));
 
-/** Its words are cut short: nobody can allow what they don't see the end of. */
+/** What the request itself says of it, on its card and in its task. */
+function requestIn(owner: Fields): Fields {
+  if (isRecord(owner.meta) && owner.meta.kind === REQUEST_CARD) return owner.meta;
+  const chat = isRecord(owner.attached_thread) ? owner.attached_thread.approval : undefined;
+  return isRecord(chat) ? chat : {};
+}
+
+/** A command cut short: nobody can allow what they don't see the end of. Of a file its name is said. */
 function isCutShort(owner: Fields): boolean {
+  if (text(requestIn(owner).tool).startsWith("file-")) return false;
   return isCut(text(owner.question) || text(owner.waiting_question) || text(owner.summary));
 }
 
@@ -104,10 +115,7 @@ function wholeWords(owner: Fields): Fields {
   const key = text(owner.question) ? "question" : "waiting_question";
   const words = text(owner[key]);
   if (!isCut(words)) return owner;
-  const chat = isRecord(owner.attached_thread) ? owner.attached_thread.approval : undefined;
-  const request =
-    isRecord(owner.meta) && owner.meta.kind === REQUEST_CARD ? owner.meta : isRecord(chat) ? chat : {};
-  const detail = text(request.detail);
+  const detail = text(requestIn(owner).detail);
   const [title = ""] = words.split("\n", 1);
   const known = words.slice(title.length, -1).trim();
   if (!detail || isCut(detail) || !known || !detail.startsWith(known)) return owner;

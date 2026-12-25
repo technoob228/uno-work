@@ -107,11 +107,16 @@ describe("a request of a chat, in the bot's own chat", () => {
     });
     expect(whole.row.options).toEqual(card().options);
     // The end is not known here at all, or it belongs to something else.
-    for (const detail of [`${long.slice(0, 500)}…`, "npm test", ""]) {
+    for (const detail of [`${long.slice(0, 500)}…`, `${long.slice(0, 500)}...`, "npm test", ""]) {
       const shown = of(detail);
       expect(shown.card.options).toEqual(card().options);
       expect(shown.task.waiting_options).toEqual(card().options);
     }
+    // Cut by the chat's computer itself; a short command may end with dots of its own.
+    const byComputer = card({ question: `Запустить команду?\n${long.slice(0, 177)}...` });
+    expect(new LedChats().withButtons(byComputer).options).toEqual(card().options);
+    const dots = card({ question: "Запустить команду?\ngo test ./..." });
+    expect(new LedChats().withButtons(dots).options).toEqual(BUTTONS);
   });
 
   it("answered with a button of the service, it reads as it was", () => {
