@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { findTaskGroup, groupKey, groupTasks } from "../../uno2/taskApp.logic";
+import { findTaskGroup, groupTasks } from "../../uno2/taskApp.logic";
 import type { BotMessage, BotProfile, BotTask } from "../../uno2/types";
-import { isAnswerInWords, isTaskReport, messageTasks } from "./TaskReport";
+import { isAnswerInWords, isTaskReport } from "./TaskReport";
 
 const bot = { id: "uno", name: "Uno" } as BotProfile;
 const task = (id: string, status: BotTask["status"], extra: Partial<BotTask> = {}): BotTask => ({
@@ -28,47 +28,24 @@ const message = (id: string, sender: BotMessage["sender"], ...task_ids: string[]
     task_ids,
   }) as BotMessage;
 
-function chat(messages: readonly BotMessage[], tasks: readonly BotTask[]) {
+const reports = (messages: readonly BotMessage[], tasks: readonly BotTask[]) => {
   const groups = groupTasks([bot], { uno: tasks });
-  const groupOf = (id: string) => findTaskGroup(groups, "uno", id);
-  const lastMessageOf = new Map(
-    messages.flatMap((msg) =>
-      (msg.task_ids ?? []).flatMap((id) => {
-        const group = groupOf(id);
-        return group ? [[groupKey(group), msg.id] as const] : [];
-      }),
-    ),
-  );
-  return messages.map((msg) => ({
-    report: isTaskReport(msg, groupOf),
-    shows: messageTasks(msg, { groupOf, lastMessageOf }).map((group) => group.task.id),
-  }));
-}
+  return messages.map((msg) => isTaskReport(msg, (id) => findTaskGroup(groups, "uno", id)));
+};
 
 describe("a task in the conversation", () => {
-  it("the engine's report of its end is a card, the bot's own words stay words", () => {
+  it("the engine's report of its end is left out, the bot's own words stay", () => {
     const said = [message("m1", "bot", "a"), message("m2", "system", "a")];
-    expect(chat(said, [task("a", "done")])).toEqual([
-      { report: false, shows: [] },
-      { report: true, shows: ["a"] },
-    ]);
+    expect(reports(said, [task("a", "done")])).toEqual([false, true]);
   });
 
-  it("a failure it got over is shown once, by the try that came after it", () => {
-    const said = [
-      message("m1", "bot", "a"),
-      message("m2", "system", "a"),
-      message("m3", "system", "b"),
-    ];
+  it("a failure it got over and the try after it are left out both", () => {
+    const said = [message("m2", "system", "a"), message("m3", "system", "b")];
     const tasks = [
       task("a", "failed"),
       task("b", "done", { retry_of: "a", created_at: "2026-12-22T09:10:00Z" }),
     ];
-    expect(chat(said, tasks)).toEqual([
-      { report: false, shows: [] },
-      { report: true, shows: [] },
-      { report: true, shows: ["b"] },
-    ]);
+    expect(reports(said, tasks)).toEqual([true, true]);
   });
 
   it("a lone answer in words is read whole in the chat, also while it is being redone", () => {
@@ -93,6 +70,6 @@ describe("a task in the conversation", () => {
       message("m3", "system", "gone"),
     ];
     const tasks = [task("daily", "done", { schedule_id: "s" }), task("runs", "running")];
-    expect(chat(said, tasks).map(({ report }) => report)).toEqual([false, false, false]);
+    expect(reports(said, tasks)).toEqual([false, false, false]);
   });
 });

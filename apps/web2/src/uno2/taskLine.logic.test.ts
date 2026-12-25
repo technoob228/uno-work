@@ -11,7 +11,7 @@ import {
   untoldResults,
   workFaceState,
 } from "./taskLine.logic";
-import { groupTasks } from "./taskApp.logic";
+import { groupTasks, needCount } from "./taskApp.logic";
 import type { BotProfile, BotTask } from "./types";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
@@ -163,6 +163,35 @@ describe("describeTaskLine", () => {
     expect(describeTaskLine(twice, freshFailures(twice, new Set(), NOW))?.text).toBe(
       `Didn't finish: ${twice[0]!.title}`,
     );
+  });
+});
+
+describe("the number under the chat and on the Tasks tab", () => {
+  const need = (id: string) => ({
+    needs_you: { id, kind: "access" as const, text: "Allow", since: "2026-12-22T09:00:00Z" },
+  });
+  const asks = (id: string, on: string, extra?: Partial<BotTask>) =>
+    task(id, "waiting_user", { ...need(on), ...extra });
+  const said = (now: ReturnType<typeof rows>) => {
+    const text = describeTaskLine(now, [])?.text ?? "";
+    return text.startsWith("Needs you") ? 1 : Number(/^\d+(?= (?:things|tasks) need)/.exec(text)?.[0] ?? 0);
+  };
+  const part = { burst_id: "b", burst_title: "Rollout" };
+  const helper = { parent_task_id: "Build", ...need("one") };
+
+  it.each<[string, readonly BotTask[], number]>([
+    ["one permission for three", [asks("a", "one"), asks("b", "one"), asks("c", "one")], 1],
+    ["two for three", [asks("a", "one"), asks("b", "one"), asks("c", "two")], 2],
+    ["questions of an older service", [task("a", "waiting_user"), task("b", "waiting_user")], 2],
+    ["two parts of a job", [asks("a", "one", part), asks("b", "two", part)], 2],
+    ["two parts with plain questions", ["a", "b"].map((id) => task(id, "waiting_user", part)), 2],
+    ["a helper", [task("Build", "running"), task("h", "running", helper)], 1],
+    ["at work, but it needs something", [task("a", "running", need("one"))], 1],
+    ["nothing", [task("Build", "running"), task("w", "queued", paused("At 18:00"))], 0],
+  ])("is the same: %s", (_name, tasks, count) => {
+    const now = rows(...tasks);
+    expect(needCount(now)).toBe(count);
+    expect(said(now)).toBe(count);
   });
 });
 
