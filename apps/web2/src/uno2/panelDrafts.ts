@@ -13,8 +13,13 @@ import { type AnswerDraft, type AnswerSent, NO_DRAFT } from "./answerDraft";
 export const usePanelDrafts = create<{
   readonly drafts: Readonly<Record<string, AnswerDraft>>;
   readonly write: (key: string, next: (draft: AnswerDraft) => AnswerDraft) => void;
+  /** Answers on their way. Kept here, not in the box: it may be left and opened again meanwhile. */
+  readonly answering: Readonly<Record<string, boolean>>;
+  readonly setAnswering: (key: string, on: boolean) => void;
 }>((set) => ({
   drafts: {},
+  answering: {},
+  setAnswering: (key, on) => set(({ answering }) => ({ answering: { ...answering, [key]: on } })),
   write: (key, next) =>
     set(({ drafts }) => {
       const draft = next(drafts[key] ?? NO_DRAFT);

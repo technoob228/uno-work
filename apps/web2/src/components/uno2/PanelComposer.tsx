@@ -77,8 +77,7 @@ function PanelComposerBox(props: PanelComposerProps) {
   const [focused, setFocused] = useState(false);
   const [detachedKey, setDetachedKey] = useState<string | null>(null);
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
-  // Two presses come faster than a render: the second one must see the first.
-  const sendingRef = useRef(false);
+  const answerOnItsWay = usePanelDrafts((s) => s.answering[draftKey] === true);
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
 
   const contextKey = context
@@ -148,8 +147,9 @@ function PanelComposerBox(props: PanelComposerProps) {
   const submit = async () => {
     const draft = panelDraft(draftKey);
     const words = draft.text.trim();
-    if (!words || sendingRef.current) return;
-    sendingRef.current = true;
+    const { answering, setAnswering } = usePanelDrafts.getState();
+    // Two presses come faster than a render: the second one must see the first.
+    if (!words || answering[draftKey]) return;
     setState("sending");
     const question = questionOfDraft(draft, props.question);
     const { onAnswer } = props;
@@ -157,6 +157,7 @@ function PanelComposerBox(props: PanelComposerProps) {
     let result: AnswerSent = "failed";
     try {
       if (toTask) {
+        setAnswering(draftKey, true);
         result = await onAnswer(words, question);
       } else {
         // The bot may think for a minute: the box is free for the next words at once.
@@ -164,7 +165,7 @@ function PanelComposerBox(props: PanelComposerProps) {
         result = await sendToChat(words);
       }
     } finally {
-      sendingRef.current = false;
+      if (toTask) setAnswering(draftKey, false);
       // To the chat the box was emptied at once: what stands in it now is all new.
       if (toTask || result !== "sent") {
         write(draftKey, (current) => draftAfterSend(current, draft, result));
@@ -183,7 +184,7 @@ function PanelComposerBox(props: PanelComposerProps) {
       data-testid="panel-composer"
       className="shrink-0 border-t border-border/80 bg-background/95 px-3 py-2.5 backdrop-blur-xs"
     >
-      {attached || state !== "idle" ? (
+      {attached || state !== "idle" || answerOnItsWay ? (
         <div className="mb-1.5 flex min-w-0 items-center justify-between gap-2 px-0.5">
           {attached ? (
             <span
@@ -211,7 +212,7 @@ function PanelComposerBox(props: PanelComposerProps) {
             data-testid="panel-composer-sent"
             className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground"
           >
-            {state === "sending" ? (
+            {state === "sending" || answerOnItsWay ? (
               "Sending…"
             ) : state === "sent" ? (
               <>
@@ -257,7 +258,7 @@ function PanelComposerBox(props: PanelComposerProps) {
         <button
           type="submit"
           aria-label="Send"
-          disabled={state === "sending" || !text.trim()}
+          disabled={answerOnItsWay || !text.trim()}
           data-testid={props.inputTestId ? `${props.inputTestId}-send` : "panel-composer-send"}
           className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-default disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60"
         >

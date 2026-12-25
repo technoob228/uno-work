@@ -94,7 +94,7 @@ beforeEach(async () => {
   window.localStorage.clear();
   useBotReviewPanelStore.getState().reset();
   useBotWorkPanelStore.getState().reset();
-  usePanelDrafts.setState({ drafts: {} });
+  usePanelDrafts.setState({ drafts: {}, answering: {} });
   posts = [];
   toasts = [];
   before = () => undefined;
@@ -129,6 +129,7 @@ beforeEach(async () => {
     if (what === "messages") {
       return json({ reply: null, spawned_tasks: [], steered_tasks: [], memory_updates: [] });
     }
+    if (path.endsWith("/steer")) return json({ task: tasks[bot]?.find((item) => item.id === id) });
     return json({ error: "NOT_FOUND" }, 404);
   });
 });
@@ -261,6 +262,18 @@ describe("words written in the panel", () => {
     await expect.element(box).toHaveValue("second");
   });
 
+  it("go out while the bot still thinks over the ones before", async () => {
+    const screen = await show();
+    before = (path) => (path.endsWith("/messages") ? pause(1500).then(() => undefined) : undefined);
+    const box = screen.getByTestId(listBox);
+    await box.fill("first");
+    await userEvent.keyboard("{Enter}");
+    await box.fill("second");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("");
+    expect(sent().map(({ body }) => body.text)).toEqual(["first", "second"]);
+  });
+
   it("stay whole when they begin like those on their way", async () => {
     const screen = await show();
     before = (path) => (path.endsWith("/messages") ? pause(1500).then(() => undefined) : undefined);
@@ -329,4 +342,111 @@ describe("what the bot opens by itself", () => {
     goTo("scout");
     await expect.element(screen.getByText("Words of plan.")).toBeVisible();
   });
+});
+
+describe("an answer to a task", () => {
+  const steers = () => posts.filter(({ path }) => path.endsWith("/steer"));
+  const slowly = (status?: number) => {
+    before = (path) =>
+      path.endsWith("/steer") ? pause(400).then(() => status ?? undefined) : undefined;
+  };
+  const choice = {
+    id: "opening",
+    kind: "answer",
+    text: "Which opening?",
+    since: AT,
+    action: { type: "answer", question_id: "q7", options: [{ label: "Warm" }, { label: "Short" }] },
+  } as const;
+  const ask = (more: Partial<BotTask>) => {
+    tasks.scout = [...tasks.scout!, task("scout", "letter", { status: "waiting_user", ...more })];
+  };
+  const box = "task-feedback";
+  const enter = (field: Element) =>
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+
+  it.each([
+    ["an older bot", { waiting_question: "Which one?" }, undefined],
+    ["a newer bot", { needs_you: choice }, "q7"],
+  ] as const)("in words goes once for two Enters: %s", async (_name, more, question) => {
+    ask(more as Partial<BotTask>);
+    const screen = await show();
+    await screen.getByTestId("task-row-letter").click();
+    slowly();
+    await screen.getByTestId(box).fill("the warm one");
+    const field = screen.getByTestId(box).element();
+    enter(field);
+    enter(field);
+    await pause(900);
+    expect(steers().map(({ body }) => [body.text, body.question_id])).toEqual([
+      ["the warm one", question],
+    ]);
+  });
+
+  it("goes once when the task is left and opened again while it is on its way", async () => {
+    ask({ needs_you: choice });
+    const screen = await show();
+    await screen.getByTestId("task-row-letter").click();
+    before = (path) => (path.endsWith("/steer") ? pause(1500).then(() => undefined) : undefined);
+    await screen.getByTestId(box).fill("the warm one");
+    enter(screen.getByTestId(box).element());
+    await screen.getByTestId("task-back").click();
+    await screen.getByTestId("task-row-letter").click();
+    enter(screen.getByTestId(box).element());
+    await pause(1800);
+    expect(steers()).toHaveLength(1);
+    await expect.element(screen.getByTestId(box)).toHaveValue("");
+  });
+
+  it("by a button goes once and names its question", async () => {
+    ask({ needs_you: choice });
+    const screen = await show();
+    slowly();
+    const button = screen.getByTestId("needs-you-option-opening").first().element() as HTMLElement;
+    button.click();
+    button.click();
+    await pause(700);
+    expect(steers().map(({ body }) => [body.text, body.question_id])).toEqual([["Warm", "q7"]]);
+  });
+
+  it("comes back when it was refused, together with what was written meanwhile", async () => {
+    ask({ needs_you: choice });
+    const screen = await show();
+    await screen.getByTestId("task-row-letter").click();
+    slowly(500);
+    await screen.getByTestId(box).fill("the warm one");
+    enter(screen.getByTestId(box).element());
+    await screen.getByTestId(box).fill("and a photo");
+    await expect.poll(() => toasts).toHaveLength(1);
+    const words = () => (screen.getByTestId(box).element() as HTMLTextAreaElement).value;
+    await expect.poll(words).toContain("the warm one");
+    expect(words()).toContain("and a photo");
+  });
+
+  it("isn't lost when the task was left before it was refused", async () => {
+    ask({ needs_you: choice });
+    const screen = await show();
+    await screen.getByTestId("task-row-letter").click();
+    slowly(500);
+    await screen.getByTestId(box).fill("the warm one");
+    enter(screen.getByTestId(box).element());
+    await screen.getByTestId("task-back").click();
+    await expect.poll(() => toasts).toHaveLength(1);
+    await screen.getByTestId("task-row-letter").click();
+    await expect.element(screen.getByTestId(box)).toHaveValue("the warm one");
+  });
+});
+
+it("one page open beside two bots has words of its own for each", async () => {
+  const screen = await show();
+  const site: BotPanelAction = { action: "open", url: "https://example.com/menu", title: "Menu" };
+  say(site);
+  await expect.element(screen.getByTestId("panel-composer-context")).toBeVisible();
+  await screen.getByTestId(listBox).fill("for scout");
+  goTo("fern");
+  await expect.element(screen.getByTestId("task-row-other")).toBeVisible();
+  say(site);
+  await expect.element(screen.getByTestId("panel-composer-context")).toBeVisible();
+  await expect.element(screen.getByTestId(listBox)).toHaveValue("");
 });
