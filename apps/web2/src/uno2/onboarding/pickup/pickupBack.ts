@@ -13,15 +13,22 @@ import { ownStorage } from "../../ownStorage";
 import { parseProjects } from "./pickupJob";
 import type { PickupPlan, PickupProject } from "./pickupPlan";
 import { projectKey, projectsToSync } from "./pickupProposal";
+import { within } from "./pickupRun";
 
 const KEY = "uno2.pickup.back.v1";
 
 export interface BackOffer {
+  /** Who pressed: nobody else on this device is asked, and nothing of it goes to their cloud. */
   readonly account: string;
-  /** Names of the computers that are back. */
-  readonly computers: readonly string[];
   readonly projects: readonly PickupProject[];
+  /** Put off: not asked again before this (ms). */
+  readonly after?: number | undefined;
 }
+
+/** "Later": long enough not to be in the way, soon enough to be the same day. */
+export const PUT_OFF_MS = 4 * 60 * 60_000;
+/** Both buttons: with no answer by then the person hears so. */
+export const ANSWER_WAIT_MS = 30_000;
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -66,10 +73,8 @@ export function parseBackOffer(text: string | null): BackOffer | null {
     const raw = JSON.parse(text ?? "null") as Record<string, unknown> | null;
     if (typeof raw?.["account"] !== "string") return null;
     const projects = parseProjects(raw["projects"]);
-    const computers = Array.isArray(raw["computers"])
-      ? raw["computers"].filter((one): one is string => typeof one === "string")
-      : [];
-    return projects.length > 0 ? { account: raw["account"], computers, projects } : null;
+    const after = typeof raw["after"] === "number" ? { after: raw["after"] } : {};
+    return projects.length > 0 ? { account: raw["account"], projects, ...after } : null;
   } catch {
     return null;
   }
@@ -81,25 +86,82 @@ export const subscribeBackOffer = (listener: () => void): (() => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** Null: answered. Another computer that comes back joins the same question. */
-export function saveBackOffer(offer: BackOffer | null, store: Store | null = ownStorage()): void {
+function write(offer: BackOffer | null, store: Store | null): void {
   try {
-    if (offer === null) store?.removeItem(KEY);
-    else if (offer.projects.length > 0) {
-      const before = parseBackOffer(backOfferText(store));
-      const same = before?.account === offer.account ? before : null;
-      const projects = new Map(
-        [...(same?.projects ?? []), ...offer.projects].map((one) => [projectKey(one), one]),
-      );
-      const all: BackOffer = {
-        account: offer.account,
-        computers: [...new Set([...(same?.computers ?? []), ...offer.computers])],
-        projects: [...projects.values()],
-      };
-      store?.setItem(KEY, JSON.stringify(all));
-    }
+    if (offer === null || offer.projects.length === 0) store?.removeItem(KEY);
+    else store?.setItem(KEY, JSON.stringify(offer));
   } catch {
     // Not asked then: the projects stay where they are.
   }
   for (const listener of listeners) listener();
+}
+
+/** Another computer that comes back joins the same question. */
+export function saveBackOffer(offer: BackOffer, store: Store | null = ownStorage()): void {
+  if (offer.projects.length === 0) return;
+  const before = parseBackOffer(backOfferText(store));
+  const same = before?.account === offer.account ? before.projects : [];
+  const projects = new Map([...same, ...offer.projects].map((one) => [projectKey(one), one]));
+  write({ account: offer.account, projects: [...projects.values()] }, store);
+}
+
+/** What to ask this person now: of the computers that can do it at once, the others wait. */
+export function askedNow(
+  offer: BackOffer | null,
+  now: {
+    /** Null: not known yet, nobody is asked. */
+    readonly account: string | null;
+    readonly online: ReadonlySet<string>;
+    readonly at: number;
+  },
+): readonly PickupProject[] {
+  if (offer === null || offer.account !== now.account || (offer.after ?? 0) > now.at) return [];
+  return offer.projects.filter((project) => now.online.has(project.computerId));
+}
+
+const change = (account: string, next: (offer: BackOffer) => BackOffer, store: Store | null) => {
+  const offer = parseBackOffer(backOfferText(store));
+  if (offer?.account === account) write(next(offer), store);
+};
+
+/** The person has decided about these; the rest is still to be asked. */
+export function backAnswered(
+  account: string,
+  projects: readonly PickupProject[],
+  store: Store | null = ownStorage(),
+): void {
+  const done = new Set(projects.map(projectKey));
+  change(
+    account,
+    (offer) => ({ ...offer, projects: offer.projects.filter((one) => !done.has(projectKey(one))) }),
+    store,
+  );
+}
+
+export function putBackOff(
+  account: string,
+  at: number = Date.now(),
+  store: Store | null = ownStorage(),
+): void {
+  change(account, (offer) => ({ ...offer, after: at + PUT_OFF_MS }), store);
+}
+
+/**
+ * One of the two buttons. Whose account it is now is asked again: somebody
+ * else may have signed in here while the question stood on the screen.
+ */
+export async function answerBack(input: {
+  readonly account: string;
+  readonly accountNow: () => Promise<string | null>;
+  /** Gives back those whose computer didn't take it. */
+  readonly send: () => Promise<readonly PickupProject[]>;
+}): Promise<"done" | "silent" | "another-person"> {
+  try {
+    const account = await within(ANSWER_WAIT_MS, input.accountNow());
+    if (account === null) return "silent";
+    if (account !== input.account) return "another-person";
+    return (await within(ANSWER_WAIT_MS, input.send())).length === 0 ? "done" : "silent";
+  } catch {
+    return "silent";
+  }
 }

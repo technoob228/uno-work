@@ -127,6 +127,28 @@ export function cloudLine(projects: number): string | null {
     : `${projects} projects go to your private Uno cloud with the keys from their .env files. Bots can use those keys there without asking.`;
 }
 
+interface CloudChoice {
+  readonly title: string;
+  readonly on: boolean;
+  readonly inCloud?: boolean | undefined;
+}
+
+/** What is true of the projects they take out. Null: nothing to say. */
+export function stayLine(projects: readonly CloudChoice[]): string | null {
+  const stay = projects.filter((project) => !project.on);
+  const before = stay.filter((project) => project.inCloud);
+  const nothingGoes = stay.length === projects.length;
+  const kept =
+    before.length === 0
+      ? null
+      : `${names(before.map((project) => project.title))}: the earlier ${before.length === 1 ? "copy stays" : "copies stay"} in the cloud, new changes don’t go.`;
+  const others =
+    !nothingGoes || before.length === stay.length
+      ? null
+      : `${kept ? "Other" : "Your"} projects stay on their computers.`;
+  return [kept, others].filter(Boolean).join(" ") || null;
+}
+
 /** Read behind the first words for bots made by the press, so it is said before it. */
 export const learnsLine = (plan: PickupPlan): string | null =>
   plan.bots.some((bot) => bot.botId === null)

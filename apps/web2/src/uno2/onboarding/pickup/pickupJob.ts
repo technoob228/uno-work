@@ -16,6 +16,13 @@ import type { GivenChat } from "./pickupRun";
 const KEY = "uno2.pickup.v1";
 /** Web Lock: two windows of the app never hand the same chats over at once. */
 export const PICKUP_LOCK = "uno2.pickup";
+
+let finishing = false;
+/** This very window finishes an earlier press behind the page (`PickupResume`). */
+export const pickupFinishing = (): boolean => finishing;
+export const setPickupFinishing = (is: boolean): void => {
+  finishing = is;
+};
 /** A computer that stays away longer has other chats by then: the person starts anew. */
 const KEEP_MS = 7 * 86_400_000;
 

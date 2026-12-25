@@ -1,7 +1,19 @@
 import type { ProjectSyncSnapshot } from "@t3tools/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { backOfferText, parseBackOffer, projectsOfBack, saveBackOffer } from "./pickupBack";
+import {
+  ANSWER_WAIT_MS,
+  answerBack,
+  askedNow,
+  backAnswered,
+  type BackOffer,
+  backOfferText,
+  parseBackOffer,
+  projectsOfBack,
+  PUT_OFF_MS,
+  putBackOff,
+  saveBackOffer,
+} from "./pickupBack";
 import type { PickupPlan, PickupProject } from "./pickupPlan";
 import { projectKey } from "./pickupProposal";
 
@@ -52,21 +64,83 @@ describe("the projects of a computer that is back", () => {
     expect(await ask(async () => decided, [projectKey(project("reports"))])).toEqual([]);
   });
 
-  it("the question waits until answered, one for all computers of the same person", () => {
+  const offer = (over: Partial<BackOffer> = {}): BackOffer => ({
+    account: "42",
+    projects: [project("reports"), project("site", "mac")],
+    ...over,
+  });
+  const slugs = (projects: readonly PickupProject[] | undefined) =>
+    projects?.map((one) => one.slug);
+  const kept = (store: ReturnType<typeof box>) => parseBackOffer(backOfferText(store));
+
+  it("only the person who pressed is asked, and nobody while it isn't known who is here", () => {
+    const here = { online: new Set(["studio", "mac"]), at: 1_000 };
+    expect(slugs(askedNow(offer(), { ...here, account: "42" }))).toEqual(["reports", "site"]);
+    expect(askedNow(offer(), { ...here, account: "43" })).toEqual([]);
+    expect(askedNow(offer(), { ...here, account: null })).toEqual([]);
+    expect(askedNow(null, { ...here, account: "42" })).toEqual([]);
+  });
+
+  it("somebody else has signed in while it stood on the screen: the press sends nothing", async () => {
+    const send = vi.fn(async () => []);
+    const press = (account: string | null) =>
+      answerBack({ account: "42", accountNow: async () => account, send });
+    expect(await press("43")).toBe("another-person");
+    expect(await press(null)).toBe("silent");
+    expect(send).not.toHaveBeenCalled();
+    expect(await press("42")).toBe("done");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("a computer that doesn't take it, or hangs, is no answer", async () => {
+    const press = (send: () => Promise<readonly PickupProject[]>) =>
+      answerBack({ account: "42", accountNow: async () => "42", send });
+    expect(await press(async () => [project("reports")])).toBe("silent");
+    expect(await press(() => Promise.reject(new Error("offline")))).toBe("silent");
+    vi.useFakeTimers();
+    try {
+      const hangs = press(() => new Promise(() => undefined));
+      await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS);
+      expect(await hangs).toBe("silent");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("two are back and one sleeps again: asked about the one that is here, the other waits", () => {
     const store = box();
-    saveBackOffer({ account: "42", computers: ["Studio"], projects: [] }, store);
+    saveBackOffer(offer(), store);
+    const now = askedNow(kept(store), { account: "42", online: new Set(["mac"]), at: 1 });
+    expect(slugs(now)).toEqual(["site"]);
+    backAnswered("42", now, store);
+    expect(slugs(kept(store)?.projects)).toEqual(["reports"]);
+    backAnswered("42", [project("reports")], store);
     expect(backOfferText(store)).toBeNull();
-    saveBackOffer({ account: "42", computers: ["Studio"], projects: [project("reports")] }, store);
-    saveBackOffer({ account: "42", computers: ["Mac"], projects: [project("site", "mac")] }, store);
-    expect(parseBackOffer(backOfferText(store))).toEqual({
-      account: "42",
-      computers: ["Studio", "Mac"],
-      projects: [project("reports"), project("site", "mac")],
-    });
-    saveBackOffer({ account: "43", computers: ["Mac"], projects: [project("own", "mac")] }, store);
-    expect(parseBackOffer(backOfferText(store))?.projects.map((one) => one.slug)).toEqual(["own"]);
-    saveBackOffer(null, store);
-    expect(parseBackOffer(backOfferText(store))).toBeNull();
+  });
+
+  it("put off: not asked for a while, then asked again; a computer that comes back asks at once", () => {
+    const store = box();
+    const asked = (at: number) =>
+      slugs(askedNow(kept(store), { account: "42", online: new Set(["studio", "mac"]), at }));
+    saveBackOffer(offer({ projects: [project("reports")] }), store);
+    putBackOff("43", 1_000, store);
+    expect(asked(1_001)).toEqual(["reports"]);
+    putBackOff("42", 1_000, store);
+    expect(asked(1_001)).toEqual([]);
+    expect(asked(1_000 + PUT_OFF_MS)).toEqual(["reports"]);
+    saveBackOffer(offer({ projects: [project("site", "mac")] }), store);
+    expect(asked(1_001)).toEqual(["reports", "site"]);
+  });
+
+  it("another person's question takes the place of the first one's; what is broken is no question", () => {
+    const store = box();
+    saveBackOffer(offer({ projects: [] }), store);
+    expect(backOfferText(store)).toBeNull();
+    saveBackOffer(offer(), store);
+    backAnswered("43", offer().projects, store);
+    expect(slugs(kept(store)?.projects)).toEqual(["reports", "site"]);
+    saveBackOffer({ account: "43", projects: [project("own", "mac")] }, store);
+    expect(slugs(kept(store)?.projects)).toEqual(["own"]);
     expect(parseBackOffer("{broken")).toBeNull();
   });
 });

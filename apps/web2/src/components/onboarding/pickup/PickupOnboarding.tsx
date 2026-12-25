@@ -20,6 +20,7 @@ import {
   isLaterComputer,
   newPickupJob,
   PICKUP_LOCK,
+  pickupFinishing,
   type PickupJob,
   readPickupJob,
   stillKept,
@@ -203,7 +204,11 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
       setFailure(why);
     };
     if (release === null) {
-      return stop("Your chats are being handed over in another window already.");
+      return stop(
+        pickupFinishing()
+          ? "Uno is still finishing your last hand over. Try again in a minute."
+          : "Your chats are being handed over in another window already.",
+      );
     }
     // An earlier try has left something: words not said, bots not finished, projects not sent.
     const broken = pickupInFlight() ? null : readPickupJob(setup.account);
@@ -362,6 +367,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
           key: projectKey(project),
           title: project.title,
           on: !keptProjects.has(projectKey(project)),
+          inCloud: project.inCloud,
         }))}
         onToggleProject={(key, on) => setKeptProjects((was) => toggled(was, key, !on))}
         later={setup.reading.later.map((computer) => computer.name)}

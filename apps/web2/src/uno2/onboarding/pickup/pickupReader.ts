@@ -27,6 +27,11 @@ export type ReadComputer = Pick<
 /** silent = no answer; outdated = its Uno Work can't say; closed = not this person's to read. */
 export type NoReading = "silent" | "outdated" | "closed";
 
+interface SyncSoFar {
+  readonly undecided: readonly string[];
+  readonly inCloud: readonly string[];
+}
+
 export interface PickupReaderIo {
   readonly readChats: (
     computer: ReadComputer & { readonly environmentId: string },
@@ -34,10 +39,10 @@ export interface PickupReaderIo {
   readonly readFolders: (
     computer: ReadComputer & { readonly environmentId: string },
   ) => Promise<OnboardingScanManifestV1 | undefined>;
-  /** Ids of the older projects it would ask the person about. */
-  readonly readUndecided: (
+  /** Ids of the older projects it would ask the person about, and of those that have gone to the cloud before. */
+  readonly readSync: (
     computer: ReadComputer & { readonly environmentId: string },
-  ) => Promise<readonly string[]>;
+  ) => Promise<SyncSoFar>;
 }
 
 export interface PickupReaderState {
@@ -95,10 +100,16 @@ export const LIVE_PICKUP_IO: PickupReaderIo = {
     );
     return outcome.manifest;
   },
-  readUndecided: async ({ environmentId }) => {
+  readSync: async ({ environmentId }) => {
     const status = await readEnvironmentApi(environmentId as EnvironmentId)?.projectSync.status();
     // About the too big ones it asks by itself, with their size.
-    return status?.askKind === "big" ? [] : (status?.askAbout ?? []).map((one) => one.projectId);
+    return {
+      undecided:
+        status?.askKind === "big" ? [] : (status?.askAbout ?? []).map((one) => one.projectId),
+      inCloud: (status?.projects ?? []).flatMap((one) =>
+        one.enabled || one.lastSyncedAt !== null ? [one.projectId] : [],
+      ),
+    };
   },
 };
 
@@ -106,7 +117,7 @@ interface Entry {
   readonly computer: ReadComputer & { readonly environmentId: string };
   answer: HandoverInventoryResponse | NoReading | null;
   folders: OnboardingScanManifestV1 | undefined;
-  undecided: readonly string[] | undefined;
+  sync: SyncSoFar | undefined;
 }
 
 const EMPTY: PickupReaderState = { ready: false, readings: [], later: [], outdated: [] };
@@ -185,15 +196,15 @@ export class PickupReader {
   }
 
   #read(computer: Entry["computer"]): void {
-    const entry: Entry = { computer, answer: null, folders: undefined, undecided: undefined };
+    const entry: Entry = { computer, answer: null, folders: undefined, sync: undefined };
     this.#entries.set(computer.environmentId, entry);
-    const join = (known: Partial<Pick<Entry, "folders" | "undecided">>) => {
+    const join = (known: Partial<Pick<Entry, "folders" | "sync">>) => {
       Object.assign(entry, known);
       if (entry.answer !== null) this.#settle();
     };
     const rest = Promise.all([
       this.#io.readFolders(computer).then((folders) => join({ folders }), () => undefined),
-      this.#io.readUndecided(computer).then((undecided) => join({ undecided }), () => undefined),
+      this.#io.readSync(computer).then((sync) => join({ sync }), () => undefined),
     ]);
     void this.#io
       .readChats(computer)
@@ -230,7 +241,7 @@ export class PickupReader {
       }
     }
     const answered = [...this.#entries.values()];
-    const readings = answered.flatMap(({ computer, answer, folders, undecided }): PickupReading[] =>
+    const readings = answered.flatMap(({ computer, answer, folders, sync }): PickupReading[] =>
       typeof answer === "object" && answer !== null
         ? [
             {
@@ -242,7 +253,8 @@ export class PickupReader {
               },
               inventory: answer,
               ...(folders ? { manifest: folders } : {}),
-              ...(undecided?.length ? { undecided } : {}),
+              ...(sync?.undecided.length ? { undecided: sync.undecided } : {}),
+              ...(sync?.inCloud.length ? { inCloud: sync.inCloud } : {}),
             },
           ]
         : [],
