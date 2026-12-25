@@ -12,8 +12,10 @@ import { MoreRows, useFirstRows } from "./MoreRows";
 import { NeedBlock } from "./NeedBlock";
 import { draftKey, useTasksTabStore } from "./tasksTabStore";
 
-/** Questions are taller than rows of tasks. */
-const NEEDS_SEEN = 4;
+/** Over the list of work only the first of them: the work itself must stay in sight. */
+const SEEN_IN_LIST = 2;
+/** A card is about its own questions. */
+const SEEN_IN_CARD = 4;
 
 export function NeedList(props: {
   readonly rows: readonly NeedRow[];
@@ -27,9 +29,9 @@ export function NeedList(props: {
   const inCard = props.place === "card";
   const drafts = useTasksTabStore((state) => state.drafts);
   const { seen, ...more } = useFirstRows(props.rows, (rows) => {
-    const first = firstOf(rows, NEEDS_SEEN);
+    const first = inCard ? firstOf(rows, SEEN_IN_CARD) : rows.slice(0, SEEN_IN_LIST);
     // One the person is answering stays, whatever comes before it meanwhile.
-    return first === rows
+    return first.length === rows.length
       ? rows
       : rows.filter(
           (row) =>

@@ -40,10 +40,9 @@ export function TabComposer(props: { readonly botId: string; readonly tab: Previ
   if (!context) return null;
   return (
     <PanelComposer
-      about={draftKey.tab(tab.id)}
+      about={draftKey.tab(botId, tab.id)}
       placeholder={`Ask ${name} about ${nameOfThing(tab, tasks)}…`}
       question={NO_QUESTION}
-      intoChat
       onSend={async (text) => {
         await flushAllDocumentBuffers({
           reason: "message-about-tab",

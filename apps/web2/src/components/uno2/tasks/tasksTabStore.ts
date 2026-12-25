@@ -49,7 +49,8 @@ export function forgetPanelNews(botId: string): void {
 
 /** Words stay with the thing they were written about, whatever is on top meanwhile. */
 export const draftKey = {
-  tab: (id: string) => `tab ${id}`,
+  /** The same page may be open beside two bots. */
+  tab: (botId: string, id: string) => `tab ${botId} ${id}`,
   task: (botId: string, taskId: string) => `task ${botId} ${taskId}`,
 };
 

@@ -10,6 +10,7 @@ import { useState } from "react";
 
 import { knownAs, singleGroup, type TaskAppGroup } from "../../../uno2/taskApp.logic";
 import type { NeedRow } from "../../../uno2/taskBoard.logic";
+import { questionOfOptions } from "../../../uno2/questionNumber";
 import { directionOf, type Need, type NeedStep } from "../../../uno2/taskWork.logic";
 import { ChoiceOptions, choiceAnswer, pressedAmong } from "../BotCards";
 import { BotMonogram, PrimaryButton, QuietButton, TextAction } from "../uno2Layout";
@@ -74,6 +75,8 @@ function AnswerStep(props: {
   const actions = useTaskPageActions(group);
   const [picked, setPicked] = useState<string | null>(null);
   const { options } = step;
+  // A numbered button names its question itself.
+  const question = questionOfOptions(options) ? undefined : step.questionId;
   return (
     <div className="flex w-full min-w-0 flex-col items-start gap-2">
       {options.length > 0 ? (
@@ -85,7 +88,7 @@ function AnswerStep(props: {
           onChoose={(option) => {
             const answer = choiceAnswer(option);
             setPicked(answer);
-            void actions.tell(answer).then((sent) => {
+            void actions.tell(answer, question).then((sent) => {
               if (sent !== "sent") setPicked(null);
             });
           }}
@@ -99,7 +102,6 @@ function AnswerStep(props: {
           busy={actions.busy}
           autoFocus={box === "asked"}
           question={step.questionId}
-          intoChat={false}
           onSend={actions.tell}
         />
       )}

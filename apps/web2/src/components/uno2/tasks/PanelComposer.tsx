@@ -12,12 +12,11 @@ import { useState } from "react";
 
 import {
   type AnswerSent,
-  draftAfter,
+  draftBack,
   NO_DRAFT,
   questionOfDraft,
   writeDraft,
 } from "../../../uno2/answerDraft";
-import { NO_QUESTION } from "../../../uno2/questionNumber";
 import { useOptionalPreviewPane } from "../../preview/PreviewPaneContext";
 import { Textarea } from "../../ui/textarea";
 import { TextAction } from "../uno2Layout";
@@ -31,8 +30,6 @@ export interface WordsBoxProps {
   readonly autoFocus?: boolean;
   /** The question on screen: its number, undefined when the service gave it none, NO_QUESTION. */
   readonly question: string | undefined;
-  /** The words go into the chat and are seen there at once: the box is free at once too. */
-  readonly intoChat: boolean;
   /** `question`: the one that was on screen when the person began to write. */
   readonly onSend: (text: string, question?: string) => Promise<AnswerSent>;
 }
@@ -42,18 +39,14 @@ export function WordsBox(props: WordsBoxProps & { readonly onSent?: () => void }
   const draft = useTasksTabStore((state) => draftOf(state, about));
 
   const submit = async () => {
-    const text = draft.text.trim();
+    // As it is now, not as it was drawn: a second Enter finds the box empty.
+    const going = draftOf(useTasksTabStore.getState(), about);
+    const text = going.text.trim();
     if (!text || busy) return;
-    const answers = questionOfDraft(draft, question);
-    // Words that answer a question may be refused: they stay until they are taken.
-    const free = props.intoChat && answers === NO_QUESTION;
-    if (free) changeDraft(about, () => NO_DRAFT);
-    const sent = await props.onSend(text, answers);
-    changeDraft(about, (now) => {
-      if (!free) return draftAfter(now, sent);
-      // It didn't go: the words come back, unless something else is written by now.
-      return sent === "sent" || now.text.trim() ? now : draft;
-    });
+    changeDraft(about, () => NO_DRAFT);
+    const sent = await props.onSend(text, questionOfDraft(going, question));
+    // Not taken: the words come back, before what was written meanwhile.
+    if (sent !== "sent") changeDraft(about, (now) => draftBack(going, now, sent));
     if (sent === "sent") props.onSent?.();
   };
 

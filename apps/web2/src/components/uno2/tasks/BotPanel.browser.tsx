@@ -57,6 +57,7 @@ const { useTasksTabStore } = await import("./tasksTabStore");
 
 const AT = new Date().toISOString();
 const BOT = { id: "scout", name: "Scout", emoji: "", role: "", projects: [], engine: "fluid" };
+const FERN = { ...BOT, id: "fern", name: "Fern" };
 const CSV = "/v1/artifacts/scout/files/price-list.csv";
 
 const task = (id: string, extra: Partial<BotTask> = {}): BotTask => ({
@@ -157,7 +158,7 @@ beforeEach(async () => {
       messages = [...messages, reply];
       return json({ reply, spawned_tasks: [], steered_tasks: [], memory_updates: [] });
     }
-    if (path === "/v1/bots") return json({ bots: [BOT] });
+    if (path === "/v1/bots") return json({ bots: [BOT, FERN] });
     if (path === "/v1/inbox") return json({ items: [] });
     if (path.endsWith("/tasks")) return json({ tasks });
     if (path.endsWith("/stream")) return json({ messages, active_tasks: [] });
@@ -179,6 +180,14 @@ beforeEach(async () => {
   await page.viewport(1280, 800);
 });
 
+/** To the window of another bot. */
+let goTo: (botId: string) => void;
+function Chat() {
+  const [botId, setBotId] = useState("scout");
+  goTo = setBotId;
+  return <FluidBotView botId={botId} />;
+}
+
 function App() {
   const [router] = useState(() =>
     createRouter({
@@ -186,7 +195,7 @@ function App() {
         component: () => (
           <PreviewPaneProvider>
             <SidebarProvider className="h-dvh! min-h-0!" defaultOpen={false}>
-              <FluidBotView botId="scout" />
+              <Chat />
               <PreviewPane />
             </SidebarProvider>
           </PreviewPaneProvider>
@@ -351,6 +360,35 @@ describe("what needs the person", () => {
     await expect.element(byId("tasks-needs-you")).not.toBeInTheDocument();
   });
 
+  it("of three questions two are seen, the third is one press away", async () => {
+    tasks = [1, 2, 3].map((n) => task(`w${n}`, { status: "waiting_user", waiting_question: `${n}?` }));
+    await openPanel();
+    const needs = byId("tasks-needs-you");
+    await expect.poll(() => needs.element().querySelectorAll("li").length).toBe(2);
+    await needs.getByText("1 more").click();
+    expect(needs.element().querySelectorAll("li")).toHaveLength(3);
+  });
+
+  it("a button names the question it answers, and goes once however it is pressed", async () => {
+    tasks = [
+      task("ask", {
+        status: "waiting_user",
+        needs_you: {
+          id: "q",
+          kind: "answer",
+          text: "Which opening?",
+          since: AT,
+          action: { type: "answer", question_id: "card_7", options: [{ label: "Warm" }] },
+        },
+      }),
+    ];
+    answersInMs = 60;
+    await openPanel();
+    await userEvent.dblClick(byId("tasks-needs-you").getByRole("button", { name: "Warm" }));
+    await new Promise((done) => setTimeout(done, 400));
+    expect(sent.map(({ body }) => body)).toEqual([{ text: "Warm", question_id: "card_7" }]);
+  });
+
   it("what waits by itself isn't there", async () => {
     tasks = [
       task("limit", {
@@ -403,6 +441,98 @@ describe("words written in the panel", () => {
       .toEqual(["/v1/bots/scout/tasks/old/steer"]);
     expect(sent[0]!.body).toMatchObject({ text: "Keep it short" });
   });
+});
+
+describe("words on their way", () => {
+  const box = () => shown("task-feedback") as HTMLTextAreaElement;
+
+  it("go once however fast Enter is, and what is written meanwhile stays", async () => {
+    // An older service: they go to the task itself.
+    tasks = [task("old", { title: "Old task" })];
+    await openPanel();
+    await byId("task-row-old").click();
+    answersInMs = 300;
+    await writtenInPanel("Keep it short{Enter}{Enter}");
+    await userEvent.keyboard("and warm");
+    await new Promise((done) => setTimeout(done, 900));
+    expect(sent.map(({ body }) => body["text"])).toEqual(["Keep it short"]);
+    expect(box().value).toBe("and warm");
+  });
+
+  it("come back before what is written meanwhile when they aren't taken", async () => {
+    tasks = [task("old", { title: "Old task" })];
+    await openPanel();
+    await byId("task-row-old").click();
+    const answer = fetchImpl.getMockImplementation()!;
+    fetchImpl.mockImplementation(async (input, init) => {
+      if (init?.method !== "POST") return answer(input, init);
+      await new Promise((done) => setTimeout(done, 300));
+      return json({ error: "no" }, 503);
+    });
+    await writtenInPanel("Keep it short{Enter}");
+    await userEvent.keyboard("and warm");
+    await expect.poll(() => box().value, { timeout: 3_000 }).toBe("Keep it short\nand warm");
+  });
+
+  it("about a page open beside two bots are kept for the one they were written to", async () => {
+    const look = (seq: number) =>
+      said(seq, {
+        text: "Look",
+        panel_action: { action: "open", title: "Preview", url: "https://shop.example/prices" },
+      });
+    await openPanel();
+    // Not the hand that has just opened the panel.
+    panelAttention.touchMs = null;
+    messages = [...messages, look(2)];
+    await lookAgain();
+    await expect.poll(() => shown("panel-composer")).toBeTruthy();
+    await expect.poll(() => box().placeholder).toContain("Ask Scout about this page");
+    await writtenInPanel("A bigger title");
+
+    goTo("fern");
+    await expect.element(byId("fluid-bot-view")).toHaveTextContent("Fern");
+    await lookAgain();
+    messages = [...messages, look(3)];
+    await lookAgain();
+    await expect.poll(() => shown("task-feedback") && box().placeholder).toContain("Ask Fern");
+    expect(box().value).toBe("");
+
+    goTo("scout");
+    await expect.poll(() => shown("task-feedback") && box().placeholder).toContain("Ask Scout");
+    expect(box().value).toBe("A bigger title");
+  });
+});
+
+it("many tabs: Tasks and the open one stand whole, all of them are in the list", async () => {
+  await openPanel();
+  messages = [
+    ...messages,
+    ...Array.from({ length: 6 }, (_, i) =>
+      said(2 + i, {
+        text: "Look",
+        panel_action: {
+          action: "open",
+          title: `Page of the shop number ${i}`,
+          url: `https://shop.example/${i}`,
+        },
+      }),
+    ),
+  ];
+  await lookAgain();
+  await byId("bot-panel-all-tabs").click();
+  const items = () => [...document.querySelectorAll('[role="menuitem"]')];
+  await expect.poll(() => items().length).toBe(6);
+  await userEvent.click(items()[4]!);
+  const open = '[data-preview-tab] [role="tab"][aria-selected="true"]';
+  await expect
+    .poll(() => document.querySelector(open)?.textContent)
+    .toBe("Page of the shop number 4");
+  const row = byId("bot-panel-tab-strip").element().getBoundingClientRect();
+  const tab = document.querySelector(open)!.getBoundingClientRect();
+  expect(tab.left).toBeGreaterThanOrEqual(row.left - 1);
+  expect(tab.right).toBeLessThanOrEqual(row.right + 1);
+  await byId("panel-tasks-tab").click();
+  await expect.element(byId("task-row-prices")).toBeVisible();
 });
 
 describe("what the bot opens by itself", () => {
@@ -694,9 +824,11 @@ describe("many hands in one task", () => {
     ];
     await openPanel();
     const needs = byId("tasks-needs-you");
-    expect(needs.element().querySelectorAll("li")).toHaveLength(4);
-    await expect.element(needs).toHaveTextContent("16 more");
-    const last = needs.element().querySelectorAll("li")[3]!;
+    expect(needs.element().querySelectorAll("li")).toHaveLength(2);
+    await expect.element(needs).toHaveTextContent("18 more");
+    await expect.element(byId("panel-tasks-count")).toHaveTextContent("20");
+    await expect.element(byId("task-row-work")).toBeInViewport();
+    const last = needs.element().querySelectorAll("li")[1]!;
     const question = last.querySelector("p")!.textContent!;
     await userEvent.click(last.querySelector("textarea")!);
     await userEvent.keyboard("The oven");

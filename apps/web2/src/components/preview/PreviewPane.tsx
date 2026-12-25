@@ -52,6 +52,7 @@ import { TasksTabButton } from "../uno2/tasks/TasksTabButton";
 import { isTaskResultTab } from "../uno2/tasks/taskTabs";
 import { useTasksTab } from "../uno2/tasks/useTasksTab";
 import { BotDocNativeBody, BotDocPathBar } from "./BotDocPreview";
+import { BotPanelTabStrip } from "./BotPanelTabStrip";
 import { BrowserViews } from "./BrowserPane";
 import { CodeFileView } from "./CodeFileView";
 import { ComputerFileLocator } from "./ComputerFileLocator";
@@ -437,11 +438,13 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     setWidth: setViewWidth,
     openFile,
     openFileForTarget,
+    setTabScope,
   } = usePreviewPaneActions();
 
   const open = usePreviewPaneSelector((s) => s.open);
   const previewLayoutMode = usePreviewPaneSelector((s) => s.previewLayoutMode);
   const files = usePreviewPaneSelector((s) => s.files);
+  const tabScopeById = usePreviewPaneSelector((s) => s.tabScopeById);
   const activeFileId = usePreviewPaneSelector((s) => s.activeFileId);
   const currentChatEnvironmentId = usePreviewPaneSelector((s) => s.currentChatEnvironmentId);
   const currentChatThreadId = usePreviewPaneSelector((s) => s.currentChatThreadId);
@@ -844,7 +847,28 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             isFocusMode && !sidebarVisible && "pl-0 fullscreen:pl-2",
           )}
         >
-          {tabGroupsOn ? (
+          {isBotThread ? (
+            <BotPanelTabStrip
+              files={files}
+              activeId={active?.id ?? null}
+              kindIcon={KIND_ICON}
+              kindLabel={KIND_LABEL}
+              onSelect={(id) => {
+                setLauncherRequested(false);
+                setActiveFile(id);
+              }}
+              onMenu={(file, position) =>
+                void showTabScopeMenu({
+                  file,
+                  scope: tabScopeById[file.id] ?? "chat",
+                  movable: !isTasksTab(file),
+                  position,
+                  setTabScope,
+                  closeFile,
+                })
+              }
+            />
+          ) : tabGroupsOn ? (
             <PanelTabStrip
               files={files}
               activeId={active?.id ?? null}

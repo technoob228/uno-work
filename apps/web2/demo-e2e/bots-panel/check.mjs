@@ -32,6 +32,13 @@ const openPanel = async (page) => {
   await id(page, "panel-tasks-tab").waitFor();
   await pause(400);
 };
+/** Another bot, or Home, without loading the page again. */
+const goTo = async (page, bot) => {
+  await page.evaluate((to) => void (location.hash = `#/bots/${to}`), bot);
+  const name = bot[0].toUpperCase() + bot.slice(1);
+  await page.getByTestId("fluid-bot-view").getByText(name, { exact: true }).first().waitFor();
+  await pause(700);
+};
 const picture = async (page, name) => (out ? shot(page, out, name) : undefined);
 
 /** What sticks out of the panel, unless a line with "…" cuts it on purpose. */
@@ -626,9 +633,275 @@ const checks = {
     await page.getByText("Almond croissant").first().waitFor();
     is((await id(page, "result-task").count()) === 1, "no way to its task");
   },
+
+  // ── Two bots, a service that refuses, presses that come twice ───────────────
+
+  /** Each bot has its own panel: words, cards and presses of one never meet the other's. */
+  async twoBots(scene) {
+    const { page, stand } = scene;
+    const fern = stand.neighbour;
+    await openPanel(page);
+    await id(page, "task-row-t_vat").click();
+    await id(page, "task-feedback").fill("For Scout only");
+    await goTo(page, "fern");
+    await openPanel(page);
+    is((await id(page, "task-list").count()) === 1, "Fern's panel opens on Scout's card");
+    await id(page, "task-row-t_vat").click();
+    is((await id(page, "task-feedback").inputValue()) === "", "Scout's words in Fern's box");
+    await id(page, "task-back").click();
+    await id(page, "need-press").first().click();
+    await until(() => fern.requests.length > 0, "Fern didn't hear the press");
+    is(stand.requests.length === 0, `Scout heard ${stand.requests[0]?.path}`);
+    await goTo(page, "scout");
+    await id(page, "task-page").waitFor();
+    is(
+      (await id(page, "task-feedback").inputValue()) === "For Scout only",
+      "the words of Scout's card are lost",
+    );
+    await id(page, "task-back").click();
+    is(await id(page, "need-press").first().isEnabled(), "Fern's Allow pressed Scout's too");
+    await sane(page, "two bots");
+  },
+
+  /** The same page is open beside both bots: what is written about it goes to the one on screen. */
+  async onePageTwoBots(scene) {
+    const { page, stand } = scene;
+    const site = (bot) => bot.push({
+      text: "Look: the preview",
+      panel_action: { action: "open", title: "Preview", url: PREVIEW_SITE },
+    });
+    await openPanel(page);
+    await pause(3_200);
+    site(stand);
+    await id(page, "panel-composer").waitFor();
+    await id(page, "task-feedback").fill("Scout, a bigger title");
+    await goTo(page, "fern");
+    await openPanel(page);
+    await pause(3_200);
+    site(stand.neighbour);
+    await id(page, "panel-composer").waitFor();
+    is((await id(page, "task-feedback").inputValue()) === "", "Scout's words wait for Fern");
+    await id(page, "task-feedback").fill("Fern, a smaller one");
+    await page.keyboard.press("Enter");
+    await until(() => stand.neighbour.requests.some(({ body }) => body?.text), "not sent");
+    is(stand.requests.length === 0, "Scout got Fern's words");
+    await goTo(page, "scout");
+    is(
+      (await id(page, "task-feedback").inputValue()) === "Scout, a bigger title",
+      "Scout's words are lost",
+    );
+  },
+
+  /** What a bot showed while the person was with another one is there when they come back. */
+  async openedWhileAway(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await goTo(page, "fern");
+    await pause(1_000);
+    stand.push({
+      text: "The report is ready.",
+      panel_action: { action: "open", kind: "report", title: "What was done", task_id: "t_prices", doc_id: "doc_prices" },
+    });
+    await pause(1_000);
+    await goTo(page, "scout");
+    await page.getByText("The report is ready.").waitFor();
+    await until(
+      async () => (await page.locator("aside [data-preview-tab]").count()) === 1,
+      "what the bot opened is nowhere",
+    );
+  },
+
+  /** An answer goes once, to the question on screen, and a refusal gives the buttons back. */
+  async optionPressedTwice(scene) {
+    const { page, stand } = scene;
+    const options = [{ label: "Warm and short" }, { label: "The first oven" }, { label: "Both" }, { label: "Neither" }];
+    stand.setTask("t_letter", (task) => ({
+      waiting_options: options,
+      needs_you: { ...task.needs_you, action: { ...task.needs_you.action, options } },
+    }));
+    await openPanel(page);
+    const need = id(page, "need-ask-card_7");
+    const button = need.getByRole("button", { name: "Both" });
+    await until(
+      async () => (await need.locator('[data-testid^="need-options"] button').count()) === 4,
+      "an option is lost",
+    );
+    stand.failing.steer = 500;
+    await button.click();
+    await page.getByText("Couldn't send").first().waitFor();
+    await until(() => button.isEnabled(), "the buttons didn't come back");
+    delete stand.failing.steer;
+    stand.late.steer = 700;
+    stand.requests.length = 0;
+    await button.dblclick();
+    await need.getByRole("button", { name: "Neither" }).click({ force: true }).catch(() => undefined);
+    await pause(1_600);
+    const sent = stand.requests.filter(({ path }) => path.endsWith("/steer"));
+    is(sent.length === 1, `sent ${sent.length} times`);
+    is(sent[0].body.text === "Both", sent[0].body.text);
+    is(sent[0].body.question_id === "card_7", `answers question ${sent[0].body.question_id}`);
+  },
+
+  /** Enter pressed twice, on a slow service, from a card and from a file. */
+  async enterTwice(scene) {
+    const { page, stand } = scene;
+    stand.late.send = 900;
+    await openPanel(page);
+    const twice = async (words) => {
+      await id(page, "task-feedback").fill(words);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Enter");
+      await id(page, "task-feedback").pressSequentially("next");
+      await until(() => stand.requests.some(({ body }) => body?.text === words), `unsent: ${words}`);
+      await pause(1_400);
+      const times = stand.requests.filter(({ body }) => body?.text === words).length;
+      is(times === 1, `${words}: ${times} times`);
+      is((await id(page, "task-feedback").inputValue()) === "next", `${words}: the next words are lost`);
+    };
+    await id(page, "task-row-t_prices").click();
+    await twice("About the card");
+    await id(page, "task-proof-file").first().click();
+    await id(page, "result-task").waitFor();
+    await twice("About the file");
+  },
+
+  /** The same with a service that knows nothing of the new fields. */
+  async enterTwiceOlder(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await id(page, "task-row-t_photos").click();
+    await id(page, "task-feedback").fill("Lighter, please");
+    stand.late.steer = 700;
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await pause(1_800);
+    const sent = stand.requests.filter(({ body }) => body?.text === "Lighter, please");
+    is(sent.length === 1, `sent ${sent.length} times`);
+  },
+
+  /** Refused: nothing is lost, wherever it was written. */
+  async refused(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    stand.failing.send = 503;
+    await id(page, "need-press").first().dblclick();
+    await page.getByText("Couldn't send it").first().waitFor();
+    await until(() => id(page, "need-press").first().isEnabled(), "Allow didn't come back");
+    for (const row of ["t_prices", "t_vat"]) {
+      await id(page, `task-row-${row}`).click();
+      await id(page, "task-feedback").fill(`About ${row}`);
+      await page.keyboard.press("Enter");
+      await pause(1_200);
+      is((await id(page, "task-feedback").inputValue()) === `About ${row}`, `${row}: words lost`);
+      await id(page, "task-back").click();
+    }
+    await id(page, "task-chip-file").first().click();
+    await id(page, "result-task").waitFor();
+    await id(page, "task-feedback").fill("About the file");
+    await page.keyboard.press("Enter");
+    await pause(1_200);
+    is((await id(page, "task-feedback").inputValue()) === "About the file", "file: words lost");
+    await sane(page, "refused");
+    await picture(page, "refused");
+  },
+
+  /** The question is answered in the chat, or the task ends, while its card is open. */
+  async overMeanwhile(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    await id(page, "task-row-t_photos").click();
+    await id(page, "task-feedback").fill("Half a");
+    stand.setTask("t_photos", { status: "done", headline: "All 14 are cropped", live_snapshot: undefined });
+    await until(async () => (await words(page)).includes("All 14 are cropped"), "the end isn't seen", 15_000);
+    is((await id(page, "task-feedback").inputValue()) === "Half a", "the words went with the state");
+    await id(page, "task-back").click();
+    await id(page, "need-task").first().waitFor();
+    const before = Number(await id(page, "panel-tasks-count").innerText());
+    stand.goOn("access-a_1");
+    await until(async () => Number(await id(page, "panel-tasks-count").innerText()) === before - 1, "Allow stays after it was given", 15_000);
+    await sane(page, "over meanwhile");
+  },
+
+  /** Five questions in a row: the work under them is still in the first window. */
+  async fiveQuestions(scene) {
+    const { page } = scene;
+    await openPanel(page);
+    const needs = id(page, "tasks-needs-you");
+    is((await needs.locator("li").count()) === 2, "more than two questions");
+    is((await words(page)).includes("3 more"), "not said how many more");
+    is((await id(page, "panel-tasks-count").innerText()) === "5", "the number is not of all of them");
+    const row = await page.locator('aside [data-testid^="tasks-stream-"]').first().boundingBox();
+    is(row !== null && row.y < 450, `the work starts at ${row?.y}`);
+    await needs.getByTestId("task-rows-more").click();
+    is((await needs.locator("li").count()) === 5, "the rest doesn't come");
+  },
+
+  /** Closed is closed, whatever it was opened with. */
+  async closeStaysClosed(scene) {
+    const { page } = scene;
+    const closed = async (how) => {
+      await pause(900);
+      is((await panel(page).getAttribute("aria-hidden")) === "true", `opened again: ${how}`);
+    };
+    const line = page.getByTestId(/^task-(report|link)-/).first();
+    for (const [how, open] of [
+      ["the button", () => page.getByTestId("toggle-bot-panel").click()],
+      ["a line of the chat", () => line.click()],
+    ]) {
+      await open();
+      await id(page, "panel-tasks-tab").waitFor();
+      await pause(400);
+      await page.getByTestId("toggle-bot-panel").click();
+      await closed(how);
+    }
+    await line.click();
+    await id(page, "task-chip-file").or(id(page, "task-proof-file")).first().click();
+    await pause(500);
+    await page.getByTestId("toggle-bot-panel").click();
+    await closed("a file from a card");
+  },
+
+  /** Nine tabs: Tasks stays the first and in sight, the one on top is in sight too. */
+  async manyTabs(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    for (let i = 0; i < 9; i += 1) {
+      stand.push({
+        text: `Look: page ${i}`,
+        panel_action: { action: "open", title: `Page of the shop number ${i}`, url: `${PREVIEW_SITE}?${i}` },
+      });
+    }
+    await until(async () => (await page.locator("aside [data-preview-tab]").count()) >= 9, "tabs are lost", 15_000);
+    await pause(600);
+    const inSight = async (locator) => {
+      const box = await locator.boundingBox();
+      const side = await panel(page).boundingBox();
+      return box !== null && box.x >= side.x && box.x + box.width <= side.x + side.width;
+    };
+    is(await inSight(id(page, "panel-tasks-tab")), "Tasks went out of sight");
+    await picture(page, "many-tabs");
+    const started = Date.now();
+    await id(page, "panel-tasks-tab").click();
+    await id(page, "task-list").waitFor();
+    is(Date.now() - started < 800, `Tasks in ${Date.now() - started} ms`);
+    await id(page, "bot-panel-all-tabs").click();
+    const items = page.getByRole("menuitem");
+    is((await items.count()) === 9, "a tab isn't in the list");
+    await picture(page, "many-tabs-list");
+    await items.nth(6).click();
+    const onTop = page.locator('aside [data-preview-tab]:has([aria-selected="true"])');
+    is((await onTop.innerText()).includes("number 6"), "another tab opened");
+    is(await inSight(onTop), "the open tab is cut");
+  },
 };
 
+const FERN = { id: "fern", name: "Fern" };
 const SCENE = {
+  fiveQuestions: { scenario: "thirty" },
+  twoBots: { second: FERN },
+  onePageTwoBots: { second: FERN },
+  openedWhileAway: { second: FERN },
+  enterTwiceOlder: { scenario: "old" },
   empty: { scenario: "empty" },
   neverLoaded: { before: ({ failing }) => (failing.tasks = 500), ready: "loose" },
   anotherAccount: { before: ({ failing }) => (failing.tasks = 403), ready: "loose" },
@@ -664,7 +937,7 @@ const failed = await together(
         },
       ]),
   ),
-  4,
+  6,
 );
 const count = only.length || Object.keys(checks).length;
 console.log(

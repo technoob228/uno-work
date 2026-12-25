@@ -40,14 +40,30 @@ function plainReply(body, state) {
 
 /**
  * `failing`: what doesn't answer, by name: "tasks", "detail", "docs", "files", "send", "all"
- * → a status code, or "down" for no answer at all.
+ * → a status code, or "down" for no answer at all. "steer" is an answer to a task. `late`:
+ * by the same names, how many ms an answer takes.
  */
-export async function startStand({ dir, scenario = "main", port = 0, stepMs = 45 }) {
+export async function startStand({
+  dir,
+  scenario = "main",
+  port = 0,
+  stepMs = 45,
+  bot = null,
+  /** Another bot of the same person: `{ id, name, scenario }`, a stand of its own behind this one. */
+  second = null,
+}) {
   const root = resolve(dir);
   const state = makeState(scenario);
+  if (bot) {
+    state.bot = { ...state.bot, ...bot };
+    const own = (item) => ({ ...item, bot_id: bot.id });
+    state.tasks = state.tasks.map(own);
+    state.docs = state.docs.map(own);
+  }
   /** Every write the page made, with its body: what the bot really gets. */
   const requests = [];
   const failing = {};
+  const late = {};
   /** `(body, state) => string | { text, panel_action?, task_ids?, after?() }` for the next messages. */
   const script = [];
   const timers = new Set();
@@ -65,6 +81,7 @@ export async function startStand({ dir, scenario = "main", port = 0, stepMs = 45
     state,
     requests,
     failing,
+    late,
     script,
     later,
     /** Puts a message of the bot (or of the service) into the chat. */
@@ -156,6 +173,15 @@ export async function startStand({ dir, scenario = "main", port = 0, stepMs = 45
     },
   };
 
+  const neighbour = second
+    ? await startStand({
+        dir,
+        stepMs,
+        scenario: second.scenario ?? "main",
+        bot: { id: second.id, name: second.name },
+      })
+    : null;
+
   const broken = (name) => failing.all ?? failing[name];
 
   async function answer(request, response, url, body) {
@@ -169,6 +195,9 @@ export async function startStand({ dir, scenario = "main", port = 0, stepMs = 45
     const { method } = request;
     const path = url.pathname;
     const own = /^\/v1\/bots\/([^/]+)(\/.*)?$/.exec(path);
+    if (neighbour && own?.[1] === neighbour.state.bot.id) {
+      return neighbour.answer(request, response, url, body);
+    }
     const kind = path.startsWith("/v1/artifacts/")
       ? "files"
       : /\/docs(\/|$)/.test(path)
@@ -179,15 +208,20 @@ export async function startStand({ dir, scenario = "main", port = 0, stepMs = 45
             ? "tasks"
             : path.endsWith("/messages")
               ? "send"
-              : "other";
+              : path.endsWith("/steer")
+                ? "steer"
+                : "other";
     const fault = broken(kind);
     if (fault === "down") return request.socket.destroy();
     if (fault === "slow") await wait(60_000);
     else if (fault) return send({ error: { message: `HTTP ${fault}` } }, Number(fault));
 
     if (method !== "GET") requests.push({ method, path, body, at: Date.now() });
+    if (late[kind]) await wait(late[kind]);
 
-    if (path === "/v1/bots" && method === "GET") return send({ bots: [state.bot] });
+    if (path === "/v1/bots" && method === "GET") {
+      return send({ bots: [state.bot, ...(neighbour ? [neighbour.state.bot] : [])] });
+    }
     if (path === "/v1/inbox") return send({ items: [], waiting_count: 0, unread_count: 0 });
     if (path === "/v1/workspace/ui") return send({ ui: state.ui ?? {} });
     if (path === "/v1/workspace/onboarding-journal") return send({ version: 0, journal: null });
@@ -369,13 +403,16 @@ export async function startStand({ dir, scenario = "main", port = 0, stepMs = 45
   const origin = `http://localhost:${server.address().port}`;
   return Object.assign(stand, {
     origin,
+    answer,
+    neighbour,
     /**
      * The page of the made-up bot, talking to this stand. `PANEL_APP`: the address of a dev
      * server (`VITE_DEMO=assist vite`), to look at changes without a build.
      */
     page: (route = "/bots/scout") =>
       `${process.env.PANEL_APP ?? origin}/?panel=closed&botsUrl=${encodeURIComponent(origin)}#${route}`,
-    close() {
+    async close() {
+      await neighbour?.close();
       for (const timer of timers) clearTimeout(timer);
       server.closeAllConnections();
       return new Promise((done) => server.close(done));

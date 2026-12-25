@@ -574,7 +574,6 @@ export function TaskPage(props: {
             placeholder={question ? "Your answer…" : PLACEHOLDER[state]}
             busy={actions.busy}
             question={question?.step.type === "answer" ? question.step.questionId : NO_QUESTION}
-            intoChat={intoChat}
             onSend={send}
           />
         ) : null}

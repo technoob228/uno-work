@@ -60,6 +60,7 @@ export async function openScene(
   {
     dir,
     scenario = "main",
+    second = null,
     route = "/bots/scout",
     width = 1440,
     height = 900,
@@ -71,7 +72,7 @@ export async function openScene(
     clean = true,
   },
 ) {
-  const stand = await startStand({ dir, scenario });
+  const stand = await startStand({ dir, scenario, second });
   before?.(stand);
   // The demo's own tab is taken away in a wide window: on a phone its cross has no pointer.
   const phone = clean && ready && width < 700;
