@@ -138,6 +138,9 @@ const scenes = {
     await openPanel(page);
     await id(page, "need-tasks-toggle").click();
   },
+  async "thirty-tasks"(page) {
+    await openPanel(page);
+  },
   async "thousand-tasks"(page) {
     await openPanel(page);
   },
@@ -153,6 +156,7 @@ const optionsOf = (name) => {
   if (name.startsWith("dark")) return { theme: "dark" };
   if (name.startsWith("narrow")) return { width: 1024, height: 768 };
   if (name.startsWith("phone")) return { width: 390, height: 844 };
+  if (name.startsWith("thirty")) return { scenario: "thirty" };
   if (name.startsWith("thousand")) return { scenario: "thousand" };
   if (name.startsWith("crowd")) return { scenario: "crowd" };
   return name.startsWith("eight") ? { scenario: "eight" } : {};

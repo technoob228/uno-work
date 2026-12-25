@@ -281,6 +281,23 @@ const films = {
     await pause(2_400);
   },
 
+  /** The shortest way through: the list, a task's card, its report, and back. */
+  async "task-and-report"({ page }, { press, glide }) {
+    await openPanel(page, { press });
+    await pause(1_600);
+    await press(id(page, "task-row-t_prices"));
+    await id(page, "task-page").waitFor();
+    await pause(2_400);
+    await press(id(page, "task-report"));
+    await page.getByText("What changed").first().waitFor();
+    await glide(1_200, 520);
+    await pause(900);
+    await page.mouse.wheel(0, 320);
+    await pause(2_200);
+    await press(id(page, "panel-tasks-tab"));
+    await id(page, "task-page").waitFor();
+    await pause(1_500);
+  },
   /** A report per task, each in its own tab; the bot opens the one that has just come. */
   async P21({ page, stand }, { press, write }) {
     stand.state.docs.push({

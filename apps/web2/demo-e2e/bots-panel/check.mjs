@@ -84,7 +84,7 @@ const checks = {
     is((await id(page, "task-row-t_prices").count()) === 1, "the rows went with the network");
     // A press that didn't go out says so and comes back.
     await id(page, "need-press").click();
-    await id(page, "need-pressed").waitFor();
+    await page.getByText("Couldn't send it").first().waitFor();
     await until(async () => (await id(page, "need-press").count()) === 1, "Allow didn't come back");
     await id(page, "task-row-t_prices").click();
     await id(page, "task-feedback").fill("Add the photos");
