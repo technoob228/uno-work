@@ -82,7 +82,12 @@ import {
   projectsToSync,
 } from "../../../uno2/onboarding/pickup/pickupProposal";
 import { PickupReader, type PickupReaderState } from "../../../uno2/onboarding/pickup/pickupReader";
-import { handOver, type HandOverDeps, sayUntold } from "../../../uno2/onboarding/pickup/pickupRun";
+import {
+  handOver,
+  type HandOverDeps,
+  sayUntold,
+  whenAnswering,
+} from "../../../uno2/onboarding/pickup/pickupRun";
 import { withoutKept } from "../../../uno2/onboarding/pickup/pickupScreen";
 import {
   finishRest,
@@ -296,6 +301,7 @@ export function usePickupSetup(input: {
           // The entry has just said what goes to the cloud: nothing asks or tells it again.
           if (projects.size > 0) projectsAgreed();
         },
+        botsAnswer: () => whenAnswering(() => client.listBots()),
         quiet: options.quiet,
         landWaitMs: options.landWaitMs,
         makeBots: (onBots) =>

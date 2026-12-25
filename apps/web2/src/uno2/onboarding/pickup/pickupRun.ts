@@ -123,6 +123,10 @@ async function persistently<T>(
   }
 }
 
+/** Nothing is asked of a service that is down: asked again in a moment, so it goes on soon after it's back. */
+export const whenAnswering = (read: () => Promise<unknown>): Promise<unknown> =>
+  persistently(read, pause);
+
 async function each<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
   const queue = [...items];
   await Promise.all(

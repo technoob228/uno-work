@@ -71,6 +71,8 @@ export interface StartPickupInput {
    * It fails, and nothing starts, while one of them hasn't.
    */
   readonly settleKept: () => Promise<void>;
+  /** The bots' service is there: making the bots would hang on a silent one for minutes. */
+  readonly botsAnswer: () => Promise<unknown>;
   readonly job: PickupJob;
   /** Without the chats the person keeps. */
   readonly plan: PickupPlan;
@@ -172,6 +174,7 @@ export function startPickup(input: StartPickupInput): PickupStart {
   const run = async (): Promise<PickupEnd> => {
     await input.settleKept();
     keep(input.hello ? { hello: true } : {});
+    await input.botsAnswer();
     const give = (made: Made): Promise<HandOverResult> => {
       const target = botIdOf(landing, made);
       const untold: Record<string, readonly GivenChat[]> = {};

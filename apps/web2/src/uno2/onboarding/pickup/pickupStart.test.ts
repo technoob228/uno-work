@@ -21,7 +21,7 @@ import {
   projectKey,
   projectsToSync,
 } from "./pickupProposal";
-import { handOver, type HandOverResult, type PickupWords } from "./pickupRun";
+import { handOver, type HandOverResult, type PickupWords, whenAnswering } from "./pickupRun";
 import {
   finishRest,
   landingBot,
@@ -103,6 +103,7 @@ function start(over: Partial<StartPickupInput> = {}) {
     had: new Set(),
     rest: REST,
     settleKept: async () => undefined,
+    botsAnswer: async () => undefined,
     makeBots: async (onBots) => {
       const made = { mainBotId: "uno", botIdByTempId: { "project:shop": "shop" } };
       onBots(made);
@@ -132,6 +133,28 @@ describe("one press", () => {
     confirm();
     await done;
     expect(makeBots).toHaveBeenCalledTimes(1);
+  });
+
+  it("a silent service is asked again, and the bots are made soon after it's back", async () => {
+    vi.useFakeTimers();
+    try {
+      const makeBots = vi.fn(async () => ({ mainBotId: "uno", botIdByTempId: {} }));
+      let back = false;
+      const { done, saved } = start({
+        botsAnswer: () => whenAnswering(() => (back ? Promise.resolve([]) : new Promise(() => undefined))),
+        makeBots,
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(makeBots).not.toHaveBeenCalled();
+      // The press is kept: a window closed meanwhile only puts it off.
+      expect(saved).toHaveLength(1);
+      back = true;
+      await vi.advanceTimersByTimeAsync(25_000);
+      await done;
+      expect(makeBots).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a computer that hasn't confirmed: nothing begins, nothing is kept for later, the person hears why", async () => {
@@ -436,6 +459,7 @@ describe("with the setup's own applier", () => {
       had: new Set(existing.map((one) => one.id)),
       rest: REST,
       settleKept: async () => undefined,
+      botsAnswer: async () => undefined,
       hello: before.length === 0 ? { brief: "09:00" } : undefined,
       makeBots: (onBots) =>
         applyOnboardingProposal({
