@@ -14,6 +14,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { setThreadBotHandler } from "../../../agentsAccess";
 import type { FluidBotsClient } from "../../fluidBotsApi";
 import type { BotTaskAttachedThread, HandoverImportInput } from "../../types";
+import type { PickupJob } from "./pickupJob";
 import type { LiveChat } from "./pickupPlan";
 
 /** `POST /v1/bots/{id}/handover-import` with `pickup`: what the bot says first. */
@@ -87,7 +88,7 @@ class TookTooLong extends Error {}
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+export async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new TookTooLong("No answer in time")), ms);
@@ -138,6 +139,20 @@ export async function sayFirstWords(
 ): Promise<void> {
   const input: HandoverImportInput & { readonly pickup: PickupWords } = { pickup };
   await persistently(() => deps.client.handoverImport(botId, input), deps.wait ?? pause);
+}
+
+/** Bots that got their chats and were cut off before their first words. */
+export async function sayUntold(
+  deps: Pick<HandOverDeps, "client" | "wait">,
+  job: PickupJob,
+  save: (job: PickupJob) => void,
+): Promise<void> {
+  const left = { ...job.untold };
+  for (const [botId, chats] of Object.entries(left)) {
+    await sayFirstWords(deps, botId, { id: job.id, chats, lang: job.lang });
+    delete left[botId];
+    save({ ...job, untold: { ...left } });
+  }
 }
 
 /** Throws only when a bot can't be reached at all; what is done by then stays done. */

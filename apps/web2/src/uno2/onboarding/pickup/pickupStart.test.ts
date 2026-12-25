@@ -10,11 +10,18 @@ import {
   pickupJobText,
   readPickupJob,
   savePickupJob,
+  updatePickupJob,
 } from "./pickupJob";
 import type { LiveChat, PickupBot, PickupPlan } from "./pickupPlan";
 import { pickupLanguage, pickupProposal, pickupQuiz, projectsToSync } from "./pickupProposal";
 import { handOver, type HandOverResult, type PickupWords } from "./pickupRun";
-import { landingBot, startPickup, type StartPickupInput } from "./pickupStart";
+import {
+  finishRest,
+  landingBot,
+  type RestDeps,
+  startPickup,
+  type StartPickupInput,
+} from "./pickupStart";
 
 const chat = (id: string, over: Partial<LiveChat> = {}): LiveChat => ({
   key: `env-1:${id}`,
@@ -27,6 +34,7 @@ const chat = (id: string, over: Partial<LiveChat> = {}): LiveChat => ({
   project: "shop",
   projectTitle: "Магазин",
   reason: "working",
+  createdAt: "2026-12-24T09:00:00.000Z",
   lastActiveAt: "2026-12-24T10:00:00.000Z",
   ...over,
 });
@@ -72,16 +80,23 @@ const JOB: PickupJob = {
   keptProjects: [],
 };
 const nothing: HandOverResult = { given: [], away: [], stayed: [] };
+const REST: RestDeps = {
+  syncProjects: async () => undefined,
+  bringSetup: async () => undefined,
+  update: () => undefined,
+};
 
 function start(over: Partial<StartPickupInput> = {}) {
   const saved: (PickupJob | null)[] = [];
   const started = startPickup({
     job: JOB,
     plan: PLAN,
+    had: new Set(),
+    rest: REST,
     makeBots: async (onBots) => {
       const made = { mainBotId: "uno", botIdByTempId: { "project:shop": "shop" } };
       onBots(made);
-      return { ...made, createdBotIds: ["uno", "shop"] };
+      return { ...made };
     },
     giveChats: async (input) => {
       for (const one of input.bots) input.onTold?.(one.botId);
@@ -102,7 +117,7 @@ describe("one press", () => {
         const made = { mainBotId: "uno", botIdByTempId: { "project:shop": "shop" } };
         onBots(made);
         await new Promise<void>((resolve) => (endBots = resolve));
-        return { ...made, createdBotIds: ["uno", "shop"] };
+        return { ...made };
       },
       giveChats: (input) => {
         expect(input.bots.map((one) => [one.botId, one.chats.length, one.isMain])).toEqual([
@@ -156,6 +171,48 @@ describe("one press", () => {
     ]);
   });
 
+  it("what goes on behind the chats is kept until it is over", async () => {
+    const updates: PickupJob[] = [];
+    let sent: () => void = () => undefined;
+    const syncProjects = vi.fn(() => new Promise<void>((resolve) => (sent = resolve)));
+    const bringSetup = vi.fn(async () => {
+      throw new Error("The model is busy");
+    });
+    const { saved, done, over } = start({
+      job: { ...JOB, projects: PLAN.projects },
+      had: new Set(["uno"]),
+      hello: { brief: "09:00" },
+      rest: { syncProjects, bringSetup, update: (job) => updates.push(job) },
+    });
+    await done;
+    // The main bot was there before; the shop's one is new and gets the person's rules.
+    const setup = { mainBotId: "uno", botIds: ["shop"] };
+    expect(saved[0]).toMatchObject({ hello: true, projects: PLAN.projects });
+    expect(saved.at(-1)).toMatchObject({ handed: true, projects: PLAN.projects, setup });
+    expect(saved.at(-1)!.hello).toBeUndefined();
+    await vi.waitFor(() => expect(updates).toHaveLength(1));
+    expect(syncProjects).toHaveBeenCalledWith(PLAN.projects);
+    expect(bringSetup).toHaveBeenCalledWith(setup);
+    // Tried once: only a closed window leaves a part of it for later.
+    expect(updates[0]).toMatchObject({ projects: PLAN.projects, setup: undefined });
+    sent();
+    await over;
+    expect(updates[1]).toMatchObject({ projects: undefined, setup: undefined });
+  });
+
+  it("the window was closed behind the chats: only what is left is done", async () => {
+    const updates: PickupJob[] = [];
+    const syncProjects = vi.fn(async () => undefined);
+    const bringSetup = vi.fn(async () => undefined);
+    await finishRest(
+      { ...JOB, handed: true, projects: PLAN.projects },
+      { syncProjects, bringSetup, update: (job) => updates.push(job) },
+    );
+    expect(syncProjects).toHaveBeenCalledTimes(1);
+    expect(bringSetup).not.toHaveBeenCalled();
+    expect(updates).toEqual([expect.objectContaining({ projects: undefined })]);
+  });
+
   it("no bots, no press: the screen hears why", async () => {
     const { landed, done } = start({
       makeBots: async () => {
@@ -171,7 +228,7 @@ describe("one press", () => {
     const { landed, done } = start({
       makeBots: async (onBots) => {
         onBots({ mainBotId: "uno", botIdByTempId: {} });
-        return { mainBotId: "uno", botIdByTempId: {}, createdBotIds: ["uno"] };
+        return { mainBotId: "uno", botIdByTempId: {} };
       },
       giveChats,
     });
@@ -214,6 +271,28 @@ describe("the press that is kept", () => {
     expect(parsePickupJob("{broken", 2_000)).toBeNull();
   });
 
+  it("stays while anything is left behind the chats", () => {
+    const box = store();
+    const job: PickupJob = {
+      ...JOB,
+      at: 1_000,
+      hello: true,
+      projects: PLAN.projects,
+      setup: { mainBotId: "uno", botIds: ["uno", "shop"] },
+    };
+    savePickupJob(job, box);
+    expect(readPickupJob("42", box, 2_000)).toEqual(job);
+    const now = { ...job, at: Date.now(), handed: true };
+    savePickupJob(now, box);
+    // Another press has taken its place: what this one still does is not written over it.
+    updatePickupJob({ ...now, id: "press-0", setup: undefined }, box);
+    expect(readPickupJob("42", box)?.setup).toEqual(job.setup);
+    updatePickupJob({ ...now, setup: undefined }, box);
+    expect(readPickupJob("42", box)).toMatchObject({ handed: true, projects: PLAN.projects });
+    updatePickupJob({ ...now, setup: undefined, projects: undefined }, box);
+    expect(pickupJobText(box)).toBeNull();
+  });
+
   it("knows a cloud computer that slept by its number", () => {
     const later = { id: "box:9", boxId: 9, name: "Office" };
     expect(isLaterComputer(later, { id: "env-9", environmentId: "env-9", boxId: 9 })).toBe(true);
@@ -248,6 +327,8 @@ describe("with the setup's own applier", () => {
     const started = startPickup({
       job: { ...JOB, lang },
       plan,
+      had: new Set(existing.map((one) => one.id)),
+      rest: REST,
       hello: before.length === 0 ? { brief: "09:00" } : undefined,
       makeBots: (onBots) =>
         applyOnboardingProposal({

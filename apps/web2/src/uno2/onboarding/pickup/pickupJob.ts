@@ -1,5 +1,5 @@
 /**
- * A press of "Hand over", kept in this browser until every chat has its bot:
+ * A press of "Hand over", kept in this browser until all it promised is done:
  * the window may be closed half way, and a computer that didn't answer may
  * come back tomorrow. `PickupResume` goes on from here.
  *
@@ -10,6 +10,7 @@
  */
 import { randomUUID } from "../../../lib/utils";
 import { ownStorage } from "../../ownStorage";
+import type { PickupProject } from "./pickupPlan";
 import type { GivenChat } from "./pickupRun";
 
 const KEY = "uno2.pickup.v1";
@@ -38,6 +39,12 @@ export const isLaterComputer = (
   later.id === computer.environmentId ||
   (later.boxId !== undefined && later.boxId === computer.boxId);
 
+/** Bots made by a press. */
+export interface NewBots {
+  readonly mainBotId: string;
+  readonly botIds: readonly string[];
+}
+
 export interface PickupJob {
   /** The press: bots say each thing once per press. */
   readonly id: string;
@@ -51,11 +58,21 @@ export interface PickupJob {
   readonly later: readonly LaterComputer[];
   /** Bots that have chats and haven't spoken of them yet. */
   readonly untold?: Readonly<Record<string, readonly GivenChat[]>> | undefined;
+  /** The main bot was made by this press and hasn't said its first words. */
+  readonly hello?: boolean | undefined;
+  /** Left behind the chats: the press's projects, those that stay on their computer too. */
+  readonly projects?: readonly PickupProject[] | undefined;
+  /** Left behind the chats: new bots without the person's own rules and memory. */
+  readonly setup?: NewBots | undefined;
   /** Chats the person kept for themselves (`LiveChat.key`). */
   readonly keptChats: readonly string[];
   /** Projects the person keeps off the cloud (`projectKey`). */
   readonly keptProjects: readonly string[];
 }
+
+/** The chats have their bots, but what goes on behind them isn't over. */
+export const hasRest = (job: PickupJob): boolean =>
+  (job.projects?.length ?? 0) > 0 || job.setup !== undefined;
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -75,6 +92,16 @@ const untoldOf = (raw: Record<string, unknown>): Record<string, readonly GivenCh
     ]),
   );
 
+const projectsOf = (raw: readonly unknown[]): readonly PickupProject[] =>
+  raw.filter(isRecord).flatMap(({ slug, title, computerId, path, canSync }) =>
+    typeof slug === "string" &&
+    typeof title === "string" &&
+    typeof computerId === "string" &&
+    typeof path === "string"
+      ? [{ slug, title, computerId, path, canSync: canSync === true }]
+      : [],
+  );
+
 /** As it is kept, whoever pressed: tells a change from no change. */
 export function pickupJobText(store: Store | null = ownStorage()): string | null {
   try {
@@ -92,6 +119,7 @@ export function parsePickupJob(text: string | null, now: number = Date.now()): P
     if (typeof id !== "string" || typeof account !== "string") return null;
     if (typeof at !== "number" || now - at > KEEP_MS) return null;
     const later = Array.isArray(raw["later"]) ? raw["later"].filter(isRecord) : [];
+    const setup = isRecord(raw["setup"]) ? raw["setup"] : null;
     return {
       id,
       at,
@@ -110,6 +138,11 @@ export function parsePickupJob(text: string | null, now: number = Date.now()): P
           : [],
       ),
       ...(isRecord(raw["untold"]) ? { untold: untoldOf(raw["untold"]) } : {}),
+      ...(raw["hello"] === true ? { hello: true } : {}),
+      ...(Array.isArray(raw["projects"]) ? { projects: projectsOf(raw["projects"]) } : {}),
+      ...(typeof setup?.["mainBotId"] === "string"
+        ? { setup: { mainBotId: setup["mainBotId"], botIds: strings(setup["botIds"]) } }
+        : {}),
       keptChats: strings(raw["keptChats"]),
       keptProjects: strings(raw["keptProjects"]),
     };
@@ -142,12 +175,18 @@ export function savePickupJob(
   store: Store | null = ownStorage(),
 ): void {
   try {
-    if (job === null || (job.handed && job.later.length === 0)) store?.removeItem(KEY);
+    const over = job === null || (job.handed && job.later.length === 0 && !hasRest(job));
+    if (over) store?.removeItem(KEY);
     else store?.setItem(KEY, JSON.stringify(job));
   } catch {
     // Without it the chats just have to be handed over again.
   }
   for (const listener of listeners) listener();
+}
+
+/** What was left behind the chats is done: said only while no other press has taken its place. */
+export function updatePickupJob(job: PickupJob, store: Store | null = ownStorage()): void {
+  if (parsePickupJob(pickupJobText(store))?.id === job.id) savePickupJob(job, store);
 }
 
 export const newPickupJob = (input: {

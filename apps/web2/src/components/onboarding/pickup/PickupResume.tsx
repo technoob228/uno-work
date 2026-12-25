@@ -1,7 +1,8 @@
 /**
  * Finishes a "Hand over" that couldn't be finished at once: the window was
- * closed half way, or a computer was asleep and is back now. It shows
- * nothing: the bots say in their chats what they have picked up.
+ * closed half way or before the projects were on their way, or a computer was
+ * asleep and is back now. It shows nothing: the bots say in their chats what
+ * they have picked up.
  *
  * Only for the account that pressed, only what it agreed to then, and in one
  * window at a time.
@@ -11,8 +12,8 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { useVisibleComputers } from "../../../uno2/baseHosts";
-import { getSharedFluidBotsClient } from "../../../uno2/fluidBotsClient";
 import {
+  hasRest,
   isLaterComputer,
   newPickupJob,
   parsePickupJob,
@@ -23,11 +24,10 @@ import {
   savePickupJob,
   subscribePickupJob,
 } from "../../../uno2/onboarding/pickup/pickupJob";
-import { sayFirstWords } from "../../../uno2/onboarding/pickup/pickupRun";
-import { pickedChats } from "../../../uno2/onboarding/pickup/pickupScreen";
+import { asPressed, pickedChats } from "../../../uno2/onboarding/pickup/pickupScreen";
 import type { ConnectedComputer } from "../../../uno2/types";
 import { pickupInFlight } from "./PickupOnboarding";
-import { type PickupSetup, usePickupSetup } from "./usePickupSetup";
+import { type PickupSetup, sayWhatWasLeft, usePickupSetup } from "./usePickupSetup";
 
 /** The app opens first; this is nobody's hurry. */
 const CALM_MS = 4_000;
@@ -40,23 +40,25 @@ export function PickupResume() {
   return job ? <Watch job={job} /> : null;
 }
 
-/** Nothing is asked of the account while there is nothing to do but wait for a computer. */
+/** Nothing is asked of the account while the press goes on, or waits only for a computer. */
 function Watch(props: { readonly job: PickupJob }) {
   const { job } = props;
   const back = useVisibleComputers().some(
     (computer) =>
       computer.status === "online" && job.later.some((one) => isLaterComputer(one, computer)),
   );
-  return back || !job.handed ? <Worker job={job} /> : null;
+  const left = back || !job.handed || hasRest(job);
+  return left && !pickupInFlight() ? <Worker job={job} /> : null;
 }
 
 function Worker(props: { readonly job: PickupJob }) {
-  const { handed, later } = props.job;
+  const { later } = props.job;
+  const all = !props.job.handed || hasRest(props.job);
   // Closed half way: everything is read anew. Else only the computers that were away.
   const only = useCallback(
     (computer: ConnectedComputer) =>
-      !handed || later.some((one) => isLaterComputer(one, computer)),
-    [handed, later],
+      all || later.some((one) => isLaterComputer(one, computer)),
+    [all, later],
   );
   const setup = usePickupSetup({ rerun: true, only });
   const setupRef = useRef(setup);
@@ -77,53 +79,43 @@ function Worker(props: { readonly job: PickupJob }) {
   return null;
 }
 
+let atIt = false;
+
 async function oneAtATime(work: () => Promise<void>): Promise<void> {
-  if (pickupInFlight()) return;
-  const quietly = () => work().catch(() => undefined);
+  if (atIt || pickupInFlight()) return;
+  const quietly = async () => {
+    atIt = true;
+    await work().catch(() => undefined);
+    atIt = false;
+  };
   const locks = globalThis.navigator?.locks;
   if (!locks) return quietly();
   await locks.request(PICKUP_LOCK, { ifAvailable: true }, (lock) => (lock ? quietly() : undefined));
 }
 
 async function finish(setup: PickupSetup): Promise<void> {
+  const broken = readPickupJob(setup.account);
+  if (broken?.untold) await sayWhatWasLeft(broken);
   const job = readPickupJob(setup.account);
-  if (job === null) return;
-  await sayUntold(job);
   const { plan, reading } = setup;
-  if (!plan) return;
-  const back = job.later.filter((one) =>
-    reading.readings.some(({ computer }) => isLaterComputer(one, computer)),
+  if (job === null || plan === null) return;
+  // Every chat has its bot: first what was left behind them.
+  if (job.handed && hasRest(job)) return setup.finishRest(job);
+
+  const back = reading.readings.flatMap(({ computer }) =>
+    job.later.some((one) => isLaterComputer(one, computer)) ? [computer] : [],
   );
   if (job.handed && back.length === 0) return;
-  const later = job.later.filter((one) => !back.includes(one));
-  if (pickedChats(plan, new Set(job.keptChats)).length === 0) {
-    savePickupJob({ ...job, handed: true, untold: {}, later });
+  const later = job.later.filter(
+    (one) => !back.some((computer) => isLaterComputer(one, computer)),
+  );
+  const pressed = asPressed(plan, job, back);
+  if (job.handed && pickedChats(pressed, new Set()).length === 0) {
+    savePickupJob({ ...job, later });
     return;
   }
-  const next = newPickupJob({
-    account: setup.account,
-    lang: job.lang,
-    later,
-    keptChats: job.keptChats,
-    keptProjects: job.keptProjects,
-  });
   // The week a computer is waited for counts from the person's own press.
-  await setup.start({ ...next, at: job.at }, plan, { quiet: true }).done;
-}
-
-/** Bots that got their chats and were cut off before their first words. */
-async function sayUntold(job: PickupJob): Promise<void> {
-  const client = getSharedFluidBotsClient();
-  const { createTask, handoverImport } = client;
-  if (!createTask || !handoverImport) return;
-  const left = { ...job.untold };
-  for (const [botId, chats] of Object.entries(job.untold ?? {})) {
-    await sayFirstWords({ client: { ...client, createTask, handoverImport } }, botId, {
-      id: job.id,
-      chats,
-      lang: job.lang,
-    });
-    delete left[botId];
-    savePickupJob({ ...job, untold: { ...left } });
-  }
+  const { at, hello, projects, setup: newBots } = job;
+  const next = { ...newPickupJob({ ...job, later }), at, hello, projects, setup: newBots };
+  await setup.start(next, pressed, { quiet: job.handed }).over;
 }

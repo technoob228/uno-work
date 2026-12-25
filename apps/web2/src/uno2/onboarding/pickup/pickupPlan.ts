@@ -79,6 +79,7 @@ export interface LiveChat {
   readonly dropped?: true | undefined;
   /** What it was asked to do, for the bot. */
   readonly goal?: string | undefined;
+  readonly createdAt: string;
   readonly lastActiveAt: string;
 }
 
@@ -181,7 +182,7 @@ function folderNames(reading: PickupReading): (path: string) => Folder | null {
     const key = keyOf(path);
     // The home folder is no project: a chat there is a chat about anything.
     if (!key || key === homeKey) return null;
-    const folder = path.split(/[\\/]/).filter(Boolean).at(-1);
+    const folder = path.split(/[\\/]/).findLast(Boolean);
     if (!folder) return null;
     const scanned = known.get(key);
     return {
@@ -303,6 +304,7 @@ export function planPickup(input: {
           ...(thread.goal_text || thread.first_user_message
             ? { goal: thread.goal_text ?? thread.first_user_message }
             : {}),
+          createdAt: thread.created_at,
           lastActiveAt: thread.last_active_at,
         },
       });

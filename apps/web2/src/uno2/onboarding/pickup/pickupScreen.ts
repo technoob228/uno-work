@@ -5,6 +5,7 @@
  * @module uno2/onboarding/pickup/pickupScreen
  */
 import { joinNames } from "../teamDesign";
+import type { PickupJob } from "./pickupJob";
 import {
   type LiveChat,
   type LiveReason,
@@ -12,7 +13,7 @@ import {
   type PickupBot,
   type PickupPlan,
 } from "./pickupPlan";
-import { MORNING } from "./pickupProposal";
+import { MORNING, projectKey } from "./pickupProposal";
 
 /**
  * reading = still looking; chats = there is something to hand over; bots = no
@@ -44,6 +45,40 @@ export const withoutKept = (plan: PickupPlan, kept: ReadonlySet<string>): Pickup
     chats: bot.chats.filter((chat) => !kept.has(chat.key)),
   })),
 });
+
+/**
+ * For a press that is finished later: only what its screen showed or said. A
+ * chat begun since then, or a project that came up, stays with the person;
+ * the computers that were away (`back`) bring what they have.
+ */
+export function asPressed(
+  plan: PickupPlan,
+  job: PickupJob,
+  back: readonly { readonly id: string; readonly environmentId: string }[],
+): PickupPlan {
+  const agreed = new Set(job.projects?.map(projectKey));
+  const isBack = (environmentId: string) =>
+    back.some((computer) => computer.environmentId === environmentId);
+  const { bots, projects } = withoutKept(plan, new Set(job.keptChats));
+  return {
+    ...plan,
+    bots: bots
+      .map((bot) => ({
+        ...bot,
+        chats: bot.chats.filter(
+          (chat) =>
+            Date.parse(chat.createdAt) <= job.at &&
+            (!job.handed || isBack(chat.environmentId)),
+        ),
+      }))
+      .filter((bot) => !job.handed || bot.botId !== null || bot.isMain || bot.chats.length > 0),
+    projects: projects.filter(
+      (project) =>
+        agreed.has(projectKey(project)) ||
+        back.some((computer) => computer.id === project.computerId),
+    ),
+  };
+}
 
 const chatsWord = (count: number): string => `${count} ${count === 1 ? "chat" : "chats"}`;
 
@@ -102,8 +137,8 @@ export function restLines(input: {
     ...(later.length > 0
       ? [
           later.length === 1
-            ? `${later[0]} isn’t answering. Its chats join when it’s back.`
-            : `${names(later)} aren’t answering. Their chats join when they’re back.`,
+            ? `${later[0]} isn’t answering. Its chats and projects join when it’s back.`
+            : `${names(later)} aren’t answering. Their chats and projects join when they’re back.`,
         ]
       : []),
     ...(outdated.length > 0

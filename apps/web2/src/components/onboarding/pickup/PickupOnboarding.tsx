@@ -17,8 +17,10 @@ import { useUpdateSettings } from "../../../hooks/useSettings";
 import { selectSidebarThreadsAcrossEnvironments, useStore } from "../../../store";
 import { finishedBefore } from "../../../uno2/onboarding/pickup/pickupFinished";
 import {
+  isLaterComputer,
   newPickupJob,
   PICKUP_LOCK,
+  type PickupJob,
   readPickupJob,
 } from "../../../uno2/onboarding/pickup/pickupJob";
 import { putPickupOfferAway } from "../../../uno2/onboarding/pickup/pickupOffer";
@@ -28,13 +30,18 @@ import {
   projectKey,
   projectsToSync,
 } from "../../../uno2/onboarding/pickup/pickupProposal";
-import { pickupScreen } from "../../../uno2/onboarding/pickup/pickupScreen";
+import {
+  asPressed,
+  pickedChats,
+  pickupScreen,
+} from "../../../uno2/onboarding/pickup/pickupScreen";
 import type { PickupStart } from "../../../uno2/onboarding/pickup/pickupStart";
 import { useUnoSignIn } from "../../account/useUnoSignIn";
 import { projectsPutOff } from "../../projectSync/ProjectSyncWelcome";
 import { AddAISourceDialog } from "../../uno2/AddAISourceDialog";
 import { PickupView } from "./PickupView";
-import { usePickupSetup } from "./usePickupSetup";
+import { loadPickupResume } from "./UnfinishedPickup";
+import { sayWhatWasLeft, usePickupSetup } from "./usePickupSetup";
 
 /** A plan older than this is read once more before the press. */
 const FRESH_MS = 60_000;
@@ -46,9 +53,11 @@ interface Press {
 
 /** The press going on in this window: closing the screen doesn't stop it, opening it finds it. */
 let inFlight: Press | null = null;
+/** Presses of this window that aren't over yet, with what goes on behind the chats. */
+let atWork = 0;
 
-/** Somebody is at it already: `PickupResume` waits. */
-export const pickupInFlight = (): boolean => inFlight !== null;
+/** This window is at it already: `PickupResume` waits. */
+export const pickupInFlight = (): boolean => atWork > 0;
 
 /** Another window finishing an earlier press leaves this one alone meanwhile. */
 const alone = async (work: () => Promise<unknown>): Promise<void> => {
@@ -59,7 +68,7 @@ const alone = async (work: () => Promise<unknown>): Promise<void> => {
 const reasonOf = (error: unknown): string => {
   const text = error instanceof Error ? error.message.trim() : "";
   // What the service says about itself is for the log; the person needs what to do.
-  return /HTTP \d|fetch|network|time/i.test(text) || !text
+  return /HTTP \d|fetch|network|time|reach/i.test(text) || !text
     ? "The connection dropped. What’s done stays done, try again."
     : text;
 };
@@ -88,6 +97,8 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
   const open = useRef(true);
   useEffect(() => {
     open.current = true;
+    // What finishes the job after this screen, while the line is surely up.
+    void loadPickupResume().catch(() => undefined);
     return () => {
       open.current = false;
     };
@@ -121,13 +132,34 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
     if (inFlight) void followRef.current(inFlight);
   }, []);
 
+  /** Computers that didn't answer at that press and do now. */
+  const backOf = (job: PickupJob) =>
+    setup.reading.readings.flatMap(({ computer }) =>
+      job.later.some((one) => isLaterComputer(one, computer)) ? [computer] : [],
+    );
+  const backOfRef = useRef(backOf);
+  backOfRef.current = backOf;
+
   const hand = async (choice: {
     readonly chats: ReadonlySet<string>;
     readonly projects: ReadonlySet<string>;
+    /** The window was closed on that press: nobody has pressed since. */
+    readonly earlier?: PickupJob;
   }) => {
     if (inFlight || going || !setup.plan) return;
     setGoing(true);
     setFailure(null);
+    // An earlier try has left something: words not said, bots not finished, projects not sent.
+    const broken = pickupInFlight() ? null : readPickupJob(setup.account);
+    if (broken?.untold) {
+      try {
+        await sayWhatWasLeft(broken);
+      } catch (error) {
+        setGoing(false);
+        setFailure(reasonOf(error));
+        return;
+      }
+    }
     let now = setup.plan;
     // The screen may have been open for an hour, and a try before this one has done its part.
     if (failure !== null || Date.now() - planAt.current > FRESH_MS) {
@@ -139,15 +171,20 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
       }
       now = fresh;
     }
+    if (choice.earlier) now = asPressed(now, choice.earlier, backOf(choice.earlier));
     setGiven(new Set());
     putPickupOfferAway();
-    const job = newPickupJob({
-      account: setup.account,
-      lang: pickupLanguage(now),
-      later: setup.reading.later,
-      keptChats: choice.chats,
-      keptProjects: choice.projects,
-    });
+    const job: PickupJob = {
+      ...newPickupJob({
+        account: setup.account,
+        lang: broken?.lang ?? pickupLanguage(now),
+        later: setup.reading.later,
+        keptChats: choice.chats,
+        keptProjects: choice.projects,
+      }),
+      ...(broken ? { hello: broken.hello, projects: broken.projects, setup: broken.setup } : {}),
+      ...(choice.earlier ? { at: choice.earlier.at } : {}),
+    };
     const one: Press = {
       plan: now,
       start: setup.start(job, now, {
@@ -155,9 +192,14 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
       }),
     };
     inFlight = one;
-    void alone(() => one.start.done).finally(() => {
-      if (inFlight === one) inFlight = null;
+    atWork += 1;
+    void one.start.done.then(ended, ended);
+    void alone(() => one.start.over).finally(() => {
+      atWork -= 1;
     });
+    function ended() {
+      if (inFlight === one) inFlight = null;
+    }
     void one.start.landed.then(
       () => {
         const at = new Date().toISOString();
@@ -180,12 +222,26 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
   useEffect(() => {
     if (resumed.current || !setup.plan || !unfinished || unfinished.handed || inFlight) return;
     resumed.current = true;
-    const chats = new Set(unfinished.keptChats);
+    const pressed = pickedChats(
+      asPressed(setup.plan, unfinished, backOfRef.current(unfinished)),
+      new Set(),
+    );
+    const chats = new Set(
+      pickedChats(setup.plan, new Set(pressed.map((chat) => chat.key))).map((chat) => chat.key),
+    );
     const projects = new Set(unfinished.keptProjects);
     setKept(chats);
     setKeptProjects(projects);
-    void handRef.current({ chats, projects });
+    void handRef.current({ chats, projects, earlier: unfinished });
   }, [setup.plan, unfinished]);
+
+  // The line is back: they have pressed already, nobody has to press again.
+  useEffect(() => {
+    if (failure === null) return;
+    const goOn = () => void handRef.current({ chats: kept, projects: keptProjects });
+    window.addEventListener("online", goOn);
+    return () => window.removeEventListener("online", goOn);
+  }, [failure, kept, keptProjects]);
 
   const later = useCallback(async () => {
     projectsPutOff();

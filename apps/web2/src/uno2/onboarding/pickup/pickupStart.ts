@@ -1,7 +1,8 @@
 /**
  * One press: the bots are made, the chats get them, and the person is taken
  * to the bot that needs them most as soon as it has spoken. Everything else
- * (the other bots, memory and schedules, copying the projects) goes on behind.
+ * (the other bots, memory and schedules, copying the projects, the person's own
+ * rules) goes on behind.
  *
  * The press is kept (`pickupJob`) until all of it is done, so a closed window
  * or a computer that fell silent only puts it off.
@@ -9,39 +10,73 @@
  * @module uno2/onboarding/pickup/pickupStart
  */
 import type { ApplyOnboardingProposalResult } from "../onboardingApply";
-import { isLaterComputer, type LaterComputer, type PickupJob } from "./pickupJob";
-import type { LiveChat, PickupBot, PickupPlan } from "./pickupPlan";
-import type { GivenChat, GivingBot, HandOverInput, HandOverResult } from "./pickupRun";
+import { isLaterComputer, type LaterComputer, type NewBots, type PickupJob } from "./pickupJob";
+import type { LiveChat, PickupBot, PickupPlan, PickupProject } from "./pickupPlan";
+import {
+  type GivenChat,
+  type GivingBot,
+  type HandOverInput,
+  type HandOverResult,
+  within,
+} from "./pickupRun";
 
 type Made = Pick<ApplyOnboardingProposalResult, "mainBotId" | "botIdByTempId">;
+
+/** What nobody waits for. */
+export interface RestDeps {
+  readonly syncProjects: (projects: readonly PickupProject[]) => Promise<unknown>;
+  /** The person's own rules, skills and memory go to the bots just made. */
+  readonly bringSetup: (bots: NewBots) => Promise<unknown>;
+  readonly update: (job: PickupJob) => void;
+}
+
+/** A computer that hangs doesn't hold the rest for ever. */
+const REST_WAIT_MS = 300_000;
+
+/** Each part is tried once and then it's over: only a window closed meanwhile leaves it for later. */
+export async function finishRest(job: PickupJob, deps: RestDeps): Promise<void> {
+  let left = job;
+  const part = async (key: "projects" | "setup", work: Promise<unknown>): Promise<void> => {
+    await within(REST_WAIT_MS, work).catch(() => undefined);
+    left = { ...left, [key]: undefined };
+    deps.update(left);
+  };
+  await Promise.all([
+    ...(job.projects?.length ? [part("projects", deps.syncProjects(job.projects))] : []),
+    ...(job.setup ? [part("setup", deps.bringSetup(job.setup))] : []),
+  ]);
+}
 
 export interface StartPickupInput {
   readonly job: PickupJob;
   /** Without the chats the person keeps. */
   readonly plan: PickupPlan;
+  /** Bots the person had before the press. */
+  readonly had: ReadonlySet<string>;
   /** Makes the bots; calls `onBots` as soon as all of them are there. */
-  readonly makeBots: (
-    onBots: (bots: Made) => void,
-  ) => Promise<Made & Pick<ApplyOnboardingProposalResult, "createdBotIds">>;
+  readonly makeBots: (onBots: (bots: Made) => void) => Promise<Made>;
   readonly giveChats: (
     input: Omit<HandOverInput, "deps">,
   ) => Promise<HandOverResult>;
   readonly hello?: HandOverInput["hello"];
   readonly quiet?: boolean | undefined;
-  readonly save: (job: PickupJob | null) => void;
+  readonly save: (job: PickupJob) => void;
+  readonly rest: RestDeps;
   readonly onGiven?: ((chat: LiveChat) => void) | undefined;
 }
 
 export interface PickupEnd {
   readonly result: HandOverResult;
   readonly mainBotId: string;
-  readonly createdBotIds: readonly string[];
 }
 
 export interface PickupStart {
   /** The bot to open, once it has said its first words. */
   readonly landed: Promise<string>;
+  /** Every chat has its bot. */
   readonly done: Promise<PickupEnd>;
+  /** What goes on behind them is over too, or can't be done. Never fails. */
+  readonly over: Promise<void>;
 }
 
 /** The first in the list with chats is the one the person is needed in most. */
@@ -75,7 +110,7 @@ export function startPickup(input: StartPickupInput): PickupStart {
     job = { ...job, ...next };
     input.save(job);
   };
-  keep({});
+  keep(input.hello ? { hello: true } : {});
 
   const landing = landingBot(plan);
   let onLanded: (botId: string) => void = () => undefined;
@@ -89,6 +124,10 @@ export function startPickup(input: StartPickupInput): PickupStart {
     const give = (made: Made): Promise<HandOverResult> => {
       const target = botIdOf(landing, made);
       const untold: Record<string, readonly GivenChat[]> = {};
+      const fresh = [made.mainBotId, ...Object.values(made.botIdByTempId)].filter(
+        (id, index, all) => !input.had.has(id) && all.indexOf(id) === index,
+      );
+      if (fresh.length > 0) keep({ setup: { mainBotId: made.mainBotId, botIds: fresh } });
       const handing = input.giveChats({
         id: job.id,
         bots: givingBots(plan, made),
@@ -103,7 +142,10 @@ export function startPickup(input: StartPickupInput): PickupStart {
         },
         onTold: (botId) => {
           delete untold[botId];
-          keep({ untold: { ...untold } });
+          keep({
+            untold: { ...untold },
+            ...(botId === made.mainBotId ? { hello: undefined } : {}),
+          });
           if (botId === target) onLanded(target);
         },
       });
@@ -125,7 +167,7 @@ export function startPickup(input: StartPickupInput): PickupStart {
       silent.set(environmentId, { ...computer, name: computerName });
     }
     keep({ handed: true, untold: {}, later: [...job.later, ...silent.values()] });
-    return { result, mainBotId: bots.mainBotId, createdBotIds: bots.createdBotIds };
+    return { result, mainBotId: bots.mainBotId };
   };
 
   const done = run();
@@ -134,6 +176,9 @@ export function startPickup(input: StartPickupInput): PickupStart {
     (error) => onFailed(error),
   );
   landed.catch(() => undefined);
-  done.catch(() => undefined);
-  return { landed, done };
+  const over = done.then(
+    () => finishRest(job, input.rest),
+    () => undefined,
+  );
+  return { landed, done, over };
 }

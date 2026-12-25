@@ -21,6 +21,7 @@ const chat = (id: string, over: Partial<LiveChat> = {}): LiveChat => ({
   project: "shop",
   projectTitle: "Магазин",
   reason: "working",
+  createdAt: "2026-12-24T09:00:00.000Z",
   lastActiveAt: "2026-12-24T10:00:00.000Z",
   ...over,
 });

@@ -57,19 +57,34 @@ import {
   buildComputerEnvironmentMap,
   createOnboardingProjectSyncDeps,
 } from "../../../uno2/onboarding/onboardingProjectSync";
-import { type PickupJob, savePickupJob } from "../../../uno2/onboarding/pickup/pickupJob";
-import { type PickupPlan, planPickup } from "../../../uno2/onboarding/pickup/pickupPlan";
+import {
+  type NewBots,
+  type PickupJob,
+  savePickupJob,
+  updatePickupJob,
+} from "../../../uno2/onboarding/pickup/pickupJob";
+import {
+  type PickupPlan,
+  type PickupProject,
+  planPickup,
+} from "../../../uno2/onboarding/pickup/pickupPlan";
 import { syncPickupProjects } from "../../../uno2/onboarding/pickup/pickupProjects";
 import {
   MORNING,
   pickupProposal,
   pickupQuiz,
+  projectKey,
   projectsToSync,
 } from "../../../uno2/onboarding/pickup/pickupProposal";
 import { PickupReader, type PickupReaderState } from "../../../uno2/onboarding/pickup/pickupReader";
-import { handOver } from "../../../uno2/onboarding/pickup/pickupRun";
+import { handOver, type HandOverDeps, sayUntold } from "../../../uno2/onboarding/pickup/pickupRun";
 import { withoutKept } from "../../../uno2/onboarding/pickup/pickupScreen";
-import { type PickupStart, startPickup } from "../../../uno2/onboarding/pickup/pickupStart";
+import {
+  finishRest,
+  type PickupStart,
+  type RestDeps,
+  startPickup,
+} from "../../../uno2/onboarding/pickup/pickupStart";
 import { connectorTitle, joinNames } from "../../../uno2/onboarding/teamDesign";
 import type { ConnectedComputer } from "../../../uno2/types";
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
@@ -107,6 +122,8 @@ export interface PickupSetup {
   /** The chats as they are now, for a plan that has been on the screen for a while. */
   readonly planNow: () => Promise<PickupPlan | null>;
   readonly start: (job: PickupJob, plan: PickupPlan, options?: StartOptions) => PickupStart;
+  /** What a closed window left behind the chats, and nothing else. */
+  readonly finishRest: (job: PickupJob) => Promise<void>;
 }
 
 interface StartOptions {
@@ -248,17 +265,22 @@ export function usePickupSetup(input: {
         new Set(),
         at.ai.prefs,
       );
-      const client = getSharedFluidBotsClient();
+      const client = botsClient();
       const settled = () =>
         at.updateSettings({ onboardingCompleted: true, machineOnboarded: true }).catch(() => undefined);
       const mainIsNew = plan.bots.some((bot) => bot.isMain && bot.botId === null);
+      // Those of a press that broke off, and what is found now.
+      const projects = new Map(
+        [...(job.projects ?? []), ...projectsToSync(plan)].map((one) => [projectKey(one), one]),
+      );
       // The entry has just said what goes to the cloud: nothing asks or tells it again.
-      if (projectsToSync(plan).length > 0) projectsAgreed();
+      if (projects.size > 0) projectsAgreed();
 
       const started = startPickup({
-        job,
+        job: { ...job, projects: [...projects.values()] },
         plan,
-        hello: mainIsNew ? { brief: MORNING } : undefined,
+        had: new Set(existingBots.map((bot) => bot.id)),
+        hello: mainIsNew || job.hello ? { brief: MORNING } : undefined,
         quiet: options.quiet,
         makeBots: (onBots) =>
           applyOnboardingProposal({
@@ -289,8 +311,7 @@ export function usePickupSetup(input: {
           handOver({
             ...chats,
             deps: {
-              client: client as typeof client &
-                Required<Pick<typeof client, "createTask" | "handoverImport">>,
+              client,
               setHandler: setThreadBotHandler,
               online: (environmentId) =>
                 nowRef.current.all.some(
@@ -299,21 +320,16 @@ export function usePickupSetup(input: {
             },
           }),
         save: savePickupJob,
+        rest: restOf(job, at),
         onGiven: (chat) => options.onGiven?.(chat.key),
       });
 
       // The chats are with the bots: an entry that ends here never comes back by itself.
       void started.landed.then(settled, () => undefined);
       void started.done.then(
-        ({ result, mainBotId, createdBotIds }) => {
+        ({ result }) => {
           void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
           tellStayed(result.stayed.length);
-          void syncProjects(job, plan, at);
-          const had = new Set(existingBots.map((bot) => bot.id));
-          const fresh = createdBotIds.filter((id) => !had.has(id));
-          if (fresh.length > 0) {
-            void bringSetup({ mainBotId, createdBotIds: fresh, lang: job.lang, at });
-          }
         },
         () => undefined,
       );
@@ -329,6 +345,10 @@ export function usePickupSetup(input: {
     [queryClient, rerun],
   );
 
+  const rest = useCallback(
+    (job: PickupJob) => finishRest(job, restOf(job, nowRef.current)),
+    [],
+  );
   const retryBots = useCallback(() => void refetchBots(), [refetchBots]);
   return {
     account: canonAccountKey(balance?.userId, reachable),
@@ -344,14 +364,30 @@ export function usePickupSetup(input: {
     apps: connected.map(connectorTitle),
     planNow,
     start,
+    finishRest: rest,
   };
 }
+
+/** The shared client, with what the pickup needs of it. */
+function botsClient(): HandOverDeps["client"] & ReturnType<typeof getSharedFluidBotsClient> {
+  return getSharedFluidBotsClient() as ReturnType<typeof botsClient>;
+}
+
+/** A bot that got its chats before the window closed says so first. */
+export const sayWhatWasLeft = (job: PickupJob): Promise<void> =>
+  sayUntold({ client: botsClient() }, job, savePickupJob);
 
 type AtPress = {
   readonly all: readonly ConnectedComputer[];
   readonly reading: PickupReaderState;
   readonly storeProjects: Parameters<typeof createOnboardingProjectSyncDeps>[0]["storeProjects"];
 };
+
+const restOf = (job: PickupJob, at: AtPress): RestDeps => ({
+  syncProjects: (projects) => syncProjects(projects, new Set(job.keptProjects), at),
+  bringSetup: (bots) => bringSetup(bots, job.lang, at),
+  update: updatePickupJob,
+});
 
 function tellStayed(count: number): void {
   if (count === 0) return;
@@ -363,9 +399,11 @@ function tellStayed(count: number): void {
 }
 
 /** The agreed projects go to the cloud behind the bot's chat. */
-async function syncProjects(job: PickupJob, plan: PickupPlan, at: AtPress): Promise<void> {
-  const projects = projectsToSync(plan);
-  if (projects.length === 0) return;
+async function syncProjects(
+  projects: readonly PickupProject[],
+  kept: ReadonlySet<string>,
+  at: AtPress,
+): Promise<void> {
   const environments = buildComputerEnvironmentMap(at.all);
   const sync = createOnboardingProjectSyncDeps({
     storeProjects: at.storeProjects,
@@ -377,7 +415,7 @@ async function syncProjects(job: PickupJob, plan: PickupPlan, at: AtPress): Prom
   });
   const stuck = await syncPickupProjects({
     projects,
-    kept: new Set(job.keptProjects),
+    kept,
     deps: sync as Required<typeof sync>,
     environmentOf: (computerId) => environments.get(computerId) ?? null,
     syncApi: (environmentId) => readEnvironmentApi(environmentId)?.projectSync,
@@ -395,14 +433,9 @@ async function syncProjects(job: PickupJob, plan: PickupPlan, at: AtPress): Prom
  * bots just made. It takes a model a while to read them, so it comes after
  * the first words and never holds anything up.
  */
-async function bringSetup(input: {
-  readonly mainBotId: string;
-  readonly createdBotIds: readonly string[];
-  readonly lang: "ru" | "en";
-  readonly at: AtPress;
-}): Promise<void> {
+async function bringSetup(bots: NewBots, lang: "ru" | "en", at: AtPress): Promise<void> {
   const scans = await Promise.all(
-    input.at.reading.readings.map((one) =>
+    at.reading.readings.map((one) =>
       fetchSetupScan({ environmentId: one.computer.environmentId as EnvironmentId }).catch(
         () => null,
       ),
@@ -411,13 +444,13 @@ async function bringSetup(input: {
   const scan = mergeSetupScans(scans.filter((one) => one !== null));
   const request = scan ? profileRequest(scan) : null;
   const profile = request ? await fetchOnboardingProfile(request) : null;
-  const created = new Set(input.createdBotIds);
+  const created = new Set(bots.botIds);
   const client = getSharedFluidBotsClient();
   await applyMagicImport({
     client,
     undo: localUndoStorage(),
-    mainBotId: input.mainBotId,
-    createdBotIds: input.createdBotIds,
+    mainBotId: bots.mainBotId,
+    createdBotIds: bots.botIds,
     keepBotIds: new Set(
       (await client.listBots()).map((bot) => bot.id).filter((id) => !created.has(id)),
     ),
@@ -426,7 +459,7 @@ async function bringSetup(input: {
     profile,
     style: canonWorkingStyle(
       null,
-      languageName(profile?.language ?? scan?.language_hint?.code ?? input.lang),
+      languageName(profile?.language ?? scan?.language_hint?.code ?? lang),
     ),
   }).catch(() => undefined);
 }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import type { PickupJob } from "./pickupJob";
 import type { LiveChat, PickupBot, PickupPlan } from "./pickupPlan";
 import {
+  asPressed,
   botLine,
   cloudLine,
   countOf,
@@ -23,6 +25,7 @@ const chat = (id: string, reason: LiveChat["reason"] = "working"): LiveChat => (
   project: "shop",
   projectTitle: "Shop",
   reason,
+  createdAt: "2026-12-24T09:00:00Z",
   lastActiveAt: "",
 });
 const bot = (over: Partial<PickupBot> = {}): PickupBot => ({
@@ -52,6 +55,54 @@ describe("which screen it is", () => {
       plan(bot({ botId: "s", name: "Idle" }), bot({ botId: "b", chats: [chat("a")] }), uno()),
     );
     expect(shown.map((one) => one.name)).toEqual(["Shop", "Uno"]);
+  });
+});
+
+describe("a press finished later", () => {
+  const AT = Date.parse("2026-12-24T12:00:00Z");
+  const project = (slug: string, computerId = "cloud") => ({
+    slug,
+    title: slug,
+    computerId,
+    path: `/work/${slug}`,
+    canSync: true,
+  });
+  const job = (over: Partial<PickupJob> = {}): PickupJob => ({
+    id: "press-1",
+    at: AT,
+    account: "42",
+    lang: "en",
+    handed: false,
+    later: [],
+    projects: [project("shop")],
+    keptChats: ["kept"],
+    keptProjects: [],
+    ...over,
+  });
+  const newer = { ...chat("newer"), createdAt: "2026-12-24T12:05:00Z" };
+  const studio = { ...chat("studio"), environmentId: "studio" };
+  const now: PickupPlan = {
+    ...plan(
+      bot({ key: "shop", chats: [chat("a"), chat("kept"), newer, studio] }),
+      bot({ key: "blog", name: "Blog", chats: [newer] }),
+      uno({ botId: "u" }),
+    ),
+    projects: [project("shop"), project("blog"), project("reports", "row-2")],
+  };
+  const keys = (one: PickupPlan) => one.bots.map((each) => each.chats.map((c) => c.key));
+
+  it("closed half way: what the screen showed, not what came up since", () => {
+    const pressed = asPressed(now, job(), []);
+    expect(keys(pressed)).toEqual([["a", "studio"], [], []]);
+    expect(pressed.projects.map((one) => one.slug)).toEqual(["shop"]);
+  });
+
+  it("a computer that is back brings its own chats and projects, the others nothing", () => {
+    const pressed = asPressed(now, job({ handed: true }), [{ id: "row-2", environmentId: "studio" }]);
+    // No bot is made for a project that came up after the press.
+    expect(pressed.bots.map((one) => one.key)).toEqual(["shop", "main"]);
+    expect(keys(pressed)).toEqual([["studio"], []]);
+    expect(pressed.projects.map((one) => one.slug)).toEqual(["shop", "reports"]);
   });
 });
 
@@ -98,14 +149,14 @@ describe("what it says", () => {
   it("what is left out is said, once each", () => {
     expect(restLines({ later: [], outdated: [], plansWaiting: 0 })).toEqual([]);
     expect(restLines({ later: ["Studio"], outdated: ["Office"], plansWaiting: 1 })).toEqual([
-      "Studio isn’t answering. Its chats join when it’s back.",
+      "Studio isn’t answering. Its chats and projects join when it’s back.",
       "Office needs an Uno Work update first. Its chats stay with you.",
       "One chat waits for you to approve its plan. It stays with you.",
     ]);
     expect(
       restLines({ later: ["A", "B", "C", "D", "E"], outdated: [], plansWaiting: 2 }),
     ).toEqual([
-      "A, B and 3 more aren’t answering. Their chats join when they’re back.",
+      "A, B and 3 more aren’t answering. Their chats and projects join when they’re back.",
       "2 chats wait for you to approve their plans. They stay with you.",
     ]);
   });
