@@ -702,14 +702,24 @@ export function createPreviewPaneStore(initialConfig: PreviewPaneInternalConfig)
     if (source === "person" && tasks.open) tasks.closeReview();
   };
 
+  /** Tasks asked for go with the panel: the chat opens it again while they are. */
+  const forgetTasks = () => {
+    const tasks = useBotReviewPanelStore.getState();
+    if (tasks.open) tasks.closeReview();
+  };
+
   const actions: PreviewPaneActions = {
     setOpen(open: boolean) {
-      if (!open) void flushAllDocumentBuffers({ reason: "panel-close" });
+      if (!open) {
+        void flushAllDocumentBuffers({ reason: "panel-close" });
+        forgetTasks();
+      }
       transition((prev) => setPanelOpen(prev, currentTarget(), open));
     },
     toggleOpen() {
       if (isPanelOpen(statesByScopeKey, currentTarget())) {
         void flushAllDocumentBuffers({ reason: "panel-toggle-close" });
+        forgetTasks();
       }
       transition((prev) => togglePanelOpen(prev, currentTarget()));
     },
