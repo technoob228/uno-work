@@ -57,6 +57,8 @@ export const MAX_WAIT_MS = 9_000;
 /** The rest only adds names and what may be synced: the chats don't wait for it longer. */
 export const FOLDERS_WAIT_MS = 3_000;
 const CHATS_TIMEOUT_MS = 12_000;
+/** Why a chat stands still is read from its last words: for a heavy user too, as many as a computer gives. */
+const CHATS_READ = 300;
 
 export const LIVE_PICKUP_IO: PickupReaderIo = {
   readChats: async (computer) => {
@@ -70,6 +72,7 @@ export const LIVE_PICKUP_IO: PickupReaderIo = {
         },
       ],
       idleDays: WAITING_DAYS,
+      maxDeepChats: CHATS_READ,
       perComputerTimeoutMs: CHATS_TIMEOUT_MS,
     });
     if (inventories[0]) return inventories[0];
