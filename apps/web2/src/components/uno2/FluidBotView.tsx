@@ -74,6 +74,7 @@ import { registerChatResend } from "../../uno2/resendUnsentMessages";
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
+import { useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
 import { drawnNow } from "../../uno2/botSketches";
 import { findTaskGroup, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
 import { workFaceState } from "../../uno2/taskLine.logic";
@@ -378,6 +379,10 @@ export function FluidBotView(props: {
   const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const openReview = useBotReviewPanelStore((state) => state.openReview);
   const openTaskPage = useBotReviewPanelStore((state) => state.openTask);
+  const keptTask = useBotWorkPanelStore((state) =>
+    botId ? (state.selectedTaskByBot[botId] ?? null) : null,
+  );
+  const keepTask = useBotWorkPanelStore((state) => state.setSelectedTask);
   const closeReview = useBotReviewPanelStore((state) => state.closeReview);
 
   const liveStreamMessages = useMemo(
@@ -1088,6 +1093,11 @@ export function FluidBotView(props: {
     if (wasClosed) panel.setOpen(true);
     show({ openedPane: wasClosed });
   };
+  /** The list itself, not the task that was open there the last time. */
+  const openTaskList = () => {
+    if (botId) keepTask(botId, null);
+    showInPanel(openReview);
+  };
   const openTask = (taskId: string) => {
     if (botId) showInPanel((options) => openTaskPage({ botId, taskId }, options));
   };
@@ -1283,9 +1293,9 @@ export function FluidBotView(props: {
   const { sections: taskSections } = tasksOfBot(useTaskApp(ready), botId ?? null);
   // What was said here and became no task is kept in Later.
   useCaptureLater(ready ? botId : null, streamQuery.data?.messages);
-  // The panel's start page lists the bot's tasks too.
-  const listOpen = reviewOpen ? reviewedTask === null : panel.open && !panel.activeTab;
-  const shownInPanel = listOpen ? "list" : reviewOpen ? reviewedTask : null;
+  // Tasks keep the task that was open in them: then its page is on screen, not the list.
+  const tasksOpen = reviewOpen || (panel.open && !panel.activeTab);
+  const shownInPanel = tasksOpen ? (reviewedTask ?? keptTask ?? "list") : null;
   const taskLine = useTaskLine({
     botId: botId ?? "",
     now: taskSections.now,
@@ -1293,7 +1303,7 @@ export function FluidBotView(props: {
     shown: shownInPanel,
   });
   const toggleReviewBoard = () => {
-    if (!reviewOpen) return showInPanel(openReview);
+    if (!reviewOpen) return openTaskList();
     closeReview();
     if (panel.available && openedPaneWithReview) panel.setOpen(false);
   };
@@ -1783,7 +1793,7 @@ export function FluidBotView(props: {
                     />
                     <BotTaskLine
                       line={taskLine}
-                      onOpen={() => showInPanel(openReview)}
+                      onOpen={openTaskList}
                       onOpenTask={openTask}
                     />
                   </div>

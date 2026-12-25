@@ -12,6 +12,7 @@
  *
  * @module uno2/workPanel.logic
  */
+import { taskWait } from "./botTaskSignals";
 import { friendlyModelLabel } from "../components/uno2/BotTaskTrace";
 import { plainHumanTaskLine } from "./humanTasksApi";
 import {
@@ -300,7 +301,8 @@ export function latestModelOf(task: Pick<BotTask, "runs">): string | null {
 /** Clean one-line summary for a task row or header. */
 export function taskHeadline(group: TaskAppGroup): string | null {
   const { task, outcome } = group;
-  if (task.waiting?.text.trim()) return task.waiting.text.trim();
+  const waits = taskWait(task);
+  if (waits) return waits.text;
   const need = groupNeed(group);
   if (need) {
     // Avoid repeating the same full permission prompt across every blocked row
