@@ -13,7 +13,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 
 import { film, glide, POINTER, press } from "./film.mjs";
-import { ASKS, LINE_STATES } from "./scenes.mjs";
+import { ASKS, LINE_STATES, MONEY_ASKS } from "./scenes.mjs";
 
 const APP = process.env.APP ?? "http://localhost:5794";
 const BOTS = process.env.BOTS ?? "http://localhost:5795";
@@ -368,6 +368,17 @@ for (const [bot, suffix] of [
       await shot(page, `P23-${name}${suffix}${look}`);
       await close(page);
     }
+  }
+}
+if (wants("P23", "stills")) {
+  for (const [look, options] of LOOKS) {
+    const page = await open("sketch", options);
+    for (const words of [...ASKS.slice(1), ...MONEY_ASKS]) {
+      await say(page, words, { pace: 0 });
+      await page.waitForTimeout(5500);
+    }
+    await shot(page, `P23-${name}-table${look}`);
+    await close(page);
   }
 }
 if (wants("P23", "films")) {

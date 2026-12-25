@@ -652,6 +652,12 @@ export const ASKS = [
   "длинно, давай короче",
   "а если человек уже заказывал?",
 ];
+/** Then the talk turns to money: a table of figures, and two corrections of it. */
+export const MONEY_ASKS = [
+  "а сколько остаётся с буханки?",
+  "упаковку и доставку забыл",
+  "подними цены",
+];
 
 const flowBlock = (version) => ({
   kind: "html",
