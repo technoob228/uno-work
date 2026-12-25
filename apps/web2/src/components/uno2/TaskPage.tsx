@@ -40,7 +40,9 @@ import {
   needRows,
   type NeedRow,
   rowLine,
+  rowMakers,
   rowModel,
+  rowsInSight,
   workMark,
 } from "../../uno2/taskBoard.logic";
 import {
@@ -48,7 +50,6 @@ import {
   handedOver,
   headlineOf,
   knowsTaskOnScreen,
-  mainRun,
   type TaskArtifact,
 } from "../../uno2/taskWork.logic";
 import type { BotTask } from "../../uno2/types";
@@ -60,7 +61,8 @@ import { BotProjectsContext } from "./botProjectsContext";
 import { ArtifactList } from "./tasks/ArtifactList";
 import { useFullTask } from "./tasks/fullTask";
 import { ModelMark, WorkDot } from "./tasks/ModelMark";
-import { NeedBlock } from "./tasks/NeedBlock";
+import { MoreRows, useFirstRows } from "./tasks/MoreRows";
+import { NeedList } from "./tasks/NeedList";
 import { PanelComposer } from "./tasks/PanelComposer";
 import { TaskDetails } from "./tasks/TaskDetails";
 import { draftKey } from "./tasks/tasksTabStore";
@@ -233,7 +235,7 @@ function Outcome(props: {
         </div>
       ) : null}
       {nothing && !props.asks && NO_WORDS[state] ? <Quiet>{NO_WORDS[state]}</Quiet> : null}
-      {made ? null : words}
+      {made && over ? null : words}
       {answer ? (
         <Sources links={things} onOpen={onOpen} />
       ) : (
@@ -246,7 +248,7 @@ function Outcome(props: {
           <Media key={artifact.id} artifact={artifact} url={artifact.target.url} onOpen={onOpen} />
         );
       })}
-      {made ? words : null}
+      {made && over ? words : null}
     </section>
   );
 }
@@ -256,34 +258,38 @@ function PartsList(props: {
   readonly onOpenPart: (taskId: string) => void;
 }) {
   const { bot, parts } = props.group;
+  const { seen, ...more } = useFirstRows(
+    parts.map((part) => singleGroup(bot, part)),
+    rowsInSight,
+  );
   return (
-    <ul className="-mx-2 flex flex-col" data-testid="task-parts">
-      {parts.map((part) => {
-        const own = singleGroup(bot, part);
-        const run = mainRun(part);
-        return (
-          <li key={part.id} className="min-w-0">
+    <div className="flex min-w-0 flex-col">
+      <ul className="-mx-2 flex flex-col" data-testid="task-parts">
+        {seen.map((own) => (
+          <li key={own.task.id} className="min-w-0">
             <button
               type="button"
-              onClick={() => props.onOpenPart(part.id)}
+              onClick={() => props.onOpenPart(own.task.id)}
               // ui-primitives-ok: a list row
               className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60"
             >
-              <ModelMark makers={[run?.maker ?? null]} mark={workMark(own)} />
+              <ModelMark makers={rowMakers(own)} mark={workMark(own)} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[0.8125rem] font-medium text-foreground">
                   {own.title}
                 </span>
                 <span className="block truncate text-xs text-muted-foreground">
-                  {rowLine(own) ?? groupLabel(own, Boolean(part.closed_at))}
+                  {rowLine(own) ?? groupLabel(own, Boolean(own.task.closed_at))}
                 </span>
               </span>
               <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
             </button>
           </li>
-        );
-      })}
-    </ul>
+        ))}
+      </ul>
+      {/* Under the words of the rows, past their marks. */}
+      <MoreRows {...more} className="ms-9.5" />
+    </div>
   );
 }
 
@@ -434,11 +440,19 @@ export function TaskPage(props: {
   );
 
   const needs = ownNeeds(group, props.needs ?? NO_NEEDS);
-  const question = needs.find(({ need }) => need.step.type === "answer")?.need;
   const single = parts.length === 0;
+  // The person talks to the bot about the task; only an older service has to be told in the task.
+  const intoChat = knowsTaskOnScreen(tasks) || knowsTaskOnScreen([task]);
+  const hasBox = props.composer !== false && (single || intoChat);
+  // The box at the bottom is about the whole card: it answers the task's own question. What a
+  // part of a job or a helper asks has a box of its own, and its words go to that one.
+  const asked = single
+    ? needs.find(({ need, tasks: [first] }) => need.step.type === "answer" && first?.task === task)
+    : undefined;
+  const question = hasBox ? asked?.need : undefined;
   const direction = directionOf(task);
   const model = rowModel(group);
-  const headline = question && single ? headlineOf(task) : null;
+  const headline = asked ? headlineOf(task) : null;
 
   const open = (artifact: TaskArtifact) => {
     const maker = makerOf(group, artifact);
@@ -446,8 +460,6 @@ export function TaskPage(props: {
     else setViewing({ task: maker, artifact });
   };
 
-  // The person talks to the bot about the task; only an older service has to be told in the task.
-  const intoChat = knowsTaskOnScreen(tasks) || knowsTaskOnScreen([task]);
   const send = async (text: string, answers?: string) => {
     if (answers !== NO_QUESTION || !intoChat) return actions.tell(text, answers);
     return (await sendToBrain(bot.id, { text, activePanel: cardContext(task) }))
@@ -514,21 +526,12 @@ export function TaskPage(props: {
             ) : null}
 
             {headline ? <p className="text-sm leading-6 text-foreground">{headline}</p> : null}
-            {needs.length > 0 ? (
-              <div
-                className="overflow-hidden rounded-xl border border-warning/40 bg-warning/5 [&>*+*]:border-t [&>*+*]:border-warning/25"
-                data-testid="task-needs"
-              >
-                {needs.map((row) => (
-                  <NeedBlock
-                    key={row.key}
-                    row={row}
-                    place="card"
-                    onOpenTask={({ id }) => props.onOpenPart(id)}
-                  />
-                ))}
-              </div>
-            ) : null}
+            <NeedList
+              rows={needs}
+              place="card"
+              answeredBelow={hasBox ? asked : undefined}
+              onOpenTask={({ taskId }) => props.onOpenPart(taskId)}
+            />
 
             <BotProjectsContext.Provider value={projects}>
               <Outcome group={group} asks={needs.length > 0} onOpen={open} />
@@ -565,7 +568,7 @@ export function TaskPage(props: {
 
       <div className="relative shrink-0">
         {props.news}
-        {props.composer === false || (!single && !intoChat) ? null : (
+        {hasBox ? (
           <PanelComposer
             about={draftKey.task(bot.id, task.id)}
             placeholder={question ? "Your answer…" : PLACEHOLDER[state]}
@@ -574,7 +577,7 @@ export function TaskPage(props: {
             intoChat={intoChat}
             onSend={send}
           />
-        )}
+        ) : null}
       </div>
     </div>
   );

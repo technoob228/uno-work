@@ -20,11 +20,13 @@ import {
 } from "lucide-react";
 
 import { cn } from "../../../lib/utils";
+import { firstOf } from "../../../uno2/taskBoard.logic";
 import {
   type ArtifactKind,
   pullRequestNumber,
   type TaskArtifact,
 } from "../../../uno2/taskWork.logic";
+import { MoreRows, useFirstRows } from "./MoreRows";
 import { wayOf } from "./useOpenArtifact";
 
 const KIND: Readonly<Record<ArtifactKind, { readonly icon: LucideIcon; readonly label: string }>> =
@@ -122,22 +124,27 @@ export function ArtifactList(props: {
   readonly noteOf?: ((artifact: TaskArtifact) => string | undefined) | undefined;
   readonly onOpen: (artifact: TaskArtifact) => void;
 }) {
+  // What matters most is first.
+  const { seen, ...more } = useFirstRows(props.artifacts, firstOf);
   if (props.artifacts.length === 0) return null;
   return (
-    <ul
-      className="overflow-hidden rounded-xl border border-border bg-card [&>*+*]:border-t [&>*+*]:border-border/70"
-      data-testid="task-artifacts"
-    >
-      {props.artifacts.map((artifact) => (
-        <li key={artifact.id} className="min-w-0">
-          <ArtifactRow
-            artifact={artifact}
-            note={props.noteOf?.(artifact)}
-            onOpen={() => props.onOpen(artifact)}
-          />
-        </li>
-      ))}
-    </ul>
+    <div className="flex min-w-0 flex-col">
+      <ul
+        className="overflow-hidden rounded-xl border border-border bg-card [&>*+*]:border-t [&>*+*]:border-border/70"
+        data-testid="task-artifacts"
+      >
+        {seen.map((artifact) => (
+          <li key={artifact.id} className="min-w-0">
+            <ArtifactRow
+              artifact={artifact}
+              note={props.noteOf?.(artifact)}
+              onOpen={() => props.onOpen(artifact)}
+            />
+          </li>
+        ))}
+      </ul>
+      <MoreRows {...more} className="ms-3" />
+    </div>
   );
 }
 

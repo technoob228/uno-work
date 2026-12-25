@@ -4,6 +4,7 @@ import { askingTasks, groupLabel, groupTasks, needCount, taskPillLabel } from ".
 import {
   artifactsOf,
   cardWords,
+  firstOf,
   makerOf,
   namedRuns,
   needRows,
@@ -252,6 +253,28 @@ describe("rowsInSight: a long direction doesn't push the others away", () => {
     const over = Array.from({ length: 50 }, (_, i) => i);
     expect(ids(rowsInSight(work(50, over)))).toEqual(["w0", "w1", "w2", "w3", "w4", "w5"]);
   });
+
+  it("a question and what didn't work out go before the results", () => {
+    const rows = work(
+      40,
+      Array.from({ length: 40 }, (_, i) => i),
+    );
+    const odd = groups(
+      task("fell", { status: "failed", error: "No photo", created_at: ago(90) }),
+      asks("ask", allow("x"), { created_at: ago(95) }),
+    );
+    expect(ids(rowsInSight([...rows, ...odd]))).toEqual(["w0", "w1", "w2", "w3", "fell", "ask"]);
+  });
+});
+
+describe("firstOf", () => {
+  it("shows the start of a long list, never hiding a row or two", () => {
+    const rows = Array.from({ length: 20 }, (_, i) => i);
+    expect(firstOf(rows, 4)).toEqual([0, 1, 2, 3]);
+    const short = rows.slice(0, 6);
+    expect(firstOf(short, 4)).toBe(short);
+    expect(firstOf([])).toEqual([]);
+  });
 });
 
 describe("one row", () => {
@@ -395,13 +418,14 @@ describe("one card", () => {
     expect(
       namedRuns([
         { title: "Letter", runs },
-        { title: "Photos", runs },
+        { title: "Letter", runs },
       ]).map(({ id, part }) => [id, part]),
     ).toEqual([
-      ["Letter:r1", "Letter · Draft"],
-      ["Letter:r2", "Letter"],
-      ["Photos:r1", "Photos · Draft"],
-      ["Photos:r2", "Photos"],
+      // Two parts may have one name: a go is still told from the other.
+      ["0:r1", "Letter · Draft"],
+      ["0:r2", "Letter"],
+      ["1:r1", "Letter · Draft"],
+      ["1:r2", "Letter"],
     ]);
   });
 });

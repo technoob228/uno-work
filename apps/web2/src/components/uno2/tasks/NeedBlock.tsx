@@ -8,10 +8,9 @@
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, MessageSquareIcon } from "lucide-react";
 import { useState } from "react";
 
-import { singleGroup, type TaskAppGroup, taskTitle } from "../../../uno2/taskApp.logic";
+import { knownAs, singleGroup, type TaskAppGroup } from "../../../uno2/taskApp.logic";
 import type { NeedRow } from "../../../uno2/taskBoard.logic";
 import { directionOf, type Need, type NeedStep } from "../../../uno2/taskWork.logic";
-import type { BotTask } from "../../../uno2/types";
 import { ChoiceOptions, choiceAnswer, pressedAmong } from "../BotCards";
 import { BotMonogram, PrimaryButton, QuietButton, TextAction } from "../uno2Layout";
 import { useTaskPageActions } from "../useTaskApp";
@@ -111,20 +110,24 @@ function AnswerStep(props: {
 /** The tasks one press sets free, by name. */
 function WaitingTasks(props: {
   readonly tasks: NeedRow["tasks"];
-  readonly onOpenTask: (task: BotTask) => void;
+  readonly onOpenTask: (taskId: string) => void;
 }) {
-  const { tasks } = props;
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  const tasks = props.tasks.map(({ group, task }) => ({
+    ...knownAs(group, task),
+    key: task.id,
+    direction: directionOf(group.task),
+  }));
   if (tasks.length === 1) {
-    const { task } = tasks[0]!;
+    const { id, title } = tasks[0]!;
     return (
       <TextAction
-        onClick={() => props.onOpenTask(task)}
+        onClick={() => props.onOpenTask(id)}
         data-testid="need-task"
         className="max-w-full min-w-0 shrink font-normal"
       >
-        <span className="truncate">{taskTitle(task)}</span>
+        <span className="truncate">{title}</span>
         <ChevronRightIcon className="shrink-0" />
       </TextAction>
     );
@@ -142,26 +145,23 @@ function WaitingTasks(props: {
       </TextAction>
       {open ? (
         <ul className="flex flex-col" data-testid="need-tasks">
-          {tasks.map(({ task }) => {
-            const direction = directionOf(task);
-            return (
-              <li key={task.id} className="min-w-0">
-                <button
-                  type="button"
-                  onClick={() => props.onOpenTask(task)}
-                  // ui-primitives-ok: a list row
-                  className="flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-muted"
-                >
-                  <span className="min-w-0 flex-1 truncate text-foreground">{taskTitle(task)}</span>
-                  {direction ? (
-                    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground">
-                      {direction}
-                    </span>
-                  ) : null}
-                </button>
-              </li>
-            );
-          })}
+          {tasks.map(({ key, id, title, direction }) => (
+            <li key={key} className="min-w-0">
+              <button
+                type="button"
+                onClick={() => props.onOpenTask(id)}
+                // ui-primitives-ok: a list row
+                className="flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-muted"
+              >
+                <span className="min-w-0 flex-1 truncate text-foreground">{title}</span>
+                {direction ? (
+                  <span className="max-w-[45%] shrink-0 truncate text-muted-foreground">
+                    {direction}
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          ))}
         </ul>
       ) : null}
     </div>
@@ -172,9 +172,11 @@ export function NeedBlock(props: {
   readonly row: NeedRow;
   /** Where it stands: `list` names its tasks, `card` is one of them. */
   readonly place: "list" | "card";
+  /** On a card: the box at its bottom takes the words for this one. */
+  readonly answeredBelow?: boolean;
   /** Several bots around: whose it is. */
   readonly showBot?: boolean;
-  readonly onOpenTask: (task: BotTask) => void;
+  readonly onOpenTask: (taskId: string) => void;
 }) {
   const { bot, need, tasks } = props.row;
   const { step } = need;
@@ -185,8 +187,12 @@ export function NeedBlock(props: {
   const [ownWords, setOwnWords] = useState<"none" | "open" | "asked">(() =>
     draftOf(useTasksTabStore.getState(), draftKey.task(bot.id, task.id)).text ? "open" : "none",
   );
-  // One part of a parallel job asks: the answer is for that part.
-  const asking = group.parts.length > 0 ? singleGroup(bot, task) : group;
+  // A part of a job or a helper asks: the answer is for that one.
+  const asking = task === group.task ? group : singleGroup(bot, task);
+  // On the card of a job, which of its parts it is.
+  const part = inCard && group.parts.length > 0 && tasks.length === 1;
+  const box = props.answeredBelow ? "none" : choice ? ownWords : "open";
+  const offerWords = choice && !props.answeredBelow && ownWords === "none";
   return (
     <div
       className="flex min-w-0 items-start gap-2.5 px-3.5 py-3"
@@ -215,24 +221,19 @@ export function NeedBlock(props: {
             ) : step.type === "show" ? (
               <ShowStep botId={bot.id} step={step} />
             ) : (
-              <AnswerStep
-                group={asking}
-                step={step}
-                box={inCard ? "none" : choice ? ownWords : "open"}
-              />
+              <AnswerStep group={asking} step={step} box={box} />
             )}
           </div>
         )}
-        {inCard ? (
-          tasks.length > 1 ? (
-            <p className="text-xs text-muted-foreground" data-testid="need-others">
-              {tasks.length - 1} more {tasks.length === 2 ? "task goes" : "tasks go"} on with it.
-            </p>
-          ) : null
-        ) : (
+        {inCard && tasks.length > 1 ? (
+          <p className="text-xs text-muted-foreground" data-testid="need-others">
+            {tasks.length - 1} more {tasks.length === 2 ? "task goes" : "tasks go"} on with it.
+          </p>
+        ) : null}
+        {!inCard || part || offerWords ? (
           <div className="flex min-w-0 items-start justify-between gap-3">
-            <WaitingTasks tasks={tasks} onOpenTask={props.onOpenTask} />
-            {choice && ownWords === "none" ? (
+            {!inCard || part ? <WaitingTasks tasks={tasks} onOpenTask={props.onOpenTask} /> : null}
+            {offerWords ? (
               <TextAction
                 onClick={() => setOwnWords("asked")}
                 data-testid="need-own-words"
@@ -242,7 +243,7 @@ export function NeedBlock(props: {
               </TextAction>
             ) : null}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

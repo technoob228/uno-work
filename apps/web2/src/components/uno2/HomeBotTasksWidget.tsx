@@ -30,7 +30,7 @@ import { needRows } from "../../uno2/taskBoard.logic";
 import type { BotProfile, BotSchedule, BotTask, HumanTaskItem } from "../../uno2/types";
 import type { BotSchedulesGroup } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-import { NeedBlock } from "./tasks/NeedBlock";
+import { NeedList } from "./tasks/NeedList";
 import { useOpenArtifact, wayOf } from "./tasks/useOpenArtifact";
 import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "./TaskRows";
 import { TextAction } from "./uno2Layout";
@@ -419,18 +419,14 @@ export function HumanTasksList() {
       {needs.length > 0 ? (
         <div data-testid="home-tasks-group-needs-you">
           <GroupHeading count={needs.length}>Needs you</GroupHeading>
-          <ul className="mb-1 overflow-hidden rounded-xl border border-border [&>*+*]:border-t [&>*+*]:border-border/70">
-            {needs.map((row) => (
-              <li key={row.key} className="min-w-0">
-                <NeedBlock
-                  row={row}
-                  place="list"
-                  showBot
-                  onOpenTask={(task) => openBot(row.bot.id, task.id)}
-                />
-              </li>
-            ))}
-          </ul>
+          <div className="mb-1">
+            <NeedList
+              rows={needs}
+              place="list"
+              showBot
+              onOpenTask={({ botId, taskId }) => openBot(botId, taskId)}
+            />
+          </div>
         </div>
       ) : null}
 

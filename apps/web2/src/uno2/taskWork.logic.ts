@@ -454,11 +454,58 @@ const once = (names: readonly (string | null)[]) => [
   ...new Set(names.filter((name): name is string => name !== null)),
 ];
 
+/** More of them than this are a number: nobody reads forty names. */
+const COMPUTERS_NAMED = 3;
+
+/** `demo-work, mill` or `40 computers`. */
+function computersOf(runs: readonly RunLine[]): string {
+  const names = once(runs.map((run) => run.computer));
+  return names.length > COMPUTERS_NAMED ? `${names.length} computers` : names.join(", ");
+}
+
 /** `Opus 5.6, Neon · demo-work`: who and where, for the folded Details. */
 export function workersLine(runs: readonly RunLine[]): string {
   const models = once(runs.map((run) => run.model));
-  const computers = once(runs.map((run) => run.computer));
-  return [models.join(", "), computers.join(", ")].filter(Boolean).join(" · ");
+  return [models.join(", "), computersOf(runs)].filter(Boolean).join(" · ");
+}
+
+/** Everything one model did on one plan. */
+export interface Crew {
+  readonly id: string;
+  readonly model: string | null;
+  readonly maker: ModelMaker | null;
+  readonly plan: string | null;
+  readonly computers: string;
+  readonly goes: number;
+  /** How many of them stand how. */
+  readonly states: Readonly<Partial<Record<RunLine["state"], number>>>;
+  readonly tokens: number;
+}
+
+/** Who worked on it when the goes are too many to be read one by one; the busiest first. */
+export function crewsOf(runs: readonly RunLine[]): readonly Crew[] {
+  const crews = new Map<string, RunLine[]>();
+  for (const run of runs) {
+    const id = JSON.stringify([run.model, run.plan]);
+    const goes = crews.get(id);
+    if (goes) goes.push(run);
+    else crews.set(id, [run]);
+  }
+  return [...crews]
+    .map(([id, goes]) => ({
+      id,
+      model: goes[0]!.model,
+      maker: goes[0]!.maker,
+      plan: goes[0]!.plan,
+      computers: computersOf(goes),
+      goes: goes.length,
+      states: goes.reduce<Partial<Record<RunLine["state"], number>>>(
+        (all, { state }) => Object.assign(all, { [state]: (all[state] ?? 0) + 1 }),
+        {},
+      ),
+      tokens: goes.reduce((sum, run) => sum + (run.tokensIn ?? 0) + (run.tokensOut ?? 0), 0),
+    }))
+    .toSorted((a, b) => b.goes - a.goes);
 }
 
 export interface Spend {
@@ -488,6 +535,23 @@ export function spendOf(task: BotTask, runs: readonly RunLine[] = runsOf(task)):
     onPlans: runs.some((run) => run.plan !== null),
   };
   return spend.tokensIn === null && spend.tokensOut === null && spend.cost === null ? null : spend;
+}
+
+/** What the parts of a job took together. */
+export function spendOfAll(tasks: readonly BotTask[]): Spend | null {
+  const all = tasks.flatMap((task) => spendOf(task) ?? []);
+  if (all.length === 0) return null;
+  const sum = (pick: (spend: Spend) => number | null) => {
+    const values = all.flatMap((spend) => pick(spend) ?? []);
+    return values.length > 0 ? values.reduce((total, value) => total + value, 0) : null;
+  };
+  return {
+    tokensIn: sum((spend) => spend.tokensIn),
+    tokensOut: sum((spend) => spend.tokensOut),
+    cost: sum((spend) => spend.cost),
+    atLeast: all.some((spend) => spend.atLeast),
+    onPlans: all.some((spend) => spend.onPlans),
+  };
 }
 
 /** `182000` → `182K`, `1250000` → `1.3M`. */

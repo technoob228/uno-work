@@ -209,6 +209,41 @@ const checks = {
     await sane(page, "thousand");
   },
 
+  /** Three hundred goes at one task, two hundred parts of one job, twenty-one questions. */
+  async crowd(scene) {
+    const { page, stand } = scene;
+    await openPanel(page);
+    const needs = id(page, "tasks-needs-you");
+    is((await needs.locator("li").count()) === 4, "four questions at once");
+    is((await id(page, "panel-tasks-count").innerText()) === "21", "a question is lost");
+    is((await id(page, "task-list").evaluate((node) => node.scrollHeight)) < 1_300, "a long list");
+    // A helper nobody sees asks: the task they know asks for it.
+    const gallery = needs.locator("li", { hasText: "Which gallery stays on the site?" });
+    is((await gallery.innerText()).includes("The shop in the new design"), "whose question it is");
+    await picture(page, "crowd-list");
+    await gallery.getByTestId("need-task").click();
+    const details = await id(page, "task-details-toggle").boundingBox();
+    const box = await id(page, "panel-composer").boundingBox();
+    is(details.y + details.height <= box.y, "the card doesn't fit the window");
+    is((await id(page, "task-artifacts").locator("li").count()) === 6, "sixty pull requests");
+    await id(page, "task-details-toggle").click();
+    is((await id(page, "task-crew").count()) === 3, "who worked on it");
+    is((await id(page, "task-run").count()) === 0, "three hundred rows");
+    await sane(page, "crowd, card");
+    await picture(page, "crowd-card");
+    await id(page, "task-page").getByRole("button", { name: "The new one" }).click();
+    await until(() => stand.requests.length > 0, "the answer went");
+    is(stand.requests[0].path.endsWith("/tasks/t_gallery/steer"), stand.requests[0].path);
+    await id(page, "task-back").click();
+    await page.getByText("Product cards in Spanish").first().click();
+    const parts = id(page, "task-parts").locator(":scope > li");
+    is((await parts.count()) === 6, "two hundred parts");
+    is((await id(page, "task-parts").innerText()).includes("no text to translate"), "a failure");
+    await picture(page, "crowd-job");
+    await id(page, "task-rows-more").click();
+    is((await parts.count()) === 200, "the rest of the parts");
+  },
+
   async longNames(scene) {
     const { page } = scene;
     for (const [width, name] of [
@@ -286,7 +321,9 @@ const checks = {
     is((await id(page, "task-run").count()) === 2, "a go is lost");
     await id(page, "task-back").click();
     await id(page, "task-row-o_links").click();
+    await id(page, "task-rows-more").click();
     const rows = id(page, "task-artifacts").locator("li");
+    is((await rows.count()) === 10, "a thing it handed over is lost");
     const openable = await rows.evaluateAll((all) =>
       all.filter((row) => row.querySelector("button, a")).map((row) => row.innerText),
     );
@@ -597,6 +634,7 @@ const SCENE = {
   anotherAccount: { before: ({ failing }) => (failing.tasks = 403), ready: "loose" },
   thirty: { scenario: "thirty" },
   thousand: { scenario: "thousand" },
+  crowd: { scenario: "crowd" },
   longNames: { scenario: "long" },
   longNamesOnAPhone: { scenario: "long", width: 390, height: 844, clean: false },
   olderService: { scenario: "old" },

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   costText,
+  crewsOf,
   directionOf,
   fileNameOf,
   handedOver,
@@ -22,6 +23,7 @@ import {
   reportSource,
   runsOf,
   spendOf,
+  spendOfAll,
   spendText,
   tokensText,
   tookText,
@@ -388,6 +390,62 @@ describe("runs: which model, where, how much", () => {
     expect(workersLine(runs)).toBe("Opus 5.6, Neon · demo-work, spare-1");
     expect(workersLine([])).toBe("");
   });
+
+  it("many computers are a number, and hundreds of goes are a few models", () => {
+    const max = { id: "p", label: "Claude Max" };
+    const runs = runsOf(
+      task({
+        runs: Array.from({ length: 300 }, (_, i) =>
+          run({
+            id: `r${i}`,
+            status: i > 297 ? "running" : i === 0 ? "failed" : "done",
+            computer: { id: `w${i % 40}`, name: `worker-${i % 40}`, kind: "temporary" },
+            usage: { tokens_in: 900, tokens_out: 100 },
+            ...(i % 3 === 0 ? { model: "gemini-4-neon" } : { subscription: max }),
+          }),
+        ),
+      }),
+    );
+    expect(workersLine(runs)).toBe("Neon, Opus 5.6 · 40 computers");
+    expect(crewsOf(runs).map(({ id: _id, ...crew }) => crew)).toEqual([
+      {
+        model: "Opus 5.6",
+        maker: "claude",
+        plan: "Claude Max",
+        computers: "40 computers",
+        goes: 200,
+        states: { done: 198, running: 2 },
+        tokens: 200_000,
+      },
+      {
+        model: "Neon",
+        maker: "gemini",
+        plan: null,
+        computers: "40 computers",
+        goes: 100,
+        states: { failed: 1, done: 99 },
+        tokens: 100_000,
+      },
+    ]);
+  });
+
+  it("one model on two plans is two crews; a go that says nothing of itself is one too", () => {
+    const runs = runsOf(
+      sent({
+        runs: [
+          run({ id: "a", subscription: { id: "1", label: "Claude Max" } }),
+          run({ id: "b" }),
+          { id: "c", status: "done" },
+        ],
+      }),
+    );
+    expect(crewsOf(runs).map(({ model, plan, computers }) => [model, plan, computers])).toEqual([
+      ["Opus 5.6", "Claude Max", ""],
+      ["Opus 5.6", null, ""],
+      [null, null, ""],
+    ]);
+    expect(crewsOf([])).toEqual([]);
+  });
 });
 
 describe("spend: never a price nobody knows", () => {
@@ -418,6 +476,23 @@ describe("spend: never a price nobody knows", () => {
     expect(spendText(spendOf(t)!)).toBe("182K tokens in, 9.4K out · at least $0.40");
     const small = task({ runs: [run({ usage: { cost_usd: 0.004 } }), run()] });
     expect(spendText(spendOf(small)!)).toBe("less than $0.01");
+  });
+
+  it("the parts of a job are added up; what is unknown in one is said of them all", () => {
+    const onPlan = task({ runs: [run({ subscription: plan, usage })] });
+    const paid = task({
+      runs: [run()],
+      usage_summary: { tokens_in: 18_000, tokens_out: 600, cost_usd: 0.4 },
+    });
+    expect(spendText(spendOfAll([onPlan, paid, task()])!)).toBe(
+      "200K tokens in, 10K out · $0.40, the rest on your plans",
+    );
+    const unknown = task({ runs: [run({ usage })] });
+    expect(spendText(spendOfAll([paid, unknown])!)).toBe(
+      "200K tokens in, 10K out · at least $0.40",
+    );
+    expect(spendOfAll([task(), task()])).toBeNull();
+    expect(spendOfAll([])).toBeNull();
   });
 
   it("nothing known: nothing said", () => {

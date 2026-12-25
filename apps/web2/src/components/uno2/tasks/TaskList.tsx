@@ -14,12 +14,12 @@ import { needRows, rowsInSight, streamSummary, workStreams } from "../../../uno2
 import type { TaskArtifact } from "../../../uno2/taskWork.logic";
 import type { BotTask } from "../../../uno2/types";
 import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "../TaskRows";
-import { TextAction } from "../uno2Layout";
 import type { ScheduleEntry, TaskAppData } from "../useTaskApp";
-import { NeedBlock } from "./NeedBlock";
+import { MoreRows, useFirstRows } from "./MoreRows";
+import { NeedList } from "./NeedList";
 
-/** Finished ones come in steps of this many. */
-const DONE_STEP = 30;
+/** What is over comes in steps of this many. */
+const QUIET_STEP = 30;
 
 function Heading(props: { readonly children: ReactNode; readonly aside?: string }) {
   return (
@@ -37,32 +37,48 @@ function Heading(props: { readonly children: ReactNode; readonly aside?: string 
 
 const keyOf = (group: TaskAppGroup) => `${group.bot.id}:${group.task.id}`;
 
-/** Under the words of the rows above: the ones that aren't in sight. */
-function MoreRows(props: { readonly hidden: number; readonly onShow: () => void }) {
-  if (props.hidden <= 0) return null;
-  return (
-    <TextAction
-      onClick={props.onShow}
-      data-testid="task-rows-more"
-      className="ms-11.5 self-start py-1.5"
-    >
-      {props.hidden} more
-    </TextAction>
-  );
-}
+/** Under the words of the rows above, past their marks. */
+const UNDER_WORDS = "ms-11.5";
 
 /** The rows of one direction; a long one shows the first of them. */
 function DirectionRows(props: {
   readonly rows: readonly TaskAppGroup[];
   readonly children: (group: TaskAppGroup) => ReactNode;
 }) {
-  const [all, setAll] = useState(false);
-  const { rows } = props;
-  const seen = all ? rows : rowsInSight(rows);
+  const { seen, ...more } = useFirstRows(props.rows, rowsInSight);
   return (
     <div className="flex flex-col">
       <ul className="flex flex-col">{seen.map(props.children)}</ul>
-      <MoreRows hidden={rows.length - seen.length} onShow={() => setAll(true)} />
+      <MoreRows {...more} className={UNDER_WORDS} />
+    </div>
+  );
+}
+
+/** What is over or put aside: there may be hundreds. */
+function QuietRows(props: {
+  readonly rows: readonly TaskAppGroup[];
+  readonly onOpen: (group: TaskAppGroup) => void;
+}) {
+  const [shown, setShown] = useState(QUIET_STEP);
+  const { rows } = props;
+  return (
+    <div className="flex flex-col">
+      <ul className="flex flex-col">
+        {rows.slice(0, shown).map((group) => (
+          <TaskRow
+            key={keyOf(group)}
+            group={group}
+            closed
+            hideBot
+            onOpen={() => props.onOpen(group)}
+          />
+        ))}
+      </ul>
+      <MoreRows
+        hidden={rows.length - shown}
+        onShow={() => setShown((count) => count + QUIET_STEP)}
+        className={UNDER_WORDS}
+      />
     </div>
   );
 }
@@ -82,17 +98,12 @@ export function TaskList(props: {
       rows: stream.groups.filter(({ outcome }) => outcome.state !== "waiting"),
     }))
     .filter(({ rows }) => rows.length > 0);
-  const [doneShown, setDoneShown] = useState(DONE_STEP);
   const scheduled = sortSchedulesForTasks(props.data.schedules ?? []);
   const laterCount = sections.later.length + later.length;
   const lower = scheduled.length > 0 || laterCount > 0 || laterFailed || sections.done.length > 0;
 
   const open = ({ bot, task }: TaskAppGroup) =>
     props.onOpenTask({ botId: bot.id, taskId: task.id });
-  const quietRows = (groups: readonly TaskAppGroup[]) =>
-    groups.map((group) => (
-      <TaskRow key={keyOf(group)} group={group} closed hideBot onOpen={() => open(group)} />
-    ));
 
   return (
     <div
@@ -103,17 +114,7 @@ export function TaskList(props: {
         {needs.length > 0 ? (
           <section data-testid="tasks-needs-you">
             <Heading>Needs you</Heading>
-            <ul className="overflow-hidden rounded-xl border border-border bg-card [&>*+*]:border-t [&>*+*]:border-border/70">
-              {needs.map((row) => (
-                <li key={row.key} className="min-w-0">
-                  <NeedBlock
-                    row={row}
-                    place="list"
-                    onOpenTask={(task) => props.onOpenTask({ botId: row.bot.id, taskId: task.id })}
-                  />
-                </li>
-              ))}
-            </ul>
+            <NeedList rows={needs} place="list" onOpenTask={props.onOpenTask} />
           </section>
         ) : null}
 
@@ -170,8 +171,8 @@ export function TaskList(props: {
             ) : null}
             {laterCount > 0 ? (
               <TaskSection title="Later" count={laterCount} testId="tasks-later">
+                <QuietRows rows={sections.later} onOpen={open} />
                 <ul className="flex flex-col">
-                  {quietRows(sections.later)}
                   {later.map((entry) => (
                     <LaterWordsRow key={`${entry.bot.id}:${entry.item.id}`} entry={entry} hideBot />
                   ))}
@@ -185,11 +186,7 @@ export function TaskList(props: {
             ) : null}
             {sections.done.length > 0 ? (
               <TaskSection title="Done" count={sections.done.length} testId="tasks-done">
-                <ul className="flex flex-col">{quietRows(sections.done.slice(0, doneShown))}</ul>
-                <MoreRows
-                  hidden={sections.done.length - doneShown}
-                  onShow={() => setDoneShown((shown) => shown + DONE_STEP)}
-                />
+                <QuietRows rows={sections.done} onOpen={open} />
               </TaskSection>
             ) : null}
           </div>

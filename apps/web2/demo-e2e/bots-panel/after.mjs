@@ -141,6 +141,12 @@ const scenes = {
   async "thousand-tasks"(page) {
     await openPanel(page);
   },
+  async "crowd-in-one-task"(page) {
+    await openTask(page, "t_swarm");
+    await page.getByTestId("task-details-toggle").click();
+    await pause(400);
+    await page.getByTestId("task-details").scrollIntoViewIfNeeded();
+  },
 };
 
 const optionsOf = (name) => {
@@ -148,6 +154,7 @@ const optionsOf = (name) => {
   if (name.startsWith("narrow")) return { width: 1024, height: 768 };
   if (name.startsWith("phone")) return { width: 390, height: 844 };
   if (name.startsWith("thousand")) return { scenario: "thousand" };
+  if (name.startsWith("crowd")) return { scenario: "crowd" };
   return name.startsWith("eight") ? { scenario: "eight" } : {};
 };
 const fileOf = (name) => (/^P\d+/.test(name) ? name.replace(/^P\d+/, "$&-after") : name);

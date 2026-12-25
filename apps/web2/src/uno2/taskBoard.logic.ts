@@ -137,21 +137,32 @@ export function streamSummary(groups: readonly TaskAppGroup[]): string {
     .join(" · ");
 }
 
-/** A direction may have a hundred tasks; this many of them are seen at once. */
+/** A long list shows this many rows at once. */
 const ROWS_SEEN = 6;
-/** Of them, work that goes on: results don't hide that something is being done. */
+/** Of a direction's rows, work that goes on: results don't hide that something is being done. */
 const WORK_SEEN = 2;
 
+/** The start of a long list. A row or two is never hidden to save a line. */
+export function firstOf<T>(rows: readonly T[], count = ROWS_SEEN): readonly T[] {
+  return rows.length <= count + 2 ? rows : rows.slice(0, count);
+}
+
+/** What can't wait goes first: a question, then what didn't work out. */
+const urgency = ({ outcome }: TaskAppGroup) =>
+  outcome.state === "waiting" ? 0 : outcome.state === "failed" ? 1 : 2;
+
 /**
- * The rows of a long direction that are seen at once, so it doesn't push the other
- * directions out of sight: what there is to look at and the newest work, in the
- * list's own order. A row or two is never hidden to save a line.
+ * The rows of a long direction (or of a job in many parts) that are seen at once, so it
+ * doesn't push the rest out of sight: what there is to look at and the newest work, in the
+ * list's own order.
  */
 export function rowsInSight(rows: readonly TaskAppGroup[]): readonly TaskAppGroup[] {
-  if (rows.length <= ROWS_SEEN + 2) return rows;
-  const work = rows.filter(({ outcome }) => outcome.state === "working");
+  if (firstOf(rows) === rows) return rows;
+  const goesOn = ({ outcome }: TaskAppGroup) => outcome.state === "working";
+  const work = rows.filter(goesOn);
   const toLookAt = rows
-    .filter((row) => !work.includes(row))
+    .filter((row) => !goesOn(row))
+    .toSorted((a, b) => urgency(a) - urgency(b))
     .slice(0, ROWS_SEEN - Math.min(WORK_SEEN, work.length));
   const seen = new Set([...toLookAt, ...work.slice(0, ROWS_SEEN - toLookAt.length)]);
   return rows.filter((row) => seen.has(row));
@@ -317,10 +328,10 @@ export function namedRuns(
   tasks: readonly { readonly title: string; readonly runs: readonly RunLine[] }[],
 ): readonly RunLine[] {
   const several = tasks.length > 1;
-  return tasks.flatMap(({ title, runs }) =>
+  return tasks.flatMap(({ title, runs }, index) =>
     runs.map((run) => ({
       ...run,
-      id: several ? `${title}:${run.id}` : run.id,
+      id: several ? `${index}:${run.id}` : run.id,
       part: several ? [title, run.part].filter(Boolean).join(" · ") : run.part,
     })),
   );

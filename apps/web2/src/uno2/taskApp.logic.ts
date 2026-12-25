@@ -56,6 +56,8 @@ export interface TaskAppGroup {
   readonly attempts: readonly BotTask[];
   /** Parallel parts of one job (a burst), when the row stands for several tasks. */
   readonly parts: readonly BotTask[];
+  /** What it started that the list doesn't show and that can't go on without the person. */
+  readonly helpers?: readonly BotTask[];
   readonly title: string;
   readonly outcome: TaskOutcome;
   readonly updatedMs: number;
@@ -404,15 +406,63 @@ const OPEN_STATUSES: ReadonlySet<BotTask["status"]> = new Set([
   "queued",
 ]);
 
+/** Work of the bot's own: a task started by another one, or one that reports only what is new. */
+function isHidden(task: BotTask): boolean {
+  return Boolean(task.parent_task_id?.trim() || task.silent);
+}
+
+/** The task the person knows this one by, however deep it was started. */
+function rootOf(task: BotTask, byId: ReadonlyMap<string, BotTask>): BotTask {
+  const passed = new Set([task.id]);
+  let root = task;
+  for (;;) {
+    const above = byId.get(root.parent_task_id?.trim() ?? "");
+    if (!above || passed.has(above.id)) return root;
+    passed.add(above.id);
+    root = above;
+  }
+}
+
+/**
+ * Hidden work can stand on the person too. The row they know it by asks for it; without one
+ * at work it has a row of its own. Unasked, it would stand for ever and nobody would know.
+ */
+function withHelpers(
+  groups: readonly TaskAppGroup[],
+  bot: BotProfile,
+  tasks: readonly BotTask[],
+): readonly TaskAppGroup[] {
+  // Only what the service itself says is needed: an older one asks for its helpers in the chat.
+  const asking = tasks.filter((task) => isHidden(task) && task.needs_you && needOf(task));
+  if (asking.length === 0) return groups;
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const helpers = new Map<TaskAppGroup, BotTask[]>();
+  const alone: TaskAppGroup[] = [];
+  for (const task of asking) {
+    const root = findTaskGroup(groups, bot.id, rootOf(task, byId).id);
+    const atWork = root?.outcome.state === "working" || root?.outcome.state === "waiting";
+    if (root && atWork) helpers.set(root, [...(helpers.get(root) ?? []), task]);
+    else alone.push(singleGroup(bot, task));
+  }
+  return [
+    ...groups.map((group) => {
+      const own = helpers.get(group);
+      return own ? { ...group, helpers: own } : group;
+    }),
+    ...alone,
+  ];
+}
+
 /** One group per wish: repeated attempts and parallel parts fold into one row. */
 export function groupTasks(
   bots: readonly BotProfile[],
   tasksByBot: Readonly<Record<string, readonly BotTask[]>> | undefined,
 ): readonly TaskAppGroup[] {
-  const groups: TaskAppGroup[] = [];
+  const all: TaskAppGroup[] = [];
   for (const bot of bots) {
+    const groups: TaskAppGroup[] = [];
     const tasks = (tasksByBot?.[bot.id] ?? [])
-      .filter((task) => !task.parent_task_id?.trim() && !task.silent)
+      .filter((task) => !isHidden(task))
       .toSorted((a, b) => parseMs(b.created_at) - parseMs(a.created_at));
     const bursts = new Map<string, BotTask[]>();
     const singles: BotTask[] = [];
@@ -485,8 +535,9 @@ export function groupTasks(
         updatedMs: parseMs(task.updated_at),
       });
     }
+    all.push(...withHelpers(groups, bot, tasksByBot?.[bot.id] ?? []));
   }
-  return groups;
+  return all;
 }
 
 const NOW_ORDER: Readonly<Record<TaskOutcomeState, number>> = {
@@ -655,8 +706,24 @@ export function outcomeTone(outcome: TaskOutcome): "ok" | "attention" | "off" {
 
 /** Every task of a row that stands on the person: a parallel job can have several. */
 export function askingTasks(group: TaskAppGroup): readonly BotTask[] {
-  const tasks = group.parts.length > 0 ? group.parts : [group.task];
-  return tasks.filter((task) => needOf(task) !== null);
+  const own = group.parts.length > 0 ? group.parts : [group.task];
+  const asking = own.filter((task) => needOf(task) !== null);
+  // However many of its helpers stand on one thing, for the person it is this one task.
+  const known = new Set(asking.map((task) => needOf(task)?.id));
+  for (const helper of group.helpers ?? []) {
+    const id = needOf(helper)?.id;
+    if (id === undefined || known.has(id)) continue;
+    known.add(id);
+    asking.push(helper);
+  }
+  return asking;
+}
+
+/** The task as the person knows it: a helper's need is one of the task it works for. */
+export function knownAs(group: TaskAppGroup, asking: BotTask): Pick<BotTask, "id" | "title"> {
+  return group.helpers?.includes(asking)
+    ? { id: group.task.id, title: group.title }
+    : { id: asking.id, title: taskTitle(asking) };
 }
 
 /** How many different things the person has to do: one press may set many tasks free. */

@@ -114,7 +114,7 @@ const said = (seq: number, extra: Partial<BotMessage>): BotMessage => ({
   ...extra,
 });
 
-let tasks: readonly BotTask[];
+let tasks: BotTask[];
 /** The first task whole: only here are the words of its report. */
 let whole: BotTask;
 let messages: readonly BotMessage[];
@@ -606,4 +606,148 @@ it("an address that must not open is a name, not a button", async () => {
   await expect.element(byId("task-artifacts")).toBeVisible();
   const rows = [...byId("task-artifacts").element().querySelectorAll("li")];
   expect(rows.map((row) => row.querySelector("button") !== null)).toEqual([false, false, true]);
+});
+
+describe("many hands in one task", () => {
+  const asks = (id: string, text: string, extra: Partial<BotTask> = {}) =>
+    task(id, {
+      status: "waiting_user",
+      needs_you: {
+        id: `ask-${id}`,
+        kind: "answer",
+        text,
+        since: AT,
+        action: { type: "answer", question_id: `card_${id}` },
+      },
+      ...extra,
+    });
+
+  it("what a part of a job asks has a box of its own; the one below is about the job", async () => {
+    const part = { burst_id: "b", burst_title: "Two pages" };
+    tasks = [
+      { ...PRICES, id: "p0", title: "Prices", burst_index: 0, ...part },
+      asks("p1", "Which photo?", { title: "Photos", burst_index: 1, ...part }),
+      asks("p2", "Which font?", { title: "Letters", burst_index: 2, ...part }),
+    ];
+    await openPanel();
+    // It leads to the card of the whole job.
+    await byId("need-task").first().click();
+    await expect.element(byId("task-parts")).toBeVisible();
+    const box = (nth: number) =>
+      document.querySelectorAll('[data-testid="task-needs"] textarea')[nth]!;
+    const steered = () =>
+      sent
+        .filter(({ path }) => path.endsWith("/steer"))
+        .map(({ path, body }) => [path.split("/").at(-2), body["question_id"], body["text"]]);
+    await userEvent.click(box(1));
+    await userEvent.keyboard("The round one{Enter}");
+    await expect.poll(steered).toEqual([["p2", "card_p2", "The round one"]]);
+    await userEvent.click(box(0));
+    await userEvent.keyboard("The one with the oven{Enter}");
+    await expect.poll(steered).toHaveLength(2);
+    expect(steered()[1]).toEqual(["p1", "card_p1", "The one with the oven"]);
+
+    await byId("panel-composer").getByRole("textbox").click();
+    await userEvent.keyboard("Both by Friday{Enter}");
+    await expect
+      .poll(lastWords)
+      .toMatchObject({ text: "Both by Friday", active_panel: { source: "task", task_id: "p0" } });
+  });
+
+  it("what a hidden helper needs is asked by the task the person knows", async () => {
+    tasks = [
+      task("shop", { title: "The new shop" }),
+      asks("photo", "Which gallery stays?", { parent_task_id: "shop", title: "Inner work" }),
+    ];
+    await openPanel();
+    await expect.element(byId("panel-tasks-count")).toHaveTextContent("1");
+    await expect.element(byId("tasks-needs-you")).toHaveTextContent("Which gallery stays?");
+    await expect.element(byId("need-task")).toHaveTextContent("The new shop");
+    expect(document.body.textContent).not.toContain("Inner work");
+    // Words about the task are begun before its helper asks: they stay what they are.
+    const [asking] = tasks.splice(1);
+    await lookAgain();
+    await byId("task-row-shop").click();
+    await writtenInPanel("Make it blue");
+    tasks.push(asking!);
+    await lookAgain();
+    await expect.element(byId("task-needs")).toHaveTextContent("Which gallery stays?");
+    const below = byId("panel-composer").getByRole("textbox");
+    await expect.element(below).toHaveValue("Make it blue");
+
+    await userEvent.click(document.querySelector('[data-testid="task-needs"] textarea')!);
+    await userEvent.keyboard("The new one{Enter}");
+    await expect
+      .poll(() => sent.map(({ path, body }) => [path, body["question_id"]]))
+      .toEqual([["/v1/bots/scout/tasks/photo/steer", "card_photo"]]);
+    await below.click();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(lastWords)
+      .toMatchObject({ text: "Make it blue", active_panel: { source: "task", task_id: "shop" } });
+  });
+
+  it("twenty questions leave room for the work; the one being answered stays in sight", async () => {
+    tasks = [
+      ...Array.from({ length: 20 }, (_, i) => asks(`q${i}`, `Photo for window ${i}?`)),
+      task("work", { title: "Menu photos" }),
+    ];
+    await openPanel();
+    const needs = byId("tasks-needs-you");
+    expect(needs.element().querySelectorAll("li")).toHaveLength(4);
+    await expect.element(needs).toHaveTextContent("16 more");
+    const last = needs.element().querySelectorAll("li")[3]!;
+    const question = last.querySelector("p")!.textContent!;
+    await userEvent.click(last.querySelector("textarea")!);
+    await userEvent.keyboard("The oven");
+    // Something that holds up more work comes before it.
+    tasks = [
+      ...tasks,
+      ...["a", "b", "c"].map((id) => task(id, { status: "waiting_user", needs_you: ALLOW })),
+    ];
+    await lookAgain();
+    await expect.element(needs).toHaveTextContent("3 tasks wait for this");
+    await userEvent.keyboard(" photo");
+    expect(needs.element().textContent).toContain(question);
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe("The oven photo");
+  });
+
+  it("three hundred goes are who worked and how much; each of them is one press away", async () => {
+    tasks = [
+      { ...PRICES, status: "running", runs_total: 300 },
+      ...Array.from({ length: 5 }, (_, i) => task(`t${i}`)),
+    ];
+    whole = {
+      ...tasks[0]!,
+      runs: Array.from({ length: 300 }, (_, i) => ({
+        id: `r${i}`,
+        status: i < 280 ? "done" : "running",
+        model: i % 2 ? "claude-opus-5-6" : "gemini-4-neon",
+        started_at: AT,
+        part: `Page ${i}`,
+        computer: { id: `w${i % 40}`, name: `worker-${i % 40}`, kind: "temporary" },
+        usage: { tokens_in: 900, tokens_out: 100 },
+      })),
+      deliverables: Array.from({ length: 60 }, (_, i) => ({
+        id: `d${i}`,
+        kind: "site",
+        title: `Page ${i}`,
+        url: `https://shop.example/${i}`,
+      })),
+    } as BotTask;
+    tasks = [{ ...tasks[0]!, deliverables: whole.deliverables! }, ...tasks.slice(1)];
+    await openPanel();
+    await byId("task-row-prices").click();
+    expect(byId("task-artifacts").element().querySelectorAll("li")).toHaveLength(6);
+    await expect.element(byId("task-details-toggle")).toBeInViewport();
+    await expect.element(byId("task-details-toggle")).toHaveTextContent("40 computers");
+    await byId("task-details-toggle").click();
+    const crews = () => document.querySelectorAll('[data-testid="task-crew"]');
+    await expect.poll(() => crews().length).toBe(2);
+    expect(crews()[0]!.textContent).toContain("150 parts");
+    expect(crews()[0]!.textContent).toContain("10 working");
+    expect(document.querySelector('[data-testid="task-run"]')).toBeNull();
+    await byId("task-runs-toggle").click();
+    expect(document.querySelectorAll('[data-testid="task-run"]')).toHaveLength(300);
+  });
 });

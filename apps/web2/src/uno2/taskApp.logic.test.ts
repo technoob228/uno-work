@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  askingTasks,
   canAccept,
   failureReason,
   fileLabel,
   findTaskGroup,
   groupLabel,
   groupTasks,
+  knownAs,
+  needCount,
   resultLead,
   taskOutcome,
   taskPillLabel,
@@ -294,6 +297,73 @@ describe("groupTasks", () => {
     expect(list).toHaveLength(1);
     expect(list[0]!.title).toBe("Six checks");
     expect(list[0]!.outcome.text).toBe("1 of 2 parts done, 1 didn't finish");
+  });
+});
+
+describe("what hidden work needs from the person is asked by the task they know", () => {
+  const need = (id: string) =>
+    ({ id, kind: "answer", text: `Question ${id}?`, since: ago(1) }) as const;
+  const asks = (id: string, parent: string, needId = id) =>
+    task(id, "waiting_user", { parent_task_id: parent, needs_you: need(needId) });
+  const asked = (group: ReturnType<typeof groups>[number]) => askingTasks(group).map(({ id }) => id);
+
+  it("however deep it was started; the list still has the one task", () => {
+    const list = groups(
+      task("shop", "running"),
+      task("page", "running", { parent_task_id: "shop" }),
+      asks("photo", "page"),
+    );
+    expect(list.map((group) => group.task.id)).toEqual(["shop"]);
+    expect(asked(list[0]!)).toEqual(["photo"]);
+    expect(needCount(list)).toBe(1);
+    expect(taskPillLabel(list)).toBe("1 working · 1 needs you");
+    const [photo] = askingTasks(list[0]!);
+    expect(knownAs(list[0]!, photo!)).toEqual({ id: "shop", title: "Task shop" });
+  });
+
+  it("many helpers on one thing are one task that waits, and so is the task itself", () => {
+    const [group] = groups(task("shop", "running"), asks("a", "shop", "x"), asks("b", "shop", "x"));
+    expect(asked(group!)).toEqual(["a"]);
+    const [same] = groups(
+      task("shop", "waiting_user", { needs_you: need("x") }),
+      asks("a", "shop", "x"),
+      asks("b", "shop", "y"),
+    );
+    expect(asked(same!)).toEqual(["shop", "b"]);
+  });
+
+  it("a part of a job has helpers too", () => {
+    const burst = { burst_id: "b", burst_title: "Two pages" };
+    const [group] = groups(
+      task("one", "running", { ...burst, burst_index: 0 }),
+      task("two", "running", { ...burst, burst_index: 1 }),
+      asks("photo", "two"),
+    );
+    expect(asked(group!)).toEqual(["photo"]);
+    expect(knownAs(group!, askingTasks(group!)[0]!).title).toBe("Two pages");
+  });
+
+  it("without a task at work to ask for it, it has a row of its own", () => {
+    const list = groups(
+      task("over", "done", { ...PAGE, closed_at: ago(1) }),
+      asks("late", "over"),
+      asks("lost", "nowhere"),
+      asks("a", "b"),
+      asks("b", "a"),
+      task("quiet", "waiting_user", { silent: true, needs_you: need("quiet") }),
+    );
+    const own = list.filter(({ outcome }) => outcome.state === "waiting");
+    expect(own.map((group) => group.task.id).toSorted()).toEqual(["a", "b", "late", "lost", "quiet"]);
+    expect(taskSections(list, { now: NOW }).now).toHaveLength(5);
+  });
+
+  it("an older service asks for its helpers in the chat: their question stays out of the list", () => {
+    const list = groups(
+      task("shop", "running"),
+      task("photo", "waiting_user", { parent_task_id: "shop", waiting_question: "Which one?" }),
+    );
+    expect(list).toHaveLength(1);
+    expect(needCount(list)).toBe(0);
   });
 });
 

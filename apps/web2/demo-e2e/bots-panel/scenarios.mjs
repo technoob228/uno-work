@@ -713,6 +713,114 @@ function talkAbout(tasks, now) {
   });
 }
 
+const HANDS = [
+  { model: OPUS, subscription: CLAUDE_MAX },
+  { model: NEON, subscription: GEMINI },
+  { model: GPT, subscription: CHATGPT },
+];
+
+function crowdTasks(now) {
+  const question = (id, text, ago) => ({
+    id,
+    kind: "answer",
+    text,
+    since: iso(now - ago),
+    action: {
+      type: "answer",
+      question_id: id,
+      options: [
+        { label: "The new one", value: `new@${id}`, recommended: true },
+        { label: "The old one", value: `old@${id}` },
+      ],
+    },
+  });
+  return [
+    task("t_swarm", now, MIN, {
+      status: "running",
+      title: "The shop in the new design",
+      wish: "Move every page of the shop to the new design",
+      workstream: SHOP,
+      live_snapshot: {
+        phase: "running",
+        step: 300,
+        current_action: "282 of 300 pages are ready",
+        updated_at: iso(now),
+      },
+      deliverables: Array.from({ length: 60 }, (_, i) => ({
+        id: `s${i}`,
+        kind: "pr",
+        title: `Pages ${i * 5 + 1} to ${i * 5 + 5}`,
+        url: PULL_REQUEST.replace(/\d+$/, String(i + 20)),
+      })),
+      runs: Array.from({ length: 300 }, (_, i) =>
+        run(`w${i}`, now, (320 - i) * MIN, i < 282 ? 12 : null, {
+          ...HANDS[i % 3],
+          status: i >= 282 ? "running" : i % 45 === 7 ? "failed" : "done",
+          ...(i < 282 && i % 45 === 7 ? { note: "The photo of this page is missing" } : {}),
+          computer: { id: `w${i % 40}`, name: `worker-${(i % 40) + 1}`, kind: "temporary" },
+          part: `Page ${i + 1}`,
+          usage: { tokens_in: 9_000, tokens_out: 600 },
+        }),
+      ),
+    }),
+    // Started by the task above: the person sees the one task, and what this one needs.
+    task("t_gallery", now, 2 * MIN, {
+      status: "waiting_user",
+      parent_task_id: "t_swarm",
+      title: "The gallery",
+      wish: "Move the gallery to the new design",
+      workstream: SHOP,
+      needs_you: question("ask-gallery", "Which gallery stays on the site?", 50 * MIN),
+    }),
+    ...Array.from({ length: 200 }, (_, i) =>
+      task(`j_${i}`, now, 3 * MIN, {
+        status: i < 20 ? "running" : i % 40 === 27 ? "failed" : "done",
+        title: `Card ${i + 1}`,
+        wish: "Translate the cards of all our products",
+        burst_id: "b_cards",
+        burst_title: "Product cards in Spanish",
+        burst_index: i,
+        workstream: SHOP,
+        ...(i < 20
+          ? {}
+          : i % 40 === 27
+            ? { headline: "The card has no text to translate" }
+            : {
+                headline: "Translated and checked",
+                deliverables: [
+                  {
+                    id: `c${i}`,
+                    kind: "file",
+                    title: `card-${i + 1}.csv`,
+                    url: "/v1/artifacts/scout/files/price-list.csv",
+                  },
+                ],
+              }),
+        runs: [
+          run(`j${i}`, now, 30 * MIN, i < 20 ? null : 6, {
+            ...HANDS[i % 2],
+            status: i < 20 ? "running" : i % 40 === 27 ? "failed" : "done",
+          }),
+        ],
+      }),
+    ),
+    ...Array.from({ length: 20 }, (_, i) =>
+      task(`q_${i}`, now, 5 * MIN, {
+        status: "waiting_user",
+        title: `Shop window ${i + 1}`,
+        wish: `Make shop window ${i + 1}`,
+        workstream: LETTERS,
+        needs_you: question(
+          `ask-window-${i}`,
+          `Which photo goes into window ${i + 1}?`,
+          (40 - i) * MIN,
+        ),
+      }),
+    ),
+    ...mainTasks(now).filter(({ id }) => id === "t_vat" || id === "t_prices"),
+  ];
+}
+
 const SCENARIOS = {
   main: (now) => ({ tasks: mainTasks(now), messages: messages(now), schedules: schedules(now) }),
   /** Eight tasks stand because of one missing permission. */
@@ -797,6 +905,8 @@ const SCENARIOS = {
     });
     return { tasks, messages: talkAbout(tasks, now) };
   },
+  /** Many hands in one: three hundred goes at one task, two hundred parts of one job, twenty questions. */
+  crowd: (now) => ({ tasks: crowdTasks(now), messages: messages(now).slice(0, 1) }),
   long: (now) => ({
     tasks: mainTasks(now).map((item) => ({
       ...item,

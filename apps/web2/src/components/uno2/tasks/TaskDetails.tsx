@@ -14,12 +14,15 @@ import {
   taskOutcome,
   taskTitle,
 } from "../../../uno2/taskApp.logic";
-import { namedRuns, sameWords, type WorkMark } from "../../../uno2/taskBoard.logic";
+import { firstOf, namedRuns, sameWords, type WorkMark } from "../../../uno2/taskBoard.logic";
 import {
+  type Crew,
+  crewsOf,
   headlineOf,
   type RunLine,
   runsOf,
   spendOf,
+  spendOfAll,
   spendText,
   tokensText,
   tookText,
@@ -100,6 +103,69 @@ function RunRow(props: { readonly run: RunLine }) {
   );
 }
 
+function RunList(props: { readonly runs: readonly RunLine[] }) {
+  return (
+    <ul className="-my-1 [&>*+*]:border-t [&>*+*]:border-border/60">
+      {props.runs.map((run) => (
+        <RunRow key={run.id} run={run} />
+      ))}
+    </ul>
+  );
+}
+
+/** Many goes of one model: how many, how they stand, on how many computers, how much. */
+function CrewRow(props: { readonly crew: Crew }) {
+  const { crew } = props;
+  // What goes on is said first, then what came out.
+  const state = (["running", "waiting", "done", "failed"] as const).find((one) => crew.states[one]);
+  const stand = [
+    [crew.states.running, "working"],
+    [crew.states.waiting, "waiting"],
+    [crew.states.failed, "didn't finish"],
+  ].flatMap(([count, word]) => (count ? `${count} ${word}` : []));
+  const where = [crew.plan, crew.computers].filter(Boolean).join(" · ");
+  return (
+    <li className="flex min-w-0 items-start gap-2.5 py-2" data-testid="task-crew">
+      <ModelMark makers={[crew.maker]} mark={state ? RUN_MARK[state] : "off"} />
+      <div className="min-w-0 flex-1 text-xs leading-snug break-words text-muted-foreground">
+        <p className="text-[0.8125rem] text-foreground">{crew.model ?? "Work"}</p>
+        {where ? <p className="mt-0.5">{where}</p> : null}
+        {stand.length > 0 ? <p className="mt-0.5">{stand.join(", ")}</p> : null}
+      </div>
+      <p className="shrink-0 text-right text-xs leading-snug text-muted-foreground tabular-nums">
+        <span className="block">
+          {crew.goes} {crew.goes === 1 ? "part" : "parts"}
+        </span>
+        {crew.tokens > 0 ? <span className="block">{tokensText(crew.tokens)} tokens</span> : null}
+      </p>
+    </li>
+  );
+}
+
+/** Who worked on it: go by go while they can be read, else by model, with every go folded. */
+function Workers(props: { readonly runs: readonly RunLine[] }) {
+  const { runs } = props;
+  if (firstOf(runs) === runs) return <RunList runs={runs} />;
+  return (
+    <>
+      <ul className="-my-1 [&>*+*]:border-t [&>*+*]:border-border/60">
+        {crewsOf(runs).map((crew) => (
+          <CrewRow key={crew.id} crew={crew} />
+        ))}
+      </ul>
+      <div className="mt-2">
+        <Fold label={`Every part · ${runs.length}`} testId="task-runs-toggle">
+          {() => (
+            <div className="mt-2 ps-4">
+              <RunList runs={runs} />
+            </div>
+          )}
+        </Fold>
+      </div>
+    </>
+  );
+}
+
 function EarlierTry(props: { readonly task: BotTask }) {
   const before = taskOutcome(props.task);
   return (
@@ -154,7 +220,7 @@ export function TaskDetails(props: {
     parts.length > 0
       ? namedRuns(parts.map((part) => ({ title: taskTitle(part), runs: runsOf(part) })))
       : runsOf(whole);
-  const spend = parts.length > 0 ? null : spendOf(whole, runs);
+  const spend = parts.length > 0 ? spendOfAll(parts) : spendOf(whole, runs);
   const missing = Math.max(0, (whole.runs_total ?? 0) - runs.length);
   const asked = task.wish?.trim() || task.goal?.trim() || "";
   // Why it stopped, in the words it came with, when the card says it in others.
@@ -172,11 +238,7 @@ export function TaskDetails(props: {
           <div className="mt-3 flex flex-col gap-4 ps-4" data-testid="task-details">
             {runs.length > 0 ? (
               <Part title="Who worked on it">
-                <ul className="-my-1 [&>*+*]:border-t [&>*+*]:border-border/60">
-                  {runs.map((run) => (
-                    <RunRow key={run.id} run={run} />
-                  ))}
-                </ul>
+                <Workers runs={runs} />
               </Part>
             ) : null}
             {props.partly && missing > 0 ? (
