@@ -35,7 +35,7 @@ function OutgoingText(props: {
             long &&
               !open &&
               "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]",
-            long && !open && (props.tight ? "max-h-22" : "max-h-44"),
+            long && !open && (props.tight ? "max-h-16" : "max-h-44"),
           )}
           data-testid="action-text"
         >
