@@ -248,4 +248,4 @@ const server = http.createServer(async (request, response) => {
     else response.end();
   }
 });
-server.listen(port, () => console.log(`pretend bots on http://localhost:${port}`));
+server.listen(port, "127.0.0.1", () => console.log(`pretend bots on http://localhost:${port}`));

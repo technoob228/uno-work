@@ -440,38 +440,37 @@ export const LINE_STATES = {
 
 // ── Juniper: what happened while the person was away ─────────────────────────
 
+const MAIL_DOWN = "Сервис рассылки не отвечает";
+/** As the service sends it: what needs the person first, then what is ready, what fell, what is at work. */
 const DIGEST = [
-  {
-    task_id: "j-page",
-    title: "Страница предзаказов",
-    state: "done",
-    line: "12 хлебов, у каждого фото и цена",
-  },
-  { task_id: "j-photos", title: "Фото для витрины", state: "done", line: "Отобрал 12 из 40" },
-  {
-    task_id: "j-letter",
-    title: "Письмо постоянным",
-    state: "failed",
-    line: "Список адресов не открылся, попробую ещё раз",
-  },
   {
     task_id: "j-day",
     title: "День открытия",
     state: "needs_you",
     line: "В пятницу для своих или сразу всем?",
   },
-  { task_id: "j-pay", title: "Проверка оплаты", state: "working", line: "Оформляю пробный заказ" },
+  {
+    task_id: "j-page",
+    title: "Страница предзаказов",
+    state: "done",
+    line: "12 хлебов, у каждого фото и цена. Открыть страницу",
+  },
+  { task_id: "j-photos", title: "Фото для витрины", state: "done", line: "Отобрал 12 из 40" },
+  { task_id: "j-letter", title: "Письмо постоянным", state: "failed", line: MAIL_DOWN },
+  { task_id: "j-remind", title: "Напоминание о заказе", state: "failed", line: MAIL_DOWN },
+  { task_id: "j-poster", title: "Афиша для подписчиков", state: "failed", line: MAIL_DOWN },
+  { task_id: "j-pay", title: "Проверка оплаты", state: "working" },
+  { task_id: "j-menu", title: "Перевод меню", state: "working" },
+  { task_id: "j-talk", title: "Отзывы за год", state: "working" },
 ];
-const SAID = { done: "Готово", failed: "Не вышло", needs_you: "Нужен ответ", working: "В работе" };
-/** The same words the service puts into `text`: a client without `digest` shows them. */
-const digestWords = (first, items) =>
-  `${first}\n\n${items.map((item) => `- **${SAID[item.state]}:** ${item.title}. ${item.line}`).join("\n")}`;
+/** The same in the text, word for word in the service's own form: a client without `digest` shows it. */
+const DIGEST_TEXT = `Нужен твой ответ по 1 из 9, готово 2, не вышло 3, в работе 3.
 
-/** One message that is kept up to date instead of ten in a row. */
-export const DIGEST_MESSAGE = (items = DIGEST) => ({
-  text: digestWords("Две вещи готовы, по одной нужен твой ответ.", items),
-  digest: { updated_at: at(1), items },
-});
+- Ждёт твоего ответа: **День открытия**
+- **Страница предзаказов**: 12 хлебов, у каждого фото и цена. [Открыть страницу](${PAGE})
+- **Фото для витрины**: Отобрал 12 из 40
+- Не вышло: **Письмо постоянным, Напоминание о заказе, Афиша для подписчиков** - сервис рассылки не отвечает
+- В работе: **Проверка оплаты, Перевод меню, Отзывы за год**`;
 
 function juniper() {
   const { messages, user, bot } = talk("juniper");
@@ -509,9 +508,11 @@ function juniper() {
   );
   user(70, "Я на пару часов отойду. Доделай предзаказы");
   bot(69, "Хорошо. Соберу всё в одно сообщение.", { task_ids: DIGEST.map((item) => item.task_id) });
-  bot(6, DIGEST_MESSAGE().text, {
-    digest: DIGEST_MESSAGE().digest,
-    task_ids: DIGEST.map((item) => item.task_id),
+  bot(6, DIGEST_TEXT, {
+    // None of it is the bot's own words.
+    own: "",
+    digest: { updated_at: at(1), items: DIGEST },
+    task_ids: DIGEST.filter((item) => item.state !== "working").map((item) => item.task_id),
   });
   return {
     profile: profile("juniper", "Juniper", "orbit", "Runs the shop"),

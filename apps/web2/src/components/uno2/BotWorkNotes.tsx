@@ -35,7 +35,6 @@ export function BotWorkNotes(props: { readonly groups: readonly WorkNoteGroup[] 
                   )}
                 >
                   {withContentKeys(note.names, (name) => name).map(({ key, item: name }) => (
-                    // A long name takes two lines: the next one must not read as its third.
                     <span key={key} className="mt-1 block leading-5.5 first:mt-0">
                       {name}
                     </span>
