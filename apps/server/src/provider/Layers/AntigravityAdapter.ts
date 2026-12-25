@@ -31,7 +31,9 @@ import {
   antigravityAutoApprove,
   antigravityClientInfo,
   antigravityModeFor,
+  ANTIGRAVITY_SIGN_IN_ENDED,
   antigravityPreflight,
+  noteAntigravityStartFailure,
   antigravityRefusePrompt,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
@@ -51,7 +53,10 @@ import {
 } from "./AcpAgentAdapter.ts";
 
 export type AntigravityAdapterShape = AcpAgentAdapterShape;
-export type AntigravityAdapterOptions = AcpAgentAdapterOptions;
+export interface AntigravityAdapterOptions extends AcpAgentAdapterOptions {
+  /** A chat found out that Google doesn't accept the stored sign-in any more. */
+  readonly onSignInRefused?: () => void;
+}
 
 const versionCache = new Map<string, Promise<string | undefined>>();
 
@@ -85,7 +90,7 @@ export function antigravityVersionOf(
 
 export function antigravityProfile(
   settings: Pick<AntigravitySettings, "binaryPath">,
-  options: { readonly clientVersion?: string } = {},
+  options: Pick<AntigravityAdapterOptions, "clientVersion" | "onSignInRefused"> = {},
 ): AcpAgentProfile {
   return {
     provider: ProviderDriverKind.make(ANTIGRAVITY_DRIVER_KIND),
@@ -116,6 +121,11 @@ export function antigravityProfile(
     authMethodId: async (env) => antigravityAuthMethodFor(env),
     sessionLoadTimeoutMs: ANTIGRAVITY_SESSION_LOAD_TIMEOUT_MS,
     preflight: antigravityPreflight,
+    explainFailure: async (env, detail) => {
+      if (!(await noteAntigravityStartFailure(env, detail))) return undefined;
+      options.onSignInRefused?.();
+      return ANTIGRAVITY_SIGN_IN_ENDED;
+    },
     startTimeoutMs: ANTIGRAVITY_START_TIMEOUT_MS,
     startTimeoutMessage: `Antigravity did not start in time. If its sign-in has expired: ${ANTIGRAVITY_SIGN_IN_HINT}`,
     modeFor: antigravityModeFor,
@@ -136,10 +146,10 @@ export function makeAntigravityAdapter(
   options: AntigravityAdapterOptions,
 ) {
   return makeAcpAgentAdapter(
-    antigravityProfile(
-      settings,
-      options.clientVersion ? { clientVersion: options.clientVersion } : {},
-    ),
+    antigravityProfile(settings, {
+      ...(options.clientVersion ? { clientVersion: options.clientVersion } : {}),
+      ...(options.onSignInRefused ? { onSignInRefused: options.onSignInRefused } : {}),
+    }),
     options,
   );
 }

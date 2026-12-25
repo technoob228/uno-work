@@ -138,6 +138,7 @@ import {
   antigravityLoginResponse,
   antigravityTokenFile,
   findAntigravityAuthorizationUrl,
+  noteAntigravitySignInWorks,
   prepareAntigravityLaunch,
   probeAntigravityAuth,
 } from "../acp/AntigravityAcpSupport.ts";
@@ -350,6 +351,8 @@ export interface AntigravitySetupStore {
   readonly removeApiKey: (instanceId?: ProviderInstanceId) => Promise<boolean>;
   /** Deletes the sign-in file Uno Work's sign-in wrote; true if there was one. */
   readonly clearFileSignIn: (instanceId?: ProviderInstanceId) => Promise<boolean>;
+  /** The Google sign-in has just gone through: what was refused before was another one. */
+  readonly signedInAnew?: (instanceId?: ProviderInstanceId) => Promise<void>;
 }
 
 /** Device sign-in of Grok CLI 1.0.92 (prints the link and the code, polls xAI). */
@@ -739,6 +742,8 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
       readonly args: ReadonlyArray<string> | ((cli: CliEnvironment) => ReadonlyArray<string>);
       readonly stdin?: { readonly data: string; readonly close: boolean };
       readonly parsePrompt: boolean;
+      /** The CLI has said that it is signed in; before the state is read again. */
+      readonly onSignedIn?: () => Promise<void> | undefined;
     },
   ) => {
     const { driver, instanceId } = job.extra;
@@ -803,6 +808,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
 
       stopWatching();
       if (result.code === 0) {
+        await input.onSignedIn?.();
         auths.updateExtra(job.jobId, { needsCodeInput: false });
         auths.finish(job.jobId, { state: "succeeded" });
         await refreshAfterSuccess(ProviderDriverKind.make(driver), instanceId);
@@ -926,6 +932,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     await runCliLogin(job, {
       args: (cli) => antigravityLoginArgs(cli.env),
       parsePrompt: true,
+      onSignedIn: () => store.signedInAnew?.(instanceId),
     });
   };
 
@@ -1607,6 +1614,8 @@ export const HarnessSetupLive = Layer.effect(
         runPromise(storeApiKey("antigravity", ANTIGRAVITY_API_KEY_ENV, apiKey, instanceId)),
       removeApiKey: (instanceId) =>
         runPromise(removeApiKey("antigravity", ANTIGRAVITY_API_KEY_ENV, instanceId)),
+      signedInAnew: (instanceId) =>
+        antigravityEnv(instanceId).then((env) => void noteAntigravitySignInWorks(env)),
       clearFileSignIn: (instanceId) =>
         antigravityEnv(instanceId).then(async (env) => {
           const file = antigravityTokenFile(env);

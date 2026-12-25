@@ -97,6 +97,66 @@ const none = {
   nowMs: NOW,
 } as const;
 
+describe("Your AI: a sign-in that has ended on a computer", () => {
+  const ended = (patch: Partial<ComputerSignIn> = {}) =>
+    signIn({
+      driver: "antigravity",
+      signedIn: false,
+      signedOut: true,
+      signInEnded: true,
+      ...patch,
+    });
+  // The way the console describes a plan on a cloud computer of the person.
+  const saved = source({
+    id: "g",
+    label: "Antigravity · Personal",
+    provider: "gemini",
+    harness_host_box_id: 1,
+    sterile_mode: true,
+    execution_sandbox_mode: "remote_cow",
+  });
+  const states = (input: Partial<Parameters<typeof buildYourAi>[0]>) =>
+    buildYourAi({ ...none, ...input }).plans.map((plan) => [plan.key, plan.state]);
+
+  it("needs a sign-in, whatever the account says of the saved plan", () => {
+    expect(states({ sources: [saved], signIns: [signIn({ driver: "antigravity" })] })).toEqual([
+      ["src:g", "ready"],
+    ]);
+    const { plans } = buildYourAi({ ...none, sources: [saved], signIns: [ended()] });
+    expect(plans.map((plan) => [plan.key, plan.state])).toEqual([["src:g", "signin"]]);
+    expect(plans[0]!.place).toEqual({
+      kind: "computer",
+      name: "uno-work",
+      environmentId: "env-work",
+    });
+  });
+
+  it("keeps a plan that isn't saved in the list, once", () => {
+    expect(states({ signIns: [ended()] })).toEqual([["on:gemini:env-work", "signin"]]);
+    // Never signed in there: there is no plan to speak of.
+    expect(states({ signIns: [ended({ signInEnded: false })] })).toEqual([]);
+    // A second connection of the same computer works.
+    expect(
+      states({ signIns: [ended(), signIn({ driver: "antigravity", instanceId: "second" })] }),
+    ).toEqual([["on:gemini:env-work", "ready"]]);
+  });
+
+  it("says nothing of a paused plan, of another computer and of the cloud session", () => {
+    expect(states({ sources: [{ ...saved, enabled: false }], signIns: [ended()] })).toEqual([
+      ["src:g", "paused"],
+    ]);
+    expect(
+      states({ sources: [saved], signIns: [ended({ environmentId: "env-mac" })] })[0],
+    ).toEqual(["src:g", "ready"]);
+    expect(
+      states({
+        sources: [cloudSource({ id: "c", label: "Antigravity", provider: "gemini" })],
+        signIns: [ended()],
+      })[0],
+    ).toEqual(["src:c", "ready"]);
+  });
+});
+
 describe("Your AI: everything the person has, each account once", () => {
   it("shows plans already signed in on computers, without a saved record (Misha's empty list)", () => {
     const { plans, keys } = buildYourAi({

@@ -39,9 +39,14 @@ import type { TextGenerationShape } from "../../textGeneration/TextGeneration.ts
 import { makeAntigravityLimitsReader } from "../../planLimits/harnessLimits.ts";
 import {
   ANTIGRAVITY_API_KEY_ENV,
+  ANTIGRAVITY_AUTH_METHOD_GOOGLE,
   ANTIGRAVITY_DISPLAY_NAME,
   ANTIGRAVITY_DRIVER_KIND,
+  antigravityAuthMethodFor,
+  canLookAtSignInQuietly,
   isAntigravityAgentPlatformConfigured,
+  noteAntigravitySignInWorks,
+  noteAntigravityStartFailure,
   prepareAntigravityLaunch,
 } from "../acp/AntigravityAcpSupport.ts";
 import { resolveAntigravityExecutable } from "../AntigravityInstallation.ts";
@@ -68,6 +73,8 @@ import { makeAntigravitySignInTrace } from "../signInTrace.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make(ANTIGRAVITY_DRIVER_KIND);
 const SNAPSHOT_REFRESH_INTERVAL = Duration.minutes(5);
+/** How often a short session asks whether Google still accepts the stored sign-in. */
+const SIGN_IN_LOOK_INTERVAL_MS = 30 * 60_000;
 
 export type AntigravityDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -142,7 +149,6 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
 
       // This account's models and thinking levels, as the runtime last listed them.
       let observed: AntigravityObservedModels | undefined;
-      let probedExecutable: string | undefined;
       let refreshSnapshot: (() => void) | undefined;
       const observe = (configOptions: Parameters<typeof observeAntigravityConfig>[1]) => {
         const next = observeAntigravityConfig(observed, configOptions);
@@ -169,8 +175,43 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
             }),
           ),
         ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
-        onConfigOptions: observe,
+        onConfigOptions: (configOptions) => {
+          // A session is open: whatever was refused before, this sign-in works.
+          if (noteAntigravitySignInWorks(processEnv)) refreshSnapshot?.();
+          observe(configOptions);
+        },
+        onSignInRefused: () => refreshSnapshot?.(),
       });
+
+      let shortSession: { readonly executable: string; readonly at: number } | undefined;
+      let opening = false;
+      const quietLooks =
+        canLookAtSignInQuietly(processEnv) &&
+        antigravityAuthMethodFor(processEnv) === ANTIGRAVITY_AUTH_METHOD_GOOGLE;
+      /** Opens one short session: which models there are, and whether Google still accepts the sign-in. */
+      const lookInside = async (executable: string, version: string | undefined) => {
+        opening = true;
+        shortSession = { executable, at: Date.now() };
+        try {
+          const session = await probeAntigravityConfigOptions({
+            executable,
+            version,
+            environment: processEnv,
+            clientVersion,
+          });
+          if (session.opened) {
+            if (noteAntigravitySignInWorks(processEnv)) refreshSnapshot?.();
+            if (session.configOptions) observe(session.configOptions);
+          } else if (
+            session.failure !== undefined &&
+            (await noteAntigravityStartFailure(processEnv, session.failure))
+          ) {
+            refreshSnapshot?.();
+          }
+        } finally {
+          opening = false;
+        }
+      };
 
       const checkProvider = Effect.promise(async () => {
         const status = await checkAntigravityStatus({
@@ -180,25 +221,20 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         });
         if (status.auth?.status !== "authenticated") {
           observed = undefined;
-          probedExecutable = undefined;
+          shortSession = undefined;
         }
-        // Signed in and no chat yet: learn the models once from a short session.
+        // Signed in and no chat yet: learn the models once from a short
+        // session. Later, now and then: is the sign-in still accepted?
         if (
-          observed === undefined &&
+          !opening &&
           status.executable !== undefined &&
           status.auth?.status === "authenticated" &&
           status.snapshot.status === "ready" &&
-          probedExecutable !== status.executable
+          (shortSession?.executable !== status.executable
+            ? observed === undefined || quietLooks
+            : quietLooks && Date.now() - shortSession.at >= SIGN_IN_LOOK_INTERVAL_MS)
         ) {
-          probedExecutable = status.executable;
-          void probeAntigravityConfigOptions({
-            executable: status.executable,
-            version: status.version,
-            environment: processEnv,
-            clientVersion,
-          }).then((configOptions) => {
-            if (configOptions) observe(configOptions);
-          });
+          void lookInside(status.executable, status.version);
         }
         return stampIdentity(status.snapshot);
       });
@@ -209,6 +245,9 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         haveSettingsChanged: () => false,
         initialSnapshot: (settings) => stampIdentity(buildInitialAntigravitySnapshot(settings)),
         checkProvider,
+        // The same check. Named, so that a refresh asked for in the first
+        // seconds (Google has ended the sign-in) isn't answered with the first look.
+        checkProviderUnasked: checkProvider,
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
         // Installed and signed in elsewhere (its app, a terminal `agy`): seen in seconds.
         signInWatch: {

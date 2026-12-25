@@ -242,7 +242,9 @@ export async function checkAntigravityStatus(input: {
         version: version ?? null,
         status: "error",
         auth: snapshotAuth,
-        message: `Antigravity is not signed in. ${auth.message ?? ""}`.trim(),
+        message: auth.refused
+          ? (auth.message ?? "Sign in again.")
+          : `Antigravity is not signed in. ${auth.message ?? ""}`.trim(),
       }),
     };
   }
@@ -262,10 +264,20 @@ export async function checkAntigravityStatus(input: {
  * One short session to learn this account's models
  * ------------------------------------------------------------------ */
 
+export interface AntigravityShortSession {
+  readonly opened: boolean;
+  readonly configOptions?: ReadonlyArray<ConfigOption>;
+  readonly failure?: string;
+}
+
+const STDERR_TAIL = 4_000;
+
 /**
  * `initialize` → `authenticate` → `session/new` in an empty folder, then
  * the process is stopped: the models and thinking levels this account has.
- * No prompt is sent, nothing is billed.
+ * No prompt is sent, nothing is billed. It is also the only look that finds
+ * out whether Google still accepts the stored sign-in: `failure` is what the
+ * agent said when the session didn't open. Neither of them: no answer in time.
  */
 export async function probeAntigravityConfigOptions(input: {
   readonly executable: string;
@@ -273,17 +285,24 @@ export async function probeAntigravityConfigOptions(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientVersion: string;
   readonly timeoutMs?: number;
-}): Promise<ReadonlyArray<ConfigOption> | undefined> {
+}): Promise<AntigravityShortSession> {
   const cwd = await mkdtemp(nodePath.join(os.tmpdir(), "uno-antigravity-probe-"));
   const launch = await prepareAntigravityLaunch(input.environment);
   const child = spawn(input.executable, [...launch.acpArgs], {
     cwd,
     env: launch.environment,
-    stdio: ["pipe", "pipe", "ignore"],
+    stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
   const pending = new Map<number, (message: { result?: unknown; error?: unknown }) => void>();
   let buffer = "";
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr = (stderr + chunk).slice(-STDERR_TAIL);
+  });
+  // The agent may be gone before the next line is written to it.
+  child.stdin.on("error", () => undefined);
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
     buffer += chunk;
@@ -320,12 +339,16 @@ export async function probeAntigravityConfigOptions(input: {
       );
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     });
-  const timeout = new Promise<undefined>((resolve) =>
-    setTimeout(() => resolve(undefined), input.timeoutMs ?? 60_000).unref(),
+  const timeout = new Promise<AntigravityShortSession>((resolve) =>
+    setTimeout(
+      () => resolve({ opened: false, ...(stderr ? { failure: stderr } : {}) }),
+      input.timeoutMs ?? 60_000,
+    ).unref(),
   );
-  const exited = new Promise<undefined>((resolve) => {
-    child.once("exit", () => resolve(undefined));
-    child.once("error", () => resolve(undefined));
+  const exited = new Promise<AntigravityShortSession>((resolve) => {
+    // "close": all it wrote has been read by then.
+    child.once("close", () => resolve({ opened: false, failure: stderr }));
+    child.once("error", () => resolve({ opened: false }));
   });
   try {
     return await Promise.race([
@@ -342,8 +365,14 @@ export async function probeAntigravityConfigOptions(input: {
         const session = (await request("session/new", { cwd, mcpServers: [] })) as {
           configOptions?: ReadonlyArray<ConfigOption> | null;
         };
-        return session?.configOptions ?? undefined;
-      })().catch(() => undefined),
+        return {
+          opened: true,
+          ...(session?.configOptions ? { configOptions: session.configOptions } : {}),
+        };
+      })().catch((error: unknown) => ({
+        opened: false,
+        failure: `${error instanceof Error ? error.message : String(error)}\n${stderr}`,
+      })),
       timeout,
       exited,
     ]);

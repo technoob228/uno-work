@@ -73,6 +73,11 @@ function signInsFrom(
   return providers.flatMap((provider): ComputerSignIn[] => {
     const driver = String(provider.driver);
     if (familyOfDriver(driver) === null && driver !== "uno") return [];
+    const signedOut =
+      driver === "antigravity" &&
+      provider.enabled &&
+      provider.installed &&
+      provider.auth.status === "unauthenticated";
     return [
       {
         environmentId,
@@ -81,6 +86,9 @@ function signInsFrom(
         driver,
         signedIn:
           provider.enabled && provider.installed && provider.auth.status === "authenticated",
+        signedOut,
+        // It names the sign-in it has, and calls it signed out: Google ended it.
+        signInEnded: signedOut && provider.auth.type !== undefined,
         email: provider.auth.email ?? null,
         accountLabel: provider.auth.label ?? null,
         updatingForModel: provider.updatingForModel ?? null,

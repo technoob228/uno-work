@@ -10,6 +10,9 @@
 //       - `PENDING_MEDIA_REJECT`: fails once with `agy`'s real error
 //         `"Media attachments can't answer the agent's pending question; reply in text"`
 //         whenever `prompt` includes an `image` block, and echoes text-only prompts.
+//   - `FAKE_AGY_SIGN_IN` names a file: "ended" in it answers as `agy` does when Google
+//     has ended the stored sign-in, "offline" as when the network is down.
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 if (process.argv.includes("--version")) {
@@ -68,7 +71,22 @@ const handlers = {
       ],
     };
   },
-  authenticate: () => ({}),
+  authenticate: () => {
+    const said = process.env.FAKE_AGY_SIGN_IN
+      ? readFileSync(process.env.FAKE_AGY_SIGN_IN, "utf8").trim()
+      : "";
+    if (said === "ended") {
+      process.stderr.write(
+        'oauth2: "invalid_grant" "Token has been expired or revoked."\nNo browser is available here to sign in to Antigravity. Run `agy acp --login` in a terminal on this computer.\n',
+      );
+      process.exit(1);
+    }
+    if (said === "offline") {
+      process.stderr.write("dial tcp: lookup oauth2.googleapis.com: no such host\n");
+      process.exit(1);
+    }
+    return {};
+  },
   "session/new": () => sessionSetup("agy-session-1"),
   "session/load": ({ sessionId }) => sessionSetup(sessionId),
   "session/set_mode": () => ({}),

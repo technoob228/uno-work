@@ -1149,3 +1149,63 @@ export function AddAISourceDialog(props: {
     </Dialog>
   );
 }
+
+/** A plan whose sign-in has ended, on the computer it lives on. */
+export interface SignInPlaceOnComputer {
+  readonly environmentId: EnvironmentId;
+  readonly computerName: string;
+  readonly driver: AgentDriver;
+  readonly planTitle: string;
+}
+
+/**
+ * "Sign in" next to such a plan: the provider's own sign-in on that very
+ * computer, begun at once. Nothing is added to the account: the plan is there
+ * already. It closes by itself when the computer says "signed in".
+ */
+export function SignInOnComputerDialog(props: {
+  readonly place: SignInPlaceOnComputer | null;
+  readonly onClose: () => void;
+}) {
+  const { place, onClose } = props;
+  // Kept through the fade-out, so the dialog doesn't lose its words.
+  const [shown, setShown] = useState(place);
+  if (place !== null && place !== shown) setShown(place);
+  const { state } = useSignInState(place?.environmentId ?? null, shown?.driver ?? "antigravity");
+  const signedIn = place !== null && state.kind === "connected";
+  const title = shown?.planTitle ?? "";
+  useEffect(() => {
+    if (!signedIn) return;
+    toastManager.add({ type: "success", title: `${title} is signed in` });
+    onClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the sign-in lands
+  }, [signedIn]);
+  return (
+    <Dialog open={place !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup
+        className="max-h-[calc(100dvh-3rem)] max-w-[540px]"
+        data-testid="sign-in-on-computer-dialog"
+      >
+        <DialogHeader>
+          <DialogTitle>Sign in to {title}</DialogTitle>
+          <DialogDescription>
+            The sign-in on {shown?.computerName} has ended. Sign in again, and bots and chats there
+            go on.
+          </DialogDescription>
+        </DialogHeader>
+        {shown ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6">
+            <SignInProviderPanel
+              key={shown.environmentId}
+              environmentId={shown.environmentId}
+              drivers={[shown.driver]}
+              driver={shown.driver}
+              placeName={shown.computerName}
+              autoStartSignIn
+            />
+          </div>
+        ) : null}
+      </DialogPopup>
+    </Dialog>
+  );
+}
