@@ -17,6 +17,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { useComposerQuotesStore } from "../../composerQuotesStore";
+import { heldVoiceOf, isUnheard, useHeldVoice } from "../../mediaCapture/heldVoice";
 import { useVoiceRecordingStore } from "../../mediaCapture/voiceRecordingStore";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import { useComposerFileHandoffStore } from "../computer/composerFileHandoffStore";
@@ -66,6 +67,7 @@ export function draftHolds(draftId: DraftId): boolean {
     items[chat] !== undefined ||
     (recording.phase !== "idle" && recording.threadKey === chat) ||
     voiceClipsOf(chat).length > 0 ||
+    heldVoiceOf(chat).some(isUnheard) ||
     quotesOf(chat).length > 0
   );
 }
@@ -90,19 +92,20 @@ export function useWaitingBesideWords(): Readonly<Record<string, string>> {
   );
   const recordings = useScreenRecordingStore((store) => store.items);
   const voiceClips = useVoiceRecordingStore((store) => store.items);
+  const heldVoice = useHeldVoice((store) => store.boxes);
   const quotes = useComposerQuotesStore((store) => store.items);
   return useMemo(() => {
     const labels: Record<string, string> = {};
     for (const draft of Object.values(drafts)) {
       const label = recordings[draft.threadId]
         ? "Screen recording"
-        : voiceClips[draft.threadId]?.length
+        : voiceClips[draft.threadId]?.length || heldVoice[draft.threadId]?.some(isUnheard)
           ? "Voice recording"
           : quotes[draft.threadId]?.[0]?.text;
       if (label) labels[scopedThreadKey(chatOf(draft))] = label;
     }
     return { ...labels, ...files };
-  }, [drafts, files, quotes, recordings, voiceClips]);
+  }, [drafts, files, heldVoice, quotes, recordings, voiceClips]);
 }
 
 /**
@@ -123,6 +126,7 @@ export function discardBox(target: ComposerThreadTarget): void {
   useComposerQuotesStore.getState().take(chat);
   useScreenRecordingStore.getState().remove(chat);
   for (const clip of voiceClipsOf(chat)) useVoiceRecordingStore.getState().remove(chat, clip.id);
+  useHeldVoice.getState().drop(chat);
   // The folder's new chat opens on another draft by now: nothing leads to this one.
   const current = Object.values(store.logicalProjectDraftThreadKeyByLogicalProjectKey);
   if (!current.includes(target)) store.clearDraftThread(target);

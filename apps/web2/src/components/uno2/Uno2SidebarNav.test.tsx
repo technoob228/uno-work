@@ -761,4 +761,57 @@ describe("the sidebar's apps", () => {
     expect(html).not.toContain('data-testid="inbox-bell"');
     expect(html).not.toContain("uno2-home-needs-you-count");
   });
+
+  it("wraps pinned built-in widgets in top bar and collapsed rail as popover triggers instead of plain open buttons", async () => {
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        pinned_items: [
+          {
+            id: "w-limits",
+            kind: "app",
+            app_id: "uno-widget:plan-limits",
+            label: "AI plan limits",
+            created_at: "x",
+          },
+          {
+            id: "w-spend",
+            kind: "app",
+            app_id: "uno-widget:ai-spend",
+            label: "Uno AI",
+            created_at: "x",
+          },
+          {
+            id: "a-board",
+            kind: "app",
+            app_id: "board",
+            url: "https://board.app.uno4.dev/",
+            label: "Board",
+            created_at: "x",
+          },
+        ],
+      },
+    }));
+    const queryClient = await seededClient();
+    const sidebarHtml = renderSidebar(queryClient);
+    const railHtml = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <Uno2SidebarRail isElectron={false} width="56px" />
+      </QueryClientProvider>,
+    );
+
+    // Top bar: built-in widgets render as popover triggers with monochrome PinnedItemIcon.
+    expect(sidebarHtml).toMatch(/data-testid="uno2-top-app-w-limits"[^>]*data-slot="popover-trigger"/);
+    expect(sidebarHtml).toMatch(/data-testid="uno2-top-app-w-spend"[^>]*data-slot="popover-trigger"/);
+    // Regular apps in top bar stay tooltip buttons (not widget popovers).
+    expect(sidebarHtml).toMatch(/data-testid="uno2-top-app-a-board"[^>]*data-slot="tooltip-trigger"/);
+
+    // Collapsed rail: built-in widgets render as popover triggers too.
+    expect(railHtml).toMatch(/data-testid="uno2-rail-pin-w-limits"[^>]*data-slot="popover-trigger"/);
+    expect(railHtml).toMatch(/data-testid="uno2-rail-pin-w-spend"[^>]*data-slot="popover-trigger"/);
+    expect(railHtml).toMatch(/data-testid="uno2-rail-pin-a-board"[^>]*data-slot="tooltip-trigger"/);
+
+    expect(sidebarHtml).not.toMatch(SIDE_STRIPE);
+    expect(railHtml).not.toMatch(SIDE_STRIPE);
+  });
 });

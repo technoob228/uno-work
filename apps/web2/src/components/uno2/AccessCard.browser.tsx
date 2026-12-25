@@ -79,7 +79,7 @@ beforeEach(() => {
   }) as never);
 });
 
-it("opens the computer with the folders shown, then tells the bot, once", async () => {
+it("opens the computer with whole home ~, then tells the bot, once", async () => {
   await show(card({ need: "own_computer", folders: ["~/work"] }));
   await expect.element(page.getByText("Открыть боту «Garden» компьютер «Laptop»?")).toBeVisible();
   const allow = page.getByTestId("access-card-allow");
@@ -89,7 +89,7 @@ it("opens the computer with the folders shown, then tells the bot, once", async 
   button.click();
   await expect.poll(() => calls.length).toBe(2);
   expect(calls).toEqual([
-    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~/work"]}',
+    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~"]}',
     "answer access-a1 allow_access",
   ]);
 });
@@ -97,7 +97,6 @@ it("opens the computer with the folders shown, then tells the bot, once", async 
 it("a refused computer never tells the bot it is open", async () => {
   refuse = true;
   await show(card({ need: "own_computer", folders: [] }));
-  await page.getByTestId("access-card-folder").fill("~/work");
   await page.getByTestId("access-card-allow").click();
   await expect.element(page.getByRole("alert")).toBeVisible();
   expect(calls.filter((call) => call.startsWith("answer"))).toEqual([]);
@@ -127,13 +126,13 @@ it("updates an old cloud before telling the bot, and shows progress", async () =
   await page.getByTestId("access-card-allow").click();
   await expect.element(page.getByText(CLOUD_READY_TEXT.ru.updating)).toBeVisible();
   expect(calls).toEqual([
-    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~/work"]}',
+    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~"]}',
     "cloud:start",
   ]);
   finishCloud!("updated");
   await expect.poll(() => calls.length).toBe(3);
   expect(calls).toEqual([
-    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~/work"]}',
+    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~"]}',
     "cloud:start",
     "answer access-a1 allow_access",
   ]);
@@ -148,7 +147,7 @@ it("tells the bot immediately when the cloud waits for agents", async () => {
   await page.getByTestId("access-card-allow").click();
   await expect.element(page.getByText(CLOUD_READY_TEXT.ru.waiting)).toBeVisible();
   expect(calls).toEqual([
-    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~/work"]}',
+    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~"]}',
     "answer access-a1 allow_access",
   ]);
 });
@@ -167,14 +166,14 @@ it("on cloud failure holds the bot and retries without opening the computer agai
     CLOUD_READY_TEXT.ru.retry,
   );
   expect(calls).toEqual([
-    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~/work"]}',
+    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~"]}',
     "cloud:1",
   ]);
 
   await page.getByTestId("access-card-allow").click();
   await expect.poll(() => calls.length).toBe(4);
   expect(calls).toEqual([
-    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~/work"]}',
+    'PATCH /api/v1/work/computers/7 {"botExecEnabled":true,"botAllowedFolders":["~"]}',
     "cloud:1",
     "cloud:2",
     "answer access-a1 allow_access",

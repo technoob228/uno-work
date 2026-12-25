@@ -34,7 +34,11 @@ import { useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { isMicDenied } from "../../hooks/dictationDraft";
-import { useDictation, isDictationSupported } from "../../hooks/useDictation";
+import {
+  type RecordedAudioClip,
+  isDictationSupported,
+  useDictation,
+} from "../../hooks/useDictation";
 import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
@@ -127,7 +131,7 @@ import type { ScreenPicture } from "./summonScreenSummary";
 import { BotAttachmentChips } from "./BotAttachmentChips";
 import { useSummonFiles } from "./useSummonFiles";
 import { forgetUnsentQuickTurn } from "./quickBarUnsent";
-import { dropQuickBarVoice, keepQuickBarVoice } from "./quickBarVoice";
+import { saveQuickBarVoice } from "./quickBarVoice";
 import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
@@ -643,11 +647,23 @@ export function SummonBar() {
     eyesRef.current?.closeEyes();
     setCapturedScreen(null);
   }, []);
+  /** The phrase that couldn't be heard: Retry or Save, as the person says. */
+  const [unheard, setUnheard] = useState<{ clip: RecordedAudioClip; saved: boolean } | null>(null);
+  const saveUnheard = async () => {
+    if (!unheard || !primaryEnvironmentId) return;
+    const { clip } = unheard;
+    if (await saveQuickBarVoice(clip, primaryEnvironmentId, activeBotProjectRoot)) {
+      setUnheard((now) => (now?.clip === clip ? { clip, saved: true } : now));
+    } else {
+      setStatusError("Couldn't save the recording.");
+    }
+  };
   const dictation = useDictation({
     micPermissionStatus: summonState?.permissions.microphone,
-    onRecordedClip: (clip) => keepQuickBarVoice(clip, primaryEnvironmentId, activeBotProjectRoot),
+    onClipSettled: (clip, outcome) =>
+      setUnheard(outcome === "failed" ? { clip, saved: false } : null),
     onLiveStart: () => {
-      dropQuickBarVoice();
+      setUnheard(null);
       retryPicturesRef.current = null;
       setPartialTranscript("");
       setStatusError(null);
@@ -1518,7 +1534,12 @@ export function SummonBar() {
           />
 
           {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
-            <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
+            <DictationRetryChip
+              onRetry={dictation.retry}
+              onSave={unheard && primaryEnvironmentId ? () => void saveUnheard() : undefined}
+              saved={unheard?.saved === true}
+              onDiscard={dictation.discardRetry}
+            />
           ) : null}
 
           <SummonBoardDot

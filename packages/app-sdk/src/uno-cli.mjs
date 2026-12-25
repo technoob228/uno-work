@@ -9,15 +9,23 @@
 // keys on the machine, and the person's Allow applies exactly as for the tools.
 
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   closeSync,
   constants as fsConstants,
   accessSync,
+  createReadStream,
+  createWriteStream,
+  linkSync,
+  lstatSync,
+  mkdirSync,
   openSync,
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
   statSync,
+  unlinkSync,
 } from "node:fs";
 import { readdir } from "node:fs/promises";
 import * as http from "node:http";
@@ -63,6 +71,8 @@ export const USAGE = `uno — Uno Work from the shell (this computer and Uno Dri
   uno mac --pass P "<command>"           Run it on the person's own computer (a bot's task gets its pass with the work);
       [--cwd DIR] [--timeout SEC]        "-" reads the command from stdin; exit 75: not over yet
   uno mac --pass P --wait ID             Wait on for such a command; --stop ID stops it
+  uno mac --pass P --get PATH [DEST]     Copy a file from that computer here (up to 50 MB; --force overwrites)
+  uno mac --pass P --put FILE PATH       Copy a file from here to that computer (up to 50 MB; --force overwrites)
   uno guide [topic]                      How-to for Uno Work (storage, apps, app-sdk, ...)
   uno help
 
@@ -174,6 +184,8 @@ function positiveInt(/** @type {string | true | undefined} */ raw, /** @type {st
  *   | { kind: "drive-ls", folder: string, json: boolean }
  *   | { kind: "guide", topic: string }
  *   | { kind: "mac", stdin: boolean, body: Record<string, unknown> }
+ *   | { kind: "mac-get", pass: string, remote: string, dest: string, destIsDirHint: boolean, force: boolean }
+ *   | { kind: "mac-put", pass: string, local: string, remote: string, force: boolean }
  *   | { kind: "project-ls", json: boolean }
  *   | { kind: "project-sync", dir: string, name: string | null, json?: boolean }
  *   | { kind: "project-get", name: string, dir: string, json?: boolean }
@@ -234,7 +246,7 @@ function plan(/** @type {string[]} */ argv, /** @type {{ cwd: string, home: stri
       });
     }
     case "mac":
-      return planMac(rest);
+      return planMac(rest, where);
     case "guide": {
       const { positionals } = splitArgs(rest, []);
       if (positionals.length > 1) throw new UsageError("Usage: uno guide [topic]");
@@ -464,22 +476,90 @@ function request(input) {
 }
 
 /**
+ * @param {string[]} rest
+ * @param {{ cwd: string, home: string }} where
  * @returns {Plan}
  */
-function planMac(/** @type {string[]} */ rest) {
+function planMac(rest, where) {
   const { flags, positionals } = splitArgs(rest, [
     { name: "pass", value: true },
     { name: "cwd", value: true },
     { name: "timeout", value: true },
     { name: "wait", value: true },
     { name: "stop", value: true },
+    { name: "get", value: true },
+    { name: "put", value: true },
+    { name: "force", value: false },
   ]);
   const usage = new UsageError(
-    'Usage: uno mac --pass P "<command>" [--cwd DIR] [--timeout SEC] | uno mac --pass P --wait ID | --stop ID',
+    'Usage: uno mac --pass P "<command>" [--cwd DIR] [--timeout SEC] | --wait ID | --stop ID | --get PATH [DEST] [--force] | --put FILE PATH [--force]',
   );
   if (typeof flags.pass !== "string" || !flags.pass.trim()) throw usage;
   const pass = flags.pass;
-  if (flags.wait !== undefined && flags.stop !== undefined) throw usage;
+  const modes = [
+    flags.wait !== undefined,
+    flags.stop !== undefined,
+    flags.get !== undefined,
+    flags.put !== undefined,
+  ].filter(Boolean).length;
+  if (modes > 1) throw usage;
+  if (flags.get !== undefined) {
+    if (
+      typeof flags.get !== "string" ||
+      !flags.get.trim() ||
+      flags.get.trim().endsWith("/") ||
+      positionals.length > 1 ||
+      flags.cwd !== undefined ||
+      flags.timeout !== undefined
+    ) {
+      throw usage;
+    }
+    const remote = flags.get.trim();
+    const base = path.posix.basename(remote);
+    if (!base || base === "." || base === ".." || base === "~") throw usage;
+    const rawDest = positionals[0];
+    if (rawDest === undefined) {
+      return {
+        kind: "mac-get",
+        pass,
+        remote,
+        dest: path.join(where.cwd, base),
+        destIsDirHint: false,
+        force: !!flags.force,
+      };
+    }
+    const destIsDirHint = rawDest.endsWith("/") || rawDest.endsWith(path.sep);
+    const resolvedDest = absolutePath(rawDest, where);
+    return {
+      kind: "mac-get",
+      pass,
+      remote,
+      dest: destIsDirHint ? path.join(resolvedDest, base) : resolvedDest,
+      destIsDirHint,
+      force: !!flags.force,
+    };
+  }
+  if (flags.put !== undefined) {
+    if (
+      typeof flags.put !== "string" ||
+      !flags.put.trim() ||
+      positionals.length !== 1 ||
+      flags.cwd !== undefined ||
+      flags.timeout !== undefined
+    ) {
+      throw usage;
+    }
+    const remote = /** @type {string} */ (positionals[0]).trim();
+    if (!remote || remote.endsWith("/")) throw usage;
+    return {
+      kind: "mac-put",
+      pass,
+      local: absolutePath(flags.put, where),
+      remote,
+      force: !!flags.force,
+    };
+  }
+  if (flags.force) throw usage;
   const back = flags.wait ?? flags.stop;
   if (back !== undefined) {
     if (
@@ -512,11 +592,13 @@ function planMac(/** @type {string[]} */ rest) {
 }
 
 const MAC_PATH = "/api/internal/my-computer/bot";
+const MAC_FILE_PATH = "/api/internal/my-computer/bot/file";
+const MAC_MAX_FILE_BYTES = 50 * 1024 * 1024;
 /** As `timeout` says it: the command goes on, come back for its end. */
 export const NOT_OVER = 75;
 
-/** @param {Record<string, unknown>} body @param {{ env: NodeJS.ProcessEnv, home: string }} ctx */
-async function onTheirComputer(body, ctx) {
+/** @param {{ env: NodeJS.ProcessEnv, home: string }} ctx */
+function macDaemonUrl(ctx) {
   let url = ctx.env.UNO_WORK_BRIDGE_URL?.trim();
   if (!url) {
     // A bot's executor is no chat: Uno Work leaves its address here.
@@ -529,8 +611,14 @@ async function onTheirComputer(body, ctx) {
   if (typeof url !== "string" || !url) {
     throw new UnoCliError("Uno Work on this computer is too old for this, or isn't running.");
   }
+  return url.replace(/\/+$/, "");
+}
+
+/** @param {Record<string, unknown>} body @param {{ env: NodeJS.ProcessEnv, home: string }} ctx */
+async function onTheirComputer(body, ctx) {
+  const url = macDaemonUrl(ctx);
   const reply = await request({
-    url: `${url.replace(/\/+$/, "")}${MAC_PATH}`,
+    url: `${url}${MAC_PATH}`,
     method: "POST",
     token: "",
     body,
@@ -545,6 +633,282 @@ async function onTheirComputer(body, ctx) {
         : `Uno Work answered ${reply.status}.`,
     );
   }
+}
+
+/**
+ * @param {Extract<Plan, { kind: "mac-get" }>} planned
+ * @param {{ env: NodeJS.ProcessEnv, home: string }} ctx
+ * @returns {Promise<{ out: string, err: string, code: number }>}
+ */
+async function macGetFile(planned, ctx) {
+  let targetPath = planned.dest;
+  if (!planned.destIsDirHint) {
+    try {
+      if (statSync(targetPath).isDirectory()) {
+        targetPath = path.join(targetPath, path.posix.basename(planned.remote));
+      }
+    } catch {
+      // Doesn't exist yet: targetPath is the destination file.
+    }
+  }
+  let existing = null;
+  try {
+    existing = lstatSync(targetPath);
+  } catch {
+    // Not there yet.
+  }
+  if (existing !== null) {
+    if (existing.isDirectory()) {
+      throw new UnoCliError(`${targetPath} is a directory.`);
+    }
+    if (!planned.force) {
+      throw new UnoCliError(`${targetPath} already exists (pass --force to overwrite).`);
+    }
+  }
+
+  const baseUrl = macDaemonUrl(ctx);
+  const url = new URL(`${baseUrl}${MAC_FILE_PATH}?path=${encodeURIComponent(planned.remote)}`);
+  const transport = url.protocol === "https:" ? https : http;
+
+  return new Promise((resolve, reject) => {
+    const req = transport.request(
+      url,
+      {
+        method: "GET",
+        headers: {
+          authorization: `Bearer ${planned.pass}`,
+          accept: "application/octet-stream, application/json",
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status !== 200) {
+          res.setEncoding("utf8");
+          let text = "";
+          res.on("data", (chunk) => (text += chunk));
+          res.on("end", () => {
+            try {
+              const parsed = JSON.parse(text);
+              if (parsed && parsed.state === "refused") {
+                resolve({
+                  out: "",
+                  err: `uno: ${parsed.message ?? "It didn't work."}\n`,
+                  code: 126,
+                });
+                return;
+              }
+            } catch {
+              // Not JSON.
+            }
+            reject(
+              new UnoCliError(
+                status === 404
+                  ? "Uno Work on this computer is too old for this."
+                  : `Uno Work answered ${status}.`,
+              ),
+            );
+          });
+          res.on("error", reject);
+          return;
+        }
+
+        const dir = path.dirname(targetPath);
+        try {
+          mkdirSync(dir, { recursive: true });
+        } catch (error) {
+          res.destroy();
+          reject(error);
+          return;
+        }
+        const tmp = path.join(
+          dir,
+          `.uno-mac-get-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
+        );
+        const dropTmp = () => {
+          try {
+            unlinkSync(tmp);
+          } catch {
+            // Already removed.
+          }
+        };
+        const ws = createWriteStream(tmp, { flags: "wx" });
+        let bytes = 0;
+        let settled = false;
+        const fail = (/** @type {unknown} */ err) => {
+          if (settled) return;
+          settled = true;
+          ws.destroy();
+          res.destroy();
+          dropTmp();
+          reject(err);
+        };
+        const rawExpected = res.headers["content-length"];
+        const expected =
+          typeof rawExpected === "string" && /^\d+$/.test(rawExpected.trim())
+            ? Number(rawExpected)
+            : null;
+        const redacted = res.headers["x-uno-redacted"] === "1";
+
+        res.on("data", (/** @type {Buffer} */ chunk) => {
+          bytes += chunk.length;
+        });
+        res.on("error", fail);
+        ws.on("error", fail);
+        res.pipe(ws);
+        ws.on("finish", () => {
+          if (settled) return;
+          if (!res.complete || (expected !== null && bytes !== expected)) {
+            fail(new UnoCliError("Transfer was interrupted before the file finished."));
+            return;
+          }
+          try {
+            if (planned.force) {
+              renameSync(tmp, targetPath);
+            } else {
+              linkSync(tmp, targetPath);
+              unlinkSync(tmp);
+            }
+          } catch (error) {
+            dropTmp();
+            const code = /** @type {{ code?: string }} */ (error)?.code;
+            settled = true;
+            if (code === "EEXIST") {
+              reject(new UnoCliError(`${targetPath} already exists (pass --force to overwrite).`));
+            } else {
+              reject(error);
+            }
+            return;
+          }
+          settled = true;
+          resolve({
+            out: `${targetPath} (${formatBytes(bytes)})\n`,
+            err: redacted ? "uno: secrets were redacted from this text file.\n" : "",
+            code: 0,
+          });
+        });
+      },
+    );
+    req.setTimeout(TRANSFER_TIMEOUT_MS, () => {
+      req.destroy(new UnoCliError("File transfer timed out."));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/**
+ * @param {Extract<Plan, { kind: "mac-put" }>} planned
+ * @param {{ env: NodeJS.ProcessEnv, home: string }} ctx
+ * @returns {Promise<{ out: string, err: string, code: number }>}
+ */
+async function macPutFile(planned, ctx) {
+  let st;
+  try {
+    st = statSync(planned.local);
+  } catch {
+    throw new UnoCliError(`No such file: ${planned.local}`);
+  }
+  if (!st.isFile()) {
+    throw new UnoCliError(`${planned.local} is not a regular file.`);
+  }
+  if (st.size > MAC_MAX_FILE_BYTES) {
+    throw new UnoCliError(
+      `${planned.local} is ${formatBytes(st.size)}; up to 50 MB can be copied at once.`,
+    );
+  }
+
+  const baseUrl = macDaemonUrl(ctx);
+  const query = `path=${encodeURIComponent(planned.remote)}&force=${planned.force ? "1" : "0"}`;
+  const url = new URL(`${baseUrl}${MAC_FILE_PATH}?${query}`);
+  const transport = url.protocol === "https:" ? https : http;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let responseStarted = false;
+    /** @type {import("node:fs").ReadStream | null} */
+    let rs = null;
+
+    const req = transport.request(
+      url,
+      {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${planned.pass}`,
+          "content-type": "application/octet-stream",
+          "content-length": String(st.size),
+          accept: "application/json",
+        },
+      },
+      (res) => {
+        responseStarted = true;
+        if (rs && !rs.destroyed) rs.destroy();
+        const status = res.statusCode ?? 0;
+        res.setEncoding("utf8");
+        let text = "";
+        res.on("data", (chunk) => (text += chunk));
+        res.on("end", () => {
+          if (settled) return;
+          settled = true;
+          try {
+            const parsed = JSON.parse(text);
+            if (status === 200 && parsed?.state === "done") {
+              resolve({
+                out: `${parsed.path ?? planned.remote} (${formatBytes(parsed.bytes ?? st.size)})\n`,
+                err: "",
+                code: 0,
+              });
+              return;
+            }
+            if (parsed?.state === "refused") {
+              resolve({
+                out: "",
+                err: `uno: ${parsed.message ?? "It didn't work."}\n`,
+                code: 126,
+              });
+              return;
+            }
+          } catch {
+            // Not JSON.
+          }
+          reject(
+            new UnoCliError(
+              status === 404
+                ? "Uno Work on this computer is too old for this."
+                : `Uno Work answered ${status}.`,
+            ),
+          );
+        });
+        res.on("error", (err) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        });
+      },
+    );
+    req.setTimeout(TRANSFER_TIMEOUT_MS, () => {
+      if (rs && !rs.destroyed) rs.destroy();
+      req.destroy(new UnoCliError("File transfer timed out."));
+    });
+    req.on("error", (err) => {
+      if (rs && !rs.destroyed) rs.destroy();
+      if (settled || responseStarted) return;
+      settled = true;
+      reject(err);
+    });
+
+    if (st.size === 0) {
+      req.end();
+      return;
+    }
+    rs = createReadStream(planned.local);
+    rs.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      req.destroy();
+      reject(err);
+    });
+    rs.pipe(req);
+  });
 }
 
 /**
@@ -1135,14 +1499,22 @@ export async function run(argv, options = {}) {
     }
     return;
   }
-  if (planned.kind === "mac") {
+  if (planned.kind === "mac" || planned.kind === "mac-get" || planned.kind === "mac-put") {
     try {
-      const body = planned.stdin
-        ? { ...planned.body, command: readFileSync(0, "utf8") }
-        : planned.body;
-      const said = macOutcome(
-        await onTheirComputer(body, { env, home: options.home ?? homedir() }),
-      );
+      const ctx = { env, home: options.home ?? homedir() };
+      const said =
+        planned.kind === "mac-get"
+          ? await macGetFile(planned, ctx)
+          : planned.kind === "mac-put"
+            ? await macPutFile(planned, ctx)
+            : macOutcome(
+                await onTheirComputer(
+                  planned.stdin
+                    ? { ...planned.body, command: readFileSync(0, "utf8") }
+                    : planned.body,
+                  ctx,
+                ),
+              );
       process.stdout.write(said.out);
       process.stderr.write(said.err);
       process.exitCode = said.code;

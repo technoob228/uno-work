@@ -27,7 +27,6 @@ import { type Dispatch, type RefObject, type SetStateAction, useCallback } from 
 
 import { takeLastFirstFrameMs } from "../../hooks/pcmCapture";
 import { readLocalApi } from "../../localApi";
-import { appendVoiceRecordingsToPrompt } from "../../mediaCapture/voiceRecording";
 import { maxMessageSeq, type OptimisticUserMessage } from "../../uno2/botStreamState";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import { PERSONAL_REPLY, repeatsPersonal } from "../../uno2/personalMessage";
@@ -85,7 +84,6 @@ import {
   takeUnsentQuickTurn,
   wordsForBox,
 } from "./quickBarUnsent";
-import { takeQuickBarVoice } from "./quickBarVoice";
 import { readCameraSummary, readScreenSummary, type ScreenPicture } from "./summonScreenSummary";
 import { samplesOnly } from "../../uno2/sampleData";
 import { visualToChatBlock } from "./summonVisualStore";
@@ -506,21 +504,19 @@ export function useSummonTurn(deps: {
       const looksAtScreen = (text: string) =>
         turnLooksAtScreen({ eyesOpen: input.pointed === true, text });
       const journalBefore = readActionJournal(activeBotId);
-      const voice = takeQuickBarVoice();
-      /** A message of this turn, whole. `spoken`: the sound of the person's words goes with it. */
-      const compose = async (
+      /** A message of this turn, whole. */
+      const compose = (
         botId: string,
         text: string,
         options: {
           readonly activePanel: ReturnType<typeof buildPillActivePanel>;
           readonly mirror?: boolean;
-          readonly spoken?: boolean;
           readonly cardId?: string | undefined;
           readonly shownText?: string | undefined;
         },
-      ): Promise<QuickMessage> => ({
+      ): QuickMessage => ({
         botId,
-        text: appendVoiceRecordingsToPrompt(text, options.spoken ? await voice() : []),
+        text,
         sentId: newQuickMark(),
         shownText: options.shownText ?? text,
         mirror: options.mirror !== false,
@@ -558,11 +554,10 @@ export function useSummonTurn(deps: {
         setDirectReply({ ...emptyReply(), prompt: input.shownText ?? typed, streaming: true });
         try {
           await send(
-            await compose(activeBotId, typed || "What's on my screen right now?", {
+            compose(activeBotId, typed || "What's on my screen right now?", {
               activePanel: await panelFor(journalBefore),
               cardId: input.cardId,
               shownText: input.shownText,
-              spoken: true,
             }),
           );
           return true;
@@ -851,17 +846,17 @@ export function useSummonTurn(deps: {
         const jobs: Promise<unknown>[] = [];
         /** Tasks this turn started: its words in the history carry them, so nobody starts them again. */
         const startedTaskIds: string[] = [];
-        const saidItem = async (): Promise<RecordBotMessageItem> => ({
+        const saidItem = (): RecordBotMessageItem => ({
           id: `${commandId}-u`,
           sender: "user",
-          text: appendVoiceRecordingsToPrompt(words, await voice()),
+          text: words,
           surface: "quick",
           ...(startedTaskIds.length > 0 ? { task_ids: [...new Set(startedTaskIds)] } : {}),
         });
 
         /** What was said both ways, for the bot's history. */
-        const exchange = async (): Promise<readonly RecordBotMessageItem[]> => [
-          await saidItem(),
+        const exchange = (): readonly RecordBotMessageItem[] => [
+          saidItem(),
           ...(phrase
             ? [
                 {
@@ -876,7 +871,7 @@ export function useSummonTurn(deps: {
 
         /** Gives a task to a bot; one that doesn't go out is not "passed", and the words are back. */
         const handOver = async (botId: string, task: string, mirror: boolean) => {
-          const message = await compose(botId, task, {
+          const message = compose(botId, task, {
             activePanel: await panelFor(journalBefore),
             mirror,
           });
@@ -922,9 +917,8 @@ export function useSummonTurn(deps: {
                   `… the quick bar is doing this on the Mac right now (don't refuse or repeat it): ${describeComputerAction(s.action)}`,
               );
               const sent = await send(
-                await compose(activeBotId, words, {
+                compose(activeBotId, words, {
                   activePanel: await panelFor([...journalBefore, ...plannedLines]),
-                  spoken: true,
                 }),
               );
               botReply = sent.text;
@@ -1048,7 +1042,7 @@ export function useSummonTurn(deps: {
           // already); the step details stay in the action journal the bot sees next turn.
           if (activeBotId)
             recordToBot(activeBotId, [
-              ...(converse ? [] : [await saidItem()]),
+              ...(converse ? [] : [saidItem()]),
               {
                 id: `${commandId}-b`,
                 sender: "bot",
@@ -1072,12 +1066,12 @@ export function useSummonTurn(deps: {
           patchReply({ text: EMPTY_BRAIN_REPLY, phrase: undefined });
         } else if (unsent.length > 0 && !converse) {
           // "Passed on" is written to the bot's history once it is true.
-          wordsBack(await exchange());
+          wordsBack(exchange());
           if (live && phrase) patchReply({ text: phrase, phrase: undefined });
         } else if (live && phrase) {
           // The live brain's answer stays in the bar, goes to the bot's history, is heard if voice replies are on.
           patchReply({ text: phrase, phrase: undefined });
-          if (activeBotId) recordToBot(activeBotId, await exchange());
+          if (activeBotId) recordToBot(activeBotId, exchange());
           const speech = startSpeech();
           speech?.push(phrase);
           speech?.finish();
@@ -1087,7 +1081,7 @@ export function useSummonTurn(deps: {
           (handledVisualIds.size > 0 || openedWork || delegates.length > 0)
         ) {
           // Pictures / Uno Work / microthreads only: keep the exchange in the bot's history.
-          recordToBot(activeBotId, await exchange());
+          recordToBot(activeBotId, exchange());
         }
 
         const answer = botReply || finished?.finalLine || phrase;
@@ -1145,9 +1139,8 @@ export function useSummonTurn(deps: {
         if (activeBotId && !botsUnavailable && typed) {
           try {
             await send(
-              await compose(activeBotId, typed, {
+              compose(activeBotId, typed, {
                 activePanel: await panelFor(journalBefore),
-                spoken: true,
               }),
             );
             patchReply({ streaming: false, phrase: undefined });

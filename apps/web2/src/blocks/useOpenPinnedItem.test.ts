@@ -193,4 +193,27 @@ describe("useOpenPinnedItem — where a click lands", () => {
     });
     expect(panelSpies.openInPanel).not.toHaveBeenCalled();
   });
+
+  it("never navigates away for pinned built-in widgets (plan-limits, ai-spend, cloud, sites)", async () => {
+    for (const [widgetId, label] of [
+      ["plan-limits", "AI plan limits"],
+      ["ai-spend", "Uno AI"],
+      ["cloud", "Cloud"],
+      ["sites", "Sites"],
+    ] as const) {
+      const pin: PinnedItem = {
+        id: `w-${widgetId}`,
+        kind: "app",
+        app_id: `uno-widget:${widgetId}`,
+        label,
+        created_at: "2026-12-24T00:00:00Z",
+      };
+      await clickPin("/bots/juniper", pin);
+      await clickPin("/", pin);
+      expect(routerState.navigate).not.toHaveBeenCalled();
+      expect(panelSpies.openInPanel).not.toHaveBeenCalled();
+      expect(panelSpies.openHere).not.toHaveBeenCalled();
+      expect(panelSpies.openExternal).not.toHaveBeenCalled();
+    }
+  });
 });
