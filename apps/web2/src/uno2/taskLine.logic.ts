@@ -17,7 +17,10 @@ export interface TaskLine {
   /** The rest of it, shorter: `8 tasks`, `2 working`. */
   readonly more: readonly string[];
   readonly tone: "quiet" | "ready" | "attention";
-  /** The one task the words name: a click opens it. Null: the whole list. */
+  /**
+   * The one task the words name: a click opens it. Null: the whole list, also
+   * when the line has more news than this one, or that news would be passed by.
+   */
   readonly taskId: string | null;
 }
 
@@ -153,7 +156,7 @@ export function describeTaskLine(
       tone: "attention",
       text: `${ask!.named ? "Needs you" : "Needs your answer"}: ${ask!.text}`,
       more: more(count > 1 ? `${count} tasks` : null, ...rest),
-      taskId: one(ask!.groups),
+      taskId: also.failed || also.ready ? null : one(ask!.groups),
     };
   }
   if (failures.length > 0) {
@@ -164,7 +167,7 @@ export function describeTaskLine(
           ? `Didn't finish: ${failures[0]!.title}`
           : `${failures.length} tasks didn't finish`,
       more: more(null, also.ready, also.working, also.paused),
-      taskId: one(failures),
+      taskId: also.ready ? null : one(failures),
     };
   }
   if (results.length > 0) {

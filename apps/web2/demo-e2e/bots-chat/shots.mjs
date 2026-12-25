@@ -150,7 +150,9 @@ async function sheet(context, theme, rows, file) {
 }
 
 // ── П1: a glued answer ───────────────────────────────────────────────────────
-await stills("P1", "olive", (page) => toMessage(page, "olive-m3", 20));
+await stills("P1", "olive", (page) => toMessage(page, "olive-m3", 20), {
+  narrow: { width: 430, height: 940 },
+});
 if (wants("P1", "stills")) {
   const page = await open("olive");
   await toMessage(page, "olive-m1", 20);
@@ -312,7 +314,7 @@ if (wants("P9", "films")) {
 
 // ── П22: which one do you like ───────────────────────────────────────────────
 await stills("P22", "maple", (page) => toMessage(page, "maple-m5", 20), {
-  narrow: { width: 430, height: 1240 },
+  narrow: { width: 430, height: 1300 },
 });
 if (wants("P22", "films")) {
   const page = await open("maple", { scale: 1 });

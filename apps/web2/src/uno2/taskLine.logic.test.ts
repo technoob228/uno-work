@@ -86,6 +86,20 @@ describe("describeTaskLine", () => {
     expect(describeTaskLine(rows(running), rows(task("Deploy", "failed")))?.taskId).toBe("Deploy");
   });
 
+  it("opens the list when there is more news than the one it names", () => {
+    const opens = (...args: Parameters<typeof describeTaskLine>) =>
+      describeTaskLine(...args)?.taskId ?? "the list";
+    const asked = rows(task("Rollout", "waiting_user"), task("Build", "running"));
+    const failed = rows(task("Deploy", "failed"));
+    const results = rows(ready("Price page"));
+    // Work that goes on is no news.
+    expect(opens(asked, [])).toBe("Rollout");
+    expect(opens(rows(task("Build", "running")), [], results)).toBe("Price page");
+    expect(opens(asked, failed)).toBe("the list");
+    expect(opens(asked, [], results)).toBe("the list");
+    expect(opens([], failed, results)).toBe("the list");
+  });
+
   it("keeps a crowd short", () => {
     const thirty = Array.from({ length: 30 }, (_, index) => task(`Check ${index}`, "running"));
     expect(line(rows(...thirty), [])).toBe("Working on 30 tasks");
