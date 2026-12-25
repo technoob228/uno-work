@@ -178,10 +178,12 @@ const checks = {
     await openPanel(page);
     const rows = page.locator('aside [data-testid^="task-row-"]');
     await until(async () => (await rows.count()) >= 20, "not all of the tasks");
-    const needs = await id(page, "tasks-needs-you").locator("li").count();
+    const needs = id(page, "tasks-needs-you");
+    const more = parseInt(await needs.getByTestId("task-rows-more").innerText(), 10);
     is(
-      Number(await id(page, "panel-tasks-count").innerText()) === needs,
-      "the number on the tab isn't the number of rows",
+      Number(await id(page, "panel-tasks-count").innerText()) ===
+        (await needs.locator("li").count()) + more,
+      "the number on the tab isn't the number of questions",
     );
     is((await sticksOut(page)).length === 0, `sticks out: ${await sticksOut(page)}`);
     await picture(page, "thirty");
@@ -221,13 +223,14 @@ const checks = {
     const { page, stand } = scene;
     await openPanel(page);
     const needs = id(page, "tasks-needs-you");
-    is((await needs.locator("li").count()) === 4, "four questions at once");
+    is((await needs.locator("li").count()) === 2, "more than two questions at once");
     is((await id(page, "panel-tasks-count").innerText()) === "21", "a question is lost");
     is((await id(page, "task-list").evaluate((node) => node.scrollHeight)) < 1_300, "a long list");
     // A helper nobody sees asks: the task they know asks for it.
+    await picture(page, "crowd-list");
+    await needs.getByTestId("task-rows-more").click();
     const gallery = needs.locator("li", { hasText: "Which gallery stays on the site?" });
     is((await gallery.innerText()).includes("The shop in the new design"), "whose question it is");
-    await picture(page, "crowd-list");
     await gallery.getByTestId("need-task").click();
     const details = await id(page, "task-details-toggle").boundingBox();
     const box = await id(page, "panel-composer").boundingBox();
@@ -871,7 +874,12 @@ const checks = {
         panel_action: { action: "open", title: `Page of the shop number ${i}`, url: `${PREVIEW_SITE}?${i}` },
       });
     }
-    await until(async () => (await page.locator("aside [data-preview-tab]").count()) >= 9, "tabs are lost", 15_000);
+    const all = id(page, "bot-panel-all-tabs");
+    await until(
+      async () => (await all.count()) === 1 && (await all.innerText()).trim() === "9",
+      "tabs are lost",
+      15_000,
+    );
     await pause(600);
     const inSight = async (locator) => {
       const box = await locator.boundingBox();
@@ -884,7 +892,7 @@ const checks = {
     await id(page, "panel-tasks-tab").click();
     await id(page, "task-list").waitFor();
     is(Date.now() - started < 800, `Tasks in ${Date.now() - started} ms`);
-    await id(page, "bot-panel-all-tabs").click();
+    await all.click();
     const items = page.getByRole("menuitem");
     is((await items.count()) === 9, "a tab isn't in the list");
     await picture(page, "many-tabs-list");

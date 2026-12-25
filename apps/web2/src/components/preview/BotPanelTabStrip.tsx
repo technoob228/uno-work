@@ -162,7 +162,10 @@ export function BotPanelTabStrip(props: {
               onClick={() => closeFile(file.id)}
               className={cn(
                 "grid shrink-0 cursor-pointer place-items-center rounded p-0.5 hover:bg-muted hover:opacity-100",
-                isActive ? "opacity-75" : "opacity-0 group-hover:opacity-75",
+                // On a tab that isn't open it lies over the name, only under the pointer.
+                isActive
+                  ? "opacity-75"
+                  : "absolute right-1.5 bg-accent opacity-0 group-hover:opacity-75",
               )}
             >
               <XIcon className="size-3" />

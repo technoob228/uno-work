@@ -7,7 +7,7 @@
  *
  * @module uno2/taskLine.logic
  */
-import { type TaskAppGroup, tryingAgain } from "./taskApp.logic";
+import { groupPause, needCount, type TaskAppGroup, tryingAgain } from "./taskApp.logic";
 import { ownStorage } from "./ownStorage";
 
 export interface TaskLine {
@@ -47,19 +47,25 @@ export function failuresOnScreen(
     .map(({ task }) => task.id);
 }
 
-/** `Needs your answer: Rollout`, `Didn't finish: Deploy`, `Working on 3 tasks`; null = no line. */
+/**
+ * `Needs your answer: Rollout`, `Didn't finish: Deploy`, `Working on 3 tasks`; null = no line.
+ * Tasks that wait for one and the same thing are one thing to do, as in the list.
+ */
 export function describeTaskLine(
   now: readonly TaskAppGroup[],
   failures: readonly TaskAppGroup[],
 ): TaskLine | null {
   const waiting = now.filter(({ outcome }) => outcome.state === "waiting");
   if (waiting.length > 0) {
+    const needs = needCount(now);
     return {
       tone: "attention",
       text:
         waiting.length === 1
           ? `Needs your answer: ${waiting[0]!.title}`
-          : `${waiting.length} tasks need your answer`,
+          : needs === waiting.length
+            ? `${waiting.length} tasks need your answer`
+            : `${needs} ${needs === 1 ? "thing needs" : "things need"} you`,
     };
   }
   if (failures.length > 0) {
@@ -71,8 +77,20 @@ export function describeTaskLine(
           : `${failures.length} tasks didn't finish`,
     };
   }
-  const working = now.filter(({ outcome }) => outcome.state === "working");
-  if (working.length === 0) return null;
+  const open = now.filter(({ outcome }) => outcome.state === "working");
+  // What stands until its time is no work going on.
+  const working = open.filter((group) => groupPause(group) === null);
+  if (working.length === 0) {
+    const [first] = open;
+    if (!first) return null;
+    return {
+      tone: "quiet",
+      text:
+        open.length === 1
+          ? `${groupPause(first)!.label}: ${first.title}`
+          : `${open.length} tasks are paused`,
+    };
+  }
   if (working.length > 1) return { tone: "quiet", text: `Working on ${working.length} tasks` };
   const { task, parts, title, outcome } = working[0]!;
   if (parts.length > 0) {
