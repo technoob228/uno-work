@@ -144,6 +144,43 @@ describe("what the service writes under the bot's words", () => {
     ]);
   });
 
+  it("may be a paragraph for each kind, with a list of reasons and what the person has to press", () => {
+    const own = "Готово не всё.";
+    const text = `${own}\n\nЕщё в работе: Обзор цен, Тесты оплаты.\n\nСделано не всё: Перевод - сервер проверок не отвечает.\n\nНе вышло:\n- Письмо, Баннер: сервер проверок не отвечает\n- Карта сайта: нет доступа к папке public\n- Меню\n\nЖдёт твоего ответа: Скидки.\n\nЖдёт твоего нажатия (Разреши выполнять команды на «demo-work»): Вход, Оплата.`;
+    expect(answerParts(text, own)).toEqual([
+      { kind: "words", text: own },
+      {
+        kind: "work",
+        groups: [
+          { notes: [{ label: "Ещё в работе", names: ["Обзор цен, Тесты оплаты"] }], reason: "" },
+          {
+            notes: [
+              { label: "Сделано не всё", names: ["Перевод"] },
+              { label: "Не вышло", names: ["Письмо, Баннер"] },
+            ],
+            reason: "сервер проверок не отвечает.",
+          },
+          {
+            notes: [{ label: "Не вышло", names: ["Карта сайта"] }],
+            reason: "нет доступа к папке public.",
+          },
+          { notes: [{ label: "Не вышло", names: ["Меню"] }], reason: "" },
+          { notes: [{ label: "Ждёт твоего ответа", names: ["Скидки"] }], reason: "" },
+          {
+            notes: [{ label: "Ждёт твоего нажатия", names: ["Вход, Оплата"] }],
+            reason: "Разреши выполнять команды на «demo-work».",
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("a list the bot itself wrote under such a word stays a list", () => {
+    const text = "Не вышло:\n- **Письмо**: сервер лежит\n- Баннер: то же";
+    expect(answerParts(text)).toEqual([{ kind: "words", text }]);
+    expect(answerParts(text, text)).toEqual([{ kind: "words", text }]);
+  });
+
   it("is told apart in an older message only as a paragraph of such lines", () => {
     const lines = "Ещё в работе: Плакат.\nНе вышло: Цены - закончился лимит.";
     expect(

@@ -6,8 +6,8 @@
  *
  * @module components/uno2/botRows.logic
  */
+import { messageDigest } from "../../uno2/botDigest";
 import { dedupeChoiceCardText } from "../../uno2/botStreamState";
-import { messageDigest } from "../../uno2/botTaskSignals";
 import { groupKey, type TaskAppGroup } from "../../uno2/taskApp.logic";
 import type { TaskEnd } from "../../uno2/taskLine.logic";
 import type { BotMessage, BotTask } from "../../uno2/types";
@@ -64,7 +64,8 @@ function rowOf(
   taskById: ReadonlyMap<string, BotTask>,
 ): Omit<BotRow, "startsTurn"> | null {
   if (message.sender === "user") return { message, kind: "person", words: message.text };
-  if (message.sender === "bot") {
+  // The summary of its work is the bot's own words, whoever wrote it down.
+  if (message.sender === "bot" || messageDigest(message).length > 0) {
     return { message, kind: "bot", words: dedupeChoiceCardText(message.text, message.cards) };
   }
   const extras = Boolean(message.cards?.length || message.blocks?.length);
@@ -74,13 +75,12 @@ function rowOf(
     return { message, kind: "bot", words };
   }
   // The end of a task: the bot tells of it, and the panel shows what came out.
-  const summary = messageDigest(message).length > 0;
-  if (!summary && isTaskReport(message, groupOf)) return null;
+  if (isTaskReport(message, groupOf)) return null;
   if (!extras && !message.task_ids?.length) {
     return message.text.trim() ? { message, kind: "caption", words: message.text } : null;
   }
   const words = noteWords(message, taskById);
-  return words || extras || summary ? { message, kind: "note", words } : null;
+  return words || extras ? { message, kind: "note", words } : null;
 }
 
 export function botRows(
@@ -117,9 +117,9 @@ export function endsWithoutWords(
     if (atMs < sinceMs) break;
     if (message.sender === "user" || !message.task_ids?.length) continue;
     const silent =
-      messageDigest(message).length === 0 &&
       isTaskReport(message, groupOf) &&
-      !isAnswerInWords(message, groupOf);
+      !isAnswerInWords(message, groupOf) &&
+      messageDigest(message).length === 0;
     if (!silent && !message.text.trim()) continue;
     for (const id of message.task_ids) {
       const group = groupOf(id);
