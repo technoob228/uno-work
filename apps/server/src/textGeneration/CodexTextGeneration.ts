@@ -5,6 +5,7 @@ import { type CodexSettings, type ModelSelection } from "@t3tools/contracts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 
 import { resolveAgentCli } from "../agentCli/agentCliStore.ts";
+import { hostedOr } from "../harnessHost/harnessHost.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import { expandHomePath } from "../pathExpansion.ts";
@@ -164,9 +165,13 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const executable = yield* Effect.promise(() =>
         resolveAgentCli("codex", codexConfig.binaryPath, environment),
       );
-      const command = ChildProcess.make(
-        executable,
-        [
+      const env = {
+        ...environment,
+        ...(codexConfig.homePath ? { CODEX_HOME: expandHomePath(codexConfig.homePath) } : {}),
+      };
+      const launch = hostedOr("codex", {
+        command: executable,
+        args: [
           "exec",
           "--ephemeral",
           "--skip-git-repo-check",
@@ -186,18 +191,17 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
           "-",
         ],
-        {
-          env: {
-            ...environment,
-            ...(codexConfig.homePath ? { CODEX_HOME: expandHomePath(codexConfig.homePath) } : {}),
-          },
-          cwd,
-          shell: process.platform === "win32",
-          stdin: {
-            stream: Stream.encodeText(Stream.make(prompt)),
-          },
+        env,
+        cwd,
+      });
+      const command = ChildProcess.make(launch.command, [...launch.args], {
+        env,
+        cwd,
+        shell: process.platform === "win32",
+        stdin: {
+          stream: Stream.encodeText(Stream.make(prompt)),
         },
-      );
+      });
 
       const child = yield* commandSpawner
         .spawn(command)

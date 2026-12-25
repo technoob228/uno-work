@@ -29,6 +29,7 @@ import {
   type ServerProviderDraft,
 } from "../providerSnapshot.ts";
 import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
+import { harnessHostPlan, hostedOr, spawnHostedClaude } from "../../harnessHost/harnessHost.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import {
   buildClaudeModelList,
@@ -372,6 +373,7 @@ const probeClaudeCapabilities = (
         claudeSettings.binaryPath,
         claudeEnvironment,
       );
+      const hostPlan = harnessHostPlan("claude", claudeEnvironment);
       const q = claudeQuery({
         // Never yield — we only need initialization data, not a conversation.
         // This prevents any prompt from reaching the Anthropic API.
@@ -387,6 +389,9 @@ const probeClaudeCapabilities = (
           allowedTools: [],
           env: claudeEnvironment,
           stderr: () => {},
+          ...(hostPlan
+            ? { spawnClaudeCodeProcess: (options) => spawnHostedClaude(hostPlan, options) }
+            : {}),
         },
       });
       const init = await q.initializationResult();
@@ -437,7 +442,8 @@ const runClaudeCommand = Effect.fn("runClaudeCommand")(function* (
   const executable = yield* Effect.promise(() =>
     resolveAgentCli("claude", claudeSettings.binaryPath, claudeEnvironment),
   );
-  const command = ChildProcess.make(executable, [...args], {
+  const launch = hostedOr("claude", { command: executable, args, env: claudeEnvironment });
+  const command = ChildProcess.make(launch.command, [...launch.args], {
     env: claudeEnvironment,
     shell: process.platform === "win32",
   });

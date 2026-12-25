@@ -30,6 +30,23 @@ describe("harnessHostPlan", () => {
   });
 });
 
+describe("a second account", () => {
+  const home = { ...daemon, HOME: "/home/p" };
+
+  it("stays here: the host keeps one sign-in per agent", () => {
+    const at = (harness: "claude" | "codex" | "antigravity", env: Record<string, string>) =>
+      harnessHostPlan(harness, env, [], home) !== null;
+    expect(at("claude", { CLAUDE_CONFIG_DIR: "/home/p/.claude" })).toBe(true);
+    expect(at("claude", { CLAUDE_CONFIG_DIR: "/home/p/.claude-work" })).toBe(false);
+    expect(at("claude", { HOME: "/home/other" })).toBe(false);
+    expect(at("codex", { CODEX_HOME: "/home/p/.codex" })).toBe(true);
+    expect(at("codex", { CODEX_HOME: "/home/p/.codex-2" })).toBe(false);
+    expect(at("antigravity", {})).toBe(true);
+    expect(at("antigravity", { ANTIGRAVITY_PROFILE_DIR: "/home/p/agy-2" })).toBe(false);
+    expect(at("antigravity", { ANTIGRAVITY_GEMINI_API_KEY: "k" })).toBe(false);
+  });
+});
+
 describe("hostedCommand", () => {
   it("passes the agent's own arguments through untouched", () => {
     const plan = harnessHostPlan("codex", {}, [], daemon);

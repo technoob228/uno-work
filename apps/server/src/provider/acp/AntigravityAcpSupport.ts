@@ -52,6 +52,7 @@ import {
 } from "@t3tools/contracts";
 import type * as EffectAcpSchema from "effect-acp/schema";
 
+import { harnessHostPlan, readHostSignIn } from "../../harnessHost/harnessHost.ts";
 import { UNO_WORK_MCP_SERVER_NAME } from "../../unoWork/constants.ts";
 import {
   type ElicitationQuestionForm,
@@ -339,6 +340,8 @@ export interface AntigravityAuthState {
   readonly message?: string;
   /** A Google sign-in is stored here, and Google doesn't accept it any more. */
   readonly refused?: true;
+  /** The sign-in is on another computer, and that one is silent (harnessHost/harnessHost.ts). */
+  readonly unreachable?: true;
 }
 
 export interface AntigravityAuthEvidence {
@@ -502,6 +505,18 @@ export async function probeAntigravityAuth(
   home = os.homedir(),
   keyringLook: () => Promise<boolean> = () => probeAntigravityKeyring(platform),
 ): Promise<AntigravityAuthState> {
+  const host = harnessHostPlan("antigravity", env);
+  if (host) {
+    const said = await readHostSignIn(host, "antigravity");
+    if (said === null) {
+      return {
+        status: "unauthenticated",
+        message: "The computer that keeps your sign-in does not answer. Try again in a minute.",
+        unreachable: true,
+      };
+    }
+    return describeAntigravityAuth({ apiKey: false, tokenFile: said.signedIn, keyring: false });
+  }
   const apiKey = Boolean(env[ANTIGRAVITY_API_KEY_ENV]?.trim());
   if (!apiKey && isAntigravityAgentPlatformConfigured(env)) {
     const project = env[ANTIGRAVITY_GCP_PROJECT_ENV]?.trim();
@@ -713,6 +728,7 @@ export async function prepareAntigravityLaunch(
 export async function antigravityPreflight(env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const auth = await probeAntigravityAuth(env);
   if (auth.status !== "unauthenticated") return undefined;
+  if (auth.unreachable) return auth.message;
   if (isAntigravityAgentPlatformConfigured(env)) {
     return auth.message ?? "Google Cloud credentials (ADC) are not configured on this computer.";
   }
@@ -741,6 +757,8 @@ export async function noteAntigravityStartFailure(
     !isAntigravitySignInRequiredText(text)
   )
     return false;
+  // Refused is the sign-in on the host: nothing to remember about a file here.
+  if (harnessHostPlan("antigravity", env)) return true;
   await noteAntigravitySignInRefused(antigravityTokenFile(env));
   return true;
 }

@@ -18,6 +18,7 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 
 import { buildServerProvider, type ServerProviderDraft } from "../providerSnapshot.ts";
 import { resolveAgentCli } from "../../agentCli/agentCliStore.ts";
+import { hostedOr } from "../../harnessHost/harnessHost.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
 import { scopedSafeTeardown } from "./scopedSafeTeardown.ts";
 import packageJson from "../../../package.json" with { type: "json" };
@@ -271,15 +272,22 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   const executable = yield* Effect.promise(() =>
     resolveAgentCli("codex", input.binaryPath, input.environment),
   );
+  const env = {
+    ...(input.environment ?? process.env),
+    ...(resolvedHomePath ? { CODEX_HOME: resolvedHomePath } : {}),
+  };
+  const launch = hostedOr("codex", {
+    command: executable,
+    args: ["app-server"],
+    env,
+    cwd: input.cwd,
+  });
   const clientContext = yield* Layer.build(
     CodexClient.layerCommand({
-      command: executable,
-      args: ["app-server"],
+      command: launch.command,
+      args: [...launch.args],
       cwd: input.cwd,
-      env: {
-        ...(input.environment ?? process.env),
-        ...(resolvedHomePath ? { CODEX_HOME: resolvedHomePath } : {}),
-      },
+      env,
     }),
   );
   const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(

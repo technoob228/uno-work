@@ -23,6 +23,7 @@ import { execFile } from "node:child_process";
 import { type AntigravitySettings, ProviderDriverKind } from "@t3tools/contracts";
 
 import {
+  ANTIGRAVITY_ACP_ARGS,
   ANTIGRAVITY_DRIVER_KIND,
   ANTIGRAVITY_SESSION_LOAD_TIMEOUT_MS,
   ANTIGRAVITY_SIGN_IN_HINT,
@@ -44,6 +45,7 @@ import {
   planAntigravityModelSelection,
   prepareAntigravityLaunch,
 } from "../acp/AntigravityAcpSupport.ts";
+import { harnessHostPlan, hostedCommand } from "../../harnessHost/harnessHost.ts";
 import { resolveAntigravityExecutable } from "../AntigravityInstallation.ts";
 import {
   type AcpAgentAdapterOptions,
@@ -96,6 +98,23 @@ export function antigravityProfile(
     provider: ProviderDriverKind.make(ANTIGRAVITY_DRIVER_KIND),
     resolveCwd: (threadCwd) => threadCwd,
     resolveLaunch: async (env) => {
+      // The agent and its sign-in on another computer (harnessHost/harnessHost.ts).
+      const host = harnessHostPlan("antigravity", env);
+      if (host) {
+        const { command, args } = hostedCommand(
+          host,
+          "antigravity",
+          ANTIGRAVITY_ACP_ARGS,
+          env.UNO_WORK_PROJECT_DIR,
+        );
+        return {
+          ok: true,
+          command,
+          args,
+          environment: env,
+          clientInfo: { name: "uno-work", version: options.clientVersion ?? "0.0.0" },
+        };
+      }
       const executable = await resolveAntigravityExecutable({
         binaryPath: settings.binaryPath,
         env,

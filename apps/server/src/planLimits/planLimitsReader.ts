@@ -45,6 +45,14 @@ import type {
 } from "@t3tools/contracts";
 
 import { accountFolderOf } from "../provider/providerAccounts.ts";
+import {
+  type HostedHarness,
+  type HostLimits,
+  type HostSignIn,
+  harnessHostPlan,
+  readHostLimits,
+  readHostSignIn,
+} from "../harnessHost/harnessHost.ts";
 import { agentHomes } from "../skills/skillScan.ts";
 
 import {
@@ -258,7 +266,9 @@ export function parsePlanLimitsCache(raw: unknown): Map<string, LastGood> {
 
 type Credential =
   | { readonly kind: "claude"; readonly value: ClaudeCredential; readonly plan?: string }
-  | { readonly kind: "chatgpt"; readonly value: CodexCredential };
+  | { readonly kind: "chatgpt"; readonly value: CodexCredential }
+  /** The sign-in is on another computer, which asks the provider itself. */
+  | { readonly kind: "host"; readonly harness: HostedHarness; readonly plan?: string };
 
 interface SignIn {
   readonly id: string;
@@ -288,7 +298,32 @@ export interface PlanLimitsReaderDeps {
   readonly readText?: (path: string) => Promise<string | null>;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
+  /** The computer that keeps this agent's main sign-in; null when it is here. */
+  readonly host?: (harness: HostedHarness) => PlanLimitsHost | null;
 }
+
+export interface PlanLimitsHost {
+  readonly signIn: () => Promise<HostSignIn | null>;
+  readonly limits: () => Promise<HostLimits | null>;
+}
+
+const configuredHost = (harness: HostedHarness): PlanLimitsHost | null => {
+  const plan = harnessHostPlan(harness, process.env);
+  return plan
+    ? {
+        signIn: () => readHostSignIn(plan, harness),
+        limits: () => readHostLimits(plan, harness),
+      }
+    : null;
+};
+
+const HOST_PROBLEMS: ReadonlySet<string> = new Set<PlanLimitsProblem>([
+  "expired",
+  "rejected",
+  "busy",
+  "unreachable",
+  "unexpected",
+]);
 
 export interface PlanLimitsReadInput {
   readonly homes: PlanLimitsHomes;
@@ -301,6 +336,7 @@ export async function openPlanLimitsReader(deps: PlanLimitsReaderDeps) {
   const readText = deps.readText ?? readTextOrNull;
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now;
+  const hostOf = deps.host ?? configuredHost;
 
   let lastGood = new Map<string, LastGood>();
   try {
@@ -402,11 +438,44 @@ export async function openPlanLimitsReader(deps: PlanLimitsReaderDeps) {
     };
   };
 
+  /** The main sign-in, kept on another computer (harnessHost/harnessHost.ts). */
+  const hostedSignIn = async (
+    harness: "claude" | "codex",
+    host: PlanLimitsHost,
+    homes: PlanLimitsHomes,
+  ): Promise<SignIn | null> => {
+    const said = await host.signIn();
+    if (!said?.signedIn) return null;
+    const provider = harness === "claude" ? "claude" : "chatgpt";
+    // Claude Code names the account in a file that stays here.
+    const email =
+      harness === "claude"
+        ? parseClaudeConfig(await readText(nodePath.join(homes.claudeHome, ".claude.json"))).email
+        : said.email;
+    const plan =
+      harness === "claude"
+        ? claudePlanLabel(said.subscriptionType, said.rateLimitTier)
+        : chatgptPlanLabel(said.planType);
+    return {
+      id: `${provider}:${email ?? "default"}`,
+      provider,
+      plan,
+      email,
+      credential: async () => ({ kind: "host", harness, ...(plan ? { plan } : {}) }),
+    };
+  };
+
+  const mainSignIn = (harness: "claude" | "codex", homes: PlanLimitsHomes) => {
+    const host = hostOf(harness);
+    if (host) return hostedSignIn(harness, host, homes);
+    return harness === "claude" ? claudeSignIn(homes) : chatgptSignIn(homes);
+  };
+
   /** Main sign-ins first: one account signed in twice counts once, as the main one. */
   const signIns = async (homes: PlanLimitsHomes): Promise<SignIn[]> => {
     const found = await Promise.all([
-      claudeSignIn(homes).catch(() => null),
-      chatgptSignIn(homes).catch(() => null),
+      mainSignIn("claude", homes).catch(() => null),
+      mainSignIn("codex", homes).catch(() => null),
       ...(homes.accounts ?? []).map((second) =>
         (second.provider === "claude"
           ? claudeSignIn(homes, second)
@@ -447,7 +516,36 @@ export async function openPlanLimitsReader(deps: PlanLimitsReaderDeps) {
     }
   };
 
+  const claudeFetched = (json: unknown, plan: string | undefined): Fetched => {
+    const windows = claudeUsageWindows(json);
+    if (!windows) return { ok: false, problem: "unexpected" };
+    return { ok: true, windows, ...(plan ? { plan } : {}) };
+  };
+
+  const chatgptFetched = (json: unknown): Fetched => {
+    const usage = codexUsage(json, now());
+    if (!usage) return { ok: false, problem: "unexpected" };
+    const plan = chatgptPlanLabel(usage.planType);
+    return {
+      ok: true,
+      windows: usage.windows,
+      ...(plan ? { plan } : {}),
+      ...(usage.email ? { email: usage.email } : {}),
+    };
+  };
+
   const fetchUsage = async (credential: Credential): Promise<Fetched> => {
+    if (credential.kind === "host") {
+      const said = await hostOf(credential.harness)?.limits();
+      if (!said) return { ok: false, problem: "unreachable" };
+      if (said.problem !== undefined) {
+        const problem = HOST_PROBLEMS.has(said.problem) ? said.problem : "unexpected";
+        return { ok: false, problem: problem as PlanLimitsProblem };
+      }
+      return credential.harness === "claude"
+        ? claudeFetched(said.usage, credential.plan)
+        : chatgptFetched(said.usage);
+    }
     const expiresAt = credential.value.expiresAt;
     if (expiresAt !== null && expiresAt <= now()) return { ok: false, problem: "expired" };
     if (credential.kind === "claude") {
@@ -457,9 +555,7 @@ export async function openPlanLimitsReader(deps: PlanLimitsReaderDeps) {
         "User-Agent": "uno-work-plan-limits/1",
       });
       if (!answer.ok) return answer;
-      const windows = claudeUsageWindows(answer.json);
-      if (!windows) return { ok: false, problem: "unexpected" };
-      return { ok: true, windows, ...(credential.plan ? { plan: credential.plan } : {}) };
+      return claudeFetched(answer.json, credential.plan);
     }
     const answer = await getJson(CHATGPT_USAGE_URL, {
       Authorization: `Bearer ${credential.value.accessToken}`,
@@ -467,16 +563,7 @@ export async function openPlanLimitsReader(deps: PlanLimitsReaderDeps) {
       // The endpoint serves the Codex CLI; it answers clients that name it.
       "User-Agent": "codex_cli_rs/0.50.0",
     });
-    if (!answer.ok) return answer;
-    const usage = codexUsage(answer.json, now());
-    if (!usage) return { ok: false, problem: "unexpected" };
-    const plan = chatgptPlanLabel(usage.planType);
-    return {
-      ok: true,
-      windows: usage.windows,
-      ...(plan ? { plan } : {}),
-      ...(usage.email ? { email: usage.email } : {}),
-    };
+    return answer.ok ? chatgptFetched(answer.json) : answer;
   };
 
   const accountOf = (signIn: SignIn, email?: string): PlanLimitsAccount => {

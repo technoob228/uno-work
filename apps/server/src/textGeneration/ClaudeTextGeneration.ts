@@ -15,6 +15,7 @@ import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shar
 
 import { TextGenerationError } from "@t3tools/contracts";
 import { resolveAgentCli } from "../agentCli/agentCliStore.ts";
+import { hostedOr } from "../harnessHost/harnessHost.ts";
 import { type TextGenerationShape } from "./TextGeneration.ts";
 import {
   buildBranchNamePrompt,
@@ -124,9 +125,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       const executable = yield* Effect.promise(() =>
         resolveAgentCli("claude", claudeSettings.binaryPath, claudeEnvironment),
       );
-      const command = ChildProcess.make(
-        executable,
-        [
+      const env = { ...claudeEnvironment, ...environmentOverlay?.() };
+      const launch = hostedOr("claude", {
+        command: executable,
+        args: [
           "-p",
           "--output-format",
           "json",
@@ -138,15 +140,17 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           ...(Object.keys(settings).length > 0 ? ["--settings", JSON.stringify(settings)] : []),
           "--dangerously-skip-permissions",
         ],
-        {
-          env: { ...claudeEnvironment, ...environmentOverlay?.() },
-          cwd,
-          shell: process.platform === "win32",
-          stdin: {
-            stream: Stream.encodeText(Stream.make(prompt)),
-          },
+        env,
+        cwd,
+      });
+      const command = ChildProcess.make(launch.command, [...launch.args], {
+        env,
+        cwd,
+        shell: process.platform === "win32",
+        stdin: {
+          stream: Stream.encodeText(Stream.make(prompt)),
         },
-      );
+      });
 
       const child = yield* commandSpawner
         .spawn(command)

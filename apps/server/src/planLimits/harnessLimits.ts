@@ -35,6 +35,7 @@ import type {
   PlanLimitsWindow,
 } from "@t3tools/contracts";
 
+import { hostedOr } from "../harnessHost/harnessHost.ts";
 import {
   parseAntigravityUsage,
   parseCursorAgentAuth,
@@ -198,7 +199,13 @@ export function makeAntigravityLimitsReader(input: {
     if (input.apiKey) return unavailable("apiKey");
     const launch = await input.launch().catch(() => null);
     if (!launch) return problem("unexpected");
-    const output = await io.run(launch.path, ["usage", "--json"], launch.env);
+    const { command, args } = hostedOr("antigravity", {
+      command: launch.path,
+      args: ["usage", "--json"],
+      env: launch.env,
+      cwd: os.homedir(),
+    });
+    const output = await io.run(command, args, launch.env);
     if (output.ok) {
       const data = parseAntigravityUsage(output.stdout);
       return data ? { ok: true, ...data } : problem("unexpected");

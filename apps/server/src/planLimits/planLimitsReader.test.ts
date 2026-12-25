@@ -9,6 +9,7 @@ import {
   claudeKeychainService,
   makeMacClaudeKeychain,
   openPlanLimitsReader,
+  type PlanLimitsReaderDeps,
   PLAN_LIMITS_MAX_AGE_MS,
   planLimitsHomes,
   type ClaudeKeychain,
@@ -75,6 +76,7 @@ async function setup(input: {
   readonly claude?: Answer;
   readonly chatgpt?: Answer;
   readonly cacheFile?: string;
+  readonly host?: PlanLimitsReaderDeps["host"];
 }) {
   const files = new Map(Object.entries(input.files ?? {}));
   let clock = T0;
@@ -99,6 +101,7 @@ async function setup(input: {
     readText: async (file) => files.get(file) ?? null,
     fetch: fetch as unknown as typeof globalThis.fetch,
     now: () => clock,
+    ...(input.host ? { host: input.host } : {}),
   });
   return {
     reader,
@@ -290,6 +293,39 @@ describe("openPlanLimitsReader", () => {
     expect((await reader.read({ homes: HOMES })).accounts).toEqual([
       expect.objectContaining({ provider: "claude", problem: "locked", windows: [] }),
     ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("a sign-in kept on another computer", () => {
+  it("asks that computer, and reads no sign-in here", async () => {
+    let usage: { problem?: string; usage?: unknown } | null = { usage: claudeAnswer };
+    const { reader, fetch, advance } = await setup({
+      // A sign-in left here from before must not be used.
+      files: signedIn,
+      host: (harness) => ({
+        signIn: async () =>
+          harness === "claude"
+            ? {
+                signedIn: true,
+                subscriptionType: "max",
+                rateLimitTier: "default_claude_max_20x",
+              }
+            : { signedIn: false },
+        limits: async () => usage,
+      }),
+    });
+    const first = await reader.read({ homes: HOMES });
+    expect(first.accounts).toHaveLength(1);
+    expect(first.accounts[0]).toMatchObject({
+      id: "claude:misha@example.com",
+      plan: "Max 20x",
+      windows: [{ id: "five_hour", usedPercent: 50 }, { id: "seven_day" }],
+    });
+    usage = null;
+    advance(PLAN_LIMITS_MAX_AGE_MS + 1);
+    const silent = await reader.read({ homes: HOMES });
+    expect(silent.accounts[0]).toMatchObject({ stale: true, problem: "unreachable" });
     expect(fetch).not.toHaveBeenCalled();
   });
 });

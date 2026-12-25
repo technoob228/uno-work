@@ -111,6 +111,7 @@ import {
   withManagedNodeOnPath,
   type NpmRuntime,
 } from "./npmRuntime.ts";
+import { type HostedHarness, hostedOr } from "../../harnessHost/harnessHost.ts";
 import { SetupJobStore, type SetupJobRecord } from "./harnessJobs.ts";
 import {
   type HarnessProcessHandle,
@@ -353,6 +354,25 @@ export interface AntigravitySetupStore {
   readonly clearFileSignIn: (instanceId?: ProviderInstanceId) => Promise<boolean>;
   /** The Google sign-in has just gone through: what was refused before was another one. */
   readonly signedInAnew?: (instanceId?: ProviderInstanceId) => Promise<void>;
+}
+
+const HOSTED_DRIVERS: Readonly<Record<string, HostedHarness>> = {
+  claudeAgent: "claude",
+  codex: "codex",
+  antigravity: "antigravity",
+};
+
+/** Signing in and out: on the computer that keeps the sign-in (harnessHost/harnessHost.ts). */
+function signInCommand(
+  driver: string,
+  command: string,
+  args: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv,
+): { readonly command: string; readonly args: ReadonlyArray<string> } {
+  const harness = HOSTED_DRIVERS[driver];
+  return harness
+    ? hostedOr(harness, { command, args, env, cwd: env.HOME ?? NodeOS.homedir() })
+    : { command, args };
 }
 
 /** Device sign-in of Grok CLI 1.0.92 (prints the link and the code, polls xAI). */
@@ -755,15 +775,15 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
       // the login would wait on its stdin until the timeout with no one to answer.
       if (auths.get(job.jobId)?.state !== "queued") return;
       const resolvedArgs = typeof input.args === "function" ? input.args(cli) : input.args;
+      const signInEnv = applyCliEnv(readBaseEnv(), cli, deps.homeDir);
       auths.markRunning(job.jobId);
       auths.appendLog(job.jobId, `$ ${cli.binaryPath} ${resolvedArgs.join(" ")}\n`);
       const stopWatching = input.parsePrompt ? await watchForSignInElsewhere(job) : () => {};
       const result = await runProcess({
         store: auths,
         jobId: job.jobId,
-        command: cli.binaryPath,
-        args: resolvedArgs,
-        env: applyCliEnv(readBaseEnv(), cli, deps.homeDir),
+        ...signInCommand(driver, cli.binaryPath, resolvedArgs, signInEnv),
+        env: signInEnv,
         timeoutMs: authTimeoutMs,
         ...(input.stdin ? { stdin: input.stdin } : {}),
         ...(input.parsePrompt
@@ -1196,7 +1216,9 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     const args = driver === "codex" ? ["logout"] : ["auth", "logout"];
     const result = await (async () => {
       try {
-        return await runQuick(cli.binaryPath, args, applyCliEnv(readBaseEnv(), cli, deps.homeDir));
+        const env = applyCliEnv(readBaseEnv(), cli, deps.homeDir);
+        const quick = signInCommand(driver, cli.binaryPath, args, env);
+        return await runQuick(quick.command, quick.args, env);
       } finally {
         await cli.cleanup?.();
       }

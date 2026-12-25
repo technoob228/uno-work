@@ -26,6 +26,7 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import type * as EffectAcpSchema from "effect-acp/schema";
 
 import { OWN_CHECK_ENV } from "../../economy/commandScan.ts";
+import { hostedOr } from "../../harnessHost/harnessHost.ts";
 import {
   ANTIGRAVITY_DISPLAY_NAME,
   type AntigravityAuthState,
@@ -313,7 +314,13 @@ export async function probeAntigravityConfigOptions(input: {
 }): Promise<AntigravityShortSession> {
   const cwd = await mkdtemp(nodePath.join(os.tmpdir(), "uno-antigravity-probe-"));
   const launch = await prepareAntigravityLaunch(input.environment);
-  const child = spawn(input.executable, [...launch.acpArgs], {
+  const command = hostedOr("antigravity", {
+    command: input.executable,
+    args: launch.acpArgs,
+    env: launch.environment,
+    cwd,
+  });
+  const child = spawn(command.command, [...command.args], {
     cwd,
     env: { ...launch.environment, [OWN_CHECK_ENV]: "1" },
     stdio: ["pipe", "pipe", "pipe"],

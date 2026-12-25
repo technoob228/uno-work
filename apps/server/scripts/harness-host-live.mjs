@@ -6,7 +6,7 @@
  *
  *   node apps/server/scripts/harness-host-live.mjs AGENT MODEL [scenario,…]
  *
- * AGENT is a provider instance (claudeAgent, codex). Set the three
+ * AGENT is a provider instance (claudeAgent, codex, antigravity). Set the three
  * UNO_WORK_HARNESS_* variables to run the agent on a host, none to run it here:
  * the same scenarios, so the two runs compare. Prints one JSON line per scenario
  * with its times; exit 0 when every one passed.
@@ -182,7 +182,16 @@ async function say(id, text, until) {
 const SCRIPTED = process.env.SCRIPTED === "1";
 const plan = (text, steps, recall = "") =>
   SCRIPTED ? `${text} ${recall} PLAN${JSON.stringify(steps)}END` : text;
-const shell = (cmd) => (AGENT === "codex" ? ["exec_command", { cmd }] : ["Bash", { command: cmd }]);
+const shell = (cmd) => {
+  if (AGENT === "codex") return ["exec_command", { cmd }];
+  if (AGENT === "antigravity")
+    return ["run_command", { CommandLine: cmd, toolSummary: "check", WaitMsBeforeAsync: 60_000 }];
+  return ["Bash", { command: cmd }];
+};
+const write = (file, content) =>
+  AGENT === "antigravity"
+    ? ["write_file", { Path: file, Content: content, Overwrite: true }]
+    : ["Write", { file_path: file, content }];
 
 const running = (needle) => {
   try {
@@ -212,7 +221,7 @@ const scenarios = {
           ? shell(
               "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: page.html\n@@\n-<h1>before</h1>\n+<h1>after</h1>\n*** End Patch\nEOF",
             )
-          : ["Write", { file_path: path.join(project, "page.html"), content: "<h1>after</h1>\n" }],
+          : write(path.join(project, "page.html"), "<h1>after</h1>\n"),
       ]),
     );
     return {
