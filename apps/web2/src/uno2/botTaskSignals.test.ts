@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { messageDigest, taskNeed, taskWait, wordsBesideDigest } from "./botTaskSignals";
+import {
+  digestAtAGlance,
+  messageDigest,
+  taskNeed,
+  taskWait,
+  wordsBesideDigest,
+} from "./botTaskSignals";
 import type { BotMessage, BotTask } from "./types";
 
 const task = (more: object) => ({ id: "t", status: "running", ...more }) as unknown as BotTask;
@@ -53,6 +59,24 @@ describe("the summary in one message", () => {
     for (const odd of [undefined, null, "text", { items: "x" }, []]) {
       expect(messageDigest(message(odd))).toEqual([]);
     }
+  });
+
+  it("may be of any length: a long one is folded, what needs the person never is", () => {
+    const many = (count: number, states: Record<number, string> = {}) =>
+      messageDigest(
+        message({
+          items: Array.from({ length: count }, (_, index) => ({
+            task_id: `t${index}`,
+            title: `Check ${index}`,
+            state: states[index] ?? "done",
+          })),
+        }),
+      );
+    expect(many(1000)).toHaveLength(1000);
+    expect(digestAtAGlance(many(14))).toHaveLength(14);
+    expect(digestAtAGlance(many(1000))).toHaveLength(12);
+    const late = digestAtAGlance(many(100, { 70: "needs_you", 90: "failed", 95: "working" }));
+    expect(late.slice(12).map(({ taskId }) => taskId)).toEqual(["t70", "t90"]);
   });
 
   it("does not say twice what the rows say, and loses nothing else", () => {

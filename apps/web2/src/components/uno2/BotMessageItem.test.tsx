@@ -91,6 +91,18 @@ describe("a summary of tasks in one message", () => {
     }
   });
 
+  it("of a hundred tasks says how many are folded", () => {
+    const items = Array.from({ length: 100 }, (_, index) => ({
+      task_id: `t${index}`,
+      title: `Check ${index}`,
+      state: index === 60 ? "needs_you" : "done",
+    }));
+    const html = seen(draw("Most of them are fine.", { digest: { items } }));
+    expect(count(html, "<li ")).toBe(13);
+    expect(html).toContain("Check 60");
+    expect(html).toContain("Show 87 more");
+  });
+
   it("without them it is the text as it came", () => {
     const html = seen(draw(text));
     expect(html).not.toContain("bot-digest");

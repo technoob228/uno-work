@@ -11,8 +11,8 @@
 import type { BotMessage, BotTask } from "./types";
 
 const PHRASE_CHARS = 160;
-/** A summary longer than this is a list for the panel, not for the chat. */
-const DIGEST_ITEMS = 30;
+/** So many rows of a summary are read at a glance. */
+const DIGEST_GLANCE = 12;
 
 const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> | null =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -92,7 +92,18 @@ export function messageDigest(message: Pick<BotMessage, "id">): readonly DigestI
       line: phrase(item.line),
     });
   }
-  return [...rows.values()].slice(0, DIGEST_ITEMS);
+  return [...rows.values()];
+}
+
+/**
+ * A long summary before it is opened: its first rows, and whatever needs the
+ * person or fell, wherever it stands. One or two rows are not worth hiding.
+ */
+export function digestAtAGlance(items: readonly DigestItem[]): readonly DigestItem[] {
+  if (items.length <= DIGEST_GLANCE + 2) return items;
+  return items.filter(
+    ({ state }, index) => index < DIGEST_GLANCE || state === "needs_you" || state === "failed",
+  );
 }
 
 const LIST_LINE = /^\s*(?:[-*•+]|\d{1,3}[.)])\s+/;

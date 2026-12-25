@@ -1172,6 +1172,7 @@ export function FluidBotView(props: {
     onSendPrompt: sendPrompt,
     onOpenDoc: openDoc,
     onOpenTask: openTask,
+    onUnfold: timelineFollow.release,
   });
   const unsentActions = useStableActions({ sendAgain, discardUnsent });
   const unsent = useMemo(

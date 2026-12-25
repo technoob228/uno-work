@@ -31,6 +31,8 @@ export interface BotRowActions {
   readonly onSendPrompt: BotPromptSender;
   readonly onOpenDoc: (docId: string) => void;
   readonly onOpenTask: (taskId: string) => void;
+  /** Something is opened in the row: it grows down, the chat lets go of its end. */
+  readonly onUnfold?: () => void;
 }
 
 /** `Claude · 10:42` — the provider in plain words, never raw model ids or gateway slugs. */
@@ -114,6 +116,7 @@ export function MessageItem(props: {
           items={digest}
           canOpen={(taskId) => props.taskById.has(taskId)}
           onOpen={actions.onOpenTask}
+          onUnfold={actions.onUnfold}
         />
       ) : null}
       {blocks.length > 0 ? (

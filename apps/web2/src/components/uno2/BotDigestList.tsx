@@ -6,8 +6,10 @@
  * @module components/uno2/BotDigestList
  */
 import { CheckIcon, CircleAlertIcon, CircleDashedIcon, CircleHelpIcon } from "lucide-react";
+import { useState } from "react";
 
-import type { DigestItem, DigestState } from "../../uno2/botTaskSignals";
+import { digestAtAGlance, type DigestItem, type DigestState } from "../../uno2/botTaskSignals";
+import { Button } from "../ui/button";
 
 const MARK: Readonly<
   Record<
@@ -26,10 +28,14 @@ export function BotDigestList(props: {
   /** Which of these tasks the panel can open: the rest are only read. */
   readonly canOpen: (taskId: string) => boolean;
   readonly onOpen: (taskId: string) => void;
+  readonly onUnfold?: (() => void) | undefined;
 }) {
-  return (
+  const [whole, setWhole] = useState(false);
+  const glance = digestAtAGlance(props.items);
+  const rows = whole ? props.items : glance;
+  const list = (
     <ul className="-mx-2 mt-3 flex flex-col first:mt-0" data-testid="bot-digest">
-      {props.items.map((item) => {
+      {rows.map((item) => {
         const mark = item.state ? MARK[item.state] : null;
         const Icon = mark?.icon;
         const words = (
@@ -69,5 +75,25 @@ export function BotDigestList(props: {
         );
       })}
     </ul>
+  );
+  const more = props.items.length - glance.length;
+  if (more === 0) return list;
+  return (
+    <>
+      {list}
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-expanded={whole}
+        onClick={() => {
+          if (!whole) props.onUnfold?.();
+          setWhole(!whole);
+        }}
+        className="mt-1 ml-5.5 text-muted-foreground"
+        data-testid="bot-digest-more"
+      >
+        {whole ? "Show less" : `Show ${more} more`}
+      </Button>
+    </>
   );
 }
