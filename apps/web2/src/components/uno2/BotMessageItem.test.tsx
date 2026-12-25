@@ -64,6 +64,11 @@ describe("an answer the service has added its lines to", () => {
     expect(count(html, ">Не вышло</dt>")).toBe(1);
   });
 
+  it("has two tasks of one name as two", () => {
+    const twice = `${own}\n\nНе вышло: Письмо - ${WHY}.\nНе вышло: Письмо - ${WHY}.`;
+    expect(count(seen(draw(twice, { own })), '<span class="block">Письмо</span>')).toBe(2);
+  });
+
   it("is copied as it came", () => {
     const copied = /data-copy="([^"]*)"/.exec(draw(text, { own }))?.[1];
     expect(copied).toBe(text);
@@ -91,16 +96,47 @@ describe("a summary of tasks in one message", () => {
     }
   });
 
+  it("says a reason once for all the tasks that share it, and each name opens its own", () => {
+    const why = "The test server does not answer";
+    const names = ["Letter", "Banner", "Review"];
+    const items = names.map((title) => ({ task_id: title, title, state: "failed", line: why }));
+    const said = `3 of 3 didn't work out.\n\n- It didn't work out: **${names.join(", ")}** - the test server does not answer`;
+    const taskById = new Map(names.map((id) => [id, { id }]));
+    const html = seen(draw(said, { own: "", digest: { items } }, { taskById }));
+    expect(count(html, "<li ")).toBe(1);
+    expect(count(html.toLowerCase(), why.toLowerCase())).toBe(1);
+    for (const name of names) expect(html).toContain(`data-testid="bot-digest-${name}"`);
+  });
+
+  it("keeps a link of the service's list, which its line has no room for", () => {
+    const items = [
+      { task_id: "a", title: "Price page", state: "done", line: "Three plans. Pricing" },
+      { task_id: "b", title: "Letter", state: "done", line: "Sent" },
+    ];
+    const list =
+      "- **Price page**: three plans. [Pricing](https://example.com/p)\n- **Letter**: sent";
+    const html = seen(draw(`All 2 are ready.\n\n${list}`, { own: "", digest: { items } }));
+    expect(html).toContain('href="https://example.com/p"');
+    expect(count(html, "three plans")).toBe(1);
+    expect(html).not.toContain("Three plans. Pricing");
+  });
+
   it("of a hundred tasks says how many are folded", () => {
     const items = Array.from({ length: 100 }, (_, index) => ({
       task_id: `t${index}`,
       title: `Check ${index}`,
       state: index === 60 ? "needs_you" : "done",
+      line: `${index} loaves`,
     }));
     const html = seen(draw("Most of them are fine.", { digest: { items } }));
     expect(count(html, "<li ")).toBe(13);
     expect(html).toContain("Check 60");
     expect(html).toContain("Show 87 more");
+    // All of them at work are one row of names.
+    const working = items.map((item) => ({ ...item, state: "working", line: undefined }));
+    const one = seen(draw("Working.", { digest: { items: working } }));
+    expect(count(one, "<li ")).toBe(1);
+    expect(one.replace(/<[^>]*>/g, "")).toContain("Check 4, Check 5 and 94 more");
   });
 
   it("without them it is the text as it came", () => {

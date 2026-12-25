@@ -6,6 +6,7 @@
  *
  * @module components/uno2/botRows.logic
  */
+import { messageDigest } from "../../uno2/botDigest";
 import { dedupeChoiceCardText } from "../../uno2/botStreamState";
 import { groupKey, type TaskAppGroup } from "../../uno2/taskApp.logic";
 import type { TaskEnd } from "../../uno2/taskLine.logic";
@@ -63,7 +64,8 @@ function rowOf(
   taskById: ReadonlyMap<string, BotTask>,
 ): Omit<BotRow, "startsTurn"> | null {
   if (message.sender === "user") return { message, kind: "person", words: message.text };
-  if (message.sender === "bot") {
+  // The summary of its work is the bot's own words, whoever wrote it down.
+  if (message.sender === "bot" || messageDigest(message).length > 0) {
     return { message, kind: "bot", words: dedupeChoiceCardText(message.text, message.cards) };
   }
   const extras = Boolean(message.cards?.length || message.blocks?.length);
@@ -114,7 +116,10 @@ export function endsWithoutWords(
     const atMs = Date.parse(message.created_at);
     if (atMs < sinceMs) break;
     if (message.sender === "user" || !message.task_ids?.length) continue;
-    const silent = isTaskReport(message, groupOf) && !isAnswerInWords(message, groupOf);
+    const silent =
+      isTaskReport(message, groupOf) &&
+      !isAnswerInWords(message, groupOf) &&
+      messageDigest(message).length === 0;
     if (!silent && !message.text.trim()) continue;
     for (const id of message.task_ids) {
       const group = groupOf(id);

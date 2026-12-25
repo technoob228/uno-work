@@ -57,6 +57,16 @@ describe("what of a bot's chat is on screen", () => {
     ).toEqual(["> bot: Two talks today.\n\n- Prices"]);
   });
 
+  it("a summary of finished tasks stays, whoever wrote it down", () => {
+    const items = [{ task_id: "file", title: "Job file", state: "done" }];
+    const summary = said("system", "One is ready.", {
+      task_ids: ["file"],
+      ...({ digest: { updated_at: AT, items } } as object),
+    });
+    expect(read(summary)).toEqual(["> bot: One is ready."]);
+    expect(read(said("system", "One is ready.", { task_ids: ["file"] }))).toEqual([]);
+  });
+
   it("a scheduled run, a card without words and small print keep their place", () => {
     const card = { kind: "report", id: "r", title: "Check", summary: "Green" } as const;
     expect(

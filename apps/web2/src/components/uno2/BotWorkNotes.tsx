@@ -7,7 +7,7 @@
  */
 import { cn } from "../../lib/utils";
 import type { WorkNoteGroup } from "../../uno2/botAnswerText";
-import { BotMessageContent } from "./BotMessageContent";
+import { BotMessageContent, withContentKeys } from "./BotMessageContent";
 
 export function BotWorkNotes(props: { readonly groups: readonly WorkNoteGroup[] }) {
   return (
@@ -34,8 +34,8 @@ export function BotWorkNotes(props: { readonly groups: readonly WorkNoteGroup[] 
                     index > 0 && "@lg:mt-1.5",
                   )}
                 >
-                  {note.names.map((name) => (
-                    <span key={name} className="block">
+                  {withContentKeys(note.names, (name) => name).map(({ key, item: name }) => (
+                    <span key={key} className="block">
                       {name}
                     </span>
                   ))}

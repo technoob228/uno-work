@@ -8,7 +8,7 @@
 import { useNavigate } from "@tanstack/react-router";
 
 import { answerParts, ownWords, withLineBreaks } from "../../uno2/botAnswerText";
-import { messageDigest, wordsBesideDigest } from "../../uno2/botTaskSignals";
+import { digestView } from "../../uno2/botDigest";
 import { seenText } from "../../uno2/personalMessage";
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
 import { MessageCopyButton } from "../chat/MessageCopyButton";
@@ -103,17 +103,17 @@ export function MessageItem(props: {
     );
   }
 
-  const digest = messageDigest(message);
-  const words = wordsBesideDigest(props.words, digest);
+  const own = ownWords(message);
+  const { words, rows } = digestView(message, props.words, own);
   // Nothing loads by itself in an answer from the person's computer.
   const blocks = message.private ? [] : (message.blocks ?? []);
   const cards = message.cards ?? [];
   // Blocks render before cards (BOT_WORKSPACE_CANVAS_SPEC §2.2).
   const extras = (
     <>
-      {digest.length > 0 && !message.private ? (
+      {rows.length > 0 && !message.private ? (
         <BotDigestList
-          items={digest}
+          rows={rows}
           canOpen={(taskId) => props.taskById.has(taskId)}
           onOpen={actions.onOpenTask}
           onUnfold={actions.onUnfold}
@@ -189,7 +189,7 @@ export function MessageItem(props: {
           {message.private ? (
             <PersonalText text={message.private.text} />
           ) : (
-            <AnswerWords text={words} own={ownWords(message)} />
+            <AnswerWords text={words} own={own} />
           )}
         </div>
       ) : null}

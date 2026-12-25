@@ -168,26 +168,55 @@ const NAMES_LABELS = [
   "Ещё в работе",
   "Ждёт твоего ответа",
 ];
-/** One task, and why: `Update prices - to work on “…” I need your permission`. */
+/** Names and why: `Update prices - to work on “…” I need your permission`. */
 const REASON_LABELS = ["Not all of it is done", "It didn't work out", "Сделано не всё", "Не вышло"];
+/** What the person has to do stands before the names: `Waiting for your press (Allow commands): Photos`. */
+const NEED_LABELS = ["Waiting for your press", "Ждёт твоего нажатия"];
 const NOTE = new RegExp(`^(${[...NAMES_LABELS, ...REASON_LABELS].join("|")}): (\\S.*)$`);
+const NEED_NOTE = new RegExp(`^(${NEED_LABELS.join("|")}) \\((\\S.*)\\): (\\S.*)$`);
+/** Of several reasons each is a line of a list under the label. */
+const NOTE_HEAD = new RegExp(`^(${REASON_LABELS.join("|")}):$`);
 
 interface NoteLine {
   readonly label: string;
+  /** The names and, after `mark`, the reason. */
   readonly rest: string;
+  /** Null: there is no reason in it. */
+  readonly mark: " - " | ": " | null;
+  /** Said apart from the names. */
+  readonly need?: string;
 }
+
+const unstopped = (text: string) => text.replace(/\.$/, "");
 
 function noteLine(line: string): NoteLine | null {
   const [, label, rest] = NOTE.exec(line.trim()) ?? [];
-  return label && rest ? { label, rest: rest.replace(/\.$/, "") } : null;
+  if (label && rest) {
+    return { label, rest: unstopped(rest), mark: REASON_LABELS.includes(label) ? " - " : null };
+  }
+  const [, asks, need, names] = NEED_NOTE.exec(line.trim()) ?? [];
+  return asks && need && names ? { label: asks, rest: unstopped(names), mark: null, need } : null;
 }
 
-/** Every way to read `name - reason`: both may have ` - ` inside. */
-function readings(rest: string): readonly { readonly name: string; readonly reason: string }[] {
+/** The lines of a paragraph that is made of them alone; null for any other paragraph. */
+function noteLines(lines: readonly string[], marked: boolean): readonly NoteLine[] | null {
+  const label = NOTE_HEAD.exec(lines[0]?.trim() ?? "")?.[1];
+  const under = lines.slice(1);
+  if (marked && label && under.length > 0 && under.every((line) => line.startsWith("- "))) {
+    return under.map((line) => ({ label, rest: unstopped(line.slice(2).trim()), mark: ": " }));
+  }
+  const notes = lines.map(noteLine);
+  const all = notes.length >= (marked ? 1 : 2) && notes.every((note) => note !== null);
+  return all ? (notes as readonly NoteLine[]) : null;
+}
+
+/** Every way to read `names - reason`: both may have the mark inside. */
+function readings({ rest, mark }: NoteLine) {
   const found: { name: string; reason: string }[] = [];
-  for (let at = rest.indexOf(" - "); at >= 0; at = rest.indexOf(" - ", at + 1)) {
+  if (!mark) return found;
+  for (let at = rest.indexOf(mark); at >= 0; at = rest.indexOf(mark, at + 1)) {
     const name = rest.slice(0, at).trim();
-    const reason = rest.slice(at + 3).trim();
+    const reason = rest.slice(at + mark.length).trim();
     if (name && reason) found.push({ name, reason });
   }
   return found;
@@ -196,18 +225,19 @@ function readings(rest: string): readonly { readonly name: string; readonly reas
 function groupNotes(lines: readonly NoteLine[]): readonly WorkNoteGroup[] {
   const said = new Map<string, number>();
   for (const line of lines) {
-    if (!REASON_LABELS.includes(line.label)) continue;
-    for (const { reason } of readings(line.rest)) said.set(reason, (said.get(reason) ?? 0) + 1);
+    for (const { reason } of readings(line)) said.set(reason, (said.get(reason) ?? 0) + 1);
   }
   const groups = new Map<string, { notes: Map<string, string[]>; reason: string }>();
-  for (const { label, rest } of lines) {
-    const ways = REASON_LABELS.includes(label) ? readings(rest) : [];
+  for (const line of lines) {
+    const { label, rest, need } = line;
+    const ways = readings(line);
     // The reason other tasks have too is surely a reason. Else the service starts it with a small letter.
-    const read =
-      ways.find((way) => (said.get(way.reason) ?? 0) > 1) ??
-      ways.find((way) => /^\p{Ll}/u.test(way.reason));
+    const read = need
+      ? { name: rest, reason: need }
+      : (ways.find((way) => (said.get(way.reason) ?? 0) > 1) ??
+        ways.find((way) => /^\p{Ll}/u.test(way.reason)));
     const name = read?.name ?? rest;
-    const reason = read ? `${read.reason}.` : "";
+    const reason = read ? `${unstopped(read.reason)}.` : "";
     const key = reason || (REASON_LABELS.includes(label) ? "" : label);
     const group = groups.get(key) ?? { notes: new Map<string, string[]>(), reason };
     group.notes.set(label, [...(group.notes.get(label) ?? []), name]);
@@ -229,24 +259,29 @@ export function answerParts(text: string, own?: string | null): readonly AnswerP
   const head = marked ? own : "";
   const parts: AnswerPart[] = [];
   let words = head;
+  let notes: readonly NoteLine[] = [];
   let fenced = false;
-  const pushWords = () => {
+  const push = () => {
+    if (notes.length > 0) parts.push({ kind: "work", groups: groupNotes(notes) });
     if (words.trim()) parts.push({ kind: "words", text: words.replace(/^\n+|\s+$/g, "") });
+    notes = [];
     words = "";
   };
   for (const piece of text.slice(head.length).split(/(\n(?:[ \t]*\n)+)/)) {
     const lines = piece.split("\n").filter((line) => line.trim());
-    const notes = fenced ? [] : lines.map(noteLine);
-    const known = notes.length >= (marked ? 1 : 2) && notes.every((note) => note !== null);
-    if (known) {
-      pushWords();
-      parts.push({ kind: "work", groups: groupNotes(notes as readonly NoteLine[]) });
-    } else {
-      words += piece;
-      if (lines.filter((line) => FENCE.test(line)).length % 2 === 1) fenced = !fenced;
+    const more = fenced ? null : noteLines(lines, marked);
+    if (more) {
+      // Paragraphs of them one after another are one list: a reason may be common to all.
+      if (words.trim()) push();
+      words = "";
+      notes = [...notes, ...more];
+      continue;
     }
+    if (lines.length > 0 && notes.length > 0) push();
+    words += piece;
+    if (lines.filter((line) => FENCE.test(line)).length % 2 === 1) fenced = !fenced;
   }
-  pushWords();
+  push();
   return parts;
 }
 
