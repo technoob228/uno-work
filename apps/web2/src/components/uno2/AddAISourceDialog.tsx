@@ -1169,13 +1169,22 @@ export function SignInOnComputerDialog(props: {
   readonly place: SignInPlaceOnComputer | null;
   readonly onClose: () => void;
 }) {
-  const { place, onClose } = props;
-  // Kept through the fade-out, so the dialog doesn't lose its words.
-  const [shown, setShown] = useState(place);
-  if (place !== null && place !== shown) setShown(place);
-  const { state } = useSignInState(place?.environmentId ?? null, shown?.driver ?? "antigravity");
+  // Kept through the fade-out, so the dialog doesn't lose its words. Until it
+  // is asked for, nothing is mounted and no computer is asked anything.
+  const [shown, setShown] = useState(props.place);
+  if (props.place !== null && props.place !== shown) setShown(props.place);
+  return shown ? <SignInThere {...props} shown={shown} /> : null;
+}
+
+function SignInThere(props: {
+  readonly place: SignInPlaceOnComputer | null;
+  readonly shown: SignInPlaceOnComputer;
+  readonly onClose: () => void;
+}) {
+  const { place, shown, onClose } = props;
+  const { state } = useSignInState(place?.environmentId ?? null, shown.driver);
   const signedIn = place !== null && state.kind === "connected";
-  const title = shown?.planTitle ?? "";
+  const title = shown.planTitle;
   const { reportQuota } = useAISourcesMutations();
   useEffect(() => {
     if (!signedIn) return;
@@ -1194,11 +1203,10 @@ export function SignInOnComputerDialog(props: {
         <DialogHeader>
           <DialogTitle>Sign in to {title}</DialogTitle>
           <DialogDescription>
-            The sign-in on {shown?.computerName} has ended. Sign in again, and bots and chats there
+            The sign-in on {shown.computerName} has ended. Sign in again, and bots and chats there
             go on.
           </DialogDescription>
         </DialogHeader>
-        {shown ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6">
             <SignInProviderPanel
               key={shown.environmentId}
@@ -1209,7 +1217,6 @@ export function SignInOnComputerDialog(props: {
               autoStartSignIn
             />
           </div>
-        ) : null}
       </DialogPopup>
     </Dialog>
   );
