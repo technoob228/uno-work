@@ -108,6 +108,9 @@ export function MessageItem(props: {
   // Nothing loads by itself in an answer from the person's computer.
   const blocks = message.private ? [] : (message.blocks ?? []);
   const cards = message.cards ?? [];
+  /** A press in something this message shows: the bot is told where. */
+  const sendFromHere: BotPromptSender = (text, from) =>
+    actions.onSendPrompt(text, { message_id: message.id, ...from });
   // Blocks render before cards (BOT_WORKSPACE_CANVAS_SPEC §2.2).
   const extras = (
     <>
@@ -124,7 +127,7 @@ export function MessageItem(props: {
           blocks={blocks}
           botId={props.botId}
           messageId={message.id}
-          onSendPrompt={actions.onSendPrompt}
+          onSendPrompt={sendFromHere}
           onOpenDoc={actions.onOpenDoc}
           openDocId={props.openDocId}
         />
@@ -139,7 +142,7 @@ export function MessageItem(props: {
           taskById={props.taskById}
           onChoose={actions.onChoose}
           onConfirmOnboarding={actions.onConfirmOnboarding}
-          onSendPrompt={actions.onSendPrompt}
+          onSendPrompt={sendFromHere}
           onOpenBot={(id) => void navigate({ to: "/bots/$botId", params: { botId: id } })}
           onOpenAiSettings={() => void navigate({ to: "/settings/ai" })}
         />

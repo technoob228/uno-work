@@ -23,6 +23,7 @@ import {
   scheduleWhen,
 } from "../../uno2/botSchedules.logic";
 import { hasPreviews } from "../../uno2/choicePreviews";
+import type { BotPageRef } from "../../uno2/pageWords";
 import { undisguised } from "../../uno2/personalMessage";
 import { answerLabel, isAnswer } from "../../uno2/questionNumber";
 import type {
@@ -46,7 +47,8 @@ import { openExternal, usePanelOpener } from "./usePanelOpener";
 import { PrimaryButton, StatusDot, TextAction } from "./uno2Layout";
 
 /** Sends a follow-up to the bot (a report action, a form, a page in a card). */
-export type BotPromptSender = (text: string) => Promise<void> | void;
+/** `from`: what the person pressed in. */
+export type BotPromptSender = (text: string, from?: BotPageRef) => Promise<void> | void;
 
 /** What an option sends back: its value, else its label. */
 export function choiceAnswer(option: BotChoiceOption): string {
@@ -592,6 +594,7 @@ function ReportSectionView(props: {
 
 function ReportActions(props: {
   readonly actions: readonly BotReportAction[];
+  readonly reportId: string;
   readonly onSendPrompt: BotPromptSender;
 }) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -605,7 +608,9 @@ function ReportActions(props: {
     if (busyKey !== null) return;
     setBusyKey(key);
     try {
-      await props.onSendPrompt(action.prompt?.trim() || action.label);
+      await props.onSendPrompt(action.prompt?.trim() || action.label, {
+        block_id: props.reportId,
+      });
       setClickedKeys((prev) => new Set(prev).add(key));
     } catch {
       // Error toast is already surfaced by onSendPrompt.
@@ -767,7 +772,11 @@ function ReportCardView(props: {
       ) : null}
       {/* A button sends words that are not on it: none beside what was read on the computer. */}
       {actions.length > 0 && props.onSendPrompt && !personal ? (
-        <ReportActions actions={actions} onSendPrompt={props.onSendPrompt} />
+        <ReportActions
+          actions={actions}
+          reportId={props.card.id}
+          onSendPrompt={props.onSendPrompt}
+        />
       ) : null}
     </section>
   );
