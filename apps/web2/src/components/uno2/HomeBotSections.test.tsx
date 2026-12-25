@@ -228,6 +228,6 @@ describe("Home's universal composer", () => {
     expect(html).toContain('data-testid="v1-home-composer"');
     expect(html).toContain('data-placeholder="What do you want to build?"');
     // The pill still says where the message goes.
-    expect(html).toContain("Direct thread");
+    expect(html).toContain("New chat");
   });
 });

@@ -10,8 +10,12 @@ import { unsentReason } from "./unsentBotMessages";
 export const SERVICE_SILENT = "Uno isn’t answering right now. Try again in a minute.";
 export const SERVICE_REFUSED = "Uno couldn’t do that. Try again.";
 
+/** Its message is already written for the person. */
+export class PlainWordsError extends Error {}
+
 /** What the service said in words, or what to do when it only gave a code. */
 export function botErrorText(error: unknown): string {
+  if (error instanceof PlainWordsError) return error.message;
   const said = questionOver(error) ?? unsentReason(error);
   if (said) return said;
   const message = error instanceof Error ? error.message : String(error);

@@ -187,6 +187,10 @@ describe("Continue and settled / Inbox state", () => {
       "chat:env-1:failed",
       "chat:env-1:quiet",
     ]);
+    // Work 2.0: "In progress" has no chats that are simply there.
+    expect(
+      pickContinueItems(threads, inbox, { now: NOW, withoutQuiet: true }).map((c) => c.key),
+    ).toEqual(["chat:env-1:approve", "inbox:fresh", "chat:env-1:failed"]);
     expect(pickContinueItems(threads, inbox, { now: NOW, limit: 2 })).toHaveLength(2);
   });
 });
@@ -201,6 +205,21 @@ describe("attentionThreads", () => {
       thread("archived", { hasPendingApprovals: true, archivedAt: minutesAgo(1) }),
     ];
     expect(attentionThreads(threads, NOW).map((t) => t.id)).toEqual(["a-new", "a-old", "q-new"]);
+  });
+
+  it("leaves out what a bot leads: it asks the person itself, unless they took over", () => {
+    const handler = { threadId: "bot:shop", kind: "bot", botId: "shop", handedAt: minutesAgo(9) };
+    const threads = [
+      thread("led", { hasPendingApprovals: true, handler: handler as HomeThread["handler"] }),
+      thread("mine", { hasPendingApprovals: true }),
+      thread("paused", {
+        hasPendingApprovals: true,
+        updatedAt: minutesAgo(400),
+        handler: { ...handler, pausedByHuman: true } as HomeThread["handler"],
+      }),
+    ];
+    expect(attentionThreads(threads, NOW).map((t) => t.id)).toEqual(["mine", "paused"]);
+    expect(recentThreads(threads, { now: NOW }).map((t) => t.id)).toEqual(["mine", "paused"]);
   });
 
   it("leaves out a question skipped for now, never an approval", () => {

@@ -283,18 +283,23 @@ export function isManualWorkbenchThreadPath(pathname: string): boolean {
  * never faces "which thread do I write into?", and expands either by explicit
  * click or when the user opens a manual thread directly. Once a thread opened
  * it, it stays: a click on Bots must not take the list away (22.12). With no
- * bots at all the threads are the only thing there, so they show.
+ * bots at all the threads are the only thing there, so they show. Once bots
+ * lead the chats, no layout keeps them open by itself.
  */
 export function resolveWorkbenchExpanded(input: {
   readonly userChoice: boolean | null;
   readonly pathname: string;
   readonly threadWasOpen?: boolean;
   readonly noBots?: boolean;
+  /** The Developer layout keeps the chats in reach. */
+  readonly openByLayout?: boolean;
+  readonly ledByBots?: boolean;
 }): boolean {
   if (input.userChoice !== null) return input.userChoice;
   return (
     input.threadWasOpen === true ||
     input.noBots === true ||
+    (input.openByLayout === true && input.ledByBots !== true) ||
     isManualWorkbenchThreadPath(input.pathname)
   );
 }

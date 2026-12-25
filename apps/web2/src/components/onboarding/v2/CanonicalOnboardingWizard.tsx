@@ -58,6 +58,7 @@ import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/m
 import { PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
 import { CanonOnboarding } from "../canon/CanonOnboarding";
 import { MagicOnboarding } from "../magic/MagicOnboarding";
+import { PickupOnboarding } from "../pickup/PickupOnboarding";
 import { HandoverScreen } from "./HandoverScreen";
 import { StepAutoSetup } from "./StepAutoSetup";
 import { StepConnectAi } from "./StepConnectAi";
@@ -67,17 +68,18 @@ import { StepReviewLaunch } from "./StepReviewLaunch";
 
 export { buildConnectedOnboardingEnvironments };
 
-type OnboardingFlowMode = "canon" | "magic" | "handover" | "classic";
+type OnboardingFlowMode = "pickup" | "canon" | "magic" | "handover" | "classic";
 
 /**
- * The canonical five-step setup is the default; the earlier flows stay
- * reachable with `?mode=magic|handover|classic` while they are compared.
+ * One screen that hands the person's open chats to their bots is the default;
+ * the earlier flows stay reachable with `?mode=canon|magic|handover|classic`
+ * while they are compared.
  */
 export function CanonicalOnboardingWizard(props: {
   readonly rerun?: boolean;
   readonly mode?: OnboardingFlowMode;
 }) {
-  const requestedMode = props.mode ?? "canon";
+  const requestedMode = props.mode ?? "pickup";
   const [flowMode, setFlowMode] = useState<OnboardingFlowMode>(requestedMode);
 
   // Opening the setup (first run, the one-time offer after an update, or
@@ -92,6 +94,10 @@ export function CanonicalOnboardingWizard(props: {
   useEffect(() => {
     setFlowMode(requestedMode);
   }, [requestedMode]);
+
+  if (flowMode === "pickup") {
+    return <PickupOnboarding rerun={props.rerun === true} />;
+  }
 
   if (flowMode === "canon") {
     return <CanonOnboarding rerun={props.rerun === true} />;

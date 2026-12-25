@@ -320,12 +320,12 @@ export async function setThreadBotHandler(input: {
       toastManager.add(
         stackedThreadToast(
           handler === null
-            ? { type: "success", title: "Чат возвращён вам" }
+            ? { type: "success", title: HAND_TO_COPY.takenBackToast }
             : {
                 type: "success",
                 title: displayLabel
-                  ? `Чат передан боту «${displayLabel}»`
-                  : "Чат передан боту",
+                  ? `${displayLabel} takes this chat from here`
+                  : "The bot takes this chat from here",
               },
         ),
       );
@@ -336,7 +336,7 @@ export async function setThreadBotHandler(input: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Не удалось обновить передачу чата",
+          title: HAND_TO_COPY.failed,
           description: error instanceof Error ? error.message : "An error occurred.",
         }),
       );

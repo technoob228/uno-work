@@ -48,6 +48,7 @@ import { FAILED_SEND_STOP_REASON } from "../../provider/startedTurn.ts";
 import { systemCommandOrigin } from "../commandOrigin.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { redactSecretsInText } from "../../secretRedaction.ts";
+import { wholeDetailBeside } from "../wholeRequest.ts";
 import {
   noteReasoningDelta,
   reasoningProgressTaskId,
@@ -358,6 +359,7 @@ function runtimeEventToActivities(
             ...(requestKind ? { requestKind } : {}),
             requestType: event.payload.requestType,
             ...(event.payload.detail ? { detail: truncateDetail(event.payload.detail) } : {}),
+            ...wholeDetailBeside({ ...event.payload, requestKind }),
           },
           turnId: toTurnId(event.turnId) ?? null,
           ...maybeSequence,

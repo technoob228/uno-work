@@ -208,6 +208,7 @@ import {
   handoffAction,
   nestHandedChats,
   sidebarAgentPlacement,
+  takeLedChats,
 } from "../agentTasks.logic";
 import { setThreadHandedTo, setThreadHandler } from "../agentsAccess";
 import { HAND_TO_COPY, useHandToStore } from "../handTo.logic";
@@ -286,6 +287,7 @@ import {
   UnoFace,
 } from "./sidebar/SidebarDParts";
 import { Uno2SidebarNav } from "./uno2/Uno2SidebarNav";
+import { chatsForBots } from "../uno2/onboarding/pickup/pickupOffer";
 import { isUno2ThreadsChat, resolveChatListExtras } from "../uno2/sidebar2.logic";
 import {
   LegacySidebarDChatsBar,
@@ -589,7 +591,7 @@ function SnoozeMenuButton(props: {
 
 // Structural shelf header: label, hairline, chevron. Snoozed reads blue.
 function SidebarSectionHeader(props: {
-  kind: "snoozed" | "settled" | "agents";
+  kind: "snoozed" | "settled" | "agents" | "bots";
   label: string;
   className?: string;
   expanded: boolean;
@@ -2325,6 +2327,14 @@ export default function Sidebar() {
     () => new Map(threads.map((thread) => [threadKeyOf(thread), thread] as const)),
     [threads],
   );
+  // Uno Work 2.0: the chats bots lead are behind a line of their own.
+  const { led: ledChats, rest: listedThreads } = useMemo(
+    () =>
+      unoWorkV2 && !railLayout && !isHelperScope
+        ? takeLedChats(threads)
+        : { led: EMPTY_THREADS, rest: threads },
+    [isHelperScope, railLayout, threads, unoWorkV2],
+  );
   const { pinnedThreads, activeThreads, snoozedThreads, settledThreads, agentChats, handedUnder } =
     useMemo(() => {
       const agentHandled: SidebarThreadSummary[] = [];
@@ -2371,7 +2381,7 @@ export default function Sidebar() {
         if (!isHelperScope && inScope(thread)) agentHandled.push(thread);
         return true;
       };
-      const visible = threads.filter((thread) => {
+      const visible = listedThreads.filter((thread) => {
         if (thread.archivedAt !== null) return false;
         if (thread.controller === "agent" && toAgentsShelf(thread)) return false;
         // A chat Uno opened by itself that nobody wrote in yet is noise.
@@ -2430,6 +2440,7 @@ export default function Sidebar() {
       dInlineAgentChats,
       dStartedByInList,
       isHelperScope,
+      listedThreads,
       now,
       routeThreadKey,
       showAssistantRow,
@@ -2437,7 +2448,6 @@ export default function Sidebar() {
       sidebarThreadSortOrder,
       startedBy.byKey,
       threadByKey,
-      threads,
       environmentIdByBoxId,
       unoWorkV2,
     ]);
@@ -2465,6 +2475,11 @@ export default function Sidebar() {
     Schema.Boolean,
   );
   const agentChatCount = agentChats.threads.length + agentChats.subagents.length;
+  const [ledShelfExpanded, setLedShelfExpanded] = useState(false);
+  const offerBots = useMemo(
+    () => unoWorkV2 && chatsForBots(threads, Date.parse(now)),
+    [now, threads, unoWorkV2],
+  );
   // Folded, the button still shows the open chat, like the shelves below.
   const renderedAgentChats = useMemo(() => {
     if (agentsShelfExpanded) return agentChats;
@@ -5297,6 +5312,22 @@ export default function Sidebar() {
                 )}
               </>
             ) : null}
+            {ledChats.length > 0 ? (
+              <>
+                <SidebarSectionHeader
+                  kind="bots"
+                  className="mt-2"
+                  label={ledShelfExpanded ? "With your bots" : `With your bots (${ledChats.length})`}
+                  expanded={ledShelfExpanded}
+                  onToggle={() => setLedShelfExpanded((value) => !value)}
+                />
+                {ledChats
+                  .filter((thread) => ledShelfExpanded || threadKeyOf(thread) === routeThreadKey)
+                  .map((thread) =>
+                    renderRow(thread, "active", { d: true, place: dRowPlace(thread) }),
+                  )}
+              </>
+            ) : null}
             <ProjectInvites environmentId={projectSyncHereStatus?.environmentId ?? null} />
             {projectSyncHereStatus?.status ? (
               <ProjectsElsewhere
@@ -5342,7 +5373,7 @@ export default function Sidebar() {
           </ul>
         </TooltipProvider>
         {dChatListExtras.unoAiChats ? <SidebarUnoAiChats /> : null}
-        {totalThreadCount === 0 && pinnedThreads.length === 0 ? (
+        {totalThreadCount === 0 && pinnedThreads.length === 0 && ledChats.length === 0 ? (
           chatsLoading ? (
             <SidebarChatsLoading />
           ) : projectGroups.length === 0 && setupPreviewName === null ? (
@@ -5401,6 +5432,8 @@ export default function Sidebar() {
                 workbenchSlot={dChatList(false)}
                 threadsControls={sidebarViewMenu ? dChatsBar("icon") : null}
                 onNewThread={() => handleNewThreadClick()}
+                ledChats={ledChats.length}
+                offerBots={offerBots}
               />
             </>
           ) : (
@@ -5425,7 +5458,7 @@ export default function Sidebar() {
                 <div
                   ref={dPanelRef}
                   role="dialog"
-                  aria-label={unoWorkV2 ? "Threads" : "Chats"}
+                  aria-label="Chats"
                   data-testid="sidebar-chats-panel"
                   onPointerEnter={() => sidebarDPanel.enterPanel()}
                   onPointerLeave={() => sidebarDPanel.leave()}
@@ -5438,9 +5471,7 @@ export default function Sidebar() {
                   style={{ left: SIDEBAR_D_RAIL_WIDTH }}
                 >
                   <div className="flex h-11 shrink-0 items-center gap-2 px-4 pt-1">
-                    <span className="flex-1 text-sm font-semibold">
-                      {unoWorkV2 ? "Threads" : "Chats"}
-                    </span>
+                    <span className="flex-1 text-sm font-semibold">Chats</span>
                     <Tooltip>
                       <TooltipTrigger
                         render={

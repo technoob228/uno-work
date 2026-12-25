@@ -22,6 +22,7 @@ import { useActiveMachine } from "~/hooks/useActiveMachine";
 import { useSettings } from "~/hooks/useSettings";
 import { useServerKeybindings } from "~/rpc/serverState";
 import { liteRedirectHref } from "~/lite/webLite";
+import { UnfinishedPickup } from "~/components/onboarding/pickup/UnfinishedPickup";
 
 function ChatRouteGlobalShortcuts() {
   const clearSelection = useThreadSelectionStore((state) => state.clearSelection);
@@ -143,6 +144,7 @@ function ChatRouteLayout() {
       <PromptLinkBridge />
       <DefaultModelMirror />
       <AutoModelRoles />
+      <UnfinishedPickup />
       <Outlet />
     </>
   );

@@ -121,6 +121,23 @@ describe("deriveApprovalExpiredEntries", () => {
 });
 
 describe("derivePendingApprovals", () => {
+  it("shows a command that was cut for lists whole", () => {
+    const whole = `echo ${"a".repeat(300)} && rm -rf build`;
+    const asked = (payload: Record<string, unknown>) =>
+      derivePendingApprovals([
+        makeActivity({
+          id: "approval-long",
+          createdAt: "2026-02-23T00:00:01.000Z",
+          kind: "approval.requested",
+          summary: "Command approval requested",
+          tone: "approval",
+          payload: { requestId: "req-1", requestKind: "command", ...payload },
+        }),
+      ])[0]?.detail;
+    expect(asked({ detail: `${whole.slice(0, 177)}...`, wholeDetail: whole })).toBe(whole);
+    expect(asked({ detail: "Bash: npm test", wholeDetail: "npm test" })).toBe("Bash: npm test");
+  });
+
   it("tracks open approvals and removes resolved ones", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({

@@ -14,9 +14,11 @@ import {
   groupAgentChats,
   handoffAction,
   isAgentTask,
+  isLedByBot,
   latestReportIdBySender,
   nestHandedChats,
   sidebarAgentPlacement,
+  takeLedChats,
   threadHandler,
 } from "./agentTasks.logic";
 import type { SidebarThreadSummary } from "./types";
@@ -383,6 +385,43 @@ describe("agentTasksChip (T63: the Tasks chip above the composer)", () => {
       label: "3 done",
       tone: "quiet",
     });
+  });
+});
+
+describe("chats a 2.0 bot leads", () => {
+  const led = (id: string, more: Partial<SidebarThreadSummary> = {}, paused = false) =>
+    summary(id, {
+      handler: {
+        threadId: ThreadId.make("bot:shop"),
+        kind: "bot",
+        botId: "shop",
+        mode: "takeover",
+        handedAt: HANDED_AT,
+        ...(paused ? { pausedByHuman: true } : {}),
+      },
+      ...more,
+    });
+
+  it("until the person writes there themselves", () => {
+    expect(isLedByBot(led("a"))).toBe(true);
+    expect(isLedByBot(led("a", {}, true))).toBe(false);
+    expect(isLedByBot(summary("a"))).toBe(false);
+  });
+
+  it("leave the list even when they ask something, newest first; a pinned one stays", () => {
+    const chats = [
+      summary("mine", { hasPendingApprovals: true }),
+      led("old", { updatedAt: "2026-11-13T10:01:00.000Z", hasPendingApprovals: true }),
+      led("pinned", { pinnedAt: HANDED_AT }),
+      led("new", { updatedAt: "2026-11-13T10:09:00.000Z" }),
+      led("paused", {}, true),
+      led("archived", { archivedAt: HANDED_AT }),
+    ];
+    const taken = takeLedChats(chats);
+    expect(taken.led.map((chat) => chat.id)).toEqual(["new", "old"]);
+    expect(taken.rest.map((chat) => chat.id)).toEqual(["mine", "pinned", "paused", "archived"]);
+    const none = [summary("mine")];
+    expect(takeLedChats(none).rest).toBe(none);
   });
 });
 
