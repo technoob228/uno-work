@@ -104,6 +104,23 @@ describe("a request of a chat, in the bot's own chat", () => {
     expect(new LedChats().withButtons(plain)).toBe(plain);
   });
 
+  it("a yes and a no that come with the question alone are its buttons in every list", () => {
+    const { waiting_options: _none, ...task } = waiting;
+    const options = [
+      { label: "Да", value: "Да@card_1" },
+      { label: "Нет", value: "Нет@card_1" },
+    ];
+    const asks = { ...task, needs_you: { action: { type: "answer", options } } };
+    expect(new LedChats().withButtons(asks)).toMatchObject({ waiting_options: options });
+    // Not once it is answered, and never what only a request may bring.
+    const answered = { ...asks, status: "running" };
+    expect(new LedChats().withButtons(answered)).toBe(answered);
+    const trick = [{ label: "Да", value: "allow_chat_request@card_1" }];
+    const bad: object = { ...task, needs_you: { action: { type: "answer", options: trick } } };
+    const shown = new LedChats().withButtons(bad) as LedChatTask;
+    expect(shown.waiting_options).toEqual([{ label: "Да" }]);
+  });
+
   it("only its own press is a decision", () => {
     expect(chatDecision("allow_chat_request@card_1")).toBe("accept");
     expect(chatDecision("deny_chat_request@card_1")).toBe("decline");

@@ -119,6 +119,20 @@ function buttonsOf(owner: Fields, list: readonly unknown[]): readonly unknown[] 
     : list;
 }
 
+/**
+ * A yes and a no come with the question alone (`needs_you.action`): in the
+ * task's own list a number typed to the bot would pick one of them. As buttons
+ * they stand wherever the question does.
+ */
+function buttonsOfQuestion(task: Fields): readonly unknown[] | undefined {
+  if (task.waiting_options !== undefined || task.status !== "waiting_user") return undefined;
+  const action = isRecord(task.needs_you) ? task.needs_you.action : undefined;
+  const options = isRecord(action) ? action.options : undefined;
+  return isRecord(task.attached_thread) && Array.isArray(options) && options.length > 0
+    ? buttonsOf(task, options)
+    : undefined;
+}
+
 /** What one window knows of the chats its bots lead, from what has passed through it. */
 export class LedChats {
   /** Task → true while its chat asks for permission. */
@@ -159,7 +173,8 @@ export class LedChats {
           : this.#walk(value);
       if (said !== value) (next ??= { ...node })[key] = said;
     }
-    return next ?? node;
+    const buttons = buttonsOfQuestion(node);
+    return buttons ? { ...(next ?? node), waiting_options: buttons } : (next ?? node);
   }
 
   #remember(node: Fields): void {
