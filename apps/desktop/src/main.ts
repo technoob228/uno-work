@@ -43,7 +43,7 @@ import type {
   DesktopUpdateState,
   BrowserClearDataInput,
 } from "@t3tools/contracts";
-import { autoUpdater } from "electron-updater";
+import { autoUpdater, type UpdateCheckResult } from "electron-updater";
 
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { RotatingFileSink } from "@t3tools/shared/logging";
@@ -132,11 +132,13 @@ import {
   type InstallProgressEvent,
   type UnoCodeInstallErrorCode,
 } from "./unoCodeInstaller.ts";
+import { downloadBesideReadyUpdate, removeReplacementLeftovers } from "./updateReplacement.ts";
 import { getAutoUpdateDisabledReason, shouldBroadcastDownloadProgress } from "./updateState.ts";
 import { doesVersionMatchDesktopUpdateChannel } from "./updateChannels.ts";
 import { ServerListeningDetector } from "./serverListeningDetector.ts";
 import {
   createInitialDesktopUpdateState,
+  isUpdateReady,
   reduceDesktopUpdateStateOnCheckFailure,
   reduceDesktopUpdateStateOnCheckStart,
   reduceDesktopUpdateStateOnDownloadComplete,
@@ -146,6 +148,7 @@ import {
   reduceDesktopUpdateStateOnInstallFailure,
   reduceDesktopUpdateStateOnNoUpdate,
   reduceDesktopUpdateStateOnUpdateAvailable,
+  shouldReplaceReadyUpdate,
 } from "./updateMachine.ts";
 import { isArm64HostRunningIntelBuild, resolveDesktopRuntimeInfo } from "./runtimeArch.ts";
 import { resolveDesktopAppBranding } from "./appBranding.ts";
@@ -1428,6 +1431,9 @@ let updateStartupTimer: ReturnType<typeof setTimeout> | null = null;
 let updateCheckInFlight = false;
 let updateDownloadInFlight = false;
 let updateInstallInFlight = false;
+/** A newer version downloading while an older one waits for a restart (updateReplacement.ts). */
+let updateReplacement: { readonly cancel: () => void; readonly settled: Promise<void> } | null =
+  null;
 let updaterConfigured = false;
 let updateState: DesktopUpdateState = initialUpdateState();
 
@@ -2176,7 +2182,7 @@ function shouldEnableAutoUpdates(): boolean {
 
 async function checkForUpdates(reason: string): Promise<boolean> {
   if (isQuitting || !updaterConfigured || updateCheckInFlight) return false;
-  if (updateState.status === "downloading" || updateState.status === "downloaded") {
+  if (updateDownloadInFlight || updateInstallInFlight || updateState.status === "downloading") {
     console.info(
       `[desktop-updater] Skipping update check (${reason}) while status=${updateState.status}.`,
     );
@@ -2187,7 +2193,14 @@ async function checkForUpdates(reason: string): Promise<boolean> {
   console.info(`[desktop-updater] Checking for updates (${reason})...`);
 
   try {
-    await autoUpdater.checkForUpdates();
+    const found = await autoUpdater.checkForUpdates();
+    if (
+      found?.isUpdateAvailable &&
+      !isQuitting &&
+      shouldReplaceReadyUpdate(updateState, found.updateInfo.version)
+    ) {
+      startUpdateReplacement(found);
+    }
     return true;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
@@ -2199,6 +2212,36 @@ async function checkForUpdates(reason: string): Promise<boolean> {
   } finally {
     updateCheckInFlight = false;
   }
+}
+
+/**
+ * An update waits for a restart and a check found a newer one: download it
+ * without a word. The ready one stays installable until the newer is whole;
+ * then the restart installs that ("update-downloaded" changes the version).
+ */
+function startUpdateReplacement(found: UpdateCheckResult): void {
+  const { version } = found.updateInfo;
+  updateDownloadInFlight = true;
+  console.info(
+    `[desktop-updater] Downloading ${version} in place of ${updateState.downloadedVersion}, which is ready.`,
+  );
+  const settled = downloadBesideReadyUpdate(autoUpdater, version, found.cancellationToken)
+    .catch((error: unknown) => {
+      console.error(
+        `[desktop-updater] ${version} was not downloaded, ${updateState.downloadedVersion} stays ready: ${formatErrorMessage(error)}`,
+      );
+    })
+    .finally(() => {
+      updateDownloadInFlight = false;
+      updateReplacement = null;
+    });
+  updateReplacement = { cancel: () => found.cancellationToken?.cancel(), settled };
+}
+
+/** Before a restart or a change of track: the updater must be back on the ready update. */
+async function stopUpdateReplacement(): Promise<void> {
+  updateReplacement?.cancel();
+  await updateReplacement?.settled;
 }
 
 async function downloadAvailableUpdate(): Promise<{
@@ -2239,6 +2282,7 @@ async function installDownloadedUpdate(): Promise<{
   isQuitting = true;
   updateInstallInFlight = true;
   clearUpdatePollTimer();
+  await stopUpdateReplacement();
   try {
     if (uno2Switch.running) await flushUnsavedDraftsBeforeQuit();
     noteDesktopRestart(STATE_DIR);
@@ -2336,14 +2380,15 @@ function configureAutoUpdater(): void {
   });
   autoUpdater.on("error", (error) => {
     const message = formatErrorMessage(error);
-    if (updateInstallInFlight) {
+    // A replacement that breaks off while a restart waits for it to stop is no install failure.
+    if (updateInstallInFlight && !updateReplacement) {
       updateInstallInFlight = false;
       isQuitting = false;
       setUpdateState(reduceDesktopUpdateStateOnInstallFailure(updateState, message));
       console.error(`[desktop-updater] Updater error: ${message}`);
       return;
     }
-    if (!updateCheckInFlight && !updateDownloadInFlight) {
+    if (!updateCheckInFlight && !updateDownloadInFlight && !isUpdateReady(updateState)) {
       setUpdateState({
         status: "error",
         message,
@@ -2358,8 +2403,9 @@ function configureAutoUpdater(): void {
   autoUpdater.on("download-progress", (progress) => {
     const percent = Math.floor(progress.percent);
     if (
-      shouldBroadcastDownloadProgress(updateState, progress.percent) ||
-      updateState.message !== null
+      !isUpdateReady(updateState) &&
+      (shouldBroadcastDownloadProgress(updateState, progress.percent) ||
+        updateState.message !== null)
     ) {
       setUpdateState(reduceDesktopUpdateStateOnDownloadProgress(updateState, progress.percent));
     }
@@ -2374,6 +2420,7 @@ function configureAutoUpdater(): void {
     console.info(`[desktop-updater] Update downloaded: ${info.version}`);
   });
 
+  void removeReplacementLeftovers(autoUpdater).catch(() => undefined);
   clearUpdatePollTimer();
 
   updateStartupTimer = setTimeout(() => {
@@ -3546,6 +3593,7 @@ function registerIpcHandlers(): void {
     if (rawChannel !== "latest" && rawChannel !== "nightly") {
       throw new Error("Invalid desktop update channel input.");
     }
+    await stopUpdateReplacement();
     if (updateCheckInFlight || updateDownloadInFlight || updateInstallInFlight) {
       throw new Error("Cannot change update tracks while an update action is in progress.");
     }
