@@ -40,6 +40,7 @@ export function KeysChoice(props: {
   const { projects, draft, onChange } = props;
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const lineRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const line = keysLine(draft, projects);
   const shown = open && !props.disabled && line !== null;
@@ -76,6 +77,7 @@ export function KeysChoice(props: {
   );
   return (
     <div
+      ref={lineRef}
       className={cn("flex w-full min-w-0 flex-col gap-2", props.centered && "items-center")}
       data-testid="keys-choice"
     >
@@ -90,9 +92,11 @@ export function KeysChoice(props: {
                   <PopoverTrigger render={action} />
                   <PopoverPopup
                     id={listId}
+                    anchor={lineRef}
                     side="top"
+                    align="start"
                     sideOffset={8}
-                    className="w-md max-w-full rounded-xl [&_[data-slot=popover-viewport]]:p-0"
+                    className="w-(--anchor-width) rounded-xl [&_[data-slot=popover-viewport]]:p-0"
                   >
                     {list}
                   </PopoverPopup>

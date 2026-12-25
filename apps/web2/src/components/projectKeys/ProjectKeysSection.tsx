@@ -155,8 +155,13 @@ export function ProjectKeysSection(props: {
           data-testid="project-keys-new"
         >
           <span className="min-w-0 flex-1 text-foreground">
-            {newKeysLabel(fresh.length)}. {fresh.length === 1 ? "It stays" : "They stay"} on the
-            computer until you decide.
+            {newKeysLabel(fresh.length)}
+            {fresh.length <= 3 ? (
+              <>
+                : <span className="font-mono break-all">{namesOf(fresh).join(", ")}</span>
+              </>
+            ) : null}
+            . {fresh.length === 1 ? "It stays" : "They stay"} on the computer until you decide.
           </span>
           <span className="flex gap-2">
             <Button
