@@ -766,6 +766,26 @@ const SCENARIOS = {
     }),
     messages: messages(now),
   }),
+  /** One bot with a thousand: a hundred at work, forty to look at, the rest over. */
+  thousand: (now) => ({
+    tasks: Array.from({ length: 1_000 }, (_, i) => {
+      const kinds = mainTasks(now);
+      const base =
+        i < 100 ? kinds[1 + (i % 2)] : i < 108 ? kinds[6 + (i % 3)] : kinds[i % 2 ? 0 : 5];
+      const over = i >= 148;
+      return {
+        ...base,
+        id: `k_${i}`,
+        title: `${base.title} ${i + 1}`,
+        wish: `${base.wish} ${i + 1}`,
+        workstream: { id: `project:${i % 6}`, title: `Direction ${(i % 6) + 1}` },
+        created_at: iso(now - (i + 1) * 7 * MIN),
+        updated_at: iso(now - (i + 1) * 5 * MIN),
+        ...(over ? { closed_at: iso(now - i * 4 * MIN) } : {}),
+      };
+    }),
+    messages: messages(now),
+  }),
   long: (now) => ({
     tasks: mainTasks(now).map((item) => ({
       ...item,

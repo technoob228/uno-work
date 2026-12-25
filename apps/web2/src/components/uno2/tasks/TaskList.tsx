@@ -5,19 +5,21 @@
  *
  * @module components/uno2/tasks/TaskList
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { TaskLocation } from "../../../uno2/botReviewPanelStore";
 import { sortSchedulesForTasks } from "../../../uno2/botSchedules.logic";
 import type { TaskAppGroup } from "../../../uno2/taskApp.logic";
-import { needRows, streamSummary, workStreams } from "../../../uno2/taskBoard.logic";
+import { needRows, rowsInSight, streamSummary, workStreams } from "../../../uno2/taskBoard.logic";
 import type { TaskArtifact } from "../../../uno2/taskWork.logic";
 import type { BotTask } from "../../../uno2/types";
 import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "../TaskRows";
+import { TextAction } from "../uno2Layout";
 import type { ScheduleEntry, TaskAppData } from "../useTaskApp";
 import { NeedBlock } from "./NeedBlock";
 
-const DONE_SHOWN = 30;
+/** Finished ones come in steps of this many. */
+const DONE_STEP = 30;
 
 function Heading(props: { readonly children: ReactNode; readonly aside?: string }) {
   return (
@@ -35,6 +37,36 @@ function Heading(props: { readonly children: ReactNode; readonly aside?: string 
 
 const keyOf = (group: TaskAppGroup) => `${group.bot.id}:${group.task.id}`;
 
+/** Under the words of the rows above: the ones that aren't in sight. */
+function MoreRows(props: { readonly hidden: number; readonly onShow: () => void }) {
+  if (props.hidden <= 0) return null;
+  return (
+    <TextAction
+      onClick={props.onShow}
+      data-testid="task-rows-more"
+      className="ms-11.5 self-start py-1.5"
+    >
+      {props.hidden} more
+    </TextAction>
+  );
+}
+
+/** The rows of one direction; a long one shows the first of them. */
+function DirectionRows(props: {
+  readonly rows: readonly TaskAppGroup[];
+  readonly children: (group: TaskAppGroup) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const { rows } = props;
+  const seen = all ? rows : rowsInSight(rows);
+  return (
+    <div className="flex flex-col">
+      <ul className="flex flex-col">{seen.map(props.children)}</ul>
+      <MoreRows hidden={rows.length - seen.length} onShow={() => setAll(true)} />
+    </div>
+  );
+}
+
 export function TaskList(props: {
   readonly data: TaskAppData;
   readonly onOpenTask: (task: TaskLocation) => void;
@@ -50,6 +82,7 @@ export function TaskList(props: {
       rows: stream.groups.filter(({ outcome }) => outcome.state !== "waiting"),
     }))
     .filter(({ rows }) => rows.length > 0);
+  const [doneShown, setDoneShown] = useState(DONE_STEP);
   const scheduled = sortSchedulesForTasks(props.data.schedules ?? []);
   const laterCount = sections.later.length + later.length;
   const lower = scheduled.length > 0 || laterCount > 0 || laterFailed || sections.done.length > 0;
@@ -90,8 +123,8 @@ export function TaskList(props: {
             {title !== null || streams.length > 1 ? (
               <Heading aside={streamSummary(groups)}>{title ?? "Other"}</Heading>
             ) : null}
-            <ul className="flex flex-col">
-              {rows.map((group) => (
+            <DirectionRows rows={rows}>
+              {(group) => (
                 <TaskRow
                   key={keyOf(group)}
                   group={group}
@@ -99,8 +132,8 @@ export function TaskList(props: {
                   onOpen={() => open(group)}
                   onOpenArtifact={props.onOpenArtifact}
                 />
-              ))}
-            </ul>
+              )}
+            </DirectionRows>
           </section>
         ))}
 
@@ -152,7 +185,11 @@ export function TaskList(props: {
             ) : null}
             {sections.done.length > 0 ? (
               <TaskSection title="Done" count={sections.done.length} testId="tasks-done">
-                <ul className="flex flex-col">{quietRows(sections.done.slice(0, DONE_SHOWN))}</ul>
+                <ul className="flex flex-col">{quietRows(sections.done.slice(0, doneShown))}</ul>
+                <MoreRows
+                  hidden={sections.done.length - doneShown}
+                  onShow={() => setDoneShown((shown) => shown + DONE_STEP)}
+                />
               </TaskSection>
             ) : null}
           </div>

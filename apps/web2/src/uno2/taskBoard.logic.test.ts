@@ -10,6 +10,7 @@ import {
   rowLine,
   rowMakers,
   rowModel,
+  rowsInSight,
   sameWords,
   streamSummary,
   workMark,
@@ -209,6 +210,47 @@ describe("workStreams: the work by its directions", () => {
     expect(streamSummary(groups(asks("a", allow("x")), asks("b", allow("x")), task("c")))).toBe(
       "1 working · 2 waiting",
     );
+  });
+});
+
+describe("rowsInSight: a long direction doesn't push the others away", () => {
+  const work = (count: number, done: readonly number[] = []) =>
+    groups(
+      ...Array.from({ length: count }, (_, i) =>
+        task(`w${i}`, {
+          created_at: ago(i),
+          ...(done.includes(i)
+            ? {
+                status: "done",
+                headline: "Ready",
+                deliverables: [{ id: "d", kind: "site", title: "Page", url: "https://a.example/" }],
+              }
+            : {}),
+        }),
+      ),
+    );
+  const ids = (rows: ReturnType<typeof work>) => rows.map((row) => row.task.id);
+
+  it("a short one is seen whole: a row or two is never hidden to save a line", () => {
+    expect(rowsInSight(work(8))).toHaveLength(8);
+    expect(rowsInSight(work(9))).toHaveLength(6);
+  });
+
+  it("shows the newest work in the list's own order", () => {
+    expect(ids(rowsInSight(work(100)))).toEqual(["w0", "w1", "w2", "w3", "w4", "w5"]);
+  });
+
+  it("what there is to look at is in sight, however old, and rows keep their order", () => {
+    const seen = ["w0", "w1", "w2", "w3", "w40", "w99"];
+    expect(ids(rowsInSight(work(100, [3, 40, 99])))).toEqual(seen);
+  });
+
+  it("many results don't hide that work goes on; without any work they take all the room", () => {
+    const results = Array.from({ length: 50 }, (_, i) => i + 40);
+    const seen = ["w0", "w1", "w40", "w41", "w42", "w43"];
+    expect(ids(rowsInSight(work(100, results)))).toEqual(seen);
+    const over = Array.from({ length: 50 }, (_, i) => i);
+    expect(ids(rowsInSight(work(50, over)))).toEqual(["w0", "w1", "w2", "w3", "w4", "w5"]);
   });
 });
 

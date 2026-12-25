@@ -20,7 +20,7 @@ import {
   SquareIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
 import { synthesizeHumanTasks, useHumanTasks } from "../../uno2/humanTasksApi";
@@ -317,13 +317,34 @@ const NOW_SHOWN = 5;
 const DONE_SHOWN = 10;
 const GOING_ON: ReadonlySet<TaskAppGroup["outcome"]["state"]> = new Set(["waiting", "working"]);
 
+/** The first rows of a group, the others one click away. */
+function FirstRows(props: {
+  readonly groups: readonly TaskAppGroup[];
+  readonly children: (groups: readonly TaskAppGroup[]) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const { groups } = props;
+  const hidden = all ? 0 : Math.max(0, groups.length - NOW_SHOWN);
+  return (
+    <>
+      <ul className="-mx-2 flex flex-col">
+        {props.children(hidden > 0 ? groups.slice(0, NOW_SHOWN) : groups)}
+      </ul>
+      {hidden > 0 ? (
+        <TextAction onClick={() => setAll(true)} className="py-1">
+          {hidden} more
+        </TextAction>
+      ) : null}
+    </>
+  );
+}
+
 /** The task list on Home: every bot's. */
 export function HumanTasksList() {
   const navigate = useNavigate();
   const { data: human, bots } = useHumanTasks({});
   const { sections, later, schedules, loading, failed, signInNeeded } = useTaskApp();
   const openArtifact = useOpenArtifact();
-  const [showAll, setShowAll] = useState(false);
 
   const botById = new Map(bots.map((bot) => [bot.id, bot] as const));
   const scheduled = sortSchedulesForTasks(
@@ -335,7 +356,6 @@ export function HumanTasksList() {
   const toLookAt = sections.now.filter(({ outcome }) => !GOING_ON.has(outcome.state));
   const working = sections.now.filter(({ outcome }) => outcome.state === "working");
   const laterCount = sections.later.length + later.length;
-  const hidden = showAll ? 0 : Math.max(0, toLookAt.length - NOW_SHOWN);
 
   const openBot = (botId: string, taskId?: string) =>
     void navigate({
@@ -417,21 +437,14 @@ export function HumanTasksList() {
       {toLookAt.length > 0 ? (
         <div data-testid="home-tasks-group-look">
           <GroupHeading count={toLookAt.length}>To look at</GroupHeading>
-          <ul className="-mx-2 flex flex-col">
-            {current(hidden > 0 ? toLookAt.slice(0, NOW_SHOWN) : toLookAt)}
-          </ul>
-          {hidden > 0 ? (
-            <TextAction onClick={() => setShowAll(true)} className="py-1">
-              {hidden} more
-            </TextAction>
-          ) : null}
+          <FirstRows groups={toLookAt}>{current}</FirstRows>
         </div>
       ) : null}
 
       {working.length > 0 ? (
         <div data-testid="home-tasks-group-in-progress">
           <GroupHeading count={working.length}>Working</GroupHeading>
-          <ul className="-mx-2 flex flex-col">{current(working)}</ul>
+          <FirstRows groups={working}>{current}</FirstRows>
         </div>
       ) : null}
 

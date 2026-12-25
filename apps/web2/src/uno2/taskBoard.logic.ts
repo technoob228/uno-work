@@ -137,6 +137,26 @@ export function streamSummary(groups: readonly TaskAppGroup[]): string {
     .join(" · ");
 }
 
+/** A direction may have a hundred tasks; this many of them are seen at once. */
+const ROWS_SEEN = 6;
+/** Of them, work that goes on: results don't hide that something is being done. */
+const WORK_SEEN = 2;
+
+/**
+ * The rows of a long direction that are seen at once, so it doesn't push the other
+ * directions out of sight: what there is to look at and the newest work, in the
+ * list's own order. A row or two is never hidden to save a line.
+ */
+export function rowsInSight(rows: readonly TaskAppGroup[]): readonly TaskAppGroup[] {
+  if (rows.length <= ROWS_SEEN + 2) return rows;
+  const work = rows.filter(({ outcome }) => outcome.state === "working");
+  const toLookAt = rows
+    .filter((row) => !work.includes(row))
+    .slice(0, ROWS_SEEN - Math.min(WORK_SEEN, work.length));
+  const seen = new Set([...toLookAt, ...work.slice(0, ROWS_SEEN - toLookAt.length)]);
+  return rows.filter((row) => seen.has(row));
+}
+
 // ── One row ─────────────────────────────────────────────────────────────────
 
 /** The dot beside the work: goes on, stands, done, didn't work out. */

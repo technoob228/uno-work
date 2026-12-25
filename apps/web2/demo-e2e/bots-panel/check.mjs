@@ -186,6 +186,29 @@ const checks = {
     await sane(page, "thirty");
   },
 
+  /** One bot with a thousand tasks, a hundred of them at work: every direction is in sight. */
+  async thousand(scene) {
+    const { page } = scene;
+    const started = Date.now();
+    await openPanel(page);
+    await id(page, "tasks-needs-you").waitFor();
+    is(Date.now() - started < 2_000, `opens in ${Date.now() - started} ms`);
+    is((await page.locator('[data-testid^="tasks-stream-"]').count()) === 6, "a direction is lost");
+    is((await id(page, "panel-tasks-count").innerText()) === "1", "eight tasks behind one Allow");
+    const list = id(page, "task-list");
+    const height = await list.evaluate((node) => node.scrollHeight);
+    is(height < 4_500, `the list is ${height} px long`);
+    await picture(page, "thousand");
+    await id(page, "task-rows-more").first().click();
+    is((await list.evaluate((node) => node.scrollHeight)) > height, "nothing more");
+    const box = page.getByTestId("bot-message-input");
+    await box.click();
+    const typed = Date.now();
+    await page.keyboard.type("Make a small poster for the window with the holiday hours");
+    is(Date.now() - typed < 3_000, `57 letters in ${Date.now() - typed} ms`);
+    await sane(page, "thousand");
+  },
+
   async longNames(scene) {
     const { page } = scene;
     for (const [width, name] of [
@@ -573,6 +596,7 @@ const SCENE = {
   neverLoaded: { before: ({ failing }) => (failing.tasks = 500), ready: "loose" },
   anotherAccount: { before: ({ failing }) => (failing.tasks = 403), ready: "loose" },
   thirty: { scenario: "thirty" },
+  thousand: { scenario: "thousand" },
   longNames: { scenario: "long" },
   longNamesOnAPhone: { scenario: "long", width: 390, height: 844, clean: false },
   olderService: { scenario: "old" },

@@ -531,6 +531,23 @@ it("a parallel job is found as a job again, whatever part of it was read last", 
   await expect.element(byId("task-back")).toHaveTextContent("Tasks");
 });
 
+it("a direction with a hundred tasks leaves room for the others", async () => {
+  const at = (minutes: number) => new Date(Date.parse(AT) - minutes * 60_000).toISOString();
+  tasks = [
+    ...Array.from({ length: 100 }, (_, i) =>
+      task(`w${i}`, { created_at: at(i), workstream: { id: "photos", title: "Menu photos" } }),
+    ),
+    { ...PRICES, created_at: at(200) },
+  ];
+  await openPanel();
+  const photos = byId("tasks-stream-photos");
+  await expect.element(photos).toHaveTextContent("100 working");
+  expect(photos.element().querySelectorAll("li")).toHaveLength(6);
+  await expect.element(byId("task-row-prices")).toBeInViewport();
+  await photos.getByText("94 more").click();
+  expect(photos.element().querySelectorAll("li")).toHaveLength(100);
+});
+
 it("a headline is words, whatever marks are in it", async () => {
   const url = "https://shop.example/";
   tasks = [

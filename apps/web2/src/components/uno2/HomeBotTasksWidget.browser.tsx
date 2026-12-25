@@ -117,3 +117,41 @@ it("without an account the list asks to sign in instead of calling it a failure"
   await signIn.click();
   expect(navigate).toHaveBeenCalledWith({ to: "/settings/account" });
 });
+
+it("a bot with a hundred tasks at work doesn't fill Home with them", async () => {
+  vi.mocked(useNavigate).mockReturnValue(vi.fn() as never);
+  vi.mocked(useHumanTasks).mockReturnValue({
+    data: { groups: { needs_you: [], in_progress: [], recurring: [], done_week: [] } },
+    bots,
+  } as never);
+  const tasks = Array.from({ length: 100 }, (_, i) => ({
+    ...failed,
+    id: `w${i}`,
+    title: `Photo ${i}`,
+    status: "running" as const,
+    error: undefined,
+  })) as unknown as BotTask[];
+  const groups = groupTasks(bots, { scout: tasks });
+  vi.mocked(useTaskApp).mockReturnValue({
+    bots,
+    groups,
+    tasksByBot: { scout: tasks },
+    sections: taskSections(groups, { now: Date.now() }),
+    parked: new Set(),
+    later: [],
+    loading: false,
+    failed: false,
+    signInNeeded: false,
+    laterFailed: false,
+  } as never);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <HumanTasksList />
+    </QueryClientProvider>,
+  );
+  const working = page.getByTestId("home-tasks-group-in-progress");
+  await expect.element(working).toHaveTextContent("100");
+  expect(working.element().querySelectorAll("li")).toHaveLength(5);
+  await working.getByText("95 more").click();
+  expect(working.element().querySelectorAll("li")).toHaveLength(100);
+});
