@@ -289,6 +289,39 @@ const films = {
     await pause(2_400);
   },
 
+  /** Five questions in a row: two are seen over the work, the others come when asked for. */
+  async "five-questions"({ page }, { press }) {
+    await openPanel(page, { press });
+    await pause(2_400);
+    const needs = id(page, "tasks-needs-you");
+    await press(needs.getByTestId("task-rows-more"));
+    await pause(1_800);
+    const first = needs.locator("li").first().getByRole("button", { name: "Warm and short" });
+    await press(first);
+    await page.getByText("4 need you").first().waitFor({ timeout: 15_000 });
+    await pause(1_800);
+  },
+
+  /** Two bots: each keeps its own card, words and tabs. */
+  async "two-bots"({ page }, { press, write }) {
+    await openPanel(page, { press });
+    await press(id(page, "task-row-t_prices"));
+    await press(id(page, "task-feedback"));
+    await write("Add the photos of the");
+    await pause(900);
+    await press(page.getByText("Fern", { exact: true }).first());
+    await pause(1_200);
+    await openPanel(page, { press });
+    await pause(1_200);
+    await press(id(page, "need-press").first());
+    await pause(2_200);
+    await press(page.getByText("Scout", { exact: true }).first());
+    await id(page, "task-page").waitFor();
+    await press(id(page, "task-feedback"));
+    await write(" stollen");
+    await pause(1_600);
+  },
+
   /** The shortest way through: the list, a task's card, its report, and back. */
   async "task-and-report"({ page }, { press, glide }) {
     await openPanel(page, { press });
@@ -365,6 +398,10 @@ function savePanelMessages(stand) {
   writeFileSync(join(out, "P10-what-the-bot-gets.json"), `${JSON.stringify(sent, null, 2)}\n`);
 }
 
+const SCENE = {
+  "five-questions": { scenario: "thirty" },
+  "two-bots": { second: { id: "fern", name: "Fern" } },
+};
 const failed = await together(
   Object.fromEntries(
     Object.entries(films)
@@ -372,7 +409,7 @@ const failed = await together(
       .map(([name, act]) => [
         name,
         async () => {
-          const scene = await openScene(browser, { dir, pointer: true });
+          const scene = await openScene(browser, { dir, pointer: true, ...SCENE[name] });
           let seconds = 0;
           try {
             await pause(500);

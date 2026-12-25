@@ -895,7 +895,7 @@ const checks = {
     is(Date.now() - started < 800, `Tasks in ${Date.now() - started} ms`);
     await all.click();
     const items = page.getByRole("menuitem");
-    is((await items.count()) === 9, "a tab isn't in the list");
+    await until(async () => (await items.count()) === 9, "a tab isn't in the list");
     await picture(page, "many-tabs-list");
     await items.nth(6).click();
     const onTop = page.locator('aside [data-preview-tab]:has([aria-selected="true"])');
