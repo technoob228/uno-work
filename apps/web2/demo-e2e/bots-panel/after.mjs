@@ -138,12 +138,16 @@ const scenes = {
     await openPanel(page);
     await id(page, "need-tasks-toggle").click();
   },
+  async "thousand-tasks"(page) {
+    await openPanel(page);
+  },
 };
 
 const optionsOf = (name) => {
   if (name.startsWith("dark")) return { theme: "dark" };
   if (name.startsWith("narrow")) return { width: 1024, height: 768 };
   if (name.startsWith("phone")) return { width: 390, height: 844 };
+  if (name.startsWith("thousand")) return { scenario: "thousand" };
   return name.startsWith("eight") ? { scenario: "eight" } : {};
 };
 const fileOf = (name) => (/^P\d+/.test(name) ? name.replace(/^P\d+/, "$&-after") : name);
