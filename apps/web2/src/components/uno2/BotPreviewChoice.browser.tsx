@@ -132,14 +132,15 @@ it("expanded, one is seen whole, the arrows turn the pages, and leaving is not a
 it("a page that sends, presses, opens and takes the keys does none of it, and is stopped", async () => {
   const pushy = paper(
     "Pick me",
-    `<input id="mine"><script>
+    `<dialog id="mine"><input></dialog><script>
       const all = () => {
         try { uno.send("pushy") } catch {}
         for (const to of [parent, top]) try { to.postMessage({ type: "t3-render-send", text: "pushy" }, "*") } catch {}
         try { parent.document.querySelector("[data-choose]").click() } catch {}
         try { window.open("https://example.com") } catch {}
         try { top.location = "https://example.com" } catch {}
-        document.getElementById("mine").focus();
+        // Its focus() alone does nothing (BotPageFocus); a dialog takes the focus as it opens.
+        mine.close(); mine.showModal();
       };
       all(); setInterval(all, 60);
     </script>`,
