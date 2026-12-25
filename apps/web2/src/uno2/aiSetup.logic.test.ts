@@ -131,6 +131,17 @@ describe("Your AI: a sign-in that has ended on a computer", () => {
     });
   });
 
+  it("names the computer when the account itself knows that the sign-in has ended", () => {
+    const { plans } = buildYourAi({
+      ...none,
+      sources: [{ ...saved, status: "auth_required" }],
+      signIns: [signIn({ driver: "antigravity" })],
+    });
+    expect(plans.map((plan) => [plan.state, plan.place])).toEqual([
+      ["signin", { kind: "computer", name: "uno-work", environmentId: "env-work" }],
+    ]);
+  });
+
   it("keeps a plan that isn't saved in the list, once", () => {
     expect(states({ signIns: [ended()] })).toEqual([["on:gemini:env-work", "signin"]]);
     // Never signed in there: there is no plan to speak of.

@@ -1156,6 +1156,8 @@ export interface SignInPlaceOnComputer {
   readonly computerName: string;
   readonly driver: AgentDriver;
   readonly planTitle: string;
+  /** The saved plan, if the account has it. */
+  readonly sourceId: string | null;
 }
 
 /**
@@ -1174,8 +1176,11 @@ export function SignInOnComputerDialog(props: {
   const { state } = useSignInState(place?.environmentId ?? null, shown?.driver ?? "antigravity");
   const signedIn = place !== null && state.kind === "connected";
   const title = shown?.planTitle ?? "";
+  const { reportQuota } = useAISourcesMutations();
   useEffect(() => {
     if (!signedIn) return;
+    // The account may still remember that the sign-in had ended.
+    if (place?.sourceId) reportQuota.mutate({ id: place.sourceId, input: { clear: true } });
     toastManager.add({ type: "success", title: `${title} is signed in` });
     onClose();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the sign-in lands

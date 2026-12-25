@@ -132,6 +132,7 @@ function signInPlaceOf(plan: YourAiPlan): SignInPlaceOnComputer | null {
     computerName: ownComputerName(plan.place.name),
     driver: "antigravity",
     planTitle: plan.title,
+    sourceId: plan.sourceId,
   };
 }
 

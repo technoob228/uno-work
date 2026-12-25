@@ -631,9 +631,11 @@ export function buildYourAi(input: {
           : state === "resting"
             ? source.cooldown_until
             : (plan?.fullUntil ?? null) || null,
-      place: endedThere
-        ? { kind: "computer", name: host.name, environmentId: hostEnvironmentId }
-        : place,
+      // Signed in anew where it was signed in, so that is the place to name.
+      place:
+        saved === "signin" && host !== null && hostEnvironmentId !== null
+          ? { kind: "computer", name: host.name, environmentId: hostEnvironmentId }
+          : place,
       sourceId: source.id,
       priority: source.priority,
       roomPercent: plan?.roomPercent ?? null,
