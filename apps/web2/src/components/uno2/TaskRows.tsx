@@ -1,7 +1,7 @@
 /**
- * The rows of a task list, the same on Home, in the panel's start page and in
- * Tasks: a short name, what came out of it, where it stands. A click opens the
- * task's page.
+ * The rows of a task list, the same on Home and in a bot's Tasks: whose work it
+ * is, a short name, what goes on or came out of it, and what it made, one press
+ * away. The row itself opens the task's card.
  *
  * @module components/uno2/TaskRows
  */
@@ -19,17 +19,58 @@ import { type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { formatRelativeTime, scheduleSubtitle } from "../../uno2/botSchedules.logic";
-import { plainHumanTaskLine } from "../../uno2/humanTasksApi";
-import { groupLabel, outcomeTone, shortTitle, type TaskAppGroup } from "../../uno2/taskApp.logic";
+import { groupLabel, shortTitle, type TaskAppGroup } from "../../uno2/taskApp.logic";
+import {
+  artifactsOf,
+  makerOf,
+  rowLine,
+  rowMakers,
+  rowModel,
+  workMark,
+} from "../../uno2/taskBoard.logic";
+import type { TaskArtifact } from "../../uno2/taskWork.logic";
+import type { BotTask } from "../../uno2/types";
 import { useBotScheduleMutations } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { FeedbackBox } from "./FeedbackBox";
+import { ArtifactChips } from "./tasks/ArtifactList";
+import { ModelMark, WorkDot } from "./tasks/ModelMark";
 import { BotMonogram, QuietButton, StatusDot, TextAction } from "./uno2Layout";
 import { attempt, type LaterEntry, type ScheduleEntry, useLaterEntryActions } from "./useTaskApp";
 
 const ROW_CLASS =
   "flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60";
+
+/** Whose work it is: the bot's face where there are several bots, else the model's mark. */
+function RowMark(props: { readonly group: TaskAppGroup; readonly hideBot: boolean }) {
+  const { group } = props;
+  const mark = workMark(group);
+  if (props.hideBot) return <ModelMark makers={rowMakers(group)} mark={mark} />;
+  return (
+    <span className="relative inline-flex shrink-0">
+      <BotMonogram name={group.bot.name} bot={group.bot} size="md" />
+      <WorkDot
+        mark={mark}
+        className="absolute -right-0.5 -bottom-0.5 size-2.5 border-2 border-background"
+      />
+    </span>
+  );
+}
+
+/** At the end of the row: who works on it now, or why there is nothing to look at. */
+function rowEnd(group: TaskAppGroup, closed: boolean): string | null {
+  if (closed) return formatRelativeTime(new Date(group.updatedMs).toISOString());
+  switch (group.outcome.state) {
+    case "working":
+      return rowModel(group)?.name ?? null;
+    case "ready":
+    case "answered":
+      return null;
+    default:
+      return groupLabel(group, false);
+  }
+}
 
 export function TaskRow(props: {
   readonly group: TaskAppGroup;
@@ -37,13 +78,16 @@ export function TaskRow(props: {
   /** The only bot around: its picture on every row says nothing. */
   readonly hideBot?: boolean;
   readonly onOpen: () => void;
+  /** Opens a thing the task made; without it the row only names the outcome. */
+  readonly onOpenArtifact?: ((task: BotTask, artifact: TaskArtifact) => void) | undefined;
   /** At the end of the row: its menu. */
   readonly aside?: ReactNode;
-  /** Under the row: the ways to answer a question. */
-  readonly children?: ReactNode;
 }) {
-  const { bot, task, title, outcome, updatedMs } = props.group;
-  const line = plainHumanTaskLine(outcome.text ?? undefined);
+  const { group, closed = false } = props;
+  const { task, title, outcome } = group;
+  const line = closed ? null : rowLine(group);
+  const end = rowEnd(group, closed);
+  const artifacts = !closed && props.onOpenArtifact ? artifactsOf(group) : [];
   return (
     <li className="min-w-0">
       <div className="flex min-w-0 items-start gap-1">
@@ -53,31 +97,43 @@ export function TaskRow(props: {
           data-testid={`task-row-${task.id}`}
           data-state={outcome.state}
           // ui-primitives-ok: a list row
-          className={ROW_CLASS}
+          className={cn(ROW_CLASS, !line && "items-center")}
         >
-          {props.hideBot ? null : <BotMonogram name={bot.name} bot={bot} className="mt-px" />}
+          <RowMark group={group} hideBot={props.hideBot ?? false} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[0.8125rem] leading-snug font-medium text-foreground">
-              {title}
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="min-w-0 flex-1 truncate text-[0.8125rem] leading-snug font-medium text-foreground">
+                {title}
+              </span>
+              {/* The dot says it with its colour. */}
+              <span className="sr-only">{groupLabel(group, closed)}</span>
+              {end ? (
+                <span
+                  className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground"
+                  data-testid="task-row-end"
+                >
+                  {end}
+                </span>
+              ) : null}
             </span>
-            {line && !props.closed ? (
+            {line ? (
               <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
                 {line}
               </span>
             ) : null}
-            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              <StatusDot tone={outcomeTone(outcome)} />
-              <span className="truncate">
-                {groupLabel(props.group, props.closed ?? false)} ·{" "}
-                {formatRelativeTime(new Date(updatedMs).toISOString())}
-              </span>
-            </span>
           </span>
         </button>
         {props.aside}
       </div>
-      {props.children ? (
-        <div className={cn("pe-2 pb-2", props.hideBot ? "ps-2" : "ps-9")}>{props.children}</div>
+      {artifacts.length > 0 ? (
+        // Under the words of the row: past its mark.
+        <div className="-mt-0.5 ps-11.5 pe-2 pb-2.5">
+          <ArtifactChips
+            artifacts={artifacts}
+            onOpen={(artifact) => props.onOpenArtifact?.(makerOf(group, artifact), artifact)}
+            onMore={props.onOpen}
+          />
+        </div>
       ) : null}
     </li>
   );

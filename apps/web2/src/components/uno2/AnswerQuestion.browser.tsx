@@ -54,6 +54,7 @@ const { HumanTasksList } = await import("./HomeBotTasksWidget");
 const { TaskPage } = await import("./TaskPage");
 const { useTaskApp } = await import("./useTaskApp");
 const { uno2QueryKeys } = await import("../../uno2/useUno2Data");
+const { useTasksTabStore } = await import("./tasks/tasksTabStore");
 
 const AT = "2026-12-23T09:00:00Z";
 const BOT = { id: "scout", name: "Scout", emoji: "", role: "", projects: [], engine: "fluid" };
@@ -129,6 +130,8 @@ beforeEach(() => {
   refuse = () => null;
   rejected = 0;
   toasts = [];
+  // Unsent words stay with their task: none are left for the next test.
+  useTasksTabStore.setState({ cards: {}, news: {}, drafts: {} });
   vi.spyOn(toastManager, "add").mockImplementation((toast) => {
     toasts.push([toast.title, toast.description].filter(Boolean).join(": "));
     return "toast";
@@ -435,13 +438,13 @@ it("a task open beside the chat asks what the chat asks", async () => {
       <OpenTask />
     </>,
   );
-  await expect.element(screen.getByTestId("task-outcome")).toHaveTextContent("Send the letter?");
+  await expect.element(screen.getByTestId("task-needs")).toHaveTextContent("Send the letter?");
   await expect.poll(() => queries.isFetching()).toBe(0);
   // Waiting before, waiting now: only the question is another one.
   task = { ...task, ...asks("And to the partners?", "card_2") };
   await queries.invalidateQueries({ queryKey: uno2QueryKeys.botStream("scout") });
   await expect
-    .element(screen.getByTestId("task-outcome"), { timeout: 2500 })
+    .element(screen.getByTestId("task-needs"), { timeout: 2500 })
     .toHaveTextContent("And to the partners?");
 });
 
@@ -472,6 +475,7 @@ describe("the number of a question is never shown", () => {
     const screen = await show(<OpenTask />);
     await expect.element(screen.getByText("Working on send")).toBeVisible();
     await screen.getByTestId("task-details-toggle").click();
+    await screen.getByTestId("task-steps-toggle").click();
     await expect.element(screen.getByText("Resumed: send")).toBeVisible();
     expect(seen()).not.toContain("card_");
   });

@@ -43,6 +43,19 @@ export function draftAfter(draft: AnswerDraft, sent: AnswerSent): AnswerDraft {
   return sent === "refused" ? { ...draft, seen: null } : draft;
 }
 
+/**
+ * The box was free while these words were on their way, and they weren't taken: they are back,
+ * before whatever was written meanwhile.
+ */
+export function draftBack(
+  went: AnswerDraft,
+  now: AnswerDraft,
+  sent: Exclude<AnswerSent, "sent">,
+): AnswerDraft {
+  const text = [went.text.trimEnd(), now.text.trimStart()].filter(Boolean).join("\n");
+  return { text, seen: sent === "refused" ? null : went.seen };
+}
+
 // ── Replies in Needs you ────────────────────────────────────────────────────
 
 /** A waiting question; `closed`: it no longer waits, only the words to it are left. */

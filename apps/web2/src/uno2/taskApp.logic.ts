@@ -8,6 +8,15 @@
  * @module uno2/taskApp.logic
  */
 import { sanitizeHumanTaskText } from "./humanTasksApi";
+import {
+  handedOver,
+  headlineOf,
+  isKnownStatus,
+  needLabel,
+  needOf,
+  type Pause,
+  pauseOf,
+} from "./taskWork.logic";
 import type { BotProfile, BotTask } from "./types";
 
 const DAY_MS = 86_400_000;
@@ -47,6 +56,8 @@ export interface TaskAppGroup {
   readonly attempts: readonly BotTask[];
   /** Parallel parts of one job (a burst), when the row stands for several tasks. */
   readonly parts: readonly BotTask[];
+  /** What it started that the list doesn't show and that can't go on without the person. */
+  readonly helpers?: readonly BotTask[];
   readonly title: string;
   readonly outcome: TaskOutcome;
   readonly updatedMs: number;
@@ -249,14 +260,20 @@ export function taskOutcome(task: BotTask): TaskOutcome {
     text,
     ...proof,
   });
+  const need = needOf(task);
+  if (need) {
+    return outcome("waiting", task.needs_you ? need.text : meaningfulText(task.waiting_question));
+  }
+  const headline = headlineOf(task);
   switch (task.status) {
     case "waiting_user":
+      // Closed while it asked.
       return outcome("waiting", meaningfulText(task.waiting_question));
     case "queued":
     case "running":
-      return outcome("working", workingStep(task));
+      return outcome("working", pauseOf(task)?.text ?? workingStep(task));
     case "failed":
-      return outcome("failed", failureReason(task));
+      return outcome("failed", headline ?? failureReason(task));
     case "done": {
       const own = new Set([task.title, task.wish ?? ""].map(normalized));
       const text = [task.result, task.summary]
@@ -267,14 +284,19 @@ export function taskOutcome(task: BotTask): TaskOutcome {
       if (stoppedEarly) return outcome("failed", text ?? null);
       // Only looking answers a question: a file or an address in the words is a source, not something made.
       const made =
-        task.mode === "micro" || task.only_looked
+        Boolean(handedOver(task)?.length) ||
+        (task.mode === "micro" || task.only_looked
           ? hasProof({ ...proof, links: [] })
-          : hasProof(proof) || FILE_NAME_RE.test(text ?? "");
-      if (made) return outcome("ready", text ?? null);
-      return outcome(text || hasProof(proof) ? "answered" : "no_proof", text ?? null);
+          : hasProof(proof) || FILE_NAME_RE.test(text ?? ""));
+      const words = text ?? headline;
+      if (made) return outcome("ready", words);
+      return outcome(words || hasProof(proof) ? "answered" : "no_proof", words);
     }
     default:
-      return outcome("stopped", null);
+      // A state a newer bot service has: it isn't over, and what it says of itself stands.
+      return isKnownStatus(task.status) || task.closed_at
+        ? outcome("stopped", null)
+        : outcome("working", headline ?? workingStep(task));
   }
 }
 
@@ -311,21 +333,6 @@ export function textStart(text: string, chars: number): string | null {
   const paragraph = start.lastIndexOf("\n\n");
   if (paragraph > chars / 3) return start.slice(0, paragraph);
   return `${start.replace(/\s+\S*$/, "")}…`;
-}
-
-/** What exactly "Accept" accepts, in one line. */
-export function acceptLine(outcome: TaskOutcome): string {
-  const named = (list: readonly string[], one: string) =>
-    list.length === 0 ? null : list.length === 1 ? one : `${one}s`;
-  const parts = [
-    named(outcome.links, "page"),
-    named(outcome.images, "picture"),
-    named(outcome.videos, "video"),
-    named(outcome.files, "file"),
-  ].filter((part) => part !== null);
-  // With nothing stored to open, it is a file the words name.
-  const what = parts.length > 0 ? parts.join(", ").replace(/, ([^,]*)$/, " and $1") : "file";
-  return `You're accepting the ${what} above. The task then moves to Done.`;
 }
 
 /** "Accept" is offered only when there is a result to look at. */
@@ -399,15 +406,63 @@ const OPEN_STATUSES: ReadonlySet<BotTask["status"]> = new Set([
   "queued",
 ]);
 
+/** Work of the bot's own: a task started by another one, or one that reports only what is new. */
+function isHidden(task: BotTask): boolean {
+  return Boolean(task.parent_task_id?.trim() || task.silent);
+}
+
+/** The task the person knows this one by, however deep it was started. */
+function rootOf(task: BotTask, byId: ReadonlyMap<string, BotTask>): BotTask {
+  const passed = new Set([task.id]);
+  let root = task;
+  for (;;) {
+    const above = byId.get(root.parent_task_id?.trim() ?? "");
+    if (!above || passed.has(above.id)) return root;
+    passed.add(above.id);
+    root = above;
+  }
+}
+
+/**
+ * Hidden work can stand on the person too. The row they know it by asks for it; without one
+ * at work it has a row of its own. Unasked, it would stand for ever and nobody would know.
+ */
+function withHelpers(
+  groups: readonly TaskAppGroup[],
+  bot: BotProfile,
+  tasks: readonly BotTask[],
+): readonly TaskAppGroup[] {
+  // Only what the service itself says is needed: an older one asks for its helpers in the chat.
+  const asking = tasks.filter((task) => isHidden(task) && task.needs_you && needOf(task));
+  if (asking.length === 0) return groups;
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const helpers = new Map<TaskAppGroup, BotTask[]>();
+  const alone: TaskAppGroup[] = [];
+  for (const task of asking) {
+    const root = findTaskGroup(groups, bot.id, rootOf(task, byId).id);
+    const atWork = root?.outcome.state === "working" || root?.outcome.state === "waiting";
+    if (root && atWork) helpers.set(root, [...(helpers.get(root) ?? []), task]);
+    else alone.push(singleGroup(bot, task));
+  }
+  return [
+    ...groups.map((group) => {
+      const own = helpers.get(group);
+      return own ? { ...group, helpers: own } : group;
+    }),
+    ...alone,
+  ];
+}
+
 /** One group per wish: repeated attempts and parallel parts fold into one row. */
 export function groupTasks(
   bots: readonly BotProfile[],
   tasksByBot: Readonly<Record<string, readonly BotTask[]>> | undefined,
 ): readonly TaskAppGroup[] {
-  const groups: TaskAppGroup[] = [];
+  const all: TaskAppGroup[] = [];
   for (const bot of bots) {
+    const groups: TaskAppGroup[] = [];
     const tasks = (tasksByBot?.[bot.id] ?? [])
-      .filter((task) => !task.parent_task_id?.trim() && !task.silent)
+      .filter((task) => !isHidden(task))
       .toSorted((a, b) => parseMs(b.created_at) - parseMs(a.created_at));
     const bursts = new Map<string, BotTask[]>();
     const singles: BotTask[] = [];
@@ -480,8 +535,9 @@ export function groupTasks(
         updatedMs: parseMs(task.updated_at),
       });
     }
+    all.push(...withHelpers(groups, bot, tasksByBot?.[bot.id] ?? []));
   }
-  return groups;
+  return all;
 }
 
 const NOW_ORDER: Readonly<Record<TaskOutcomeState, number>> = {
@@ -602,11 +658,25 @@ export function fileLabel(url: string): string {
   return decoded(url.split(/[?#]/, 1)[0]!).split("/").at(-1) || "File";
 }
 
+/** Why it stands until its time. A job in parts stands only when none of them goes on. */
+export function groupPause(group: TaskAppGroup): Pause | null {
+  if (group.outcome.state !== "working") return null;
+  const tasks = group.parts.length > 0 ? group.parts : [group.task];
+  const pauses = tasks
+    .filter((task) => taskOutcome(task).state === "working")
+    .map((task) => pauseOf(task));
+  return pauses.includes(null) ? null : (pauses[0] ?? null);
+}
+
 /** The state of a row or a page, in a few words. */
 export function groupLabel(group: TaskAppGroup, closed: boolean): string {
+  const { task, outcome } = group;
+  const pause = groupPause(group);
+  if (pause) return pause.label;
   const again = tryingAgain(group);
   if (again) return again.fell ? "Trying again" : "Fixing it";
-  return outcomeLabel(group.outcome, closed);
+  const need = outcome.state === "waiting" ? needOf(task) : null;
+  return need ? needLabel(need) : outcomeLabel(outcome, closed);
 }
 
 export function outcomeLabel(outcome: TaskOutcome, closed: boolean): string {
@@ -634,13 +704,56 @@ export function outcomeTone(outcome: TaskOutcome): "ok" | "attention" | "off" {
   return "off";
 }
 
-/** The quiet line in the bot's header: every row of Now is counted. Null when there are none. */
+/** Every task of a row that stands on the person: a parallel job can have several. */
+export function askingTasks(group: TaskAppGroup): readonly BotTask[] {
+  const own = group.parts.length > 0 ? group.parts : [group.task];
+  const asking = own.filter((task) => needOf(task) !== null);
+  // However many of its helpers stand on one thing, for the person it is this one task.
+  const known = new Set(asking.map((task) => needOf(task)?.id));
+  for (const helper of group.helpers ?? []) {
+    const id = needOf(helper)?.id;
+    if (id === undefined || known.has(id)) continue;
+    known.add(id);
+    asking.push(helper);
+  }
+  return asking;
+}
+
+/** The task as the person knows it: a helper's need is one of the task it works for. */
+export function knownAs(group: TaskAppGroup, asking: BotTask): Pick<BotTask, "id" | "title"> {
+  return group.helpers?.includes(asking)
+    ? { id: group.task.id, title: group.title }
+    : { id: asking.id, title: taskTitle(asking) };
+}
+
+/** How many different things the person has to do: one press may set many tasks free. */
+export function needCount(groups: readonly TaskAppGroup[]): number {
+  return new Set(
+    groups.flatMap((group) =>
+      askingTasks(group).map((task) => `${group.bot.id} ${needOf(task)!.id}`),
+    ),
+  ).size;
+}
+
+/**
+ * The quiet line in the bot's header: what goes on, and what waits for the person. A result to
+ * look at is said only when nothing else is asked of them. Null when there is nothing in Now.
+ */
 export function taskPillLabel(now: readonly TaskAppGroup[]): string | null {
-  const working = now.filter((group) => group.outcome.state === "working").length;
-  const forYou = now.length - working;
+  const count = (states: readonly TaskOutcomeState[]) =>
+    now.filter((group) => states.includes(group.outcome.state)).length;
+  const paused = now.filter((group) => groupPause(group) !== null).length;
+  const working = count(["working"]) - paused;
+  const needs = needCount(now);
+  const toLookAt = count(["ready", "failed"]);
   const parts = [
-    working > 0 ? `${working} working` : null,
-    forYou > 0 ? `${forYou} for you` : null,
+    // What stands until its time is no work going on; it is said when nothing else goes on.
+    working > 0 ? `${working} working` : paused > 0 ? `${paused} paused` : null,
+    needs > 0
+      ? `${needs} ${needs === 1 ? "needs" : "need"} you`
+      : toLookAt > 0
+        ? `${toLookAt} to look at`
+        : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
 }

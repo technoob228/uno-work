@@ -35,7 +35,6 @@ import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { useOpenApp } from "../../navigation/useOpenApp";
-import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { ownStorage } from "../../uno2/ownStorage";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import { CHAT_DOCK_INSET_VAR } from "../chat/chatDock.logic";
@@ -44,8 +43,16 @@ import { usePanelFilesStore } from "../files/filesPanelTab";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useSidebar } from "../ui/sidebar";
-import { BotSharedBoardPanel } from "../uno2/BotSharedBoardPanel";
+import { BotTasksTab } from "../uno2/tasks/BotTasksTab";
+import { PANEL_ATTENTION_HANDLERS } from "../uno2/tasks/panelAttention";
+import { PanelNews } from "../uno2/tasks/PanelNews";
+import { TabComposer } from "../uno2/tasks/TabComposer";
+import { TabTaskLink, TaskResultBar, TaskResultTab } from "../uno2/tasks/TaskResultTab";
+import { TasksTabButton } from "../uno2/tasks/TasksTabButton";
+import { isTaskResultTab } from "../uno2/tasks/taskTabs";
+import { useTasksTab } from "../uno2/tasks/useTasksTab";
 import { BotDocNativeBody, BotDocPathBar } from "./BotDocPreview";
+import { BotPanelTabStrip } from "./BotPanelTabStrip";
 import { BrowserViews } from "./BrowserPane";
 import { CodeFileView } from "./CodeFileView";
 import { ComputerFileLocator } from "./ComputerFileLocator";
@@ -115,16 +122,16 @@ const SCOPE_ICON: Record<PreviewTabScope, typeof FolderIcon | null> = {
 const PREVIEW_WIDTH_STORAGE_KEY = "preview_pane_width";
 const DEFAULT_PREVIEW_WIDTH = 24 * 16;
 const MIN_PREVIEW_WIDTH = 22 * 16;
+/** A bot's tasks and reports are read here: a wide screen gives them more room. */
+const MAX_BOT_DEFAULT_WIDTH = 30 * 16;
 
-function readStoredWidth(): number {
-  if (typeof window === "undefined") return DEFAULT_PREVIEW_WIDTH;
+/** The width the person dragged the panel to; null: they never did. */
+function readStoredWidth(): number | null {
   try {
-    const raw = ownStorage()?.getItem(PREVIEW_WIDTH_STORAGE_KEY) ?? null;
-    if (!raw) return DEFAULT_PREVIEW_WIDTH;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) ? parsed : DEFAULT_PREVIEW_WIDTH;
+    const parsed = Number(ownStorage()?.getItem(PREVIEW_WIDTH_STORAGE_KEY) || Number.NaN);
+    return Number.isFinite(parsed) ? parsed : null;
   } catch {
-    return DEFAULT_PREVIEW_WIDTH;
+    return null;
   }
 }
 
@@ -230,6 +237,10 @@ function Body({ file, isActive }: { readonly file: PreviewFile; readonly isActiv
   }
   if (file.kind === "tasks") {
     return <TasksTabBody file={file} />;
+  }
+  // A task's report, a file the bot service keeps.
+  if (isTaskResultTab(file)) {
+    return <TaskResultTab tab={file} shown={isActive} />;
   }
   if (isFilesTab(file)) {
     return (
@@ -427,11 +438,13 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     setWidth: setViewWidth,
     openFile,
     openFileForTarget,
+    setTabScope,
   } = usePreviewPaneActions();
 
   const open = usePreviewPaneSelector((s) => s.open);
   const previewLayoutMode = usePreviewPaneSelector((s) => s.previewLayoutMode);
   const files = usePreviewPaneSelector((s) => s.files);
+  const tabScopeById = usePreviewPaneSelector((s) => s.tabScopeById);
   const activeFileId = usePreviewPaneSelector((s) => s.activeFileId);
   const currentChatEnvironmentId = usePreviewPaneSelector((s) => s.currentChatEnvironmentId);
   const currentChatThreadId = usePreviewPaneSelector((s) => s.currentChatThreadId);
@@ -449,10 +462,6 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const botCornerClaimed = usePanelCornerSlotStore((state) => state.claimed);
   const setCornerSlotNode = usePanelCornerSlotStore((state) => state.setNode);
-  const reviewOpen = useBotReviewPanelStore((state) => state.open);
-  const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
-  const closeReview = useBotReviewPanelStore((state) => state.closeReview);
-  const isBotThread = currentChatThreadId?.startsWith("bot:") === true;
 
   const handleCornerSlotRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -461,34 +470,39 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     [setCornerSlotNode],
   );
 
-  const prevPaneOpenRef = useRef(open);
-  useEffect(() => {
-    const wasOpen = prevPaneOpenRef.current;
-    prevPaneOpenRef.current = open;
-    if ((!isBotThread || (wasOpen && !open)) && reviewOpen) {
-      closeReview();
-    }
-  }, [closeReview, isBotThread, open, reviewOpen]);
-
   const panels = usePluginPanels();
   const [launcherRequested, setLauncherRequested] = useState(false);
   const [launcherFocusPending, setLauncherFocusPending] = useState(false);
+  // In a bot's panel Tasks is always the first tab, and what is open when nothing else is.
+  const tasksTab = useTasksTab({
+    open: launcherRequested,
+    close: () => setLauncherRequested(false),
+  });
+  const isBotThread = tasksTab.botId !== null;
 
   const openedRef = useRef({ open, threadId: currentChatThreadId });
   useEffect(() => {
     const previous = openedRef.current;
     openedRef.current = { open, threadId: currentChatThreadId };
-    if (open && !previous.open && previous.threadId === currentChatThreadId && files.length === 0) {
+    if (
+      open &&
+      !previous.open &&
+      previous.threadId === currentChatThreadId &&
+      files.length === 0 &&
+      !isBotThread
+    ) {
       setLauncherFocusPending(true);
     }
-  }, [open, currentChatThreadId, files.length]);
+  }, [open, currentChatThreadId, files.length, isBotThread]);
 
+  // The bot may put a tab beside what is on top: that is no reason to close the menu.
+  const tabCount = isBotThread ? null : files.length;
   useEffect(() => {
     setLauncherRequested(false);
     setLauncherFocusPending(false);
-  }, [activeFileId, files.length, currentChatThreadId]);
+  }, [activeFileId, tabCount, currentChatThreadId]);
 
-  // Flush dirty buffers whenever the panel becomes suppressed, review opens, or launcher opens.
+  // Flush dirty buffers whenever the panel becomes suppressed, Tasks or the launcher opens.
   const prevSuppressedRef = useRef(suppressed);
   useEffect(() => {
     if (!prevSuppressedRef.current && suppressed) {
@@ -497,13 +511,14 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     prevSuppressedRef.current = suppressed;
   }, [suppressed]);
 
+  const tasksOnTop = isBotThread && tasksTab.tab === null;
   useEffect(() => {
-    if (reviewOpen || launcherRequested) {
+    if (tasksOnTop || launcherRequested) {
       void flushAllDocumentBuffers({
-        reason: reviewOpen ? "open-bot-review" : "open-panel-launcher",
+        reason: launcherRequested ? "open-panel-launcher" : "open-bot-review",
       });
     }
-  }, [launcherRequested, reviewOpen]);
+  }, [launcherRequested, tasksOnTop]);
 
   useEffect(() => {
     const strip = tabStripRef.current;
@@ -518,8 +533,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const { open: sidebarOpen, openMobile, isMobile, toggleSidebar } = useSidebar();
   const sidebarVisible = isMobile ? openMobile : sidebarOpen;
   const maxWidthRatio = sidebarVisible ? 0.6 : 0.8;
-  const [defaultWidth, setDefaultWidth] = useState<number>(() => readStoredWidth());
-  const committedWidth = viewWidth ?? defaultWidth;
+  const [draggedWidth, setDraggedWidth] = useState(readStoredWidth);
   const [maxWidth, setMaxWidth] = useState<number>(() =>
     typeof window !== "undefined"
       ? Math.max(MIN_PREVIEW_WIDTH, window.innerWidth * maxWidthRatio)
@@ -538,13 +552,18 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     return () => window.removeEventListener("resize", updateMaxWidth);
   }, [maxWidthRatio]);
 
+  const roomyWidth = Math.min(MAX_BOT_DEFAULT_WIDTH, (maxWidth / maxWidthRatio) * 0.32);
+  const defaultWidth = isBotThread
+    ? Math.max(DEFAULT_PREVIEW_WIDTH, Math.round(roomyWidth))
+    : DEFAULT_PREVIEW_WIDTH;
+  const committedWidth = viewWidth ?? draggedWidth ?? defaultWidth;
   const clampedWidth = Math.min(maxWidth, Math.max(MIN_PREVIEW_WIDTH, committedWidth));
 
   const persistWidth = useCallback(
     (next: number) => {
       const rounded = Math.round(next);
       setViewWidth(rounded);
-      setDefaultWidth(rounded);
+      setDraggedWidth(rounded);
       if (typeof window === "undefined") return;
       try {
         ownStorage()?.setItem(PREVIEW_WIDTH_STORAGE_KEY, String(rounded));
@@ -607,11 +626,10 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const focusLeft = sidebarVisible ? "var(--sidebar-width)" : "0px";
 
   const paneVisible = !suppressed && open && (files.length > 0 || currentChatThreadId !== null);
-  const showBotReview = paneVisible && isBotThread && reviewOpen;
-  const showLauncher = !showBotReview && paneVisible && (files.length === 0 || launcherRequested);
-
-  const underlyingTab = files.find((f) => f.id === activeFileId) ?? files[0];
-  const active = showBotReview || showLauncher ? undefined : underlyingTab;
+  const showTasks = paneVisible && tasksOnTop && !launcherRequested;
+  const showLauncher =
+    paneVisible && (launcherRequested || (files.length === 0 && !isBotThread));
+  const active = showLauncher ? undefined : files.find((f) => f.id === tasksTab.tab);
 
   // ── LRU Keep-Alive Pool (up to 8 non-browser tabs across chats/scopes for <10ms switches) ──
   const liveTabsMap = useMemo(
@@ -643,12 +661,6 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     }
     return list;
   }, [active, keepAliveIds, liveTabsMap, paneVisible]);
-
-  const handleCloseReview = useCallback(() => {
-    const shouldClosePane = openedPaneWithReview;
-    closeReview();
-    if (shouldClosePane) setOpen(false);
-  }, [closeReview, openedPaneWithReview, setOpen]);
 
   const navigate = useNavigate();
   const routerPathname = useLocation({ select: (location) => location.pathname });
@@ -750,6 +762,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     <aside
       ref={asideRef}
       aria-hidden={!paneVisible}
+      {...PANEL_ATTENTION_HANDLERS}
       className={cn(
         "flex flex-col overflow-hidden border-l border-border bg-background",
         paneVisible &&
@@ -819,6 +832,13 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             <PanelLeftOpenIcon />
           </Button>
         ) : null}
+        {tasksTab.botId !== null && paneVisible ? (
+          <TasksTabButton
+            botId={tasksTab.botId}
+            active={showTasks}
+            onPress={tasksTab.press}
+          />
+        ) : null}
         <div
           ref={tabStripRef}
           className={cn(
@@ -827,7 +847,28 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             isFocusMode && !sidebarVisible && "pl-0 fullscreen:pl-2",
           )}
         >
-          {tabGroupsOn ? (
+          {isBotThread ? (
+            <BotPanelTabStrip
+              files={files}
+              activeId={active?.id ?? null}
+              kindIcon={KIND_ICON}
+              kindLabel={KIND_LABEL}
+              onSelect={(id) => {
+                setLauncherRequested(false);
+                setActiveFile(id);
+              }}
+              onMenu={(file, position) =>
+                void showTabScopeMenu({
+                  file,
+                  scope: tabScopeById[file.id] ?? "chat",
+                  movable: !isTasksTab(file),
+                  position,
+                  setTabScope,
+                  closeFile,
+                })
+              }
+            />
+          ) : tabGroupsOn ? (
             <PanelTabStrip
               files={files}
               activeId={active?.id ?? null}
@@ -835,7 +876,6 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               kindIcon={KIND_ICON}
               kindLabel={KIND_LABEL}
               onSelect={(id) => {
-                if (reviewOpen) closeReview();
                 setLauncherRequested(false);
                 setActiveFile(id);
               }}
@@ -845,13 +885,12 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               files={files}
               activeId={active?.id ?? null}
               onSelect={(id) => {
-                if (reviewOpen) closeReview();
                 setLauncherRequested(false);
                 setActiveFile(id);
               }}
             />
           )}
-          {launcherRequested && files.length > 0 ? (
+          {launcherRequested && (files.length > 0 || isBotThread) ? (
             <span className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-accent px-2 text-xs text-accent-foreground">
               <PlusIcon className="size-3.5 shrink-0" />
               New tab
@@ -865,11 +904,10 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               </button>
             </span>
           ) : null}
-          {files.length > 0 ? (
+          {files.length > 0 || isBotThread ? (
             <button
               type="button"
               onClick={() => {
-                if (reviewOpen) closeReview();
                 setLauncherRequested(true);
                 setLauncherFocusPending(true);
               }}
@@ -1039,7 +1077,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       !isFilesTab(active) &&
       !active.cloudFile ? (
         isBotDocTab(active) ? (
-          <BotDocPathBar file={active} />
+          <BotDocPathBar file={active} leading={<TabTaskLink tab={active} short />} />
+        ) : isTaskResultTab(active) ? (
+          <TaskResultBar tab={active} />
         ) : (
           <PathBar file={active} onOpenAt={handleOpenAt} />
         )
@@ -1049,8 +1089,22 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
         data-preview-pane-body="true"
         style={isFocusMode ? { paddingBottom: `var(${CHAT_DOCK_INSET_VAR}, 0px)` } : undefined}
       >
-        {showBotReview ? (
-          <BotSharedBoardPanel returnLabel={underlyingTab?.name} onClose={handleCloseReview} />
+        {tasksTab.botId !== null && paneVisible ? (
+          <div
+            // Kept under the other tabs: the list and the card are found where they were left.
+            className={cn("flex h-full min-h-0 flex-col bg-background", !showTasks && "hidden")}
+            aria-hidden={!showTasks}
+            data-testid="bot-tasks-tab"
+          >
+            <BotTasksTab
+              key={tasksTab.botId}
+              botId={tasksTab.botId}
+              card={tasksTab.card}
+              shown={showTasks}
+              composer={!isFocusMode}
+              onOpenChat={sheet ? () => setOpen(false) : undefined}
+            />
+          </div>
         ) : null}
         {showLauncher ? (
           <PanelLauncher
@@ -1063,13 +1117,13 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               else setLauncherRequested(false);
             }}
             onDismiss={() => {
-              if (files.length === 0) setOpen(false);
+              if (files.length === 0 && !isBotThread) setOpen(false);
               else setLauncherRequested(false);
             }}
           />
         ) : null}
         {mountedPoolTabs.map((tab) => {
-          const isCurrent = paneVisible && !showBotReview && !showLauncher && active?.id === tab.id;
+          const isCurrent = paneVisible && !showLauncher && active?.id === tab.id;
           return (
             <div
               key={tab.id}
@@ -1087,6 +1141,18 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
         })}
         <BrowserViews activeId={active?.id ?? null} />
       </div>
+      {tasksTab.botId !== null && paneVisible && !showTasks ? (
+        <div
+          className="relative shrink-0"
+          // In full screen the chat is folded over the lower edge, with a box of its own.
+          style={isFocusMode ? { bottom: `var(${CHAT_DOCK_INSET_VAR}, 0px)` } : undefined}
+        >
+          <PanelNews botId={tasksTab.botId} />
+          {active && !isFocusMode ? (
+            <TabComposer key={active.id} botId={tasksTab.botId} tab={active} />
+          ) : null}
+        </div>
+      ) : null}
     </aside>
   );
 }

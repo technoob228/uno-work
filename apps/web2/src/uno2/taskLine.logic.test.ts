@@ -35,6 +35,26 @@ describe("describeTaskLine", () => {
     expect(describeTaskLine([], [])).toBeNull();
   });
 
+  it("counts things to do, not the tasks that stand on them, as the list does", () => {
+    const need = (id: string) => ({
+      needs_you: { id, kind: "access" as const, text: "Allow", since: "2026-12-22T09:00:00Z" },
+    });
+    const wait = (id: string, on: string) => task(id, "waiting_user", need(on));
+    const text = (...tasks: BotTask[]) => describeTaskLine(rows(...tasks), [])?.text;
+    expect(text(wait("a", "one"), wait("b", "one"), wait("c", "one"))).toBe("1 thing needs you");
+    expect(text(wait("a", "one"), wait("b", "one"), wait("c", "two"))).toBe("2 things need you");
+    expect(text(wait("a", "one"), wait("b", "two"))).toBe("2 tasks need your answer");
+  });
+
+  it("doesn't call what waits its time work", () => {
+    const limit = (id: string) =>
+      task(id, "queued", { waiting: { reason: "limit", text: "Goes on at 18:00" } });
+    const text = (...tasks: BotTask[]) => describeTaskLine(rows(...tasks), [])?.text;
+    expect(text(limit("Letter"), task("Build", "running"))).toBe("Working on: Build");
+    expect(text(limit("Letter"))).toBe("Waits for the limit: Letter");
+    expect(text(limit("Letter"), limit("Menu"))).toBe("2 tasks are paused");
+  });
+
   it("tells another go after a fall from the first one", () => {
     const second_try = { error: "HTTP 502", at: "2026-12-22T09:30:00Z" };
     expect(describeTaskLine(rows(task("Build", "running", { second_try })), [])).toEqual({
