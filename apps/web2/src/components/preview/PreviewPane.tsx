@@ -20,6 +20,7 @@ import {
   ChevronDownIcon,
   ExpandIcon,
   FolderIcon,
+  ListChecksIcon,
   Loader2Icon,
   Maximize2Icon,
   Minimize2Icon,
@@ -30,22 +31,37 @@ import {
 } from "lucide-react";
 import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { flushAllDocumentBuffers } from "../../documentBuffer/documentBufferStore";
+import { DEMO } from "../../demo/demoFlag";
+import {
+  flushAllDocumentBuffers,
+  getLiveDocumentContent,
+} from "../../documentBuffer/documentBufferStore";
+import { botDocId } from "../../documentBuffer/draftJournal";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { useOpenApp } from "../../navigation/useOpenApp";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
+import { parseTaskReportTabId, useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
 import { ownStorage } from "../../uno2/ownStorage";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
+import type { BotActivePanelContext } from "../../uno2/types";
+import { useFluidBots } from "../../uno2/useUno2Data";
+import { summarizeWorkCounts } from "../../uno2/taskApp.logic";
 import { CHAT_DOCK_INSET_VAR } from "../chat/chatDock.logic";
 import { previewFileHasCodeEditor } from "../codeEditor/codeEditorPolicy";
 import { usePanelFilesStore } from "../files/filesPanelTab";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useSidebar } from "../ui/sidebar";
-import { BotSharedBoardPanel } from "../uno2/BotSharedBoardPanel";
+import { buildActivePanelContext } from "../uno2/botPanelContext";
+import { BotWorkPanelTasks } from "../uno2/BotWorkPanelTasks";
+import { DeliverablesShelfPanel } from "../uno2/DeliverablesShelfPanel";
+import { PanelComposer } from "../uno2/PanelComposer";
+import { TaskReportTabView } from "../uno2/TaskReportTabView";
+import { tasksOfBot, useTaskApp } from "../uno2/useTaskApp";
 import { BotDocNativeBody, BotDocPathBar } from "./BotDocPreview";
+import { BotPanelTabStrip } from "./BotPanelTabStrip";
 import { BrowserViews } from "./BrowserPane";
 import { CodeFileView } from "./CodeFileView";
 import { ComputerFileLocator } from "./ComputerFileLocator";
@@ -113,7 +129,7 @@ const SCOPE_ICON: Record<PreviewTabScope, typeof FolderIcon | null> = {
 };
 
 const PREVIEW_WIDTH_STORAGE_KEY = "preview_pane_width";
-const DEFAULT_PREVIEW_WIDTH = 24 * 16;
+const DEFAULT_PREVIEW_WIDTH = 32 * 16;
 const MIN_PREVIEW_WIDTH = 22 * 16;
 
 function readStoredWidth(): number {
@@ -212,6 +228,9 @@ function Body({ file, isActive }: { readonly file: PreviewFile; readonly isActiv
   const sourceViewFileIds = usePreviewPaneSelector((s) => s.sourceViewFileIds);
   const effectiveEnvironmentId = file.environmentId ?? currentChatEnvironmentId ?? undefined;
 
+  if (parseTaskReportTabId(file.id)) {
+    return <TaskReportTabView file={file} />;
+  }
   if (file.kind === "plugin-panel") {
     return <PluginPanelBody file={file} />;
   }
@@ -450,9 +469,64 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const botCornerClaimed = usePanelCornerSlotStore((state) => state.claimed);
   const setCornerSlotNode = usePanelCornerSlotStore((state) => state.setNode);
   const reviewOpen = useBotReviewPanelStore((state) => state.open);
-  const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const closeReview = useBotReviewPanelStore((state) => state.closeReview);
+  const showReviewTask = useBotReviewPanelStore((state) => state.showTask);
   const isBotThread = currentChatThreadId?.startsWith("bot:") === true;
+  const activeBotId = isBotThread ? currentChatThreadId!.slice(4) : null;
+  const botPanelView = useBotWorkPanelStore((s) =>
+    activeBotId ? (s.viewByBot[activeBotId] ?? "tasks") : "tab",
+  );
+  const setBotPanelView = useBotWorkPanelStore((s) => s.setView);
+  const setSelectedTask = useBotWorkPanelStore((s) => s.setSelectedTask);
+  const reviewTask = useBotReviewPanelStore((state) => state.task);
+  const reviewTab = useBotReviewPanelStore((state) => state.tab);
+  const setReviewTab = useBotReviewPanelStore((state) => state.setTab);
+  const proactivity = useFeatureFlag("proactivity");
+  const pendingNotice = useBotWorkPanelStore((s) =>
+    activeBotId ? (s.pendingNoticeByBot[activeBotId] ?? null) : null,
+  );
+  const setPendingNotice = useBotWorkPanelStore((s) => s.setPendingNotice);
+  const tabTaskLinks = useBotWorkPanelStore((s) => s.tabTaskLinkById);
+  const botsQuery = useFluidBots({ enabled: isBotThread });
+  const activeBotProfile = useMemo(
+    () => (activeBotId ? (botsQuery.data?.find((b) => b.id === activeBotId) ?? null) : null),
+    [activeBotId, botsQuery.data],
+  );
+  const taskAppData = useTaskApp(isBotThread);
+  const botTasksBadge = useMemo(() => {
+    if (!activeBotId) return { working: 0, needsYou: 0 };
+    const own = tasksOfBot(taskAppData, activeBotId);
+    return summarizeWorkCounts(own.groups);
+  }, [activeBotId, taskAppData]);
+
+  // Sample data only: puts up as many tabs as a screenshot needs.
+  useEffect(() => {
+    if (!DEMO || !isBotThread || !activeBotId || typeof window === "undefined") return;
+    const host = window as unknown as {
+      __openDemoTabs?: (titles: readonly string[]) => void;
+    };
+    host.__openDemoTabs = (titles) => {
+      const target = { projectKey: `bot:${activeBotId}`, threadId: `bot:${activeBotId}` };
+      for (const existing of files) closeFile(existing.id);
+      titles.forEach((title, idx) => {
+        openFileForTarget(
+          target,
+          "chat",
+          {
+            id: `taskreport:${activeBotId}:demo_tab_${idx}`,
+            name: title,
+            kind: "md",
+            content: `# ${title}\n\nSummary section for tab ${idx + 1}.`,
+          },
+          "person",
+        );
+      });
+      if (titles.length > 0) setBotPanelView(activeBotId, "tab");
+    };
+    return () => {
+      delete host.__openDemoTabs;
+    };
+  }, [activeBotId, closeFile, files, isBotThread, openFileForTarget, setBotPanelView]);
 
   const handleCornerSlotRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -469,6 +543,27 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       closeReview();
     }
   }, [closeReview, isBotThread, open, reviewOpen]);
+
+  // Tasks asked for in one bot's window say nothing about the next one: it keeps its own view.
+  const prevBotRef = useRef(activeBotId);
+  useEffect(() => {
+    const before = prevBotRef.current;
+    prevBotRef.current = activeBotId;
+    if (before && activeBotId && before !== activeBotId && reviewTask?.botId !== activeBotId) {
+      closeReview();
+    }
+  }, [activeBotId, closeReview, reviewTask]);
+
+  // Clicking the header pill or a task link sets `reviewOpen`: switch the pinned Tasks tab active.
+  useEffect(() => {
+    if (isBotThread && activeBotId && reviewOpen && useBotReviewPanelStore.getState().open) {
+      if (reviewTask && reviewTask.botId === activeBotId) {
+        setSelectedTask(activeBotId, reviewTask);
+      }
+      setBotPanelView(activeBotId, "tasks");
+      setLauncherRequested(false);
+    }
+  }, [activeBotId, isBotThread, reviewOpen, reviewTask, setBotPanelView, setSelectedTask]);
 
   const panels = usePluginPanels();
   const [launcherRequested, setLauncherRequested] = useState(false);
@@ -606,12 +701,43 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const isFocusMode = !sheet && previewLayoutMode === "focus";
   const focusLeft = sidebarVisible ? "var(--sidebar-width)" : "0px";
 
+  // If a bot user closed the last sibling tab, return gracefully to the pinned Tasks tab.
+  useEffect(() => {
+    if (isBotThread && activeBotId && botPanelView === "tab" && files.length === 0) {
+      setBotPanelView(activeBotId, "tasks");
+    }
+  }, [activeBotId, botPanelView, files.length, isBotThread, setBotPanelView]);
+
   const paneVisible = !suppressed && open && (files.length > 0 || currentChatThreadId !== null);
-  const showBotReview = paneVisible && isBotThread && reviewOpen;
-  const showLauncher = !showBotReview && paneVisible && (files.length === 0 || launcherRequested);
+  const showBotTasks =
+    paneVisible &&
+    isBotThread &&
+    !launcherRequested &&
+    (reviewOpen || botPanelView === "tasks" || files.length === 0);
+  // Behind its flag, the shelf of finished things opens over Tasks.
+  const showShelf = showBotTasks && reviewOpen && proactivity && reviewTab === "deliverables";
+  const showLauncher =
+    !showBotTasks &&
+    paneVisible &&
+    (launcherRequested || (!isBotThread && files.length === 0));
 
   const underlyingTab = files.find((f) => f.id === activeFileId) ?? files[0];
-  const active = showBotReview || showLauncher ? undefined : underlyingTab;
+  const active = showBotTasks || showLauncher ? undefined : underlyingTab;
+
+  /** What the box under a tab writes about; `live`: with the edits not saved yet. */
+  const tabContext = (tab: PreviewFile, live: boolean): BotActivePanelContext | null => {
+    const reportRef = parseTaskReportTabId(tab.id);
+    if (reportRef) {
+      return { source: "task", task_id: reportRef.taskId, title: tab.name, kind: "report" };
+    }
+    const written =
+      live && tab.botDoc
+        ? getLiveDocumentContent(botDocId(tab.botDoc.botId, tab.botDoc.docId))
+        : null;
+    const base = buildActivePanelContext(written === null ? tab : { ...tab, content: written });
+    const linked = tabTaskLinks[tab.id];
+    return base && linked ? { ...base, task_id: linked.taskId } : base;
+  };
 
   // ── LRU Keep-Alive Pool (up to 8 non-browser tabs across chats/scopes for <10ms switches) ──
   const liveTabsMap = useMemo(
@@ -643,12 +769,6 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     }
     return list;
   }, [active, keepAliveIds, liveTabsMap, paneVisible]);
-
-  const handleCloseReview = useCallback(() => {
-    const shouldClosePane = openedPaneWithReview;
-    closeReview();
-    if (shouldClosePane) setOpen(false);
-  }, [closeReview, openedPaneWithReview, setOpen]);
 
   const navigate = useNavigate();
   const routerPathname = useLocation({ select: (location) => location.pathname });
@@ -827,7 +947,77 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             isFocusMode && !sidebarVisible && "pl-0 fullscreen:pl-2",
           )}
         >
-          {tabGroupsOn ? (
+          {isBotThread && activeBotId ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showBotTasks}
+              data-testid="panel-tab-tasks-default"
+              onClick={() => {
+                setLauncherRequested(false);
+                if (showBotTasks) {
+                  setSelectedTask(activeBotId, null);
+                  showReviewTask(null);
+                } else {
+                  setBotPanelView(activeBotId, "tasks");
+                }
+              }}
+              className={cn(
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
+                showBotTasks
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+              )}
+              title={
+                botTasksBadge.working > 0 || botTasksBadge.needsYou > 0
+                  ? [
+                      botTasksBadge.working > 0 ? `${botTasksBadge.working} working` : null,
+                      botTasksBadge.needsYou > 0 ? `${botTasksBadge.needsYou} for you` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "Tasks, workstreams, and deliverables"
+              }
+            >
+              <ListChecksIcon className="size-3.5 shrink-0" />
+              <span>Tasks</span>
+              {botTasksBadge.working > 0 ? (
+                <span
+                  data-testid="panel-tab-tasks-working"
+                  className="inline-flex items-center gap-1 text-2xs tabular-nums text-muted-foreground"
+                >
+                  <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
+                  {botTasksBadge.working}
+                </span>
+              ) : null}
+              {botTasksBadge.needsYou > 0 ? (
+                <span
+                  data-testid="panel-tab-tasks-needs-you"
+                  className="inline-flex items-center gap-1 text-2xs tabular-nums text-amber-600 dark:text-amber-400"
+                >
+                  <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
+                  {botTasksBadge.needsYou}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+          {isBotThread && files.length > 0 ? (
+            <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+          ) : null}
+          {isBotThread ? (
+            <BotPanelTabStrip
+              files={files}
+              activeId={active?.id ?? null}
+              kindIcon={KIND_ICON}
+              kindLabel={KIND_LABEL}
+              onSelect={(id) => {
+                if (reviewOpen) closeReview();
+                setLauncherRequested(false);
+                if (activeBotId) setBotPanelView(activeBotId, "tab");
+                setActiveFile(id);
+              }}
+            />
+          ) : tabGroupsOn ? (
             <PanelTabStrip
               files={files}
               activeId={active?.id ?? null}
@@ -837,6 +1027,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               onSelect={(id) => {
                 if (reviewOpen) closeReview();
                 setLauncherRequested(false);
+                if (activeBotId) setBotPanelView(activeBotId, "tab");
                 setActiveFile(id);
               }}
             />
@@ -847,11 +1038,12 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               onSelect={(id) => {
                 if (reviewOpen) closeReview();
                 setLauncherRequested(false);
+                if (activeBotId) setBotPanelView(activeBotId, "tab");
                 setActiveFile(id);
               }}
             />
           )}
-          {launcherRequested && files.length > 0 ? (
+          {launcherRequested && (files.length > 0 || isBotThread) ? (
             <span className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-accent px-2 text-xs text-accent-foreground">
               <PlusIcon className="size-3.5 shrink-0" />
               New tab
@@ -865,7 +1057,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               </button>
             </span>
           ) : null}
-          {files.length > 0 ? (
+          {files.length > 0 || isBotThread ? (
             <button
               type="button"
               onClick={() => {
@@ -874,7 +1066,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
                 setLauncherFocusPending(true);
               }}
               aria-label="Open in the panel"
-              title="Open in the panel: browser, files, terminal, apps…"
+              title="Open in the panel: browser, files, apps, docs…"
               data-testid="panel-launcher-open"
               className="sticky right-0 z-10 inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-card text-muted-foreground before:pointer-events-none before:absolute before:inset-0 before:bg-accent before:opacity-0 hover:text-foreground hover:before:opacity-100 sm:size-6"
             >
@@ -1031,6 +1223,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       </header>
       {paneVisible &&
       active &&
+      !parseTaskReportTabId(active.id) &&
       !isBrowserTab(active) &&
       !isPluginPanelTab(active) &&
       !isAppTab(active) &&
@@ -1044,48 +1237,111 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           <PathBar file={active} onOpenAt={handleOpenAt} />
         )
       ) : null}
+      {paneVisible && isBotThread && activeBotId && pendingNotice ? (
+        <div
+          data-testid="panel-agent-open-notice"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-1.5 text-xs"
+        >
+          <span className="min-w-0 truncate text-muted-foreground">
+            {activeBotProfile?.name ?? "Bot"} has{" "}
+            <span className="font-medium text-foreground">{pendingNotice.title}</span> ready
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="panel-agent-notice-open"
+              onClick={() => {
+                if (pendingNotice.kind === "task" && pendingNotice.taskId) {
+                  showReviewTask({ botId: activeBotId, taskId: pendingNotice.taskId });
+                  setBotPanelView(activeBotId, "tasks");
+                } else if (pendingNotice.tabId) {
+                  if (reviewOpen) closeReview();
+                  setLauncherRequested(false);
+                  setActiveFile(pendingNotice.tabId);
+                  setBotPanelView(activeBotId, "tab");
+                }
+                setPendingNotice(activeBotId, null);
+              }}
+              className="cursor-pointer rounded-md border border-border bg-background px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              Open
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss notice"
+              onClick={() => setPendingNotice(activeBotId, null)}
+              className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <XIcon className="size-3" />
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div
-        className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         data-preview-pane-body="true"
         style={isFocusMode ? { paddingBottom: `var(${CHAT_DOCK_INSET_VAR}, 0px)` } : undefined}
       >
-        {showBotReview ? (
-          <BotSharedBoardPanel returnLabel={underlyingTab?.name} onClose={handleCloseReview} />
+        {showShelf ? (
+          <DeliverablesShelfPanel onCloseOverlay={() => setReviewTab("review")} />
+        ) : showBotTasks && activeBotId ? (
+          <BotWorkPanelTasks key={activeBotId} botId={activeBotId} />
         ) : null}
         {showLauncher ? (
           <PanelLauncher
             panels={panels}
             takeFocus={launcherFocusPending}
             onFocusTaken={() => setLauncherFocusPending(false)}
-            onOpenedTab={() => setLauncherRequested(false)}
+            onOpenedTab={() => {
+              setLauncherRequested(false);
+              if (activeBotId) setBotPanelView(activeBotId, "tab");
+            }}
             onOpenedElsewhere={() => {
-              if (files.length === 0) setOpen(false);
+              if (files.length === 0 && !isBotThread) setOpen(false);
               else setLauncherRequested(false);
             }}
             onDismiss={() => {
-              if (files.length === 0) setOpen(false);
+              if (files.length === 0 && !isBotThread) setOpen(false);
               else setLauncherRequested(false);
             }}
           />
         ) : null}
-        {mountedPoolTabs.map((tab) => {
-          const isCurrent = paneVisible && !showBotReview && !showLauncher && active?.id === tab.id;
-          return (
-            <div
-              key={tab.id}
-              data-preview-keepalive={tab.id}
-              aria-hidden={!isCurrent}
-              className={
-                isCurrent
-                  ? "h-full min-h-0 w-full min-w-0 overflow-hidden"
-                  : "hidden overflow-hidden"
-              }
-            >
-              <Body file={tab} isActive={isCurrent} />
-            </div>
-          );
-        })}
-        <BrowserViews activeId={active?.id ?? null} />
+        <div
+          className={
+            showBotTasks || showLauncher
+              ? "hidden"
+              : "relative min-h-0 min-w-0 flex-1 overflow-hidden"
+          }
+        >
+          {mountedPoolTabs.map((tab) => {
+            const isCurrent =
+              paneVisible && !showBotTasks && !showLauncher && active?.id === tab.id;
+            return (
+              <div
+                key={tab.id}
+                data-preview-keepalive={tab.id}
+                aria-hidden={!isCurrent}
+                className={
+                  isCurrent
+                    ? "h-full min-h-0 w-full min-w-0 overflow-hidden"
+                    : "hidden overflow-hidden"
+                }
+              >
+                <Body file={tab} isActive={isCurrent} />
+              </div>
+            );
+          })}
+          <BrowserViews activeId={active?.id ?? null} />
+        </div>
+        {paneVisible && isBotThread && activeBotId && !showBotTasks && !showLauncher && active ? (
+          <PanelComposer
+            botId={activeBotId}
+            botName={activeBotProfile?.name ?? "Bot"}
+            draftKey={`${activeBotId}|tab:${active.id}`}
+            context={tabContext(active, false)}
+            readContext={() => tabContext(active, true)}
+          />
+        ) : null}
       </div>
     </aside>
   );

@@ -1,7 +1,7 @@
 /**
  * A dictation that failed keeps its recording (useDictation): the error toast
- * and a small chip by the microphone send it again. Shared by the chat's
- * composer and Home's.
+ * and a small chip by the microphone send it again, or save it as a file.
+ * Shared by the composers and the Quick Bar.
  */
 import { RotateCcwIcon, XIcon } from "lucide-react";
 
@@ -28,13 +28,18 @@ export function showDictationError(message: string, retry: (() => void) | null):
   });
 }
 
-/** "Retry" by the microphone while a failed recording is kept. */
+/** "Retry" and "Save" by the microphone while a failed recording is kept. */
 export function DictationRetryChip({
   onRetry,
+  onSave,
+  saved = false,
   onDiscard,
   className,
 }: {
   readonly onRetry: () => void;
+  /** Keeps the recording as a file, words or not. */
+  readonly onSave?: (() => void) | undefined;
+  readonly saved?: boolean;
   readonly onDiscard: () => void;
   readonly className?: string;
 }) {
@@ -56,6 +61,18 @@ export function DictationRetryChip({
         <RotateCcwIcon className="size-3" />
         Retry
       </button>
+      {onSave ? (
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={saved}
+          title="Save the recording as a file"
+          className="inline-flex h-full cursor-pointer items-center px-1.5 hover:bg-destructive/10 disabled:cursor-default disabled:hover:bg-transparent"
+          data-testid="dictation-retry-save"
+        >
+          {saved ? "Saved" : "Save"}
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={onDiscard}

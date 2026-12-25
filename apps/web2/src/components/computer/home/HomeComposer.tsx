@@ -105,15 +105,16 @@ import {
 import { useRecordingBox } from "../../../screenRecording/RecordingAutoSend";
 import { useScreenRecordingStore } from "../../../screenRecording/recordingStore";
 import { type DictationDraft, resolveDictationInsert } from "../../../hooks/dictationDraft";
-import { isDictationSupported, useDictation } from "../../../hooks/useDictation";
+import { isDictationSupported } from "../../../hooks/useDictation";
 import { useLiveDictationDraft } from "../../../hooks/useLiveDictationDraft";
 import { VoiceRecordingChips } from "../../../mediaCapture/VoiceRecordingChips";
 import {
   EMPTY_VOICE_CLIPS,
-  ensureVoiceRecordingRuntime,
   useVoiceRecordingStore,
 } from "../../../mediaCapture/voiceRecordingStore";
-import { DictationRetryChip, showDictationError } from "../../chat/DictationRetry";
+import { isUnheard, saveVoiceMessage, voiceMessageClips } from "../../../mediaCapture/heldVoice";
+import { useComposerDictation } from "../../../mediaCapture/useComposerDictation";
+import { showDictationError } from "../../chat/DictationRetry";
 import { withAppShortcutDefaults } from "../../appShortcuts.logic";
 import { ComposerStashMenu, toastSetAside } from "../../chat/ComposerStashMenu";
 import { type TeamMember, useStartableAssistants } from "../../assistants/useAssistantTeam";
@@ -404,21 +405,22 @@ export function HomeComposer({
       });
     },
   });
-  const dictation = useDictation({
+  // Only what is saved belongs to a computer; until then a recording is just Home's.
+  const voiceTarget = voiceKey
+    ? {
+        threadKey: voiceKey,
+        environmentId: targetEnvironmentId,
+        projectCwd: folder?.cwd ?? null,
+      }
+    : null;
+  const dictation = useComposerDictation({
+    box: "home",
+    text,
+    saveTo: voiceTarget,
     captureDraft: captureDictationDraft,
     onLiveStart: liveWords.start,
     onLiveUpdate: liveWords.show,
     onLiveCancel: liveWords.drop,
-    onRecordedClip: (clip) => {
-      if (!voiceKey) return;
-      ensureVoiceRecordingRuntime();
-      void useVoiceRecordingStore.getState().recordClip({
-        threadKey: voiceKey,
-        environmentId: targetEnvironmentId,
-        projectCwd: folder?.cwd ?? null,
-        clip,
-      });
-    },
     onTranscript: (words, captured) => {
       if (liveWords.settle(words)) {
         ref.current?.focus();
@@ -572,7 +574,10 @@ export function HomeComposer({
     setText("");
     ref.current?.focus();
     toastSetAside(result.entry, {
-      leftBehind: recording || voiceClips.length > 0 ? "The recording stays here." : null,
+      leftBehind:
+        recording || voiceClips.length > 0 || dictation.held.some(isUnheard)
+          ? "The recording stays here."
+          : null,
       onRestore: (entry) => restoreStashedRef.current(entry),
     });
   };
@@ -608,7 +613,11 @@ export function HomeComposer({
     const prompt = (options?.words ?? text).trim();
     const check = homeSendCheck({
       text: prompt,
-      attachments: images.length + files.length + voiceClips.length,
+      attachments:
+        images.length +
+        files.length +
+        voiceClips.length +
+        voiceMessageClips(prompt, dictation.held),
       recording,
     });
     if (check.kind === "empty" || starting) {
@@ -620,6 +629,10 @@ export function HomeComposer({
       ref.current?.focus();
       return;
     }
+    if (voiceTarget) saveVoiceMessage("home", prompt, voiceTarget);
+    const sentClips = voiceKey
+      ? (useVoiceRecordingStore.getState().items[voiceKey]?.length ?? 0)
+      : 0;
     setStarting(true);
     try {
       await onStart(prompt, {
@@ -638,7 +651,7 @@ export function HomeComposer({
         images,
         files,
         ...(recording ? { recordingKey: recording.threadKey } : {}),
-        ...(voiceClips.length > 0 && voiceKey ? { voiceRecordingKey: voiceKey } : {}),
+        ...(sentClips > 0 && voiceKey ? { voiceRecordingKey: voiceKey } : {}),
         ...(options?.inBackground ? { inBackground: true } : {}),
       });
       // The new chat's draft owns the previews now (no revoke).
@@ -916,6 +929,8 @@ export function HomeComposer({
               ) : null}
             </div>
           }
+          {/* Before the others: these end at Send, so the microphone stays where it was pressed. */}
+          {dictation.voiceControls({ compact: "narrow" })}
           <input
             ref={fileInputRef}
             type="file"
@@ -963,9 +978,6 @@ export function HomeComposer({
               )}
             </button>
           ) : null}
-          {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
-            <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
-          ) : null}
           {recordingSupported && recordingKey ? (
             // The same recording as "Show the agent" below, in the box itself
             // (as in the chat's composer).
@@ -991,6 +1003,7 @@ export function HomeComposer({
                 images.length > 0 ||
                 files.length > 0 ||
                 voiceClips.length > 0 ||
+                voiceMessageClips(text, dictation.held) > 0 ||
                 recording
                 ? "bg-primary text-primary-foreground hover:bg-primary/90"
                 : "bg-muted text-muted-foreground",

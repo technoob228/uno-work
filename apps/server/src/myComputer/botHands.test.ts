@@ -257,7 +257,12 @@ describe("botHands: ordinary commands without approvals", () => {
     expect(journal).not.toContain(apiKey);
   });
 
-  it("botLook act=work narrows pass folders by both local allowedFolders and console bots.folders", async () => {
+  it("botLook act=work uses console bots.folders without local allowedFolders, supports ~, and skips look at home", async () => {
+    // Local Uno Work allowedFolders does not restrict bots anymore.
+    await shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: [],
+    });
     openComputer({ botAllowedFolders: ["~/projects", "~/Documents"] });
     const outcome = await runLookJob(shape.core, shape.trust, {
       computerId: "7",
@@ -272,19 +277,66 @@ describe("botHands: ordinary commands without approvals", () => {
     });
     expect("result" in outcome).toBe(true);
     const result = "result" in outcome ? outcome.result : {};
-    expect(result["folders"]).toEqual([`${fakeHome}/projects`]);
+    expect(result["folders"]).toEqual([`${fakeHome}/projects`, `${fakeHome}/Documents`]);
     const issued = await botPassesOf(shape.core).read(String(result["pass"]));
-    expect(issued?.folders).toEqual([`${fakeHome}/projects`]);
+    expect(issued?.folders).toEqual([`${fakeHome}/projects`, `${fakeHome}/Documents`]);
     expect(issued?.folder).toBe(`${fakeHome}/projects/a`);
 
+    // Whole-home ~: pass folders = [home], starts in task folder (or home without calling look).
+    openComputer({ botAllowedFolders: ["~"] });
+    const atSubfolder = await runLookJob(shape.core, shape.trust, {
+      computerId: "7",
+      botId: "bot-a",
+      botName: "Bot A",
+      act: "work",
+      path: "~/Documents",
+      folders: ["~"],
+      offset: 0,
+      limit: 0,
+      since: 0,
+    });
+    expect("result" in atSubfolder).toBe(true);
+    expect("result" in atSubfolder ? atSubfolder.result : {}).toMatchObject({
+      folders: [fakeHome],
+      folder: `${fakeHome}/Documents`,
+    });
+
+    const atHome = await runLookJob(shape.core, shape.trust, {
+      computerId: "7",
+      botId: "bot-a",
+      botName: "Bot A",
+      act: "work",
+      path: "~",
+      folders: ["~"],
+      offset: 0,
+      limit: 0,
+      since: 0,
+    });
+    expect("result" in atHome).toBe(true);
+    expect("result" in atHome ? atHome.result : {}).toMatchObject({
+      folders: [fakeHome],
+      folder: fakeHome,
+    });
+    const homePass = await botPassesOf(shape.core).read(
+      String("result" in atHome ? atHome.result["pass"] : ""),
+    );
+    expect(homePass?.folders).toEqual([fakeHome]);
+    expect(homePass?.folder).toBe(fakeHome);
+
+    // Running a command with a whole-home pass starts in home even when local allowedFolders is empty.
+    const hands = makeHands();
+    const runRes = await hands.run(homePass!, { command: "ls" }, 5_000);
+    expect(runRes).toMatchObject({ state: "done", exitCode: 0 });
+    expect(execs.at(-1)?.["cwd"]).toBe(fakeHome);
+
     // When bots are closed on the computer, act=work refuses to issue a pass immediately (fresh status).
-    openComputer({ botExecEnabled: false, botAllowedFolders: ["~/projects"] });
+    openComputer({ botExecEnabled: false, botAllowedFolders: ["~"] });
     const denied = await runLookJob(shape.core, shape.trust, {
       computerId: "7",
       botId: "bot-a",
       act: "work",
       path: "~/projects/a",
-      folders: ["~/projects"],
+      folders: ["~"],
       offset: 0,
       limit: 0,
       since: 0,
@@ -410,7 +462,7 @@ describe("botHands: access revocation, isolation, and mid-command stops", () => 
       state: "refused",
     });
 
-    // Folder closed in local Uno Work settings
+    // Local Uno Work allowedFolders does NOT block bots: only console folders decide.
     openComputer({ botExecEnabled: true, botAllowedFolders: ["~/projects"] });
     await shape.trust.setSettings({
       ...(await shape.trust.settings()),
@@ -419,8 +471,10 @@ describe("botHands: access revocation, isolation, and mid-command stops", () => 
     expect(
       await hands.run(makePass({ folders: ["~/projects"] }), { command: "echo hi" }, 5_000),
     ).toMatchObject({
-      state: "refused",
+      state: "done",
+      exitCode: 0,
     });
+    execs.length = 0;
     await shape.trust.setSettings({
       ...(await shape.trust.settings()),
       allowedFolders: ["~/projects"],
@@ -821,5 +875,83 @@ describe("botHands: secret guard hardening and normal dev workflow", () => {
     const macAfterRefusal = macLogs.join("\n");
     expect(macAfterRefusal).toContain('"outcome":"refused"');
     expect(macAfterRefusal).not.toContain(botPassToken);
+  });
+});
+
+describe("botHands: whole-home globs and recursive search boundaries", () => {
+  it.each([
+    "cat ~/*/.env",
+    "cat ~/p*/x/id_rsa",
+    "cat ~/.s*/id_rsa",
+    "cat */.aws/credentials",
+    "cat ~/.s*",
+    "cat ~/L*/Keychains/x",
+    "cat ~/projects/demo/.e*",
+    "cat *.pem",
+    "cat id_*",
+  ])("blocks closed glob pattern at home: %s", (command) => {
+    const scan = scanBotCommandSecrets(command, "/Users/x", "/Users/x");
+    expect(scan.blocked).not.toBeNull();
+  });
+
+  it.each([
+    "grep -r BEGIN .",
+    "grep -rn x ~",
+    "rg --hidden token ~",
+    "rg -uu x ~",
+    "rg -. x",
+    "grep -R x /Users",
+    "git grep --no-index x ~",
+    "ag --hidden",
+    "find ~ -type f -exec grep token {} +",
+    "find . | xargs cat",
+    "find . | head -n 5 | xargs cat",
+    "tar czf - .",
+  ])("blocks recursive content search from home or ancestor: %s", (command) => {
+    const scan = scanBotCommandSecrets(command, "/Users/x", "/Users/x");
+    expect(scan.blocked).not.toBeNull();
+  });
+
+  it("includes helpful folder hint when refusing broad recursive search from home", async () => {
+    openComputer({ botAllowedFolders: ["~"] });
+    const hands = makeHands();
+    const pass = makePass({ folders: [fakeHome], folder: fakeHome });
+    for (const command of ["grep -r BEGIN .", "rg --hidden token ~", "find . | xargs cat"]) {
+      const res = await hands.run(pass, { command, cwd: fakeHome }, 5_000);
+      expect(res, command).toMatchObject({ state: "refused" });
+      expect(res.state === "refused" ? res.message : "").toMatch(/~\/Downloads.*~\/Documents/i);
+    }
+    expect(execs).toEqual([]);
+  });
+
+  it("blocks recursive search through a symlink pointing to home", async () => {
+    openComputer({ botAllowedFolders: ["~"] });
+    symlinkSync(fakeHome, path.join(fakeHome, "projects", "a", "up-home"));
+    const hands = makeHands();
+    const pass = makePass({ folders: [fakeHome], folder: `${fakeHome}/projects/a` });
+    const res = await hands.run(
+      pass,
+      { command: "grep -r BEGIN ~/projects/a/up-home", cwd: `${fakeHome}/projects/a` },
+      5_000,
+    );
+    expect(res).toMatchObject({ state: "refused" });
+    expect(res.state === "refused" ? res.message : "").toMatch(/specific folder/i);
+    expect(execs).toEqual([]);
+  });
+
+  it.each([
+    ["ls *.pdf", "/Users/x"],
+    ["cat src/*.ts", "/Users/x/projects/demo"],
+    ["cat docs/*.md", "/Users/x/projects/demo"],
+    ["grep -r x ~/projects/demo", "/Users/x"],
+    ["grep -r KEY .", "/Users/x/projects/demo"],
+    ["rg x", "/Users/x/projects/demo"],
+    ["find ~/Downloads -name '*.pdf'", "/Users/x"],
+    ["find . -name '*.pdf'", "/Users/x"],
+    ["ls -la ~", "/Users/x"],
+  ])("allows normal glob and folder-scoped command: %s (cwd=%s)", (command, cwd) => {
+    const scan = scanBotCommandSecrets(command, cwd, "/Users/x");
+    expect(scan.blocked).toBeNull();
+    expect(scan.catastrophic).toBeNull();
   });
 });

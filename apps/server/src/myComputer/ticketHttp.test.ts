@@ -10,7 +10,7 @@ import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter, HttpServer } from "effect/unstable/http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { rootsHere, wholeText } from "./botLook.ts";
+import { helperRootsFor, rootsHere, wholeText } from "./botLook.ts";
 import {
   computerRow,
   startFakeConsole,
@@ -441,16 +441,51 @@ describe("this computer's own settings", () => {
     return fake.done.at(-1)!;
   };
 
-  it("a folder the console names but the person never allowed here stays closed", async () => {
+  it("a folder outside the job's console folders stays closed, while ~ narrows to the first-level folder and refuses bare ~ or root files", async () => {
     for (const job of [
-      { act: "read", path: "~/Documents/diary.txt", folders: ["~/Documents"] },
+      { act: "read", path: "~/Documents/diary.txt", folders: ["~/projects"] },
       { act: "read", path: "/etc/hosts", folders: ["/"] },
-      { act: "list", path: "~", folders: ["~"] },
-      { act: "read", path: "~/.claude/projects/../../Documents/diary.txt", folders: ["~"] },
+      { act: "read", path: "/etc/hosts", folders: ["~"] },
+      { act: "read", path: "~/../other/diary.txt", folders: ["~"] },
     ]) {
       expect(await outcome(job)).toMatchObject({ code: "folder_closed_here" });
     }
+    // Whole-home ~ via look: bare ~ and files directly in ~ ask for a folder name.
+    for (const job of [
+      { act: "list", path: "~", folders: ["~"] },
+      { act: "read", path: "~/notes.txt", folders: ["~"] },
+      { act: "run", path: "~", folders: ["~"], command: "ls" },
+    ]) {
+      expect(await outcome(job)).toMatchObject({ code: "name_a_folder" });
+    }
     expect(looks).toEqual([]);
+
+    // Whole-home ~ narrows helper root to first-level folder (never whole home).
+    files[`${HOME}/Downloads/a/b.txt`] = "hello";
+    expect(
+      await outcome({ act: "read", path: "~/Downloads/a/b.txt", folders: ["~"] }),
+    ).toMatchObject({ result: { text: "hello" } });
+    expect(looks.at(-1)?.["roots"]).toEqual([`${HOME}/Downloads`]);
+
+    // Symlink outside home or into closed places is still refused by checkedLook.
+    realOf = () => "/etc/hosts";
+    expect(
+      await outcome({ act: "read", path: "~/Downloads/a/b.txt", folders: ["~"] }),
+    ).toMatchObject({ code: "folder_closed_here" });
+    realOf = () => `${HOME}/.ssh/id_rsa`;
+    expect(
+      await outcome({ act: "read", path: "~/Downloads/a/b.txt", folders: ["~"] }),
+    ).toMatchObject({ code: "always_closed" });
+    realOf = (name) => name;
+
+    // Local allowedFolders does not restrict bots anymore.
+    await shape.trust.setSettings({
+      ...(await shape.trust.settings()),
+      allowedFolders: [],
+    });
+    expect(
+      await outcome({ act: "read", path: "~/Downloads/a/b.txt", folders: ["~"] }),
+    ).toMatchObject({ result: { text: "hello" } });
   });
 
   it("keys stay closed in an allowed folder", async () => {
@@ -752,6 +787,19 @@ describe("the pieces", () => {
         true,
       ),
     ).toEqual(["/Users/Андрей/projects"]);
+  });
+
+  it("helperRootsFor checks other matching roots before returning null for whole-home", () => {
+    // Whole-home alone for a root-level file returns null (name_a_folder).
+    expect(helperRootsFor([HOME], `${HOME}/notes.txt`, "read", HOME, true)).toBeNull();
+    expect(helperRootsFor([HOME], HOME, "list", HOME, true)).toBeNull();
+    // Another matching root alongside whole-home is still returned instead of returning null early.
+    expect(helperRootsFor([HOME, "/Users"], `${HOME}/notes.txt`, "read", HOME, true)).toEqual([
+      "/Users",
+    ]);
+    expect(
+      helperRootsFor([HOME, `${HOME}/Downloads`], `${HOME}/Downloads/a.pdf`, "read", HOME, true),
+    ).toEqual([`${HOME}/Downloads`]);
   });
 
   it("wholeText: no half characters, no binary", () => {

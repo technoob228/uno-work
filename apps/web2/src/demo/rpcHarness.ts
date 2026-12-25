@@ -31,6 +31,7 @@ const LEGACY_STREAM_METHODS = new Set<string>([
   WS_METHODS.subscribeTerminalEvents,
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.subscribeServerLifecycle,
+  WS_METHODS.unoTranscribeStreamSession,
 ]);
 
 const ALL_RPC_METHODS = Array.from(WsUno2RpcGroup.requests.keys());
