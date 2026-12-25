@@ -52,6 +52,7 @@ export const draftKey = {
   /** The same page may be open beside two bots. */
   tab: (botId: string, id: string) => `tab ${botId} ${id}`,
   task: (botId: string, taskId: string) => `task ${botId} ${taskId}`,
+  list: (botId: string) => `list ${botId}`,
 };
 
 export function draftOf(state: TasksTabState, key: string): AnswerDraft {

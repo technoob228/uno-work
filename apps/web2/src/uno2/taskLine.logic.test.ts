@@ -211,6 +211,21 @@ describe("results", () => {
   });
 });
 
+describe("news in a part of the list", () => {
+  it("is seen only where its row is: Done has the answers, Active the rest", () => {
+    const news = rows(
+      ready("Page"),
+      task("Deploy", "failed"),
+      task("Prices", "done", { summary: "All the same as in May" }),
+    );
+    const seen = (shown: Parameters<typeof newsOnScreen>[1]) =>
+      newsOnScreen(news, shown).toSorted();
+    expect(seen("now")).toEqual(["Deploy", "Page"]);
+    expect(seen("done")).toEqual(["Prices"]);
+    expect(seen("list")).toHaveLength(3);
+  });
+});
+
 describe("freshFailures", () => {
   it("keeps only failures of the last day the person has not seen", () => {
     const now = rows(

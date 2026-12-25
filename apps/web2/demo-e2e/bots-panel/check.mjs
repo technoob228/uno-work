@@ -936,6 +936,76 @@ async function oneNumber({ page }) {
   is(own === 0, "a finished task has a line of its own in the chat");
   is((await page.getByTestId("bot-digest-t_prices").count()) <= 1, "two summaries");
 }
+
+/** Every filter shows what its number says, or says in words that there is nothing. */
+async function filters({ page }) {
+  await openPanel(page);
+  const onTab = await id(page, "panel-tasks-count").allInnerTexts();
+  for (const name of ["active", "all", "done"]) {
+    const button = id(page, `task-filter-${name}`);
+    const started = Date.now();
+    await button.click();
+    const said = Number(/\d+$/.exec(await button.innerText())?.[0] ?? 0);
+    const rows = await id(page, "task-list").locator("li").count();
+    const empty = await id(page, "tasks-empty").count();
+    is(Date.now() - started < 1_500, `${name} in ${Date.now() - started} ms`);
+    is(said > 0 || empty === 1, `${name}: no word about an empty list`);
+    is(said === 0 || rows > 0, `${name}: ${said} by its number, nothing in the list`);
+    const needs = id(page, name === "done" ? "tasks-needs-elsewhere" : "tasks-needs-you");
+    is((await needs.count()) === (onTab.length > 0 ? 1 : 0), `${name}: hides what needs the person`);
+    if (name === "done" && onTab.length > 0) {
+      is((await needs.innerText()).startsWith(`${onTab[0]} thing`), "another number in Done");
+    }
+    is((await sticksOut(page)).length === 0, `${name} sticks out: ${await sticksOut(page)}`);
+    await sane(page, name);
+  }
+  if (onTab.length > 0) {
+    await id(page, "tasks-needs-elsewhere").click();
+    await id(page, "tasks-needs-you").waitFor();
+  }
+}
+
+/** On a small screen the line of filters and the box leave most of the panel to the list. */
+async function room({ page }) {
+  await openPanel(page);
+  const list = await id(page, "task-list").boundingBox();
+  const { height } = page.viewportSize();
+  is(list.height > height * 0.6, `${list.height} px of ${height} are left to the list`);
+  const box = await id(page, "panel-composer").boundingBox();
+  is(box.y + box.height <= height + 1, "the box is cut");
+  is((await sticksOut(page)).length === 0, `sticks out: ${await sticksOut(page)}`);
+}
+
+/** Words written over the list: once, with where they were written; kept when refused. */
+async function listBox({ page, stand }) {
+  await openPanel(page);
+  const box = id(page, "task-feedback").last();
+  await box.fill("Order more flour");
+  await box.press("Enter");
+  await box.press("Enter");
+  const sent = () => stand.requests.filter(({ path }) => path.endsWith("/messages"));
+  await until(() => sent().length > 0, "not sent");
+  await pause(1_500);
+  is(sent().length === 1, `sent ${sent().length} times`);
+  is(sent()[0].body.active_panel?.kind === "list", "the bot doesn't know where it was written");
+  await page.getByText("Order more flour").first().waitFor();
+  stand.failing.send = 503;
+  await box.fill("And sugar");
+  await box.press("Enter");
+  await until(async () => (await box.inputValue()) === "And sugar", "the words are lost");
+  delete stand.failing.send;
+}
+const EXTRA = {
+  listBox,
+  "listBox-old": listBox,
+  "room-phone": room,
+  "room-small-phone": room,
+  "room-low-window": room,
+};
+for (const name of ["main", "empty", "eight", "thirty", "thousand", "crowd", "old", "odd", "long"]) {
+  EXTRA[`filters-${name}`] = filters;
+}
+Object.assign(checks, EXTRA);
 for (const name of ["main", "talk", "eight", "thirty", "crowd", "old"]) {
   checks[`oneNumber-${name}`] = oneNumber;
 }
@@ -957,6 +1027,16 @@ const SCENE = {
   unknownThings: { scenario: "odd" },
   onAPhone: { width: 390, height: 844, clean: false },
   pressedTwice: { scenario: "eight" },
+  "listBox-old": { scenario: "old" },
+  "room-phone": { width: 390, height: 844, clean: false },
+  "room-small-phone": { width: 360, height: 600, clean: false },
+  "room-low-window": { width: 1024, height: 560 },
+  ...Object.fromEntries(
+    ["empty", "eight", "thirty", "thousand", "crowd", "old", "odd", "long"].map((scenario) => [
+      `filters-${scenario}`,
+      { scenario },
+    ]),
+  ),
   ...Object.fromEntries(
     ["main", "talk", "eight", "thirty", "crowd", "old"].map((scenario) => [
       `oneNumber-${scenario}`,

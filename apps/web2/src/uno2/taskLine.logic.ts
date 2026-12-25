@@ -23,6 +23,8 @@ export interface TaskLine {
    * when the line has more news than this one, or that news would be passed by.
    */
   readonly taskId: string | null;
+  /** Among the results are answers that are over: only the whole list has them. */
+  readonly tellsOver?: boolean;
 }
 
 /** An older failure is history, not news. */
@@ -70,8 +72,15 @@ export function untoldResults(
     .map(({ group }) => group);
 }
 
-/** What the panel shows: the whole list, one task's page, or nothing about tasks. */
-export type TasksOnScreen = "list" | { readonly taskId: string } | null;
+/**
+ * What the panel shows: the whole list, only what goes on, only what is over, one
+ * task's page, or nothing about tasks.
+ */
+export type TasksOnScreen = "list" | "now" | "done" | { readonly taskId: string } | null;
+
+/** Of the news, a failure and a result stand in Now; an answer in words is over at once. */
+const isInNow = ({ outcome }: TaskAppGroup) =>
+  outcome.state === "failed" || outcome.state === "ready";
 
 /** The news the person is looking at. A page opened on an earlier try shows the newest one. */
 export function newsOnScreen(
@@ -80,10 +89,12 @@ export function newsOnScreen(
 ): readonly string[] {
   if (!shown) return [];
   return news
-    .filter(
-      ({ task, attempts, parts }) =>
-        shown === "list" || [task, ...attempts, ...parts].some(({ id }) => id === shown.taskId),
-    )
+    .filter((group) => {
+      if (shown === "list") return true;
+      if (shown === "now" || shown === "done") return isInNow(group) === (shown === "now");
+      const { task, attempts, parts } = group;
+      return [task, ...attempts, ...parts].some(({ id }) => id === shown.taskId);
+    })
     .map(({ task }) => task.id);
 }
 

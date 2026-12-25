@@ -323,6 +323,53 @@ const films = {
     await pause(1_600);
   },
 
+  /** The list by its filters, a task from the box under it, a report, and back. */
+  async "filters-and-box"({ page, stand }, { press, write }) {
+    stand.script.push(() => {
+      stand.addTask({
+        id: "t_sign",
+        title: "Sign for the door",
+        wish: "Make a sign for the door with the holiday hours",
+        workstream: { id: "project:shop", title: "Online shop" },
+        status: "running",
+        live_snapshot: {
+          phase: "running",
+          step: 1,
+          current_action: "Setting the hours in large letters",
+          updated_at: iso(),
+        },
+        runs_total: 1,
+        runs: [opus()],
+      });
+      return { text: "On it, with the hours in large letters.", task_ids: ["t_sign"] };
+    });
+    await openPanel(page, { press });
+    await pause(1_600);
+    await press(id(page, "task-filter-done"));
+    await pause(1_900);
+    await press(id(page, "tasks-needs-elsewhere"));
+    await pause(1_300);
+    await press(id(page, "task-filter-all"));
+    await pause(1_600);
+    await press(id(page, "task-filter-active"));
+    await press(id(page, "task-feedback").last());
+    await write("Make a sign for the door with the holiday hours");
+    await page.keyboard.press("Enter");
+    await id(page, "task-row-t_sign").waitFor({ timeout: 20_000 });
+    await pause(2_200);
+    await press(id(page, "task-row-t_prices"));
+    await id(page, "task-page").waitFor();
+    await pause(1_300);
+    await press(id(page, "task-report"));
+    await page.getByText("What changed").first().waitFor();
+    await pause(2_000);
+    await press(id(page, "panel-tasks-tab"));
+    await id(page, "task-page").waitFor();
+    await press(id(page, "task-back"));
+    await id(page, "task-list").waitFor();
+    await pause(1_800);
+  },
+
   /** The chat and the panel as one window: a summary on the left, the work itself on the right. */
   async "chat-and-panel"({ page, stand }, { press, write }) {
     const line = id(page, "bot-task-line");
@@ -432,6 +479,7 @@ function savePanelMessages(stand) {
 
 const SCENE = {
   "chat-and-panel": { scenario: "talk" },
+  "filters-and-box": { scenario: "talk" },
   "five-questions": { scenario: "thirty" },
   "two-bots": { second: { id: "fern", name: "Fern" } },
 };

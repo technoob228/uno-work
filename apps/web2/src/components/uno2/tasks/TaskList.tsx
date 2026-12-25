@@ -1,10 +1,12 @@
 /**
  * The list in a bot's Tasks tab: what needs the person first, one row for one
  * thing to do however many tasks wait for it, then the work by its directions.
- * What waits its time, was put aside or is over is folded below.
+ * What waits its time or was put aside is folded below. What is over has a
+ * filter of its own, which says when something needs the person meanwhile.
  *
  * @module components/uno2/tasks/TaskList
  */
+import { ChevronRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import type { TaskLocation } from "../../../uno2/botReviewPanelStore";
@@ -14,9 +16,12 @@ import { needRows, rowsInSight, streamSummary, workStreams } from "../../../uno2
 import type { TaskArtifact } from "../../../uno2/taskWork.logic";
 import type { BotTask } from "../../../uno2/types";
 import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "../TaskRows";
+import { StatusDot, TextAction } from "../uno2Layout";
 import type { ScheduleEntry, TaskAppData } from "../useTaskApp";
 import { MoreRows, useFirstRows } from "./MoreRows";
 import { NeedList } from "./NeedList";
+import type { TaskFilter } from "./taskFilter";
+import { TaskFilterRow } from "./TaskFilterRow";
 
 /** What is over comes in steps of this many. */
 const QUIET_STEP = 30;
@@ -83,13 +88,24 @@ function QuietRows(props: {
   );
 }
 
+/** Said when a filter has nothing to show. */
+const NOTHING: Readonly<Record<TaskFilter, string>> = {
+  active: "Nothing is going on. Ask for something, and the work shows up here.",
+  all: "No tasks yet. Ask for something, and the work shows up here.",
+  done: "Nothing is finished yet.",
+};
+
 export function TaskList(props: {
   readonly data: TaskAppData;
+  readonly filter: TaskFilter;
+  readonly onFilter: (filter: TaskFilter) => void;
   readonly onOpenTask: (task: TaskLocation) => void;
   readonly onOpenArtifact: (task: BotTask, artifact: TaskArtifact) => void;
   readonly onOpenSchedule: (entry: ScheduleEntry) => void;
 }) {
   const { sections, later, loading, failed, signInNeeded, laterFailed } = props.data;
+  const { filter } = props;
+  const onlyDone = filter === "done";
   const needs = needRows(sections.now);
   // What waits for the person is above, once: it isn't said again in its direction.
   const streams = workStreams(sections.now)
@@ -100,25 +116,48 @@ export function TaskList(props: {
     .filter(({ rows }) => rows.length > 0);
   const scheduled = sortSchedulesForTasks(props.data.schedules ?? []);
   const laterCount = sections.later.length + later.length;
-  const lower = scheduled.length > 0 || laterCount > 0 || laterFailed || sections.done.length > 0;
+  const lower = !onlyDone && (scheduled.length > 0 || laterCount > 0 || laterFailed);
+  const done = filter === "active" ? [] : sections.done;
+  const counts = {
+    active: sections.now.length,
+    all: sections.now.length + sections.later.length + sections.done.length,
+    done: sections.done.length,
+  };
+  const empty = done.length === 0 && (onlyDone || (needs.length === 0 && streams.length === 0));
 
   const open = ({ bot, task }: TaskAppGroup) =>
     props.onOpenTask({ botId: bot.id, taskId: task.id });
 
   return (
-    <div
+    <>
+      <TaskFilterRow filter={filter} counts={counts} onChange={props.onFilter} />
+      <div
+      // Another filter is another list: from its top.
+      key={filter}
       className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-4"
       data-testid="task-list"
     >
       <div className="mx-auto flex max-w-2xl flex-col gap-5">
-        {needs.length > 0 ? (
+        {onlyDone && needs.length > 0 ? (
+          <TextAction
+            onClick={() => props.onFilter("active")}
+            data-testid="tasks-needs-elsewhere"
+            className="self-start px-2 text-foreground"
+          >
+            <StatusDot tone="attention" />
+            {needs.length} {needs.length === 1 ? "thing needs" : "things need"} you
+            <ChevronRightIcon />
+          </TextAction>
+        ) : null}
+
+        {!onlyDone && needs.length > 0 ? (
           <section data-testid="tasks-needs-you">
             <Heading>Needs you</Heading>
             <NeedList rows={needs} place="list" onOpenTask={props.onOpenTask} />
           </section>
         ) : null}
 
-        {streams.map(({ id, title, groups, rows }) => (
+        {(onlyDone ? [] : streams).map(({ id, title, groups, rows }) => (
           <section key={id || "other"} data-testid={`tasks-stream-${id || "other"}`}>
             {/* Nothing has a direction: a heading over all of it would say nothing. */}
             {title !== null || streams.length > 1 ? (
@@ -138,7 +177,7 @@ export function TaskList(props: {
           </section>
         ))}
 
-        {needs.length === 0 && streams.length === 0 ? (
+        {empty ? (
           <p
             className="px-2 pt-1 text-[0.8125rem] leading-relaxed text-muted-foreground"
             data-testid="tasks-empty"
@@ -149,7 +188,7 @@ export function TaskList(props: {
                 ? "Couldn't load the tasks. They're safe; this list will try again by itself."
                 : loading
                   ? "Loading…"
-                  : "Nothing is going on. Ask for something in the chat, and the work shows up here."}
+                  : NOTHING[filter]}
           </p>
         ) : null}
 
@@ -184,14 +223,17 @@ export function TaskList(props: {
                 Part of Later didn't load. Nothing is lost.
               </p>
             ) : null}
-            {sections.done.length > 0 ? (
-              <TaskSection title="Done" count={sections.done.length} testId="tasks-done">
-                <QuietRows rows={sections.done} onOpen={open} />
-              </TaskSection>
-            ) : null}
           </div>
         ) : null}
+
+        {done.length > 0 ? (
+          <section data-testid="tasks-done">
+            {onlyDone ? null : <Heading>Done</Heading>}
+            <QuietRows rows={done} onOpen={open} />
+          </section>
+        ) : null}
       </div>
-    </div>
+      </div>
+    </>
   );
 }

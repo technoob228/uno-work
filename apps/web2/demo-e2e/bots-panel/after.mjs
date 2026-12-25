@@ -109,6 +109,25 @@ const scenes = {
     await id(page, "task-list").waitFor();
     await page.mouse.move(5, 500);
   },
+  async "filter-done"(page) {
+    await openPanel(page);
+    await id(page, "task-filter-done").click();
+  },
+  async "filter-all"(page) {
+    await openPanel(page);
+    await id(page, "task-filter-all").click();
+  },
+  async "empty-active"(page) {
+    await openPanel(page);
+  },
+  async "empty-all"(page) {
+    await openPanel(page);
+    await id(page, "task-filter-all").click();
+  },
+  async "empty-done"(page) {
+    await openPanel(page);
+    await id(page, "task-filter-done").click();
+  },
   async "dark-list"(page) {
     await openPanel(page);
   },
@@ -160,6 +179,7 @@ const scenes = {
 
 const optionsOf = (name) => {
   if (name === "chat-and-panel") return { scenario: "talk", theme: "light" };
+  if (name.startsWith("empty")) return { scenario: "empty" };
   if (name.startsWith("dark")) return { theme: "dark" };
   if (name.startsWith("narrow")) return { width: 1024, height: 768 };
   if (name.startsWith("phone")) return { width: 390, height: 844 };

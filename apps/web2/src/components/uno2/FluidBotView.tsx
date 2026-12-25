@@ -162,6 +162,7 @@ import { tasksOfBot, useTaskApp } from "./useTaskApp";
 import { BotLoadErrorCard } from "./BotLoadErrorCard";
 import { useBotFind } from "./useBotFind";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
+import { NEWS_IN, showTasksOfLine, useTaskFilter } from "./tasks/taskFilter";
 import { useTasksTabStore } from "./tasks/tasksTabStore";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -379,6 +380,7 @@ export function FluidBotView(props: {
   const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const openReview = useBotReviewPanelStore((state) => state.openReview);
   const openTaskPage = useBotReviewPanelStore((state) => state.openTask);
+  const taskFilter = useTaskFilter(botId ?? "");
   const keptCard = useTasksTabStore((state) => (botId ? state.cards[botId] : undefined));
   const closeReview = useBotReviewPanelStore((state) => state.closeReview);
 
@@ -1290,7 +1292,7 @@ export function FluidBotView(props: {
   // Tasks come back on the card they were left on: then it is on screen, not the list.
   const cardInPanel = reviewOpen ? reviewedTask : keptCard ? { taskId: keptCard } : null;
   const tasksOpen = reviewOpen || (panel.open && !panel.activeTab);
-  const shownInPanel = tasksOpen ? (cardInPanel ?? "list") : null;
+  const shownInPanel = tasksOpen ? (cardInPanel ?? NEWS_IN[taskFilter]) : null;
   const taskLine = useTaskLine({
     botId: botId ?? "",
     now: taskSections.now,
@@ -1788,7 +1790,10 @@ export function FluidBotView(props: {
                     />
                     <BotTaskLine
                       line={taskLine}
-                      onOpen={openTaskList}
+                      onOpen={() => {
+                        if (botId) showTasksOfLine(botId, taskLine?.tellsOver === true);
+                        openTaskList();
+                      }}
                       onOpenTask={openTask}
                     />
                   </div>

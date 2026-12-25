@@ -54,6 +54,7 @@ const { useBotReviewPanelStore } = await import("../../../uno2/botReviewPanelSto
 const { FluidBotView } = await import("../FluidBotView");
 const { panelAttention } = await import("./panelAttention");
 const { useTasksTabStore } = await import("./tasksTabStore");
+const { forgetChosenFilters } = await import("./taskFilter");
 
 const AT = new Date().toISOString();
 const BOT = { id: "scout", name: "Scout", emoji: "", role: "", projects: [], engine: "fluid" };
@@ -144,6 +145,7 @@ beforeEach(async () => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   useTasksTabStore.setState({ cards: {}, news: {}, drafts: {} });
+  forgetChosenFilters();
   useBotReviewPanelStore.getState().closeReview();
   Object.assign(panelAttention, { touchMs: null, keyMs: null, overFrame: false, byBot: null });
   fetchImpl.mockReset();
@@ -355,6 +357,129 @@ describe("tasks in the chat", () => {
     await expect.element(byId("bot-task-line")).toHaveTextContent("Working on 2 tasks");
     await byId("bot-task-line").click();
     await expect.element(byId("task-row-photos")).toBeVisible();
+  });
+});
+
+describe("which tasks the list shows", () => {
+  const over = (id: string) =>
+    task(id, { status: "done", title: `Old ${id}`, result: "Done", closed_at: AT });
+  const filter = (id: string) => byId(`task-filter-${id}`);
+
+  it("what goes on is first; Done says that something needs the person and leads there", async () => {
+    tasks = [
+      PRICES,
+      task("map", { title: "Map" }),
+      over("a"),
+      over("b"),
+      task("gate", { status: "waiting_user", needs_you: ALLOW }),
+    ];
+    await openPanel();
+    await expect.element(filter("active")).toHaveAttribute("aria-checked", "true");
+    await expect.element(filter("active")).toHaveTextContent("Active3");
+    await expect.element(filter("all")).toHaveTextContent("All5");
+    await expect.element(filter("done")).toHaveTextContent("Done2");
+    await expect.element(byId("tasks-needs-you")).toBeVisible();
+    expect(shown("task-row-a")).toBeUndefined();
+
+    await filter("all").click();
+    await expect.element(byId("task-row-a")).toBeVisible();
+    await expect.element(byId("task-row-map")).toBeVisible();
+    await expect.element(byId("tasks-needs-you")).toBeVisible();
+
+    await filter("done").click();
+    await expect.element(byId("task-row-b")).toBeVisible();
+    expect(shown("task-row-map")).toBeUndefined();
+    expect(shown("tasks-needs-you")).toBeUndefined();
+    await byId("tasks-needs-elsewhere").click();
+    await expect.element(byId("tasks-needs-you")).toBeVisible();
+    await expect.element(filter("active")).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("each bot remembers its own, also when the window is opened again", async () => {
+    tasks = [task("map"), over("a")];
+    await openPanel();
+    await filter("done").click();
+    goTo("fern");
+    await byId("toggle-bot-panel").click();
+    await expect.element(filter("active")).toHaveAttribute("aria-checked", "true");
+    forgetChosenFilters();
+    goTo("scout");
+    await expect.element(filter("done")).toHaveAttribute("aria-checked", "true");
+    await expect.element(byId("task-row-a")).toBeVisible();
+  });
+
+  it("the line under the chat never leads to a list that hides what it says", async () => {
+    tasks = [
+      over("a"),
+      task("gate", { status: "waiting_user", needs_you: ALLOW }),
+      task("letter", { status: "waiting_user", waiting_question: "Which one?" }),
+    ];
+    await openPanel();
+    await filter("done").click();
+    await expect.element(byId("tasks-needs-elsewhere")).toHaveTextContent("2 things need you");
+    await expect.element(byId("bot-task-line")).toHaveTextContent("2 things need you");
+    await byId("bot-task-line").click();
+    await expect.element(byId("tasks-needs-you")).toBeVisible();
+  });
+
+  it("a failure that Done doesn't show stays news", async () => {
+    tasks = [over("a"), task("map")];
+    await openPanel();
+    await filter("done").click();
+    tasks = [over("a"), task("map", { status: "failed", error: "No network" })];
+    await lookAgain();
+    await expect.element(byId("bot-task-line")).toHaveTextContent("Didn't finish");
+    await new Promise((done) => setTimeout(done, 300));
+    await expect.element(byId("bot-task-line")).toBeVisible();
+    await filter("active").click();
+    await expect.poll(() => shown("bot-task-line")).toBeUndefined();
+  });
+
+  it("goes by the arrows, and says in words when there is nothing", async () => {
+    tasks = [];
+    await openPanel();
+    await expect.element(byId("tasks-empty")).toHaveTextContent("Nothing is going on");
+    (filter("active").element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(byId("tasks-empty")).toHaveTextContent("No tasks yet");
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(byId("tasks-empty")).toHaveTextContent("Nothing is finished yet");
+    expect(document.activeElement).toBe(filter("done").element());
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(filter("active")).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("the box under the list", () => {
+  const box = () => shown("task-feedback") as HTMLTextAreaElement;
+
+  it("gives the bot a task once, and the bot knows where it was written", async () => {
+    await openPanel();
+    expect(box().placeholder).toBe("Give Scout a task or a note…");
+    answersInMs = 300;
+    await writtenInPanel("Order more flour{Enter}{Enter}");
+    await new Promise((done) => setTimeout(done, 700));
+    expect(sent.map(({ body }) => [body["text"], body["active_panel"]])).toEqual([
+      ["Order more flour", { source: "task", kind: "list", title: "Tasks" }],
+    ]);
+    expect(box().value).toBe("");
+    await expect.element(byId("task-list")).toBeVisible();
+  });
+
+  it("keeps the words that weren't taken, and each bot has its own", async () => {
+    await openPanel();
+    const answer = fetchImpl.getMockImplementation()!;
+    fetchImpl.mockImplementation(async (input, init) =>
+      init?.method === "POST" ? json({ error: "no" }, 503) : answer(input, init),
+    );
+    await writtenInPanel("Order more flour{Enter}");
+    await expect.poll(() => box().value).toBe("Order more flour");
+    goTo("fern");
+    await byId("toggle-bot-panel").click();
+    await expect.poll(() => box()?.placeholder).toContain("Give Fern");
+    expect(box().value).toBe("");
+    goTo("scout");
+    await expect.poll(() => box()?.value).toBe("Order more flour");
   });
 });
 

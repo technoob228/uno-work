@@ -22,7 +22,9 @@ import { DeliverablesShelfPanel } from "../DeliverablesShelfPanel";
 import { TaskPage } from "../TaskPage";
 import { TextAction } from "../uno2Layout";
 import { tasksOfBot, useParkTask, useTaskApp } from "../useTaskApp";
+import { ListComposer } from "./ListComposer";
 import { PanelNews } from "./PanelNews";
+import { chooseTaskFilter, useTaskFilter } from "./taskFilter";
 import { TaskList } from "./TaskList";
 import { useOpenArtifact } from "./useOpenArtifact";
 
@@ -76,6 +78,7 @@ export function BotTasksTab(props: {
   const setShelfTab = useBotReviewPanelStore((state) => state.setTab);
   const openArtifact = useOpenArtifact();
   const park = useParkTask();
+  const filter = useTaskFilter(botId);
   const proactivity = useFeatureFlag("proactivity");
   const shelf = useDeliverablesShelf({ reviewed: false, limit: 50 }, { enabled: proactivity });
   /** The part of a parallel job the person went into: its row has the id of one of the parts too. */
@@ -156,6 +159,8 @@ export function BotTasksTab(props: {
       ) : (
         <TaskList
           data={tasksOfBot(data, botId)}
+          filter={filter}
+          onFilter={(next) => chooseTaskFilter(botId, next)}
           onOpenTask={showTask}
           onOpenArtifact={(task, artifact) => openArtifact?.(task, artifact)}
           onOpenSchedule={(entry) =>
@@ -167,7 +172,10 @@ export function BotTasksTab(props: {
           }
         />
       )}
-      <div className="relative shrink-0">{news}</div>
+      <div className="relative shrink-0">
+        {news}
+        {props.composer && !ready && !data.signInNeeded ? <ListComposer botId={botId} /> : null}
+      </div>
     </>
   );
 }
