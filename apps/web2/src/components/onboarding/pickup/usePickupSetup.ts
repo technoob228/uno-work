@@ -137,7 +137,7 @@ export interface PickupSetup {
   readonly finishRest: (job: PickupJob) => Promise<void>;
   /** Computers that were asleep at the press: their projects are asked about apart. */
   readonly offerProjects: (
-    back: readonly { readonly id: string; readonly name: string }[],
+    back: readonly { readonly id: string }[],
     keptProjects: readonly string[],
   ) => void;
 }
@@ -388,8 +388,7 @@ export function usePickupSetup(input: {
           return (await (environmentId && syncApi(environmentId)?.status())) || null;
         },
       }).then((projects) => {
-        const theirs = back.filter((one) => projects.some((each) => each.computerId === one.id));
-        saveBackOffer({ account, computers: theirs.map((one) => one.name), projects });
+        saveBackOffer({ account, projects });
       });
     },
     [account, plan],
@@ -485,6 +484,10 @@ export async function syncProjects(
   });
   return waiting;
 }
+
+/** Not decided yet: until then their computers are told to keep them, as far as they answer. */
+export const keepMeanwhile = (projects: readonly PickupProject[], at: AtPress): Promise<unknown> =>
+  keepOffCloud(projectsAt(projects, new Set(projects.map(projectKey)), at));
 
 /**
  * Projects sync by themselves, and one the person took out must not leave:

@@ -8,6 +8,7 @@ import {
   asPressed,
   botLine,
   cloudLine,
+  stayLine,
   countOf,
   learnsLine,
   pickedChats,
@@ -163,6 +164,24 @@ describe("what it says", () => {
     expect(cloudLine(1)).toContain("the keys from its .env files");
     expect(cloudLine(3)).toMatch(/^3 projects go to your private Uno cloud with the keys/);
     expect(cloudLine(3)).toContain("without asking");
+  });
+
+  it("what is true of a project taken out: one that went before keeps its copy in the cloud", () => {
+    const shop = { title: "Shop", on: false, inCloud: true };
+    const blog = { title: "Blog", on: false };
+    const course = { title: "Course", on: true };
+    expect(stayLine([])).toBeNull();
+    expect(stayLine([course, blog])).toBeNull();
+    expect(stayLine([blog])).toBe("Your projects stay on their computers.");
+    expect(stayLine([shop, course])).toBe(
+      "Shop: the earlier copy stays in the cloud, new changes don’t go.",
+    );
+    expect(stayLine([shop, { ...shop, title: "Site" }])).toBe(
+      "Shop and Site: the earlier copies stay in the cloud, new changes don’t go.",
+    );
+    expect(stayLine([shop, blog])).toBe(
+      "Shop: the earlier copy stays in the cloud, new changes don’t go. Other projects stay on their computers.",
+    );
   });
 
   it("what new bots learn from is said, and only when there are new ones", () => {

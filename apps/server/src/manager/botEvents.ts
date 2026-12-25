@@ -57,6 +57,13 @@ const LIFECYCLE_MAX_ATTEMPTS = 3;
 const LIMIT_SETTLE_MS = 8_000;
 /** A turn is over a moment before its last words are written down: the bot is told with them. */
 const LAST_WORDS_SETTLE_MS = 1_500;
+/** After Stop the person often writes at once: then the chat is theirs, and there is nothing to tell. */
+const STOP_SETTLE_MS = 3_000;
+/** A chat somebody stopped, as the bot hears it: without a step count, so it does not send the chat on. */
+const STOPPED_BY_PERSON = "Stopped by the person";
+const STOPPED = "The step was stopped";
+/** The bot has to know first that its request is over: looked at again this soon. */
+const RESOLVED_FIRST_MS = 1_000;
 /**
  * A chat cut off by a restart is sent on by the daemon itself, with a note that
  * what it had asked is gone (selfUpdateTurnsRuntime): the bot does it only when
@@ -212,6 +219,8 @@ export const makeBotEvents = (deps: {
     const delivered = (botKey: string, threadId: string, botId: string, closed: boolean) =>
       Effect.gen(function* () {
         yield* deps.remember(botKey);
+        // What waited for it (`tellResolved`) is told now.
+        yield* lookAgainAt(threadId, yield* Clock.currentTimeMillis);
         yield* markReached(threadId);
         yield* Ref.update(attemptsRef, (map) => {
           if (!map.has(botKey)) return map;
@@ -321,6 +330,9 @@ export const makeBotEvents = (deps: {
      * Requests the bot was told of and that wait no longer — allowed in the
      * bot's chat, answered in this one, taken back: its card closes and its
      * work goes on. A chat at work waits for no limit either.
+     *
+     * True while the bot has not heard it yet: how the step ended is told after
+     * that, or "its request is over, it goes on" would come on top of "it stopped".
      */
     const tellResolved = (input: {
       readonly shell: BotShell;
@@ -333,9 +345,10 @@ export const makeBotEvents = (deps: {
         const open = openBotRequests(input.sentKeys, shell.handler.botId, shell.id).filter(
           (request) => input.working || request.kind !== "limit",
         );
-        if (open.length === 0) return;
+        if (open.length === 0) return false;
         const activities = yield* activitiesOf(shell.id);
-        if (activities === null) return;
+        if (activities === null) return false;
+        let untold = false;
         for (const request of open) {
           const resolvedRequest =
             request.kind === "limit"
@@ -352,7 +365,11 @@ export const makeBotEvents = (deps: {
             },
             nowMs,
           });
+          // What the service never takes holds nothing up.
+          const next = (yield* Ref.get(attemptsRef)).get(request.resolvedKey)?.nextRetryAtMs;
+          if (next !== Number.POSITIVE_INFINITY) untold = true;
         }
+        return untold;
       });
 
     /** What an agent asked before a restart took it: no answer can reach it, so it is taken back. */
@@ -396,6 +413,10 @@ export const makeBotEvents = (deps: {
       readonly settled: SettledProbe;
       readonly since: string;
       readonly sentKeys: ReadonlySet<string>;
+      /** The turn the person stopped last in this chat. */
+      readonly stoppedTurn?: string | undefined;
+      /** The bot doesn't know yet that a request of this chat is over. */
+      readonly untold: boolean;
       readonly nowMs: number;
     }) =>
       Effect.gen(function* () {
@@ -412,6 +433,36 @@ export const makeBotEvents = (deps: {
         }
         if (verdict.status === "needs_user" && (yield* dropLost(shell.id, nowMs))) {
           yield* lookAgainAt(shell.id, nowMs);
+          return;
+        }
+        if (input.untold) {
+          yield* lookAgainAt(shell.id, nowMs + Math.min(RESOLVED_FIRST_MS, retryBaseMs));
+          return;
+        }
+        // The row of a stopped step may read "completed" or "error" a moment later: Stop counts.
+        const byPerson = turn !== null && input.stoppedTurn === turn.turnId;
+        if (verdict.status === "interrupted" || (byPerson && verdict.status !== "needs_user")) {
+          const endedAt = turn?.completedAt ?? since;
+          // Stopped before the bot had it: the bot was told so when it took the chat.
+          if (turn === null || endedAt < since) return;
+          const settlesAt = Date.parse(endedAt) + STOP_SETTLE_MS;
+          if (nowMs < settlesAt) {
+            yield* lookAgainAt(shell.id, settlesAt);
+            return;
+          }
+          const botKey = `bot:${shell.handler.botId}|${shell.id}|${turn.turnId}|error|stopped`;
+          if (input.sentKeys.has(botKey)) return;
+          yield* tell({
+            botKey,
+            threadId: shell.id,
+            event: {
+              ...(yield* aboutChat(shell, nowMs)),
+              eventType: "error",
+              lastAssistantText: settled.reply?.text ?? null,
+              errorMessage: byPerson ? STOPPED_BY_PERSON : STOPPED,
+            },
+            nowMs,
+          });
           return;
         }
         // Claude Code ends such a turn well, with the limit as its answer; Codex with an error.

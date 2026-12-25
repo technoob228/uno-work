@@ -309,10 +309,11 @@ describe("which bot takes them", () => {
           ],
         },
         undecided: ["p-shop", "p-blog", "gone"],
+        inCloud: ["p-shop", "p-decided"],
       },
     ]);
     expect(result.projects).toEqual([
-      expect.objectContaining({ slug: "acme-shop", path: "/home/ann/work/shop" }),
+      expect.objectContaining({ slug: "acme-shop", path: "/home/ann/work/shop", inCloud: true }),
       {
         slug: "blog",
         title: "p-blog",

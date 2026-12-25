@@ -53,6 +53,8 @@ export interface PickupReading {
   readonly manifest?: OnboardingScanManifestV1 | undefined;
   /** Ids of its older projects nobody has decided about: in the cloud too, or only here. */
   readonly undecided?: readonly string[] | undefined;
+  /** Ids of its projects that have a copy in the cloud from before. */
+  readonly inCloud?: readonly string[] | undefined;
 }
 
 /**
@@ -91,6 +93,8 @@ export interface PickupProject {
   readonly computerId: string;
   readonly path: string;
   readonly canSync: boolean;
+  /** A copy of it is in the cloud from before: what stays now are its new changes only. */
+  readonly inCloud?: true | undefined;
 }
 
 export interface PickupBot {
@@ -316,6 +320,11 @@ export function planPickup(input: {
     for (const { id, name, path } of inventory.projects) {
       const folder = id && reading.undecided?.includes(id) ? nameOf(path) : null;
       if (folder && !folders.has(`${computer.id}:${folder.key}`)) add(folder, name, path);
+    }
+    for (const { id, path } of inventory.projects) {
+      const key = id && reading.inCloud?.includes(id) ? `${computer.id}:${nameOf(path)?.key}` : "";
+      const sent = folders.get(key);
+      if (sent) folders.set(key, { ...sent, inCloud: true });
     }
   }
 

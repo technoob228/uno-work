@@ -86,7 +86,10 @@ export const noteHoldEvent = (state: PushState, event: OrchestrationEvent): Push
         : change(state, { autoStops: put(hold.autoStops ?? {}, threadId, turnId) });
     }
     return byPerson
-      ? change(state, { stops: put(hold.stops, event.payload.threadId, event.payload.createdAt) })
+      ? change(state, {
+          stops: put(hold.stops, threadId, event.payload.createdAt),
+          stoppedTurns: put(hold.stoppedTurns ?? {}, threadId, turnId),
+        })
       : state;
   }
   if (event.type === "thread.settled") {

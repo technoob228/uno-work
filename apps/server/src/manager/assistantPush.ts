@@ -256,6 +256,8 @@ export interface ChatHoldState {
   readonly starterAsks?: Readonly<Record<string, string>> | undefined;
   /** The turn Uno Work itself stopped there as hung: not the person's Stop. */
   readonly autoStops?: Readonly<Record<string, string>> | undefined;
+  /** The turn the person stopped there last. */
+  readonly stoppedTurns?: Readonly<Record<string, string>> | undefined;
   /** The person was called there over the limit on own turns, counted since that message. */
   readonly called?: Readonly<Record<string, string>> | undefined;
 }

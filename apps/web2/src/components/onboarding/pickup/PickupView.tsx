@@ -23,6 +23,7 @@ import {
   cloudLine,
   countOf,
   learnsLine,
+  stayLine,
   pickedChats,
   type PickupScreenId,
   pickupScreen,
@@ -49,7 +50,13 @@ export interface PickupViewProps {
   /** Chats the person keeps for themselves. */
   readonly kept: ReadonlySet<string>;
   readonly onKeepChat: (key: string, keep: boolean) => void;
-  readonly projects: readonly { readonly key: string; readonly title: string; readonly on: boolean }[];
+  readonly projects: readonly {
+    readonly key: string;
+    readonly title: string;
+    readonly on: boolean;
+    /** It has a copy in the cloud from before. */
+    readonly inCloud?: boolean | undefined;
+  }[];
   readonly onToggleProject: (key: string, on: boolean) => void;
   /** Computers that didn't answer, and those with an Uno Work too old for it. */
   readonly later: readonly string[];
@@ -382,6 +389,7 @@ export function CloudTerms(
   const { projects } = props;
   if (projects.length === 0) return null;
   const cloud = cloudLine(projects.filter((project) => project.on).length);
+  const stay = stayLine(projects);
   return (
     <div className="flex w-full flex-col items-center gap-3">
       {choosing && !props.going ? (
@@ -401,7 +409,7 @@ export function CloudTerms(
         </div>
       ) : null}
       <p className="max-w-md">
-        {cloud ?? "Your projects stay on their computers."}{" "}
+        {cloud ?? stay}{" "}
         {props.going || props.open ? null : (
           <TextAction
             onClick={() => setChoosing((was) => !was)}
@@ -413,6 +421,7 @@ export function CloudTerms(
           </TextAction>
         )}
       </p>
+      {cloud && stay ? <p className="max-w-md">{stay}</p> : null}
     </div>
   );
 }

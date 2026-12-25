@@ -19,9 +19,13 @@ import {
 } from "@t3tools/contracts";
 import { PLAN_RESUME_SCHEDULED_ACTIVITY } from "@t3tools/shared/planLimitRules";
 import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry";
-import { Effect, Layer, Option, Queue, Stream } from "effect";
+import { Effect, Exit, Layer, Option, Queue, Scope, Stream } from "effect";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { ServerConfig } from "../config.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
@@ -89,6 +93,8 @@ interface Chat {
   agentSince: string | null | undefined;
   /** What the service answers to an event. */
   answer: (event: BotThreadEvent) => { readonly status: number; readonly body?: unknown };
+  /** What the service does first; the event is on its way meanwhile. */
+  before?: (event: BotThreadEvent) => Promise<unknown>;
 }
 
 interface Stand {
@@ -102,6 +108,10 @@ interface Stand {
   readonly hand: () => Promise<void>;
   /** Something happened in the chat. */
   readonly touch: () => Promise<void>;
+  /** The person presses Stop in the chat itself. */
+  readonly stop: () => Promise<void>;
+  /** The app is closed and opened again: only what it has written down is left. */
+  readonly restart: () => Promise<void>;
   readonly until: (met: () => boolean) => Promise<void>;
 }
 
@@ -141,7 +151,7 @@ const session = (status: string, lastError: string | null = null) =>
     updatedAt: LATER,
   }) as OrchestrationThreadShell["session"];
 
-const turn = (state: "running" | "completed" | "error"): ProjectionTurn => ({
+const turn = (state: "running" | "completed" | "error" | "interrupted"): ProjectionTurn => ({
   threadId: THREAD_ID,
   turnId: TurnId.make("turn-1"),
   pendingMessageId: MessageId.make("msg-1"),
@@ -171,6 +181,8 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
   const events: Array<BotThreadEvent> = [];
   const dispatched: Array<OrchestrationCommand> = [];
   const unreached: Array<string> = [];
+  // What the app writes down, for a second start of it.
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-events-"));
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -246,6 +258,7 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
               uno: { apiKey: "uno_usr_test", boxToken: "uno_agt_box", boxId: 142 },
             }),
           } as never),
+          Layer.succeed(ServerConfig, { stateDir } as never),
           chat.agentSince === undefined
             ? Layer.empty
             : Layer.succeed(ProviderService, {
@@ -255,7 +268,8 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
                   ),
               } as never),
         );
-        const push = yield* makeAssistantPush({
+        const context = yield* Layer.build(layer);
+        const open = makeAssistantPush({
           tick: "10 millis",
           botEventBaseUrl: "http://console.test",
           botEventRetryBaseMs: 15,
@@ -263,10 +277,14 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
             if (!url.endsWith("/thread-events")) return Response.json({ replies: [] });
             const event = JSON.parse(String(init?.body ?? "{}")) as BotThreadEvent;
             events.push(event);
+            await chat.before?.(event);
             const { status, body: said } = chat.answer(event);
             return Response.json(said ?? {}, { status });
           },
-        }).pipe(Effect.provide(layer));
+        }).pipe(Effect.provide(context));
+        let running = yield* Scope.make();
+        const push = yield* open.pipe(Scope.provide(running));
+        yield* Effect.addFinalizer(() => Scope.close(running, Exit.void));
         yield* Effect.forkScoped(
           push.botUnreached!.pipe(
             Stream.runForEach((threadId) => Effect.sync(() => unreached.push(threadId))),
@@ -311,6 +329,19 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
                 type: "thread.activity-appended",
                 payload: { threadId: THREAD_ID, activity: activity("note", {}) },
               }),
+            stop: () =>
+              offer({
+                type: "thread.turn-interrupt-requested",
+                payload: { threadId: THREAD_ID, turnId: TurnId.make("turn-1"), createdAt: LATER },
+              }),
+            restart: () =>
+              Effect.runPromise(
+                Effect.gen(function* () {
+                  yield* Scope.close(running, Exit.void);
+                  running = yield* Scope.make();
+                  yield* open.pipe(Scope.provide(running));
+                }),
+              ),
             until: async (met) => {
               for (let i = 0; i < 300; i += 1) {
                 if (met()) return;
@@ -322,7 +353,7 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
         );
       }),
     ),
-  );
+  ).finally(() => fs.rmSync(stateDir, { recursive: true, force: true }));
 };
 
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 120));
@@ -567,6 +598,120 @@ describe("a chat a bot leads", () => {
           },
         });
         expect(events[0]).toMatchObject({ event_type: "error" });
+      },
+    );
+  });
+
+  describe("stopped by the person", () => {
+    const stopped = (state: "interrupted" | "completed" | "error") => (chat: Chat) => {
+      chat.activities = [
+        ...chat.activities,
+        activity("approval.resolved", { requestId: "apr-1", decision: "cancel" }),
+      ];
+      chat.turns = [turn(state)];
+      chat.shell = shellOf({ session: session("ready") });
+    };
+
+    it.each(["interrupted", "completed", "error"] as const)(
+      "at its request: the bot hears that it stopped, last and once (%s)",
+      async (state) => {
+        // The first word is slow on its way: the second must not overtake it.
+        let slow = Promise.resolve();
+        const heard: Array<string> = [];
+        await run(
+          {
+            ...asksToRun(),
+            answer: (event) => {
+              heard.push(event.event_type);
+              return { status: 200, body: { ok: true } };
+            },
+            before: (event) => (event.event_type === "human_resumed" ? slow : Promise.resolve()),
+          },
+          async ({ chat, events, hand, stop, touch, until }) => {
+            await hand();
+            await until(() => heard.length === 1);
+            let go: () => void = () => undefined;
+            slow = new Promise((resolve) => (go = resolve));
+            stopped(state)(chat);
+            await stop();
+            await until(() => events.length === 2);
+            await touch();
+            await quiet();
+            expect(events).toHaveLength(2);
+            go();
+            await until(() => heard.length === 3);
+            expect(heard).toEqual(["approval_required", "human_resumed", "error"]);
+            expect(events[2]).toMatchObject({ error_message: "Stopped by the person" });
+            // With a step count the bot would send the chat on by itself.
+            expect(events[2]).not.toHaveProperty("turn_count");
+            await touch();
+            await quiet();
+            expect(events).toHaveLength(3);
+          },
+        );
+      },
+    );
+
+    it("before the bot had the chat: nothing new to tell", async () => {
+      const long = { ...turn("interrupted"), completedAt: new Date(0).toISOString() };
+      await run(
+        { turns: [long], shell: shellOf({ session: session("ready") }) },
+        async ({ events, hand, touch }) => {
+          await hand();
+          await touch();
+          await quiet();
+          expect(events).toEqual([]);
+        },
+      );
+    });
+  });
+
+  it("a card shown, the app opened again, its agent gone: nothing is allowed, the chat asks anew", async () => {
+    await run(
+      { ...asksToRun(), agentSince: AGO },
+      async ({ chat, dispatched, events, hand, restart, touch, until }) => {
+        await hand();
+        await until(() => events.length === 1);
+        expect(events[0]?.event_type).toBe("approval_required");
+        await quiet();
+        chat.agentSince = null;
+        chat.turns = [turn("error")];
+        chat.shell = shellOf({
+          hasPendingApprovals: true,
+          session: session("error", ORPHANED_PROVIDER_SESSION_ERROR),
+        });
+        await restart();
+        await until(() => events.length === 3);
+        // The card closes without an answer, and the bot sends the chat on.
+        expect(events.slice(1).map((event) => event.event_type)).toEqual([
+          "human_resumed",
+          "error",
+        ]);
+        expect(events[1]?.resolved_request).toEqual({ request_id: "apr-1", kind: "approval" });
+        expect(events[2]).toHaveProperty("turn_count");
+        expect(dispatched.map((command) => command.type)).toEqual(["thread.activity.append"]);
+        expect(dispatched[0]).toMatchObject({
+          activity: { payload: { requestId: "apr-1", decision: "cancel" } },
+        });
+
+        // Sent on, a new agent asks for the same again: another request, another card.
+        chat.agentSince = LATER;
+        chat.turns = [{ ...turn("running"), turnId: TurnId.make("turn-2"), requestedAt: LATER }];
+        chat.activities.push(
+          activity(
+            "approval.requested",
+            { requestId: "apr-2", requestKind: "command", detail: "npm run deploy:test" },
+            new Date().toISOString(),
+          ),
+        );
+        chat.shell = shellOf({ hasPendingApprovals: true, session: session("running") });
+        await touch();
+        await until(() => events.length === 4);
+        expect(events[3]).toMatchObject({
+          event_type: "approval_required",
+          approval_request: { request_id: "apr-2", detail: "npm run deploy:test" },
+        });
+        expect(dispatched).toHaveLength(1);
       },
     );
   });

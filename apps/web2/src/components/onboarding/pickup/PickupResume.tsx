@@ -18,10 +18,12 @@ import {
   newPickupJob,
   parsePickupJob,
   PICKUP_LOCK,
+  pickupFinishing,
   type PickupJob,
   pickupJobText,
   readPickupJob,
   savePickupJob,
+  setPickupFinishing,
   subscribePickupJob,
 } from "../../../uno2/onboarding/pickup/pickupJob";
 import { projectKey, projectsToSync } from "../../../uno2/onboarding/pickup/pickupProposal";
@@ -82,14 +84,12 @@ function Worker(props: { readonly job: PickupJob }) {
   return null;
 }
 
-let atIt = false;
-
 async function oneAtATime(work: () => Promise<void>): Promise<void> {
-  if (atIt || pickupInFlight()) return;
+  if (pickupFinishing() || pickupInFlight()) return;
   const quietly = async () => {
-    atIt = true;
+    setPickupFinishing(true);
     await work().catch(() => undefined);
-    atIt = false;
+    setPickupFinishing(false);
   };
   const locks = globalThis.navigator?.locks;
   if (!locks) return quietly();
