@@ -915,7 +915,7 @@ export function createWsRpcClient(transport: WsTransport): WsRpcClient {
         transport.request((client) => client[WS_METHODS.computersContinueInCloud](input)),
     },
     projectSync: {
-      status: () => transport.request((client) => client[WS_METHODS.projectSyncStatus]({})),
+      status: () => transport.request((client) => client[WS_METHODS.projectSyncStatus]({ asksKeys: true })),
       setEnabled: (input) =>
         transport.request((client) => client[WS_METHODS.projectSyncSetEnabled](input)),
       syncNow: (input) =>

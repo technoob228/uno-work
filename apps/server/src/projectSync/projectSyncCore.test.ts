@@ -166,7 +166,6 @@ describe("project sync on two computers", { timeout: 120_000 }, () => {
     fs.writeFileSync(path.join(dir, "plan.md"), "plan\n");
     fs.writeFileSync(path.join(dir, ".env"), "OPENAI_API_KEY=sk-1\nNODE_OPTIONS=--evil\n");
 
-    await laptop.core.keysChoose(id, { send: ["OPENAI_API_KEY"], keep: [] });
     const on = await laptop.core.setEnabled(id, true);
     expect(on).toMatchObject({ enabled: true, name: "notes", mode: "snapshot", state: "synced" });
     // The .env's key went to the vault (not the forbidden one), not into the cloud's files.
@@ -235,7 +234,6 @@ describe("project sync on two computers", { timeout: 120_000 }, () => {
     fs.writeFileSync(path.join(dir, "plan.md"), "plan\n");
     fs.writeFileSync(path.join(dir, ".env"), "OPENAI_API_KEY=sk-1\n");
     off = () => laptop.core.setEnabled(id, false);
-    await laptop.core.keysChoose(id, { send: ["OPENAI_API_KEY"], keep: [] });
     await laptop.core.setEnabled(id, true);
     expect(await laptop.core.entry(id)).toMatchObject({ enabled: false, state: "off" });
     expect([...(projects.get("own")?.keys() ?? [])]).toEqual([]);
@@ -1003,7 +1001,6 @@ describe("a project shared with this person", { timeout: 120_000 }, () => {
     const mine = anya.addProject("notes");
     fs.writeFileSync(path.join(mine.dir, "plan.md"), "my own\n");
     fs.writeFileSync(path.join(mine.dir, ".env"), "MINE=1\n");
-    await anya.core.keysChoose(mine.id, { send: ["MINE"], keep: [] });
     await anya.core.setEnabled(mine.id, true);
 
     // Her own is synced under the same name: the shared one still counts as elsewhere.

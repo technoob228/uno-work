@@ -270,6 +270,8 @@ interface Stored {
   conflict: ProjectSyncConflict | null;
   /** Vault version of each key last written into `.env` here. */
   keyVersions: Record<string, number>;
+  /** Turned on where nobody is asked about keys: all of `.env` goes with the first sync. */
+  allKeys?: true;
   /** Keys of `.env` nobody has decided about yet (see `projectKeyChoice.ts`). */
   keysWaiting?: number;
   /** Files with something that looks like a key inside, waiting here (names only). */
@@ -301,6 +303,8 @@ interface Notes {
   askedOld: boolean;
   /** Projects in the cloud when this computer first looked (they don't come by themselves). */
   cloudSeen: string[] | null;
+  /** The last window of Uno Work lets the person choose keys (`ProjectSyncStatusInput`). */
+  asksKeys: boolean;
 }
 
 const STORE_FILE = "project-sync.json";
@@ -404,7 +408,13 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
   let keyRecords: Record<string, KeyRecord> = {};
   /** Each project's keys are read, sent and written by one at a time. */
   const keyWork = new Map<string, Promise<unknown>>();
-  const notes: Notes = { since: null, introSeen: false, askedOld: false, cloudSeen: null };
+  const notes: Notes = {
+    since: null,
+    introSeen: false,
+    askedOld: false,
+    cloudSeen: null,
+    asksKeys: false,
+  };
   let loading: Promise<void> | null = null;
   const watchers = new Map<string, () => void>();
   const quietUntil = new Map<string, number>();
@@ -491,6 +501,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       notes.since = typeof raw.since === "string" ? raw.since : null;
       notes.introSeen = raw.introSeen === true;
       notes.askedOld = raw.askedOld === true;
+      notes.asksKeys = raw.asksKeys === true;
       notes.cloudSeen = Array.isArray(raw.cloudSeen)
         ? raw.cloudSeen.filter((name): name is string => typeof name === "string")
         : null;
@@ -629,6 +640,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       // Inside (or around) one that started syncing a moment ago.
       if (link?.live() && notByDefault(dir, deps.home, syncedDirs()) !== null) continue;
       store[project.id] = { ...newEntry(dir), enabled: true, state: "empty", auto: true };
+      if (!notes.asksKeys) store[project.id]!.allKeys = true;
       startWatch(project.id, dir);
       scheduler.schedule(project.id, "app-start");
     }
@@ -859,7 +871,8 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     const travelled = store[projectId]?.keyVersions ?? {};
     const stay = envNames(text).filter(
       (name) =>
-        record.keep.includes(name) || !(mayLeave(record, name) || travelled[name] !== undefined),
+        record.keep.includes(name) ||
+        (notes.asksKeys && !(mayLeave(record, name) || travelled[name] !== undefined)),
     );
     return withoutEnvNames(text, new Set(stay));
   };
@@ -920,6 +933,13 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       const local = await readEnv(entry.dir);
       const vault = keysOf(entry);
       let remote = await vault.list(name);
+      if (entry.allKeys) {
+        delete entry.allKeys;
+        // The vault's own value wins, and a key they once kept here still stays.
+        for (const key of entry.team ? [] : sendableKeys(local)) {
+          if (letGo(projectId, key)) keyRecords[projectId]!.due[key] ??= "fill";
+        }
+      }
       if (
         !entry.team &&
         (await sendDue(projectId, entry, local, new Set(remote.map((secret) => secret.name))))
@@ -1036,6 +1056,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     store[projectId] = entry;
     entry.enabled = false;
     entry.state = "off";
+    delete entry.allKeys;
     scheduler.cancel(projectId);
     stopWatch(projectId);
     await persist();
@@ -1064,6 +1085,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     // What they let go before goes along again; the vault's own value wins.
     const record = keyRecords[projectId];
     for (const name of record?.send ?? []) record!.due[name] ??= "fill";
+    if (!notes.asksKeys) entry.allKeys = true;
     await persist();
     startWatch(projectId, dir);
     await scheduler.runNow(projectId);
@@ -1324,8 +1346,13 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       for (const projectId of [...watchers.keys()]) stopWatch(projectId);
     },
 
-    status: async (): Promise<ProjectSyncSnapshot> => {
+    /** `window`: a window of Uno Work asks, and says whether keys can be chosen in it. */
+    status: async (window?: { readonly asksKeys: boolean }): Promise<ProjectSyncSnapshot> => {
       await load();
+      if (window && window.asksKeys !== notes.asksKeys) {
+        notes.asksKeys = window.asksKeys;
+        await persist();
+      }
       const available = await deps.available();
       if (available) await firstLook();
       const live = link?.live() ?? false;
@@ -1856,7 +1883,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       if (!found) return;
       const [projectId, entry] = found;
       const record = keyRecords[projectId];
-      if (record?.asked && !record.send.includes(input.name)) {
+      if (notes.asksKeys && record?.asked && !record.send.includes(input.name)) {
         // Shown on the project as a new key: it waits for their word.
         if (!record.keep.includes(input.name)) await secretsList(projectId);
         await persist();

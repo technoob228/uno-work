@@ -20,6 +20,7 @@ import {
   type ProjectSecretsList,
   type ProjectSyncArrival,
   type ProjectSyncEntry,
+  type ProjectSyncStatusInput,
   type ProjectSyncFiles,
   type ProjectSyncGetHereResult,
   type ProjectSyncHistory,
@@ -51,6 +52,10 @@ import { consoleProjectTeams, consoleProjectVault } from "./vaultProjectSecrets.
 
 export interface ProjectSyncShape {
   readonly status: Effect.Effect<ProjectSyncSnapshot, ProjectSyncError>;
+  /** The same for a window, which also says whether keys can be chosen in it. */
+  readonly statusFor: (
+    window: ProjectSyncStatusInput,
+  ) => Effect.Effect<ProjectSyncSnapshot, ProjectSyncError>;
   readonly setEnabled: (
     projectId: string,
     enabled: boolean,
@@ -333,6 +338,7 @@ const make = Effect.gen(function* () {
 
   return {
     status: attempt(() => core.status()),
+    statusFor: (window) => attempt(() => core.status({ asksKeys: window.asksKeys === true })),
     setEnabled: (projectId, enabled) => attempt(() => core.setEnabled(projectId, enabled)),
     syncNow: (projectId) => attempt(() => core.syncNow(projectId)),
     resolve: (projectId, keep) => attempt(() => core.resolve(projectId, keep)),

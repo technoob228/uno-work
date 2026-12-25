@@ -1689,8 +1689,8 @@ const makeWsRpcLayer = (
           observeRpcEffect(WS_METHODS.vaultFill, fillCredentialInBrowser(input), {
             "rpc.aggregate": "vault",
           }),
-        [WS_METHODS.projectSyncStatus]: (_input) =>
-          observeRpcEffect(WS_METHODS.projectSyncStatus, projectSync.status, {
+        [WS_METHODS.projectSyncStatus]: (input) =>
+          observeRpcEffect(WS_METHODS.projectSyncStatus, projectSync.statusFor(input), {
             "rpc.aggregate": "projectSync",
           }),
         [WS_METHODS.projectSyncSetEnabled]: ({ projectId, enabled }) =>

@@ -162,6 +162,14 @@ export type ProjectSyncSnapshot = typeof ProjectSyncSnapshot.Type;
 export const ProjectSyncProjectInput = Schema.Struct({ projectId: ProjectId });
 export type ProjectSyncProjectInput = typeof ProjectSyncProjectInput.Type;
 
+/**
+ * `asksKeys`: this window lets the person choose a project's keys. Where the
+ * last window can't, nobody would ever be asked, so keys go along with a
+ * project that starts syncing, as they did before there was a choice.
+ */
+export const ProjectSyncStatusInput = Schema.Struct({ asksKeys: Schema.optional(Schema.Boolean) });
+export type ProjectSyncStatusInput = typeof ProjectSyncStatusInput.Type;
+
 export const ProjectSyncSetEnabledInput = Schema.Struct({
   projectId: ProjectId,
   enabled: Schema.Boolean,

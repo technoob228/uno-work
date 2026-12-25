@@ -61,10 +61,12 @@ function memoryVault() {
 }
 
 /** `hidden`: a repository as it syncs once projects live in the cloud, uncommitted files too. */
-function computer(label: string, vault: ProjectVault, hidden = false) {
+function computer(label: string, vault: ProjectVault, hidden = false, asksKeys = true) {
   const home = path.join(root, label);
   const stateDir = path.join(home, ".t3", "userdata");
   fs.mkdirSync(stateDir, { recursive: true });
+  // The person's window lets them choose keys, unless the test says otherwise.
+  fs.writeFileSync(path.join(stateDir, "project-sync.json"), JSON.stringify({ asksKeys }));
   const projects: ProjectRef[] = [];
   const logged: string[] = [];
   const env: NodeJS.ProcessEnv = {
@@ -290,6 +292,64 @@ describe("which keys leave the computer", { timeout: 120_000 }, () => {
     await laptop.core.keysChoose(id, { send: ["SENT_KEY"], keep: ["KEPT_KEY"] });
     expect(sent.map((one) => one.name)).toEqual(["SENT_KEY"]);
     expect(await laptop.core.entry(id)).toMatchObject({ keysWaiting: 0 });
+  });
+
+  describe("a window where keys can't be chosen: they go along, as before", () => {
+    it("a project turned on by hand, and a key added before it is turned on again", async () => {
+      const { vault, names } = memoryVault();
+      const laptop = computer("laptop", vault, false, false);
+      const { id, dir } = laptop.add("shop", { ".env": ENV, "a.md": "a\n" });
+      expect(await laptop.core.setEnabled(id, true)).toMatchObject({
+        state: "synced",
+        keysWaiting: 0,
+      });
+      expect(names("shop")).toEqual(["KEPT_KEY", "SENT_KEY"]);
+      // Written into the file by hand it stays, as it always did, until the project goes on anew.
+      fs.appendFileSync(path.join(dir, ".env"), `NEW_KEY=${NEW_VALUE}\n`);
+      await laptop.core.syncNow(id);
+      expect(names("shop")).toEqual(["KEPT_KEY", "SENT_KEY"]);
+      await laptop.core.secretSet(id, "TYPED", "typed-1");
+      await laptop.core.secretWritten({ cwd: dir, file: ".env", name: "ASKED", value: "asked-1" });
+      expect(names("shop")).toEqual(["ASKED", "KEPT_KEY", "SENT_KEY", "TYPED"]);
+      await laptop.core.setEnabled(id, false);
+      await laptop.core.setEnabled(id, true);
+      expect(names("shop")).toContain("NEW_KEY");
+      expect((await laptop.core.envCopy(id)).text).toContain(NEW_VALUE);
+    });
+
+    it("a new project that syncs by itself, the vault away at first", async () => {
+      const { vault, names, fault } = memoryVault();
+      const laptop = computer("laptop", vault, false, false);
+      await laptop.core.status({ asksKeys: false });
+      const later = new Date(Date.now() + 1000).toISOString();
+      const { id } = laptop.add("shop", { ".env": ENV, "a.md": "a\n" }, later);
+      fault.set = true;
+      await laptop.core.adoptNewProjects();
+      await laptop.core.syncNow(id);
+      expect(names("shop")).toEqual([]);
+      fault.set = false;
+      const restarted = laptop.start();
+      await restarted.syncNow(id);
+      expect(names("shop")).toEqual(["KEPT_KEY", "SENT_KEY"]);
+    });
+
+    it("back from the window with the choice: what was kept stays, the rest goes", async () => {
+      const { vault, sent, names } = memoryVault();
+      const laptop = computer("laptop", vault);
+      const { id, dir } = laptop.add("shop", { ".env": ENV, "a.md": "a\n" });
+      await laptop.core.keysChoose(id, { send: ["SENT_KEY"], keep: ["KEPT_KEY"] });
+      await laptop.core.status({ asksKeys: false });
+      const back = laptop.start();
+      fs.appendFileSync(path.join(dir, ".env"), `NEW_KEY=${NEW_VALUE}\n`);
+      await back.setEnabled(id, true);
+      expect(names("shop")).toEqual(["NEW_KEY", "SENT_KEY"]);
+      // And with the choice again a new key waits.
+      await back.status({ asksKeys: true });
+      const other = laptop.add("site", { ".env": ENV, "a.md": "a\n" });
+      expect(await back.setEnabled(other.id, true)).toMatchObject({ keysWaiting: 2 });
+      expect(names("site")).toEqual([]);
+      expect(sent.map((one) => one.name)).not.toContain("KEPT_KEY");
+    });
   });
 
   it("the choice made before the project exists is there when it appears", async () => {

@@ -384,6 +384,7 @@ import {
   ProjectSyncResolveInput,
   ProjectSyncRestoreInput,
   ProjectSyncSetEnabledInput,
+  ProjectSyncStatusInput,
   ProjectSyncSetLocalOnlyInput,
   ProjectSyncSnapshot,
   ProjectSyncStartRepositoryInput,
@@ -1105,7 +1106,7 @@ export const WsComputersContinueInCloudRpc = Rpc.make(WS_METHODS.computersContin
 });
 
 export const WsProjectSyncStatusRpc = Rpc.make(WS_METHODS.projectSyncStatus, {
-  payload: Schema.Struct({}),
+  payload: ProjectSyncStatusInput,
   success: ProjectSyncSnapshot,
   error: ProjectSyncError,
 });
