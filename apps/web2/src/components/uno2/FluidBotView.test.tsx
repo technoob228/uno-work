@@ -327,7 +327,7 @@ describe("FluidBotView", () => {
     expect(html).toContain("Load earlier messages");
   });
 
-  it("shows a finished task as its card and deduplicates choice card text", async () => {
+  it("keeps tasks out of the conversation, answers in words stay, choice card text is not doubled", async () => {
     const { demo, queryClient } = await scoutClient();
     const stream = await demo.getStream("scout");
     const tasks = await demo.listTasks("scout");
@@ -401,14 +401,12 @@ describe("FluidBotView", () => {
         <FluidBotView botId="scout" />
       </QueryClientProvider>,
     );
-    // The end of a task is its card; the engine's own words about it are not printed.
-    expect(html).toContain('data-testid="bot-message-sys_task_done"');
-    expect(html).toContain('data-testid="task-report-task_finished_1"');
-    expect(html).toContain("All good");
+    // The end of a task is not a line of the chat: the panel and the line under the box have it.
+    expect(html).not.toContain('data-testid="bot-message-sys_task_done"');
+    expect(html).not.toMatch(/data-testid="task-(?:report|link)-/);
     expect(html).not.toContain("says the engine");
     // An answer in words is read whole, with its lists and without a heading of its own.
     expect(html).toMatch(/<p>Two talks today\.<\/p>\s*<ul>\s*<li>Prices/);
-    expect(html).toContain('data-testid="task-link-task_words"');
     expect(html).not.toContain("<strong>Today");
     // Duplicate question is rendered ONCE (inside the card), and terminal task locks card as Closed.
     expect(html.match(/Proceed with cleanup\?/g)?.length).toBe(1);
