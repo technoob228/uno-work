@@ -68,6 +68,14 @@ describe("describeTaskLine", () => {
     expect(line(now, [])).toBe("attention: 2 things need you");
   });
 
+  it("two questions of one job are two things, not two tasks", () => {
+    const part = (n: number, waiting_question: string) =>
+      task(`p${n}`, "waiting_user", { burst_id: "b", goal: "Rollout", waiting_question });
+    expect(line(rows(part(1, "Which day?"), part(2, "Who?")), [])).toBe(
+      "attention: 2 things need you",
+    );
+  });
+
   it("tells another go after a fall from the first one", () => {
     const second_try = { error: "HTTP 502", at: "2026-12-22T09:30:00Z" };
     expect(line(rows(task("Build", "running", { second_try })), [])).toBe("Trying again: Build");
@@ -248,6 +256,18 @@ describe("freshFailures", () => {
     expect(newsOnScreen(failures, "list")).toHaveLength(2);
     expect(newsOnScreen(failures, { taskId: "first" })).toEqual(["third"]);
     expect(newsOnScreen(failures, { taskId: "other" })).toEqual(["other"]);
+  });
+
+  it("counts the report open in the panel, of this very try", () => {
+    const results = rows(ready("page"), ready("other"));
+    expect(newsOnScreen(results, { taskId: "page", report: true })).toEqual(["page"]);
+    // The person reads why the first try fell: that the second one fell too is still news.
+    const tries = rows(
+      task("second", "failed", { retry_of: "first", created_at: "2026-12-22T09:10:00Z" }),
+      task("first", "failed"),
+    );
+    expect(newsOnScreen(tries, { taskId: "first", report: true })).toEqual([]);
+    expect(newsOnScreen(tries, { taskId: "second", report: true })).toEqual(["second"]);
   });
 
   it("remembers what was seen, per bot, and forgets what runs again", () => {

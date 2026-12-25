@@ -349,6 +349,8 @@ const films = {
     await pause(1_900);
     await press(id(page, "tasks-needs-elsewhere"));
     await pause(1_300);
+    await press(id(page, "need-press").first());
+    await pause(1_500);
     await press(id(page, "task-filter-all"));
     await pause(1_600);
     await press(id(page, "task-filter-active"));
@@ -477,9 +479,14 @@ function savePanelMessages(stand) {
   writeFileSync(join(out, "P10-what-the-bot-gets.json"), `${JSON.stringify(sent, null, 2)}\n`);
 }
 
+films["filters-and-box-dark"] = films["filters-and-box"];
+films["filters-and-box-narrow"] = films["filters-and-box"];
+
 const SCENE = {
   "chat-and-panel": { scenario: "talk" },
-  "filters-and-box": { scenario: "talk" },
+  "filters-and-box": { scenario: "talk", theme: "light" },
+  "filters-and-box-dark": { scenario: "talk", theme: "dark" },
+  "filters-and-box-narrow": { scenario: "talk", width: 1024, height: 700 },
   "five-questions": { scenario: "thirty" },
   "two-bots": { second: { id: "fern", name: "Fern" } },
 };
