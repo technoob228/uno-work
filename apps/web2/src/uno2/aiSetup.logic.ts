@@ -215,6 +215,10 @@ export interface ComputerSignIn {
   readonly instanceId: string;
   readonly driver: string;
   readonly signedIn: boolean;
+  /** The agent is there and on, and has no sign-in that works. */
+  readonly signedOut?: boolean;
+  /** It had one, and the provider doesn't accept it any more: the plan is still the person's. */
+  readonly signInEnded?: boolean;
   readonly email: string | null;
   /** The sign-in's own words: `Claude Max`, `ChatGPT Pro`. */
   readonly accountLabel: string | null;
@@ -550,6 +554,8 @@ export function buildYourAi(input: {
     /** A row of the person's own computer: the same account bots can use takes its place. */
     givesWayKey: string | null;
   }[] = [];
+  /** `family environmentId` that have a row of their own: they say themselves that a sign-in is needed. */
+  const told = new Set<string>();
   // Bots reach a cloud computer by themselves; a laptop's own sign-in they don't.
   const botsReach = (environmentId: string | null) =>
     input.computers.some(
@@ -578,11 +584,18 @@ export function buildYourAi(input: {
     const family = PROVIDER_FAMILY[source.provider];
     if (!family) continue;
     const place = sourcePlace(source, input.computers);
-    const hostEnvironmentId =
-      findSourceHostComputer(source, input.computers)?.environmentId ?? null;
+    const host = findSourceHostComputer(source, input.computers);
+    const hostEnvironmentId = host?.environmentId ?? null;
     const { title, account } = sourceTitle(source, family);
     const named = `${source.label} ${source.account_tag}`;
-    const saved = sourceState(source, input.nowMs);
+    const said = sourceState(source, input.nowMs);
+    // The account can't look at the sign-in on a computer; the computer itself
+    // can. A session of the cloud's own is no computer of the person: no `host`.
+    const endedThere =
+      host !== null &&
+      (said === "ready" || said === "resting") &&
+      needsSignInOn(input.signIns, family, hostEnvironmentId);
+    const saved: YourAiState = endedThere ? "signin" : said;
     const onOwnComputer =
       place.kind === "computer" &&
       source.harness_host_box_id == null &&
@@ -604,6 +617,7 @@ export function buildYourAi(input: {
       paused: saved === "paused",
       givesWayKey: onOwnComputer && (saved === "ready" || saved === "signin") ? key : null,
     });
+    if (hostEnvironmentId !== null) told.add(`${family} ${hostEnvironmentId}`);
     plans.push({
       key,
       family,
@@ -611,8 +625,17 @@ export function buildYourAi(input: {
       account,
       email,
       state: state === "ready" && plan?.fullUntil !== undefined ? "resting" : state,
-      restingUntil: state === "resting" ? source.cooldown_until : (plan?.fullUntil ?? null) || null,
-      place,
+      restingUntil:
+        state === "signin"
+          ? null
+          : state === "resting"
+            ? source.cooldown_until
+            : (plan?.fullUntil ?? null) || null,
+      // Signed in anew where it was signed in, so that is the place to name.
+      place:
+        saved === "signin" && host !== null && hostEnvironmentId !== null
+          ? { kind: "computer", name: host.name, environmentId: hostEnvironmentId }
+          : place,
       sourceId: source.id,
       priority: source.priority,
       roomPercent: plan?.roomPercent ?? null,
@@ -718,6 +741,27 @@ export function buildYourAi(input: {
     );
   }
 
+  // A plan doesn't vanish from the list because its sign-in has ended.
+  for (const signIn of signIns) {
+    const family = familyOfDriver(signIn.driver);
+    if (!family || !signIn.signInEnded || told.has(`${family} ${signIn.environmentId}`)) continue;
+    if (signIns.some((other) => other.signedIn && isSameSpot(other, signIn))) continue;
+    told.add(`${family} ${signIn.environmentId}`);
+    plans.push({
+      ...foundPlan({
+        family,
+        key: `on:${family}:${signIn.environmentId}`,
+        planName: null,
+        email: signIn.email,
+        place: { kind: "computer", name: signIn.computerName, environmentId: signIn.environmentId },
+        numbers: null,
+        ...listedModels(family, signIn.models),
+        forBots: botsReach(signIn.environmentId),
+      }),
+      state: "signin",
+    });
+  }
+
   for (const entry of input.numbers) {
     const reached = entry.environmentIds.findIndex((id) => botsReach(id));
     const forBots = reached >= 0;
@@ -771,6 +815,22 @@ function listedModels(
       ? "Updating models"
       : null;
   return { models: familyModels(family, listed), ...(modelsNote ? { modelsNote } : {}) };
+}
+
+const isSameSpot = (a: ComputerSignIn, b: ComputerSignIn) =>
+  a.environmentId === b.environmentId && familyOfDriver(a.driver) === familyOfDriver(b.driver);
+
+/** Every agent of the family on that computer says that nobody is signed in to it. */
+function needsSignInOn(
+  signIns: readonly ComputerSignIn[],
+  family: AiFamily,
+  environmentId: string | null,
+): boolean {
+  const there = signIns.filter(
+    (signIn) =>
+      signIn.environmentId === environmentId && familyOfDriver(signIn.driver) === family,
+  );
+  return there.some((signIn) => signIn.signedOut) && !there.some((signIn) => signIn.signedIn);
 }
 
 /** Whose sign-in a computer has, when its own agent says so and there is only one. */

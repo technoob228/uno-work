@@ -1149,3 +1149,75 @@ export function AddAISourceDialog(props: {
     </Dialog>
   );
 }
+
+/** A plan whose sign-in has ended, on the computer it lives on. */
+export interface SignInPlaceOnComputer {
+  readonly environmentId: EnvironmentId;
+  readonly computerName: string;
+  readonly driver: AgentDriver;
+  readonly planTitle: string;
+  /** The saved plan, if the account has it. */
+  readonly sourceId: string | null;
+}
+
+/**
+ * "Sign in" next to such a plan: the provider's own sign-in on that very
+ * computer, begun at once. Nothing is added to the account: the plan is there
+ * already. It closes by itself when the computer says "signed in".
+ */
+export function SignInOnComputerDialog(props: {
+  readonly place: SignInPlaceOnComputer | null;
+  readonly onClose: () => void;
+}) {
+  // Kept through the fade-out, so the dialog doesn't lose its words. Until it
+  // is asked for, nothing is mounted and no computer is asked anything.
+  const [shown, setShown] = useState(props.place);
+  if (props.place !== null && props.place !== shown) setShown(props.place);
+  return shown ? <SignInThere {...props} shown={shown} /> : null;
+}
+
+function SignInThere(props: {
+  readonly place: SignInPlaceOnComputer | null;
+  readonly shown: SignInPlaceOnComputer;
+  readonly onClose: () => void;
+}) {
+  const { place, shown, onClose } = props;
+  const { state } = useSignInState(place?.environmentId ?? null, shown.driver);
+  const signedIn = place !== null && state.kind === "connected";
+  const title = shown.planTitle;
+  const { reportQuota } = useAISourcesMutations();
+  useEffect(() => {
+    if (!signedIn) return;
+    // The account may still remember that the sign-in had ended.
+    if (place?.sourceId) reportQuota.mutate({ id: place.sourceId, input: { clear: true } });
+    toastManager.add({ type: "success", title: `${title} is signed in` });
+    onClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the sign-in lands
+  }, [signedIn]);
+  return (
+    <Dialog open={place !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup
+        className="max-h-[calc(100dvh-3rem)] max-w-[540px]"
+        data-testid="sign-in-on-computer-dialog"
+      >
+        <DialogHeader>
+          <DialogTitle>Sign in to {title}</DialogTitle>
+          <DialogDescription>
+            The sign-in on {shown.computerName} has ended. Sign in again, and bots and chats there
+            go on.
+          </DialogDescription>
+        </DialogHeader>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6">
+            <SignInProviderPanel
+              key={shown.environmentId}
+              environmentId={shown.environmentId}
+              drivers={[shown.driver]}
+              driver={shown.driver}
+              placeName={shown.computerName}
+              autoStartSignIn
+            />
+          </div>
+      </DialogPopup>
+    </Dialog>
+  );
+}

@@ -62,6 +62,11 @@ import {
 } from "./AcpElicitationForm.ts";
 import type { AcpToolCallState } from "./AcpRuntimeModel.ts";
 import { optionOfKinds } from "./AcpAdapterSupport.ts";
+import {
+  forgetAntigravitySignInRefusal,
+  isAntigravitySignInRefused,
+  noteAntigravitySignInRefused,
+} from "./antigravitySignInRefusal.ts";
 
 export const ANTIGRAVITY_DRIVER_KIND = "antigravity";
 export const ANTIGRAVITY_DISPLAY_NAME = "Antigravity";
@@ -98,6 +103,9 @@ const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 
 export const ANTIGRAVITY_SIGN_IN_HINT =
   "Sign in on this computer: Settings → AI → Antigravity → Sign in (Google account or a Gemini API key).";
+
+/** What a chat says when Google has ended the sign-in that is stored here. */
+export const ANTIGRAVITY_SIGN_IN_ENDED = `Your Google sign-in for Antigravity has ended. ${ANTIGRAVITY_SIGN_IN_HINT}`;
 
 /* ------------------------------------------------------------------ *
  * Versions, client name
@@ -329,6 +337,8 @@ export interface AntigravityAuthState {
   readonly type?: AntigravityAuthType;
   readonly label?: string;
   readonly message?: string;
+  /** A Google sign-in is stored here, and Google doesn't accept it any more. */
+  readonly refused?: true;
 }
 
 export interface AntigravityAuthEvidence {
@@ -344,6 +354,8 @@ export interface AntigravityAuthEvidence {
   readonly tokenFile: boolean;
   /** The OS keyring holds Antigravity's sign-in (Mac, Windows). */
   readonly keyring: boolean;
+  /** The agent was refused with this very Google sign-in (antigravitySignInRefusal.ts). */
+  readonly refused?: boolean;
 }
 
 /** Pure: the sign-in a chat will use. API key wins, then Agent Platform, then file, then keyring. */
@@ -365,6 +377,14 @@ export function describeAntigravityAuth(evidence: AntigravityAuthEvidence): Anti
       status: "unauthenticated",
       message:
         "Run `gcloud auth application-default login` on this computer or set a Google Cloud credentials JSON path.",
+    };
+  }
+  if (evidence.refused && (evidence.tokenFile || evidence.keyring)) {
+    return {
+      status: "unauthenticated",
+      type: evidence.tokenFile ? "google-file" : "google-keyring",
+      message: "Your Google sign-in has ended. Sign in again.",
+      refused: true,
     };
   }
   if (evidence.tokenFile) {
@@ -500,7 +520,9 @@ export async function probeAntigravityAuth(
   const isolated = Boolean(antigravityProfileDir(env));
   const tokenFile = apiKey ? false : await hasAntigravityTokenFile(env, home);
   const keyring = apiKey || tokenFile || isolated ? false : await keyringLook();
-  return describeAntigravityAuth({ apiKey, tokenFile, keyring });
+  const refused =
+    (tokenFile || keyring) && (await isAntigravitySignInRefused(antigravityTokenFile(env, home)));
+  return describeAntigravityAuth({ apiKey, tokenFile, keyring, refused });
 }
 
 /**
@@ -694,12 +716,53 @@ export async function antigravityPreflight(env: NodeJS.ProcessEnv): Promise<stri
   if (isAntigravityAgentPlatformConfigured(env)) {
     return auth.message ?? "Google Cloud credentials (ADC) are not configured on this computer.";
   }
+  // The keyring is the Antigravity app's too, and nobody tells when it is signed in anew: a chat tries.
+  if (auth.refused) return auth.type === "google-keyring" ? undefined : ANTIGRAVITY_SIGN_IN_ENDED;
   return `Antigravity is not signed in on this computer. ${ANTIGRAVITY_SIGN_IN_HINT}`;
 }
 
-/** The agent's own "not signed in" answers (upstream isAntigravitySignInRequiredError). */
+/**
+ * The agent's own "not signed in" answers (upstream isAntigravitySignInRequiredError),
+ * and Google's to a sign-in that has ended. A slow or missing network is neither.
+ */
 export function isAntigravitySignInRequiredText(text: string): boolean {
-  return /Authentication required|No browser is available here|agy acp --login/i.test(text);
+  return /Authentication required|No browser is available here|agy acp --login|\binvalid_grant\b|token has been expired or revoked/i.test(
+    text,
+  );
+}
+
+/** A start of the agent failed with this text: its Google sign-in may be what is wrong. */
+export async function noteAntigravityStartFailure(
+  env: NodeJS.ProcessEnv,
+  text: string,
+): Promise<boolean> {
+  if (
+    antigravityAuthMethodFor(env) !== ANTIGRAVITY_AUTH_METHOD_GOOGLE ||
+    !isAntigravitySignInRequiredText(text)
+  )
+    return false;
+  await noteAntigravitySignInRefused(antigravityTokenFile(env));
+  return true;
+}
+
+/**
+ * Whether a refused sign-in may be found out without a chat. Where there is a
+ * browser the agent opens Google's page by itself, and a window nobody has
+ * asked for is worse than a late answer.
+ */
+export function canLookAtSignInQuietly(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === "linux" && !env.DISPLAY?.trim() && !env.WAYLAND_DISPLAY?.trim();
+}
+
+/** A session of the agent began, or a sign-in was finished: this sign-in is good. */
+export function noteAntigravitySignInWorks(env: NodeJS.ProcessEnv): boolean {
+  return (
+    antigravityAuthMethodFor(env) === ANTIGRAVITY_AUTH_METHOD_GOOGLE &&
+    forgetAntigravitySignInRefusal(antigravityTokenFile(env))
+  );
 }
 
 /* ------------------------------------------------------------------ *

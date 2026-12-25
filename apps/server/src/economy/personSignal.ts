@@ -31,9 +31,27 @@ export function personSignal(): {
   return { seenAt, idleSleepMs };
 }
 
+let workAt: number | null = null;
+
+/** An agent's turn or a command it left behind is going on at this look. */
+export function noteWorkGoingOn(at: number): void {
+  workAt = at;
+}
+
+/**
+ * Is somebody or something at work here anyway? For small checks nobody asked
+ * for: on a computer that sleeps when idle they wait for such a moment, or it
+ * would run them for nobody. One that doesn't sleep has every moment.
+ */
+export function computerInUse(now: number, withinMs: number): boolean {
+  if (idleSleepMs === null) return true;
+  return [seenAt, workAt].some((at) => at !== null && now - at <= withinMs);
+}
+
 /** Tests only. */
 export function resetPersonSignal(): void {
   seenAt = null;
   lastClients = 0;
   idleSleepMs = null;
+  workAt = null;
 }

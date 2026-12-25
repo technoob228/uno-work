@@ -77,6 +77,7 @@ function makeAntigravity(
     },
     slots,
     installs: 0,
+    signedInAnew: 0,
   };
   const processes: FakeProcess[] = [];
   const refreshed: string[] = [];
@@ -124,6 +125,9 @@ function makeAntigravity(
         return { version: "1.5.16" };
       },
       auth: async (instanceId) => slotOf(instanceId).auth,
+      signedInAnew: async () => {
+        state.signedInAnew += 1;
+      },
       storeApiKey: async (apiKey, instanceId) => {
         slotOf(instanceId).storedKey = apiKey;
       },
@@ -223,6 +227,21 @@ describe("Antigravity setup", () => {
     expect(status.log).not.toContain("AIza-TEST-KEY-123");
     expect(h.state.storedKey).toBe("AIza-TEST-KEY-123");
     expect(h.processes).toHaveLength(0);
+  });
+
+  it("signs in anew over a sign-in that Google has ended", async () => {
+    const h = makeAntigravity({
+      auth: { status: "unauthenticated", type: "google-file", refused: true },
+      file: true,
+    });
+    const { jobId } = h.runner.authStart({ driver: "antigravity", method: "oauth" });
+    await tick();
+    expect(h.latest().input.args).toEqual(["acp", "--login"]);
+    expect(h.state.signedInAnew).toBe(0);
+    h.latest().input.onExit({ code: 0, signal: null });
+    await h.runner.drain();
+    expect(h.runner.authStatus({ jobId }).state).toBe("succeeded");
+    expect(h.state.signedInAnew).toBe(1);
   });
 
   it("runs `agy acp --login`: the Google link shows, then the pasted code goes in", async () => {

@@ -49,7 +49,12 @@ import {
   type ReportedApp,
 } from "./economyReport.ts";
 import { scanWorkCommands } from "./commandScan.ts";
-import { noteConnectedClients, noteIdleSleep, notePersonSeen } from "./personSignal.ts";
+import {
+  noteConnectedClients,
+  noteIdleSleep,
+  notePersonSeen,
+  noteWorkGoingOn,
+} from "./personSignal.ts";
 import { signalMachineWoke } from "./wakeSignal.ts";
 
 export interface EconomyPresenceShape {
@@ -181,6 +186,7 @@ export const EconomyPresenceLive = Layer.effect(
         Effect.map((scan) => scan.names),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
+      if (runningTurns > 0 || commands.length > 0) noteWorkGoingOn(Date.now());
       return {
         clients,
         runningTurns,

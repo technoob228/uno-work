@@ -119,6 +119,8 @@ export interface ReportQuotaInput {
   readonly cooldown_seconds?: number;
   readonly cooldown_until?: string;
   readonly reason?: string;
+  /** The plan works again: forgets a limit or an ended sign-in. */
+  readonly clear?: boolean;
 }
 
 // ── §2. Fluid Bots ────────────────────────────────────────────────────────────

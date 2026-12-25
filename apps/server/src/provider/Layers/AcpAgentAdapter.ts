@@ -180,6 +180,11 @@ export interface AcpAgentProfile {
    * that says less), e.g. Gemini CLI not signed in. Returns the reason.
    */
   readonly preflight?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+  /**
+   * The agent failed to start, or refused a message, with this text. Returns
+   * what to tell the person instead of it, if the agent knows better.
+   */
+  readonly explainFailure?: (env: NodeJS.ProcessEnv, detail: string) => Promise<string | undefined>;
   /** The ACP handshake (initialize → session/new or load) must finish within this. */
   readonly startTimeoutMs?: number;
   /** The error when it doesn't. */
@@ -445,6 +450,12 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
     const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
     const offerRuntimeEvent = (event: ProviderRuntimeEvent) =>
       PubSub.publish(runtimeEventPubSub, event).pipe(Effect.asVoid);
+    const inPlainWords = (detail: string): Effect.Effect<string | undefined> =>
+      profile.explainFailure
+        ? Effect.promise(() =>
+            profile.explainFailure!(options.environment, detail).catch(() => undefined),
+          )
+        : Effect.succeed(undefined);
 
     const getKeyedSemaphore = (
       locksRef: SynchronizedRef.SynchronizedRef<Map<string, Semaphore.Semaphore>>,
@@ -970,6 +981,20 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                 cause: mapped,
               });
             }),
+            Effect.catch((error) =>
+              Effect.flatMap(inPlainWords(error.detail), (plain) =>
+                Effect.fail(
+                  plain === undefined
+                    ? error
+                    : new ProviderAdapterProcessError({
+                        provider: PROVIDER,
+                        threadId: input.threadId,
+                        detail: plain,
+                        cause: error,
+                      }),
+                ),
+              ),
+            ),
           );
 
           const discovered = discoverSessionModels(started.sessionSetupResult);
@@ -1404,7 +1429,22 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               Effect.tapError(() => settleOpenToolCalls(liveCtx, turnId)),
               // Agents answer a cancelled prompt with an error too: the person
               // stopped it, nothing broke.
-              Effect.catch((error) => (stoppedByPerson() ? Effect.void : Effect.fail(error))),
+              Effect.catch((error) =>
+                stoppedByPerson()
+                  ? Effect.void
+                  : Effect.flatMap(inPlainWords(error.message), (plain) =>
+                      Effect.fail(
+                        plain === undefined
+                          ? error
+                          : new ProviderAdapterRequestError({
+                              provider: PROVIDER,
+                              method: "session/prompt",
+                              detail: plain,
+                              cause: error,
+                            }),
+                      ),
+                    ),
+              ),
             );
             if (result === undefined) return yield* endAsStopped(liveCtx);
             if (result.stopReason === "cancelled") {
