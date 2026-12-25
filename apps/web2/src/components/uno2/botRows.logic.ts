@@ -70,11 +70,11 @@ const PRESSED = new Map([
  */
 function personWords(message: BotMessage, messages: readonly BotMessage[]): string {
   const value = message.text.trim();
-  const plain = message.card_id ? PRESSED.get(value) : undefined;
+  // The service names the card a press was on.
+  const cardId = (message as { readonly card_id?: unknown }).card_id;
+  const plain = cardId ? PRESSED.get(value) : undefined;
   if (!plain) return message.text;
-  const card = messages
-    .flatMap(({ cards }) => cards ?? [])
-    .find(({ id }) => id === message.card_id);
+  const card = messages.flatMap(({ cards }) => cards ?? []).find(({ id }) => id === cardId);
   const options = card?.kind === "choice" ? card.options : [];
   return options.find((option) => option.value === value)?.label.trim() || plain;
 }
