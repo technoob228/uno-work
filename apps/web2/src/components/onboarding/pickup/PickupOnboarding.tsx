@@ -336,7 +336,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
             onPress: setup.retryBots,
           }
         : slow !== null
-          ? { text: slow, label: "Open Uno Work", onPress: () => void later() }
+          ? { text: slow, label: "Open Uno Work", onPress: () => void later(), wayOut: true }
           : failure !== null
             ? {
                 text: failure,
@@ -368,7 +368,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
         outdated={setup.reading.outdated}
         apps={setup.apps}
         ai={setup.ai}
-        going={going && slow === null}
+        going={going}
         given={given}
         problem={problem}
         onPress={() => {

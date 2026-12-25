@@ -69,18 +69,19 @@ function Question(props: { readonly offer: BackOffer }) {
   };
 
   const one = computers.length === 1;
+  const single = projects.length === 1;
   return (
     <Dialog open>
       <DialogPopup className="max-w-md" showCloseButton={false} data-testid="pickup-back">
         <DialogHeader>
           <DialogTitle>
-            {joinNames(computers)} {one ? "is" : "are"} back. Take {one ? "its" : "their"} projects
-            to the cloud too?
+            {joinNames(computers)} {one ? "is" : "are"} back. Take {one ? "its" : "their"}{" "}
+            {single ? "project" : "projects"} to the cloud too?
           </DialogTitle>
           <DialogDescription>
             {silent
               ? `${joinNames(computers)} didn’t answer. Try again.`
-              : `Your bots have ${one ? "its" : "their"} chats already. The projects are still only there.`}
+              : `Your bots have ${one ? "its" : "their"} chats already. ${single ? "The project is" : "The projects are"} still only there.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="text-center text-[0.8125rem] leading-relaxed text-pretty text-muted-foreground">
@@ -104,7 +105,7 @@ function Question(props: { readonly offer: BackOffer }) {
             onClick={() => void answer(new Set(projects.map(projectKey)))}
             data-testid="pickup-back-stay"
           >
-            Keep them there
+            Keep {single ? "it" : "them"} there
           </Button>
           <Button
             disabled={busy || going.length === 0}

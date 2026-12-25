@@ -110,6 +110,13 @@ describe("the entry on one screen", () => {
     const going = show({ going: true });
     expect(press(going.html)![0]).toContain("disabled");
     expect(going.html).not.toContain('data-testid="canon-later"');
+    // It takes too long: the way out works, and no box is left that would change nothing.
+    const slow = show({
+      going: true,
+      problem: { text: "Your bots aren’t answering", label: "Open Uno Work", onPress: () => undefined, wayOut: true },
+    });
+    expect(/<button[^>]*pickup-problem-action[^>]*>/.exec(slow.html)![0]).not.toContain("disabled=");
+    expect(slow.html).not.toContain("pickup-choose-projects");
     expect(show().html).toContain('data-testid="canon-later"');
   });
 

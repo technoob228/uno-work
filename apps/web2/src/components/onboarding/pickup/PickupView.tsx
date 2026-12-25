@@ -65,6 +65,8 @@ export interface PickupViewProps {
   readonly problem: {
     readonly text: string;
     readonly label: string;
+    /** The press goes on, nothing on the screen changes it any more, and they needn’t stay. */
+    readonly wayOut?: boolean | undefined;
     readonly onPress: () => void;
   } | null;
   readonly onPress: () => void;
@@ -104,7 +106,7 @@ export function PickupView(props: PickupViewProps) {
   const primary: CanonShellPrimary = problem
     ? {
         label: problem.label,
-        disabled: going,
+        disabled: going && !problem.wayOut,
         testId: "pickup-problem-action",
         onPress: problem.onPress,
         onReturn: false,

@@ -121,7 +121,7 @@ export class NotConfirmed extends Error {
   constructor(projects: readonly PickupProject[]) {
     const titles = joinNames(projects.map((project) => project.title));
     super(
-      `Nothing is handed over yet: the computer with ${titles} isn’t answering, so it doesn’t know that ${projects.length === 1 ? "it stays" : "they stay"} off the cloud. Wake it up and try again.`,
+      `Nothing is handed over yet: the computer with ${titles} isn’t answering, so it doesn’t know yet that ${projects.length === 1 ? "this project stays" : "these projects stay"} off the cloud. Wake it up and try again.`,
     );
   }
 }
