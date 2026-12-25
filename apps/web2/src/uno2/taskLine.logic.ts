@@ -7,9 +7,10 @@
  *
  * @module uno2/taskLine.logic
  */
-import { taskNeed, taskWait } from "./botTaskSignals";
+import { taskNeed } from "./botTaskSignals";
 import { ownStorage } from "./ownStorage";
-import { groupKey, type TaskAppGroup, tryingAgain } from "./taskApp.logic";
+import { groupPause, type TaskAppGroup, tryingAgain } from "./taskApp.logic";
+import { needRows } from "./taskBoard.logic";
 
 export interface TaskLine {
   /** What matters most now, in words. */
@@ -22,6 +23,8 @@ export interface TaskLine {
    * when the line has more news than this one, or that news would be passed by.
    */
   readonly taskId: string | null;
+  /** Among the results are answers that are over: only the whole list has them. */
+  readonly tellsOver?: boolean;
 }
 
 /** An older failure is history, not news. */
@@ -69,8 +72,15 @@ export function untoldResults(
     .map(({ group }) => group);
 }
 
-/** What the panel shows: the whole list, one task's page, or nothing about tasks. */
-export type TasksOnScreen = "list" | { readonly taskId: string } | null;
+/**
+ * What the panel shows: the whole list, only what goes on, only what is over, one
+ * task's page, or nothing about tasks.
+ */
+export type TasksOnScreen = "list" | "now" | "done" | { readonly taskId: string } | null;
+
+/** Of the news, a failure and a result stand in Now; an answer in words is over at once. */
+const isInNow = ({ outcome }: TaskAppGroup) =>
+  outcome.state === "failed" || outcome.state === "ready";
 
 /** The news the person is looking at. A page opened on an earlier try shows the newest one. */
 export function newsOnScreen(
@@ -79,44 +89,33 @@ export function newsOnScreen(
 ): readonly string[] {
   if (!shown) return [];
   return news
-    .filter(
-      ({ task, attempts, parts }) =>
-        shown === "list" || [task, ...attempts, ...parts].some(({ id }) => id === shown.taskId),
-    )
+    .filter((group) => {
+      if (shown === "list") return true;
+      if (shown === "now" || shown === "done") return isInNow(group) === (shown === "now");
+      const { task, attempts, parts } = group;
+      return [task, ...attempts, ...parts].some(({ id }) => id === shown.taskId);
+    })
     .map(({ task }) => task.id);
 }
 
 /** One thing the person has to do, with every task that waits for it. */
 interface Ask {
   readonly text: string;
-  readonly groups: TaskAppGroup[];
+  readonly groups: readonly TaskAppGroup[];
   /** The bot service says what it needs; otherwise it is a question of the one task. */
   readonly named: boolean;
 }
 
-/** Eight tasks that wait for one permission are one ask. */
-function asksOf(waiting: readonly TaskAppGroup[]): readonly Ask[] {
-  const asks = new Map<string, Ask>();
-  for (const group of waiting) {
-    const tasks = group.parts.length > 0 ? group.parts : [group.task];
-    const needs = tasks.map(taskNeed).filter((need) => need !== null);
-    // One part of a job may wait for a permission while another has a question.
-    const asksInWords = tasks.some((task) => task.status === "waiting_user" && !taskNeed(task));
-    if (needs.length === 0 || asksInWords) {
-      asks.set(`task:${groupKey(group)}`, { text: group.title, groups: [group], named: false });
-    }
-    for (const need of needs) {
-      const ask = asks.get(need.id) ?? { text: need.text, groups: [], named: true };
-      if (!ask.groups.includes(group)) ask.groups.push(group);
-      asks.set(need.id, ask);
-    }
-  }
-  return [...asks.values()];
-}
+/** The rows of Needs you, so the line never counts otherwise than the list and its tab. */
+const asksOf = (now: readonly TaskAppGroup[]): readonly Ask[] =>
+  needRows(now).map(({ need, tasks }) => {
+    const groups = [...new Set(tasks.map(({ group }) => group))];
+    const named = tasks.some(({ task }) => taskNeed(task) !== null);
+    return { text: named ? need.text : groups[0]!.title, groups, named };
+  });
 
 /** Waits by itself, for a limit or a free computer: nobody has to do a thing. */
-const isPaused = ({ outcome, task, parts }: TaskAppGroup) =>
-  outcome.state === "working" && parts.length === 0 && taskWait(task) !== null;
+const isPaused = (group: TaskAppGroup) => groupPause(group) !== null;
 const isWorking = (group: TaskAppGroup) => group.outcome.state === "working" && !isPaused(group);
 
 const one = (groups: readonly TaskAppGroup[]) => (groups.length === 1 ? groups[0]!.task.id : null);
@@ -130,7 +129,6 @@ export function describeTaskLine(
   failures: readonly TaskAppGroup[],
   results: readonly TaskAppGroup[] = [],
 ): TaskLine | null {
-  const waiting = now.filter(({ outcome }) => outcome.state === "waiting");
   const paused = now.filter(isPaused);
   const working = now.filter(isWorking);
   const also = {
@@ -142,7 +140,7 @@ export function describeTaskLine(
   const more = (own: string | null, ...rest: readonly (string | null)[]) =>
     [own, ...rest].filter((part) => part !== null).slice(0, 2);
 
-  const asks = asksOf(waiting);
+  const asks = asksOf(now);
   if (asks.length > 0) {
     const rest = [also.failed, also.ready, also.working] as const;
     const [ask] = asks;
@@ -206,8 +204,8 @@ export function describeTaskLine(
     };
   }
   if (paused.length === 0) return null;
-  const [reason, ...others] = [...new Set(paused.map(({ task }) => taskWait(task)!.text))];
-  const queued = paused.every(({ task }) => taskWait(task)!.reason === "queue");
+  const [reason, ...others] = [...new Set(paused.map((group) => groupPause(group)!.text))];
+  const queued = paused.every((group) => groupPause(group)!.reason === "queue");
   return {
     tone: "quiet",
     text:

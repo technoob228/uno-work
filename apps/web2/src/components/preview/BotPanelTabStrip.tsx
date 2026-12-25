@@ -2,7 +2,8 @@
  * The tabs beside `Tasks` in a bot's right panel: documents, pages, reports.
  * Only whole tabs stand in the row (`botPanelTabs.logic`); when some don't fit,
  * a button beside them lists all. Arrows move between tabs, Delete and the
- * middle button close one, the full name is in the tooltip.
+ * middle button close one, a right click keeps it in other chats too, the full
+ * name is in the tooltip.
  *
  * @module components/preview/BotPanelTabStrip
  */
@@ -17,8 +18,8 @@ import {
 } from "react";
 
 import { cn } from "../../lib/utils";
-import { parseTaskReportTabId } from "../../uno2/botWorkPanelStore";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { reportPlaceOf } from "../uno2/tasks/taskTabs";
 import { fitPanelTabs, TAB_GAP, TAB_LIST_BUTTON } from "./botPanelTabs.logic";
 import { type PreviewFile, type PreviewFileKind, usePreviewPaneActions } from "./PreviewPaneContext";
 
@@ -42,6 +43,8 @@ export function BotPanelTabStrip(props: {
   readonly kindIcon: Readonly<Record<PreviewFileKind, KindIcon>>;
   readonly kindLabel: Readonly<Record<PreviewFileKind, string>>;
   readonly onSelect: (id: string) => void;
+  /** The right click on a tab, at this point of the window. */
+  readonly onMenu: (file: PreviewFile, position: { readonly x: number; readonly y: number }) => void;
 }) {
   const { files, activeId, onSelect } = props;
   const { closeFile } = usePreviewPaneActions();
@@ -80,9 +83,9 @@ export function BotPanelTabStrip(props: {
   if (empty) return null;
 
   const iconOf = (file: PreviewFile): KindIcon =>
-    parseTaskReportTabId(file.id) ? FileTextIcon : (props.kindIcon[file.kind] ?? FileTextIcon);
+    reportPlaceOf(file) ? FileTextIcon : (props.kindIcon[file.kind] ?? FileTextIcon);
   const kindOf = (file: PreviewFile) =>
-    parseTaskReportTabId(file.id) ? "Task report" : props.kindLabel[file.kind];
+    reportPlaceOf(file) ? "Task report" : props.kindLabel[file.kind];
 
   const focusTab = (id: string) =>
     window.requestAnimationFrame(() =>
@@ -129,6 +132,10 @@ export function BotPanelTabStrip(props: {
               event.preventDefault();
               closeFile(file.id);
             }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              props.onMenu(file, { x: event.clientX, y: event.clientY });
+            }}
             className={cn(
               "group relative flex h-7 shrink-0 items-center gap-1 rounded-md px-2 font-medium transition-colors focus-within:ring-1 focus-within:ring-ring",
               isActive
@@ -153,9 +160,13 @@ export function BotPanelTabStrip(props: {
               tabIndex={-1}
               aria-label={`Close ${file.name}`}
               onClick={() => closeFile(file.id)}
+              // ui-primitives-ok: the small cross of a tab, smaller than any shared button
               className={cn(
                 "grid shrink-0 cursor-pointer place-items-center rounded p-0.5 hover:bg-muted hover:opacity-100",
-                isActive ? "opacity-75" : "opacity-0 group-hover:opacity-75",
+                // On a tab that isn't open it lies over the name, only under the pointer.
+                isActive
+                  ? "opacity-75"
+                  : "absolute right-1.5 bg-accent opacity-0 group-hover:opacity-75",
               )}
             >
               <XIcon className="size-3" />

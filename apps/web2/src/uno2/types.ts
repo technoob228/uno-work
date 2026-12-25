@@ -525,18 +525,21 @@ export interface BotPanelAction {
   readonly action: "open";
   readonly doc_id?: string;
   readonly url?: string;
-  readonly task_id?: string;
   readonly title: string;
-  readonly kind?: BotDocKind | "url" | "app" | "task" | "report" | (string & {});
+  /** `task`: the card of `task_id`; `report`: the report on it. */
+  readonly kind?: BotDocKind | "url" | "app" | "task" | "report";
+  readonly task_id?: string;
 }
 
 /** What the person has open on the right while they write (§2.3). */
 export interface BotActivePanelContext {
+  /** `task`: a task's card or its report. */
   readonly source: "bot_doc" | "file" | "app" | "url" | "task";
+  /** The task it is, or the one that made what is open. */
+  readonly task_id?: string;
   readonly doc_id?: string;
   readonly path?: string;
   readonly url?: string;
-  readonly task_id?: string;
   readonly title: string;
   readonly kind?: string;
   /** Capped at 6000 characters. */
@@ -571,7 +574,19 @@ export interface BotMessage {
   readonly interim?: boolean;
   /** Calibrated ETA string (e.g. "~15–25 сек", "~1–3 мин") shown alongside interim handoffs. */
   readonly eta?: string;
+  /** One summary that changes in place while the person is away; `text` says the same in words. */
+  readonly digest?: BotMessageDigest;
   readonly created_at: string;
+}
+
+export interface BotMessageDigest {
+  readonly updated_at: string;
+  readonly items: readonly {
+    readonly task_id: string;
+    readonly title: string;
+    readonly state: "done" | "failed" | "needs_you" | "working";
+    readonly line?: string;
+  }[];
 }
 
 export type BotTaskMode = "micro" | "focused";
@@ -663,12 +678,21 @@ export interface AccountSharedBoard {
   readonly bursts: readonly SharedBoardBurstEntry[];
 }
 
+// ── What a task needs, who works on it, what came out ───────────────────────
+//
+// All of it is optional: an older bot service sends none. The words and the
+// addresses are written by models and other people's sites: they are data. A
+// `kind`, `status`, `reason` or `action.type` can also be one this version has
+// never heard of; `uno2/taskWork.logic.ts` reads them.
+
+/** A direction of work; tasks are put together by `id`, whatever the title. */
 export interface TaskWorkstream {
   readonly id: string;
   readonly title: string;
 }
 
-export type TaskNeedsYouAction =
+export type NeedsYouAction =
+  /** The same as pressing the card in the chat: `{ text: value, card_id }` as a message. */
   | {
       readonly type: "press_card";
       readonly card_id: string;
@@ -676,85 +700,90 @@ export type TaskNeedsYouAction =
       readonly value: string;
       readonly decline?: { readonly label: string; readonly value: string };
     }
-  | {
-      readonly type: "show_card";
-      readonly card_id: string;
-      readonly label: string;
-    }
+  /** Only the card in the chat can do it: a sign-in, the person's own computer. */
+  | { readonly type: "show_card"; readonly card_id: string; readonly label: string }
+  /** A question of the task: `POST …/tasks/{id}/steer` with `{ text, question_id }`. */
   | {
       readonly type: "answer";
       readonly question_id?: string;
       readonly options?: readonly BotChoiceOption[];
     };
 
-export interface TaskNeedsYou {
+/** What the bot can't go on without; the same `id` in every task that needs the same. */
+export interface NeedsYou {
   readonly id: string;
-  readonly kind: "access" | "sign_in" | "answer" | "computer" | (string & {});
+  readonly kind: "access" | "sign_in" | "answer" | "computer";
   readonly text: string;
+  /** What exactly opens, or what the question is about: shown next to the button. */
   readonly detail?: string;
   readonly since: string;
-  readonly action?: TaskNeedsYouAction;
+  readonly action?: NeedsYouAction;
 }
 
+/** It stands by itself and goes on by itself: nobody has to come. */
 export interface TaskWaiting {
-  readonly reason: "computer" | "limit" | "subscription" | "queue" | (string & {});
+  readonly reason: "computer" | "limit" | "subscription" | "queue";
   readonly text: string;
   readonly until?: string;
 }
 
-export interface TaskRunUsage {
-  readonly tokens_in?: number;
-  readonly tokens_out?: number;
-  readonly cost_usd?: number | null;
-}
-
+/** One go at a part of the task: which model, on whose plan, where. */
 export interface TaskRun {
   readonly id: string;
-  readonly status: "running" | "waiting" | "done" | "failed" | "cancelled" | (string & {});
+  readonly status: "running" | "waiting" | "done" | "failed" | "cancelled";
   readonly model: string;
+  /** Absent: it didn't work on a plan. */
   readonly subscription?: { readonly id: string; readonly label: string };
+  /** Absent: no commands ran on a computer. */
   readonly computer?: {
     readonly id: string;
     readonly name: string;
-    readonly kind: "cloud" | "own" | "temporary" | (string & {});
+    readonly kind: "cloud" | "own" | "temporary";
   };
   readonly started_at: string;
   readonly ended_at?: string;
   readonly part?: string;
+  /** Why it ended without success, in words. */
   readonly note?: string;
-  readonly usage?: TaskRunUsage;
+  /** No `cost_usd`: unknown, or on a plan. Never `$0`. */
+  readonly usage?: {
+    readonly tokens_in?: number;
+    readonly tokens_out?: number;
+    readonly cost_usd?: number;
+  };
 }
 
+/** Something the task handed over. With both addresses `doc_id` is the one to open. */
 export interface TaskDeliverable {
   readonly id: string;
-  readonly kind: "pr" | "report" | "file" | "site" | "image" | (string & {});
+  readonly kind: "pr" | "report" | "file" | "site" | "image";
   readonly title: string;
   readonly url?: string;
   readonly doc_id?: string;
   readonly created_at?: string;
 }
 
+/** The report on the task: `doc_id` first, then `url`, then `text`. */
 export interface TaskReportRef {
   readonly title: string;
   readonly url?: string;
   readonly doc_id?: string;
+  /** Markdown; only in the full form (`GET …/tasks/{id}`). */
   readonly text?: string;
   readonly updated_at: string;
+}
+
+/** What the whole task spent, added up by the bot service. `cost_usd: null`: unknown. */
+export interface TaskUsageSummary {
+  readonly tokens_in?: number;
+  readonly tokens_out?: number;
+  readonly cost_usd?: number | null;
 }
 
 export interface BotTask {
   readonly id: string;
   readonly bot_id: string;
   readonly title: string;
-  readonly headline?: string;
-  readonly workstream?: TaskWorkstream;
-  readonly needs_you?: TaskNeedsYou;
-  readonly waiting?: TaskWaiting;
-  readonly runs?: readonly TaskRun[];
-  readonly runs_total?: number;
-  readonly deliverables?: readonly TaskDeliverable[];
-  readonly report?: TaskReportRef;
-  readonly usage_summary?: TaskRunUsage;
   readonly goal?: string;
   readonly project?: string;
   readonly mode: BotTaskMode;
@@ -797,6 +826,20 @@ export interface BotTask {
   readonly burst_title?: string;
   readonly burst_index?: number;
   readonly burst_total?: number;
+  /** What came of it in one line, without Markdown. */
+  readonly headline?: string;
+  readonly workstream?: TaskWorkstream;
+  /** Only while it can't go on without the person. */
+  readonly needs_you?: NeedsYou;
+  /** Never together with `needs_you`. */
+  readonly waiting?: TaskWaiting;
+  /** Oldest first. In lists only the last one, with `runs_total` beside it. */
+  readonly runs?: readonly TaskRun[];
+  readonly runs_total?: number;
+  /** The main one first. An older task has `artifact_urls` only. */
+  readonly deliverables?: readonly TaskDeliverable[];
+  readonly report?: TaskReportRef;
+  readonly usage_summary?: TaskUsageSummary;
   readonly created_at: string;
   readonly updated_at: string;
 }

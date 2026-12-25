@@ -74,7 +74,6 @@ import { registerChatResend } from "../../uno2/resendUnsentMessages";
 import { type OutgoingBotMessage, outgoingPreview } from "../../uno2/outgoingBotMessage";
 import { appendLiveReply } from "../../uno2/botReplyStream";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
-import { useBotWorkPanelStore } from "../../uno2/botWorkPanelStore";
 import { drawnNow } from "../../uno2/botSketches";
 import { findTaskGroup, groupTasks, singleGroup } from "../../uno2/taskApp.logic";
 import { workFaceState } from "../../uno2/taskLine.logic";
@@ -163,6 +162,8 @@ import { tasksOfBot, useTaskApp } from "./useTaskApp";
 import { BotLoadErrorCard } from "./BotLoadErrorCard";
 import { useBotFind } from "./useBotFind";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
+import { NEWS_IN, showTasksOfLine, useTaskFilter } from "./tasks/taskFilter";
+import { useTasksTabStore } from "./tasks/tasksTabStore";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
 export { TASK_STATUS_LABEL } from "./BotTaskTrace";
@@ -379,10 +380,8 @@ export function FluidBotView(props: {
   const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const openReview = useBotReviewPanelStore((state) => state.openReview);
   const openTaskPage = useBotReviewPanelStore((state) => state.openTask);
-  const keptTask = useBotWorkPanelStore((state) =>
-    botId ? (state.selectedTaskByBot[botId] ?? null) : null,
-  );
-  const keepTask = useBotWorkPanelStore((state) => state.setSelectedTask);
+  const taskFilter = useTaskFilter(botId ?? "");
+  const keptCard = useTasksTabStore((state) => (botId ? state.cards[botId] : undefined));
   const closeReview = useBotReviewPanelStore((state) => state.closeReview);
 
   const liveStreamMessages = useMemo(
@@ -1093,11 +1092,8 @@ export function FluidBotView(props: {
     if (wasClosed) panel.setOpen(true);
     show({ openedPane: wasClosed });
   };
-  /** The list itself, not the task that was open there the last time. */
-  const openTaskList = () => {
-    if (botId) keepTask(botId, null);
-    showInPanel(openReview);
-  };
+  /** The list itself, not the card that was open there the last time. */
+  const openTaskList = () => showInPanel(openReview);
   const openTask = (taskId: string) => {
     if (botId) showInPanel((options) => openTaskPage({ botId, taskId }, options));
   };
@@ -1293,9 +1289,10 @@ export function FluidBotView(props: {
   const { sections: taskSections } = tasksOfBot(useTaskApp(ready), botId ?? null);
   // What was said here and became no task is kept in Later.
   useCaptureLater(ready ? botId : null, streamQuery.data?.messages);
-  // Tasks keep the task that was open in them: then its page is on screen, not the list.
+  // Tasks come back on the card they were left on: then it is on screen, not the list.
+  const cardInPanel = reviewOpen ? reviewedTask : keptCard ? { taskId: keptCard } : null;
   const tasksOpen = reviewOpen || (panel.open && !panel.activeTab);
-  const shownInPanel = tasksOpen ? (reviewedTask ?? keptTask ?? "list") : null;
+  const shownInPanel = tasksOpen ? (cardInPanel ?? NEWS_IN[taskFilter]) : null;
   const taskLine = useTaskLine({
     botId: botId ?? "",
     now: taskSections.now,
@@ -1793,7 +1790,10 @@ export function FluidBotView(props: {
                     />
                     <BotTaskLine
                       line={taskLine}
-                      onOpen={openTaskList}
+                      onOpen={() => {
+                        if (botId) showTasksOfLine(botId, taskLine?.tellsOver === true);
+                        openTaskList();
+                      }}
                       onOpenTask={openTask}
                     />
                   </div>
