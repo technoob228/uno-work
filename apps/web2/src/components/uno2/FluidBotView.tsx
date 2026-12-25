@@ -163,6 +163,7 @@ import { BotLoadErrorCard } from "./BotLoadErrorCard";
 import { useBotFind } from "./useBotFind";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
 import { NEWS_IN, showTasksOfLine, useTaskFilter } from "./tasks/taskFilter";
+import { isReportTab, taskOfTab } from "./tasks/taskTabs";
 import { useTasksTabStore } from "./tasks/tasksTabStore";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -1292,7 +1293,12 @@ export function FluidBotView(props: {
   // Tasks come back on the card they were left on: then it is on screen, not the list.
   const cardInPanel = reviewOpen ? reviewedTask : keptCard ? { taskId: keptCard } : null;
   const tasksOpen = reviewOpen || (panel.open && !panel.activeTab);
-  const shownInPanel = tasksOpen ? (cardInPanel ?? NEWS_IN[taskFilter]) : null;
+  // A report open beside Tasks says what came of its task, as its card does.
+  const { activeTab } = panel;
+  const reportOf =
+    activeTab && isReportTab(activeTab, allTasks) ? taskOfTab(activeTab, allTasks)?.id : undefined;
+  const reportInPanel = reportOf ? { taskId: reportOf, report: true } : null;
+  const shownInPanel = tasksOpen ? (cardInPanel ?? NEWS_IN[taskFilter]) : reportInPanel;
   const taskLine = useTaskLine({
     botId: botId ?? "",
     now: taskSections.now,

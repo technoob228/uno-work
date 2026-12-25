@@ -331,6 +331,24 @@ describe("tasks in the chat", () => {
     await expect.poll(() => shown("task-page")?.textContent).toContain("The pricing page is ready");
   });
 
+  it("a report opened by the bot itself is a result already seen", async () => {
+    tasks = [task("map", { title: "Map" })];
+    await render(<App />);
+    await expect.element(byId("bot-task-line")).toHaveTextContent("Working on: Map");
+    tasks = [PRICES, task("map", { title: "Map" })];
+    await lookAgain();
+    await expect.element(byId("bot-task-line")).toHaveTextContent("Ready: Pricing page");
+    messages = [
+      ...messages,
+      said(2, {
+        text: "The report",
+        panel_action: { action: "open", kind: "report", title: "Report", task_id: "prices" },
+      }),
+    ];
+    await lookAgain();
+    await expect.element(byId("bot-task-line")).toHaveTextContent("Working on: Map");
+  });
+
   it("the line, the face and the Tasks tab say one number; the line opens the list, not the last card", async () => {
     tasks = [
       PRICES,
