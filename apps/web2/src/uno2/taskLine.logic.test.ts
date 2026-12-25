@@ -14,6 +14,7 @@ import {
 } from "./taskLine.logic";
 import { groupTasks } from "./taskApp.logic";
 import type { BotProfile, BotTask } from "./types";
+import { groupNeedsYou } from "./workPanel.logic";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
 const task = (id: string, status: BotTask["status"], extra?: Partial<BotTask>): BotTask => ({
@@ -67,6 +68,25 @@ describe("describeTaskLine", () => {
     );
     expect(now).toHaveLength(1);
     expect(line(now, [])).toBe("attention: 2 things need you");
+  });
+
+  it("says the number of the panel's Needs you", () => {
+    const part = (n: number, more: Partial<BotTask>) =>
+      task(`p${n}`, "waiting_user", { burst_id: "b", burst_index: n, goal: "Rollout", ...more });
+    const eight = Array.from({ length: 8 }, (_, n) => task(`Check ${n}`, "waiting_user", allow));
+    const cases = [
+      rows(...eight),
+      rows(...eight, task("Rollout", "waiting_user")),
+      rows(part(1, { waiting_question: "Which day?" }), part(2, { waiting_question: "Who?" })),
+      rows(part(1, allow), part(2, allow), part(3, { waiting_question: "Which day?" })),
+    ];
+    const said = cases.map((now) => [groupNeedsYou(now).length, line(now, [])]);
+    expect(said).toEqual([
+      [1, "attention: Needs you: Allow commands on “demo-work” | 8 tasks"],
+      [2, "attention: 2 things need you"],
+      [2, "attention: 2 things need you"],
+      [2, "attention: 2 things need you"],
+    ]);
   });
 
   it("tells another go after a fall from the first one", () => {

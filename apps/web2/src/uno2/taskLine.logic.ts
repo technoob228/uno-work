@@ -9,7 +9,8 @@
  */
 import { taskNeed, taskWait } from "./botTaskSignals";
 import { ownStorage } from "./ownStorage";
-import { groupKey, type TaskAppGroup, tryingAgain } from "./taskApp.logic";
+import { type TaskAppGroup, tryingAgain } from "./taskApp.logic";
+import { groupNeedsYou } from "./workPanel.logic";
 
 export interface TaskLine {
   /** What matters most now, in words. */
@@ -102,29 +103,24 @@ export function newsOnScreen(
 /** One thing the person has to do, with every task that waits for it. */
 interface Ask {
   readonly text: string;
-  readonly groups: TaskAppGroup[];
+  /** How many tasks wait for it, counted as the panel does. */
+  readonly count: number;
+  /** The rows of the list those tasks are in. */
+  readonly groups: readonly TaskAppGroup[];
   /** The bot service says what it needs; otherwise it is a question of the one task. */
   readonly named: boolean;
 }
 
-/** Eight tasks that wait for one permission are one ask. */
-function asksOf(waiting: readonly TaskAppGroup[]): readonly Ask[] {
-  const asks = new Map<string, Ask>();
-  for (const group of waiting) {
-    const tasks = group.parts.length > 0 ? group.parts : [group.task];
-    const needs = tasks.map(taskNeed).filter((need) => need !== null);
-    // One part of a job may wait for a permission while another has a question.
-    const asksInWords = tasks.some((task) => task.status === "waiting_user" && !taskNeed(task));
-    if (needs.length === 0 || asksInWords) {
-      asks.set(`task:${groupKey(group)}`, { text: group.title, groups: [group], named: false });
-    }
-    for (const need of needs) {
-      const ask = asks.get(need.id) ?? { text: need.text, groups: [], named: true };
-      if (!ask.groups.includes(group)) ask.groups.push(group);
-      asks.set(need.id, ask);
-    }
-  }
-  return [...asks.values()];
+/** The asks of the panel's "Needs you", one for one: the two numbers are never apart. */
+function asksOf(now: readonly TaskAppGroup[]): readonly Ask[] {
+  return groupNeedsYou(now).map(({ tasks, count }) => {
+    const ids = new Set(tasks.map(({ id }) => id));
+    const groups = now.filter(({ task, parts }) =>
+      (parts.length > 0 ? parts : [task]).some(({ id }) => ids.has(id)),
+    );
+    const need = taskNeed(tasks[0]!);
+    return { text: need?.text ?? groups[0]!.title, count, groups, named: need !== null };
+  });
 }
 
 /** Waits by itself, for a limit or a free computer: nobody has to do a thing. */
@@ -143,7 +139,6 @@ export function describeTaskLine(
   failures: readonly TaskAppGroup[],
   results: readonly TaskAppGroup[] = [],
 ): TaskLine | null {
-  const waiting = now.filter(({ outcome }) => outcome.state === "waiting");
   const paused = now.filter(isPaused);
   const working = now.filter(isWorking);
   const also = {
@@ -155,17 +150,20 @@ export function describeTaskLine(
   const more = (own: string | null, ...rest: readonly (string | null)[]) =>
     [own, ...rest].filter((part) => part !== null).slice(0, 2);
 
-  const asks = asksOf(waiting);
+  const asks = asksOf(now);
   if (asks.length > 0) {
     const rest = [also.failed, also.ready, also.working] as const;
     const [ask] = asks;
     if (asks.length > 1) {
-      const text = asks.some(({ named }) => named)
-        ? `${asks.length} things need you`
-        : `${asks.length} tasks need your answer`;
+      // Two questions of one job are not two tasks.
+      const rows = new Set(asks.flatMap(({ groups }) => groups));
+      const text =
+        asks.some(({ named }) => named) || rows.size < asks.length
+          ? `${asks.length} things need you`
+          : `${asks.length} tasks need your answer`;
       return { tone: "attention", text, more: more(null, ...rest), taskId: null };
     }
-    const count = ask!.groups.length;
+    const { count } = ask!;
     return {
       tone: "attention",
       text: `${ask!.named ? "Needs you" : "Needs your answer"}: ${ask!.text}`,

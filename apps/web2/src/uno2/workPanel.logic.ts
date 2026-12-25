@@ -12,7 +12,7 @@
  *
  * @module uno2/workPanel.logic
  */
-import { taskWait } from "./botTaskSignals";
+import { taskNeed, taskWait } from "./botTaskSignals";
 import { friendlyModelLabel } from "../components/uno2/BotTaskTrace";
 import { plainHumanTaskLine } from "./humanTasksApi";
 import {
@@ -77,8 +77,8 @@ export interface NeedsYouCluster {
 
 /** Synthesize a calm `NeedsYou` for legacy `waiting_user` tasks lacking `needs_you`. */
 export function effectiveNeedsYou(task: BotTask): TaskNeedsYou | null {
-  if (task.waiting || task.closed_at) return null;
-  if (task.needs_you) return task.needs_you;
+  if (taskWait(task) || task.closed_at) return null;
+  if (task.needs_you && taskNeed(task)) return task.needs_you;
   if (task.status === "waiting_user") {
     const text =
       plainHumanTaskLine(task.waiting_question) ??
