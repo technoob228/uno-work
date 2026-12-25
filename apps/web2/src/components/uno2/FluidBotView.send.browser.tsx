@@ -174,6 +174,61 @@ describe("a sent message", () => {
     expect(topOf(answer.getByText("Sent to all of them.").element())).toBe(words);
   });
 
+  it("a press in what the bot has drawn says where it was, and typed words don't", async () => {
+    const shown: BotMessage = {
+      id: "m1",
+      seq: 1,
+      sender: "bot",
+      text: "When do we meet?",
+      created_at: "2026-12-22T01:00:00Z",
+      blocks: [
+        {
+          kind: "html",
+          id: "blk_day",
+          title: "Meeting",
+          html: `<button data-uno-send="Meet on Tuesday" style="position:fixed;inset:0">Tuesday</button>`,
+        },
+        {
+          kind: "form",
+          id: "blk_form",
+          title: "Who comes",
+          submit_label: "Send the list",
+          fields: [{ name: "who", label: "Who", kind: "text", default_value: "Ann" }],
+        },
+      ],
+      cards: [
+        {
+          kind: "report",
+          id: "card_plan",
+          title: "Plan",
+          summary: "One hour.",
+          actions: [{ label: "Make it shorter" }],
+        },
+      ],
+    };
+    getStream.mockImplementation(async () => ({ messages: [shown], active_tasks: [] }));
+    sendMessage.mockImplementation(async () => ({ reply: null, mode: "no_reply" }) as never);
+    const screen = await open();
+    const frame = screen.getByTestId("html-render-frame");
+    // Drawn: the page has said how tall it is.
+    await expect.poll(() => frame.element().getBoundingClientRect().height).toBe(120);
+    await frame.click();
+    await expect.poll(() => sendMessage.mock.calls.length).toBe(1);
+    await screen.getByRole("button", { name: "Send the list" }).click();
+    await expect.poll(() => sendMessage.mock.calls.length).toBe(2);
+    await screen.getByRole("button", { name: "Make it shorter" }).click();
+    await expect.poll(() => sendMessage.mock.calls.length).toBe(3);
+    await userEvent.type(screen.getByTestId("bot-message-input"), "Meet on Tuesday{Enter}");
+    await expect.poll(() => sendMessage.mock.calls.length).toBe(4);
+    expect(sendMessage.mock.calls.map(([, input]) => [input.text, input.page])).toEqual([
+      ["Meet on Tuesday", { message_id: "m1", block_id: "blk_day" }],
+      ["**Who comes**\n- Who: Ann", { message_id: "m1", block_id: "blk_form" }],
+      ["Make it shorter", { message_id: "m1", block_id: "card_plan" }],
+      ["Meet on Tuesday", undefined],
+    ]);
+    for (const [, input] of sendMessage.mock.calls) expect(input.ui_can).toContain("page_words");
+  });
+
   it("a button pressed with no network says it has not gone out, and goes out once with the network", async () => {
     const question: BotMessage = {
       id: "m1",

@@ -206,7 +206,10 @@ export function BotSketch(props: {
         sendingRef.current = true;
         setSending(true);
         try {
-          await onSendPrompt(text);
+          await onSendPrompt(
+            text,
+            drawing?.kind === "page" ? { block_id: drawing.block.id } : undefined,
+          );
         } catch {
           // `onSendPrompt` has told the person already.
         } finally {

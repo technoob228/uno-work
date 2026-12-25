@@ -98,7 +98,7 @@ function HtmlBlockView(props: {
       sendingRef.current = true;
       setSending(true);
       try {
-        await onSendPrompt(text);
+        await onSendPrompt(text, { block_id: block.id });
       } catch {
         // Error toast is already surfaced by onSendPrompt.
       } finally {
@@ -106,7 +106,7 @@ function HtmlBlockView(props: {
         setSending(false);
       }
     },
-    [onSendPrompt],
+    [block.id, onSendPrompt],
   );
 
   return (
@@ -296,7 +296,7 @@ function FormBlockView(props: {
     if (busy || submitted || !props.onSendPrompt) return;
     setBusy(true);
     try {
-      await props.onSendPrompt(formatFormSubmission(block, values));
+      await props.onSendPrompt(formatFormSubmission(block, values), { block_id: block.id });
       setSent(values);
     } finally {
       setBusy(false);

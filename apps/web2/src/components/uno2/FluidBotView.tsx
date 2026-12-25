@@ -60,6 +60,7 @@ import {
   writeBotDraft,
 } from "../../uno2/botStreamState";
 import { takeHomeMessages } from "../../uno2/homeMessageHandoff";
+import type { BotPageRef } from "../../uno2/pageWords";
 import { PERSONAL_PLACEHOLDER, repeatsPersonal, seenText } from "../../uno2/personalMessage";
 import {
   dropUnsentMessage,
@@ -689,6 +690,8 @@ export function FluidBotView(props: {
     message: OutgoingBotMessage,
     options?: {
       readonly cardId?: string | undefined;
+      /** Pressed in a page or a form of the bot. */
+      readonly page?: BotPageRef | undefined;
       readonly displayText?: string | undefined;
       readonly restoreDraftOnError?: string | undefined;
       /** Didn't go out: it stays in the chat as "Not sent" with Send again. */
@@ -809,6 +812,7 @@ export function FluidBotView(props: {
           text: text ?? preview,
           sent_id: optimistic.id,
           ...(options?.cardId ? { card_id: options.cardId } : {}),
+          ...(options?.page ? { page: options.page } : {}),
           ui_can: CHAT_UI_CAN,
           ...(personal ? { personal } : {}),
           ...(activePanel ? { active_panel: activePanel } : {}),
@@ -1047,8 +1051,8 @@ export function FluidBotView(props: {
   };
 
   /** A button in a card or block answers for the person: the prompt goes as their message. */
-  const sendPrompt: BotPromptSender = async (text) => {
-    const ok = await dispatchMessage(text);
+  const sendPrompt: BotPromptSender = async (text, from) => {
+    const ok = await dispatchMessage(text, { page: from });
     if (!ok) throw new Error("Message not sent");
   };
 

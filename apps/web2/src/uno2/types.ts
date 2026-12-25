@@ -5,6 +5,7 @@
  *
  * @module uno2/types
  */
+import type { BotPageRef } from "./pageWords";
 
 // ── §1. AI Sources ────────────────────────────────────────────────────────────
 
@@ -922,6 +923,8 @@ export interface SendBotMessageInput {
   readonly stream?: boolean;
   /** This message's own mark: sent again with it, it stays one message for the bot. */
   readonly sent_id?: string;
+  /** Pressed in a page or a form of the bot, not typed (`pageWords.ts`). */
+  readonly page?: BotPageRef;
 }
 
 export interface RecordBotMessageItem {
