@@ -503,6 +503,37 @@ describe("words on their way", () => {
   });
 });
 
+it("closed by its cross in full screen it stays closed", async () => {
+  await openPanel();
+  useBotReviewPanelStore.getState().openTask({ botId: "scout", taskId: "prices" });
+  await expect.poll(() => shown("task-page")).toBeTruthy();
+  // Beside the chat the chat's own button closes it; alone it has a cross.
+  await page.getByRole("button", { name: /^(Full screen|Focus preview)$/ }).click();
+  await page.getByRole("button", { name: "Close panel" }).click();
+  await new Promise((done) => setTimeout(done, 500));
+  expect(document.querySelector("aside")!.getAttribute("aria-hidden")).toBe("true");
+});
+
+it("a document stays on top in its bot when Tasks are asked for in another's", async () => {
+  await openPanel();
+  panelAttention.touchMs = null;
+  messages = [
+    ...messages,
+    said(2, {
+      text: "Look",
+      panel_action: { action: "open", title: "Holiday letter", doc_id: "doc-letter" },
+    }),
+  ];
+  await lookAgain();
+  await expect.element(page.getByText("the ovens are on")).toBeVisible();
+  goTo("fern");
+  await expect.element(byId("fluid-bot-view")).toHaveTextContent("Fern");
+  useBotReviewPanelStore.getState().openReview();
+  await expect.poll(() => shown("task-list")).toBeTruthy();
+  goTo("scout");
+  await expect.element(page.getByText("the ovens are on")).toBeVisible();
+});
+
 it("many tabs: Tasks and the open one stand whole, all of them are in the list", async () => {
   await openPanel();
   messages = [
