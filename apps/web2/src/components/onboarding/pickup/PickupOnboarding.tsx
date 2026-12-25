@@ -24,6 +24,7 @@ import {
   pickupFinishing,
   type PickupJob,
   readPickupJob,
+  savePickupJob,
   stillKept,
 } from "../../../uno2/onboarding/pickup/pickupJob";
 import { putPickupOfferAway } from "../../../uno2/onboarding/pickup/pickupOffer";
@@ -254,6 +255,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
             summed: broken.summed,
             projects: broken.projects,
             setup: broken.setup,
+            carry: broken.carry,
           }
         : {}),
       ...(choice.earlier ? { at: choice.earlier.at } : {}),
@@ -331,6 +333,18 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
     void navigate({ to: "/", replace: true });
   }, [navigate, updateSettings]);
 
+  /** The bots run it all already: what the old assistant did comes to them behind this. */
+  const carryBehind = (botId: string) => {
+    if (!setup.carry || !setup.account || !plan) return;
+    const { account, carryFrom: computers } = setup;
+    const lang = pickupLanguage(plan);
+    const job = readPickupJob(account) ?? {
+      ...newPickupJob({ account, lang, later: [], keptChats: [], keptProjects: [] }),
+      handed: true,
+    };
+    savePickupJob({ ...job, carry: { botId, computers } });
+  };
+
   const signIn = useUnoSignIn(setup.retryBots);
   const main = plan?.bots.find((bot) => bot.isMain);
   const problem =
@@ -379,6 +393,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
         keys={{ projects: setup.keys, draft: keysDraft, onChange: setKeysDraft }}
         later={setup.reading.later.map((computer) => computer.name)}
         outdated={setup.reading.outdated}
+        carry={setup.carry}
         apps={setup.apps}
         ai={setup.ai}
         going={going}
@@ -387,6 +402,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
         onPress={() => {
           if (plan && pickupScreen(plan) === "nothing" && main?.botId) {
             void updateSettings({ onboardingCompleted: true, machineOnboarded: true });
+            carryBehind(main.botId);
             goTo(main.botId);
           } else void hand({ chats: kept, projects: keptProjects });
         }}

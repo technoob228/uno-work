@@ -20,6 +20,7 @@
  *
  * @module uno2/fluidBotsClient
  */
+import type { CarryAnswer } from "./onboarding/pickup/pickupCarry";
 import {
   AccountHttpError,
   AccountSignInRequiredError,
@@ -960,6 +961,18 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         },
       );
       return data ?? { ok: true };
+    },
+    async carry(botId: string, body: object) {
+      return requestJson<CarryAnswer | null>(
+        `${bot(botId)}/carry`,
+        { method: "POST", body: JSON.stringify(body) },
+        async () => null,
+      ).catch((error: unknown) => {
+        const text = error instanceof Error ? error.message : "";
+        if (/\bHTTP 40[45]\b/.test(text)) return null;
+        if (isFluidBotsConnectingError(error) && error.status === 404) return null;
+        throw error;
+      });
     },
     async listBursts(botId) {
       const data = await requestJson<{ readonly bursts?: readonly BotBurst[] }>(

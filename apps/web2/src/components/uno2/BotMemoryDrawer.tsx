@@ -20,6 +20,7 @@ import { QuietButton, TextAction } from "./uno2Layout";
 /** `bot` → General, `project:uno-2.0` → uno-2.0. */
 export function memoryScopeLabel(scope: string): string {
   if (scope === "bot") return "General";
+  if (scope === "uno-1.x:assistant") return "From your assistant in Uno 1.x";
   if (scope.startsWith("project:")) return scope.slice("project:".length);
   return scope;
 }
@@ -238,7 +239,7 @@ function FactRow(props: {
       data-testid={`memory-fact-${props.fact.id}`}
     >
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] leading-relaxed text-foreground">{props.fact.text}</p>
+        <p className="text-[13px] leading-relaxed whitespace-pre-line text-foreground">{props.fact.text}</p>
         <span className="mt-0.5 block text-[11px] text-muted-foreground">
           {props.scope ? `${memoryScopeLabel(props.scope)} · ${kind}` : kind}
         </span>

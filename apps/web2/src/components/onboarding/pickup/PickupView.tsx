@@ -18,10 +18,12 @@ import {
   type PickupBot,
   type PickupPlan,
 } from "../../../uno2/onboarding/pickup/pickupPlan";
+import type { CarryPlan } from "../../../uno2/onboarding/pickup/pickupCarry";
 import {
   botLine,
   cloudLine,
   countOf,
+  assistantLine,
   learnsLine,
   stayLine,
   pickedChats,
@@ -69,6 +71,8 @@ export interface PickupViewProps {
   /** Computers that didn't answer, and those with an Uno Work too old for it. */
   readonly later: readonly string[];
   readonly outdated: readonly string[];
+  /** What the assistant of Uno 1.x hands over. */
+  readonly carry?: CarryPlan | null | undefined;
   /** Apps the main bot may use. */
   readonly apps: readonly string[];
   /** "none": no plan and no Uno AI, bots would have nothing to think with. */
@@ -153,7 +157,11 @@ export function PickupView(props: PickupViewProps) {
       later={going || screen === "nothing" ? null : { label: "Later", onPress: props.onLater }}
       onBack={null}
       primary={primary}
-      terms={plan && screen !== "nothing" ? <Terms {...props} plan={plan} /> : null}
+      terms={
+        plan ? (
+          <Terms {...props} plan={plan} projects={screen === "nothing" ? [] : props.projects} />
+        ) : null
+      }
       hint={hint}
     >
       <CanonScreen testId={`pickup-${screen}`}>
@@ -374,13 +382,19 @@ function StaysBehind(props: Parameters<typeof restLines>[0]) {
 /** What the press takes along: said in full, next to the button. */
 function Terms(props: PickupViewProps & { readonly plan: PickupPlan }) {
   const learns = learnsLine(props.plan);
-  if (learns === null && props.projects.length === 0) return null;
+  const assistant = assistantLine(props.carry ?? null);
+  if (learns === null && assistant === null && props.projects.length === 0) return null;
   return (
     <div
       className="flex w-full max-w-lg flex-col items-center gap-2 text-center text-[0.8125rem] leading-relaxed text-pretty text-muted-foreground"
       data-testid="pickup-fine-print"
     >
       {learns ? <p className="max-w-md">{learns}</p> : null}
+      {assistant ? (
+        <p className="max-w-md" data-testid="pickup-assistant">
+          {assistant}
+        </p>
+      ) : null}
       <CloudTerms
         projects={props.projects}
         keys={props.keys}
