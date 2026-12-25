@@ -93,16 +93,18 @@ const chat = (
     }
   });
 
-it.layer(NodeSqliteClient.layerMemory())("what the inventory says of a chat that stands still", (it) => {
-  it.effect("says why, and whose work it is", () =>
-    Effect.gen(function* () {
-      yield* runMigrations();
-      const sql = yield* SqlClient.SqlClient;
-      const home = yield* Effect.acquireRelease(
-        Effect.promise(() => fsp.mkdtemp(path.join(os.tmpdir(), "standstill-"))),
-        (dir) => Effect.promise(() => fsp.rm(dir, { recursive: true, force: true })),
-      );
-      yield* sql`
+it.layer(NodeSqliteClient.layerMemory())(
+  "what the inventory says of a chat that stands still",
+  (it) => {
+    it.effect("says why, and whose work it is", () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const home = yield* Effect.acquireRelease(
+          Effect.promise(() => fsp.mkdtemp(path.join(os.tmpdir(), "standstill-"))),
+          (dir) => Effect.promise(() => fsp.rm(dir, { recursive: true, force: true })),
+        );
+        yield* sql`
         INSERT INTO projection_projects (
           project_id, title, workspace_root, scripts_json, created_at, updated_at
         ) VALUES (
@@ -110,75 +112,76 @@ it.layer(NodeSqliteClient.layerMemory())("what the inventory says of a chat that
         )
       `;
 
-      // The question stands after more text than the excerpt keeps.
-      yield* chat("asks", [
-        ["user", "Prepare the letter"],
-        ["assistant", `${"Done with the draft. ".repeat(60)}\n\nWhich address do we send from?`],
-      ]);
-      yield* chat("offers", [
-        ["user", "Fix the icon"],
-        ["assistant", "The icon is fixed. Want me to update the other sizes too?"],
-      ]);
-      // A card nobody answered is the question, whatever the answer ends with.
-      yield* chat(
-        "card",
-        [
-          ["user", "Put the page online"],
-          ["assistant", "The page is ready. Want me to write the post too?"],
-        ],
-        { card: "Approve deploy?" },
-      );
-      yield* chat("limit", [
-        ["user", "Sort the photos"],
-        ["assistant", "You've hit your usage limit · resets 3pm"],
-      ]);
-      yield* chat("broken", [["user", "Build the page"]], {
-        status: "error",
-        lastError: "The connection was reset",
-      });
-      yield* chat("unanswered", [["user", "And the footer?"]]);
-      yield* chat("stopped", [["user", "Never mind, stop"]], { turn: "interrupted" });
-      yield* chat("done", [
-        ["user", "Rename the file"],
-        ["assistant", "Renamed."],
-      ]);
-      const checked = [
-        ["user", "Check the prices"],
-        ["assistant", "Checked."],
-      ] as const;
-      yield* chat("helper", checked, { startedBy: "agent", byPerson: false });
-      yield* chat("helper-with-person", checked, { startedBy: "agent" });
+        // The question stands after more text than the excerpt keeps.
+        yield* chat("asks", [
+          ["user", "Prepare the letter"],
+          ["assistant", `${"Done with the draft. ".repeat(60)}\n\nWhich address do we send from?`],
+        ]);
+        yield* chat("offers", [
+          ["user", "Fix the icon"],
+          ["assistant", "The icon is fixed. Want me to update the other sizes too?"],
+        ]);
+        // A card nobody answered is the question, whatever the answer ends with.
+        yield* chat(
+          "card",
+          [
+            ["user", "Put the page online"],
+            ["assistant", "The page is ready. Want me to write the post too?"],
+          ],
+          { card: "Approve deploy?" },
+        );
+        yield* chat("limit", [
+          ["user", "Sort the photos"],
+          ["assistant", "You've hit your usage limit · resets 3pm"],
+        ]);
+        yield* chat("broken", [["user", "Build the page"]], {
+          status: "error",
+          lastError: "The connection was reset",
+        });
+        yield* chat("unanswered", [["user", "And the footer?"]]);
+        yield* chat("stopped", [["user", "Never mind, stop"]], { turn: "interrupted" });
+        yield* chat("done", [
+          ["user", "Rename the file"],
+          ["assistant", "Renamed."],
+        ]);
+        const checked = [
+          ["user", "Check the prices"],
+          ["assistant", "Checked."],
+        ] as const;
+        yield* chat("helper", checked, { startedBy: "agent", byPerson: false });
+        yield* chat("helper-with-person", checked, { startedBy: "agent" });
 
-      const result = yield* collectHandoverInventory({
-        homeDir: home,
-        manifestDir: path.join(home, ".uno", "apps"),
-        env: {},
-        nowMs: NOW_MS,
-        skipAntigravitySqlite: true,
-      });
-      const said = Object.fromEntries(
-        result.threads.map((thread) => [
-          thread.thread_id,
-          {
-            ...(thread.stopped !== undefined ? { stopped: thread.stopped } : {}),
-            ...(thread.asks !== undefined ? { asks: thread.asks } : {}),
-            ...(thread.offer !== undefined ? { offer: thread.offer } : {}),
-            ...(thread.by_agent !== undefined ? { by_agent: thread.by_agent } : {}),
-          },
-        ]),
-      );
-      expect(said).toEqual({
-        asks: { asks: "Which address do we send from?" },
-        offers: { asks: "Want me to update the other sizes too?", offer: true },
-        card: { asks: "Approve deploy?" },
-        limit: { stopped: "limit" },
-        broken: { stopped: "error" },
-        unanswered: { stopped: "unanswered" },
-        stopped: {},
-        done: {},
-        helper: { by_agent: true },
-        "helper-with-person": {},
-      });
-    }),
-  );
-});
+        const result = yield* collectHandoverInventory({
+          homeDir: home,
+          manifestDir: path.join(home, ".uno", "apps"),
+          env: {},
+          nowMs: NOW_MS,
+          skipAntigravitySqlite: true,
+        });
+        const said = Object.fromEntries(
+          result.threads.map((thread) => [
+            thread.thread_id,
+            {
+              ...(thread.stopped !== undefined ? { stopped: thread.stopped } : {}),
+              ...(thread.asks !== undefined ? { asks: thread.asks } : {}),
+              ...(thread.offer !== undefined ? { offer: thread.offer } : {}),
+              ...(thread.by_agent !== undefined ? { by_agent: thread.by_agent } : {}),
+            },
+          ]),
+        );
+        expect(said).toEqual({
+          asks: { asks: "Which address do we send from?" },
+          offers: { asks: "Want me to update the other sizes too?", offer: true },
+          card: { asks: "Approve deploy?" },
+          limit: { stopped: "limit" },
+          broken: { stopped: "error" },
+          unanswered: { stopped: "unanswered" },
+          stopped: {},
+          done: {},
+          helper: { by_agent: true },
+          "helper-with-person": {},
+        });
+      }),
+    );
+  },
+);

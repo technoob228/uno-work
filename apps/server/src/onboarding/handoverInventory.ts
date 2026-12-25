@@ -1415,7 +1415,8 @@ export const collectHandoverInventory = (
           standstill.stopped === undefined && candidate.status === "idle"
             ? candidate.cardTitle
             : undefined;
-        const question = card !== undefined && standstill.offer === true ? card : (standstill.asks ?? card);
+        const question =
+          card !== undefined && standstill.offer === true ? card : (standstill.asks ?? card);
         const asks = question ? redactor.redact(question) : undefined;
 
         threads.push({
