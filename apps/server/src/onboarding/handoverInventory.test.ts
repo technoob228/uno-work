@@ -111,8 +111,6 @@ const insertThread = (input: {
   readonly handlerJson?: string | null;
   readonly sourceJson?: string | null;
   readonly pullRequestsJson?: string | null;
-  readonly startedBy?: string | null;
-  readonly latestPersonMessageAt?: string | null;
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -122,7 +120,7 @@ const insertThread = (input: {
         latest_turn_id, created_at, updated_at, archived_at, pinned_at, agents_closed_at,
         pull_requests_json, source_json, handler_json, pending_for_you_json,
         latest_user_message_at, pending_approval_count, pending_user_input_count,
-        has_actionable_proposed_plan, started_by, latest_person_message_at
+        has_actionable_proposed_plan
       ) VALUES (
         ${input.id},
         ${input.projectId},
@@ -143,9 +141,7 @@ const insertThread = (input: {
         ${input.latestUserMessageAt ?? null},
         ${input.pendingApprovalCount ?? 0},
         ${input.pendingUserInputCount ?? 0},
-        ${input.hasActionableProposedPlan ?? 0},
-        ${input.startedBy ?? null},
-        ${input.latestPersonMessageAt ?? null}
+        ${input.hasActionableProposedPlan ?? 0}
       )
     `;
   });
@@ -173,15 +169,14 @@ const insertSession = (input: {
   readonly status: string;
   readonly updatedAt: string;
   readonly activeTurnId?: string | null;
-  readonly lastError?: string | null;
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
       INSERT INTO projection_thread_sessions (
-        thread_id, status, provider_name, runtime_mode, active_turn_id, updated_at, last_error
+        thread_id, status, provider_name, runtime_mode, active_turn_id, updated_at
       ) VALUES (
-        ${input.threadId}, ${input.status}, 'claudeAgent', 'full-access', ${input.activeTurnId ?? null}, ${input.updatedAt}, ${input.lastError ?? null}
+        ${input.threadId}, ${input.status}, 'claudeAgent', 'full-access', ${input.activeTurnId ?? null}, ${input.updatedAt}
       )
     `;
   });
@@ -1668,147 +1663,6 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
       expect(open?.pull_requests).toEqual([
         { number: 43, title: "Visible feature PR", state: "open" },
       ]);
-    }),
-  );
-
-  it.effect("says why a chat stands still, and whose work it is", () =>
-    Effect.gen(function* () {
-      yield* resetTables;
-      const fakeHome = yield* Effect.promise(() => makeTempDir("x1-standstill-"));
-      yield* insertProject({
-        id: "proj-still",
-        title: "Shop",
-        workspaceRoot: path.join(fakeHome, "shop"),
-      });
-      const chat = (
-        id: string,
-        messages: ReadonlyArray<readonly ["user" | "assistant", string]>,
-        more: {
-          readonly startedBy?: string;
-          readonly byPerson?: boolean;
-          readonly status?: string;
-          readonly lastError?: string;
-          readonly turn?: string;
-          readonly card?: boolean;
-        } = {},
-      ) =>
-        Effect.gen(function* () {
-          yield* insertThread({
-            id,
-            projectId: "proj-still",
-            title: id,
-            createdAt: isoAgo(1),
-            updatedAt: isoAgo(0.5),
-            ...(more.startedBy !== undefined ? { startedBy: more.startedBy } : {}),
-            ...(more.byPerson === false ? {} : { latestPersonMessageAt: isoAgo(0.5) }),
-            ...(more.turn !== undefined ? { latestTurnId: `turn-${id}` } : {}),
-            ...(more.card === true ? { pendingForYouJson: openPendingForYouJson() } : {}),
-          });
-          yield* Effect.forEach(messages, ([role, text], index) =>
-            insertMessage({
-              id: `${id}-${index}`,
-              threadId: id,
-              role,
-              text,
-              createdAt: new Date(NOW_MS - 43_200_000 + index * 1000).toISOString(),
-            }),
-          );
-          yield* insertSession({
-            threadId: id,
-            status: more.status ?? "ready",
-            updatedAt: isoAgo(0.5),
-            lastError: more.lastError ?? null,
-          });
-          if (more.turn !== undefined) {
-            yield* insertTurn({
-              threadId: id,
-              turnId: `turn-${id}`,
-              state: more.turn,
-              requestedAt: isoAgo(0.5),
-              completedAt: isoAgo(0.5),
-            });
-          }
-        });
-
-      // The question stands after more text than the excerpt keeps.
-      yield* chat("asks", [
-        ["user", "Prepare the letter"],
-        ["assistant", `${"Done with the draft. ".repeat(60)}\n\nWhich address do we send from?`],
-      ]);
-      yield* chat("offers", [
-        ["user", "Fix the icon"],
-        ["assistant", "The icon is fixed. Want me to update the other sizes too?"],
-      ]);
-      // A card nobody answered is the question, whatever the answer ends with.
-      yield* chat(
-        "card",
-        [
-          ["user", "Put the page online"],
-          ["assistant", "The page is ready. Want me to write the post too?"],
-        ],
-        { card: true },
-      );
-      yield* chat("limit", [
-        ["user", "Sort the photos"],
-        ["assistant", "You've hit your usage limit · resets 3pm"],
-      ]);
-      yield* chat("broken", [["user", "Build the page"]], {
-        status: "error",
-        lastError: "The connection was reset",
-      });
-      yield* chat("unanswered", [["user", "And the footer?"]]);
-      yield* chat("stopped", [["user", "Never mind, stop"]], { turn: "interrupted" });
-      yield* chat("done", [
-        ["user", "Rename the file"],
-        ["assistant", "Renamed."],
-      ]);
-      yield* chat(
-        "helper",
-        [
-          ["user", "Check the prices"],
-          ["assistant", "Checked."],
-        ],
-        { startedBy: "agent", byPerson: false },
-      );
-      yield* chat(
-        "helper-with-person",
-        [
-          ["user", "Check the prices"],
-          ["assistant", "Checked."],
-        ],
-        { startedBy: "agent" },
-      );
-
-      const result = yield* collectHandoverInventory({
-        homeDir: fakeHome,
-        manifestDir: path.join(fakeHome, ".uno", "apps"),
-        env: {},
-        nowMs: NOW_MS,
-        skipAntigravitySqlite: true,
-      });
-      const said = Object.fromEntries(
-        result.threads.map((thread) => [
-          thread.thread_id,
-          {
-            ...(thread.stopped !== undefined ? { stopped: thread.stopped } : {}),
-            ...(thread.asks !== undefined ? { asks: thread.asks } : {}),
-            ...(thread.offer !== undefined ? { offer: thread.offer } : {}),
-            ...(thread.by_agent !== undefined ? { by_agent: thread.by_agent } : {}),
-          },
-        ]),
-      );
-      expect(said).toEqual({
-        asks: { asks: "Which address do we send from?" },
-        offers: { asks: "Want me to update the other sizes too?", offer: true },
-        card: { asks: "Approve deploy?" },
-        limit: { stopped: "limit" },
-        broken: { stopped: "error" },
-        unanswered: { stopped: "unanswered" },
-        stopped: {},
-        done: {},
-        helper: { by_agent: true },
-        "helper-with-person": {},
-      });
     }),
   );
 

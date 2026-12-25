@@ -28,7 +28,8 @@ export interface StandstillInput {
 const MAX_QUESTION = 400;
 const LIST_ITEM = /^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/;
 /** What may stand after the question mark: quotes, bold, a bracket, an emoji. */
-const ENDS_ASKING = /\?[\s*_"'»”’)\]]*(?:[\u2600-\u27bf\ufe0f\u{1f000}-\u{1faff}]\s*)*$/u;
+const ENDS_ASKING =
+  /\?[\s*_"'»”’)\]]*(?:(?:[\u2600-\u27bf]|[\u{1f000}-\u{1faff}])\ufe0f?\s*)*$/u;
 const OFFER =
   /^(?:(?:do you |if you )?(?:want|need|like)\b|would you like\b|(?:shall|should|can) i\b|хочешь|хотите|(?:мне )?(?:сделать|добавить|продолжить)\b)/i;
 /** "Anything else?" asks for nothing. */
