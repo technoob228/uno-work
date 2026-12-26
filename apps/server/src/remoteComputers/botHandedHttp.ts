@@ -368,6 +368,7 @@ export interface BuildBotThreadEventInput {
   readonly resolvedRequest?: BotThreadResolvedRequest | undefined;
   readonly resumeAt?: string | undefined;
   readonly needsPerson?: string | undefined;
+  readonly workGoesOn?: boolean | undefined;
   readonly errorMessage?: string | null | undefined;
   readonly turnCount?: number | undefined;
   readonly timestamp?: string | undefined;
@@ -407,6 +408,7 @@ export function buildBotThreadEvent(input: BuildBotThreadEventInput): BotThreadE
     ...(input.resolvedRequest !== undefined ? { resolved_request: input.resolvedRequest } : {}),
     ...(input.resumeAt !== undefined ? { resume_at: input.resumeAt } : {}),
     ...(needsPerson !== undefined ? { needs_person: needsPerson } : {}),
+    ...(input.workGoesOn === true ? { work_goes_on: true } : {}),
     ...(errorMessage !== undefined ? { error_message: errorMessage } : {}),
     ...(input.turnCount !== undefined && input.turnCount >= 0
       ? { turn_count: Math.trunc(input.turnCount) }

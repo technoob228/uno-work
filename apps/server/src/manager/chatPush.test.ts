@@ -18,6 +18,7 @@ import {
 import {
   adoptableRemoteChats,
   awaitsChats,
+  leadsRunningChats,
   dropReadNotices,
   noteWroteToStarter,
   reportedItself,
@@ -335,6 +336,12 @@ describe("how long, how often", () => {
     expect(awaitsChats(watching(local), "parent")).toBe(true);
     expect(awaitsChats(watching(local), "child")).toBe(false);
     expect(awaitsChats(watching({ ...local, toldAt: at(1) }), "parent")).toBe(false);
+    // Told once that it goes on: its clean end is still to come.
+    const goesOn = { ...local, toldAt: at(1), toldWorking: true as const };
+    expect(awaitsChats(watching(goesOn), "parent")).toBe(false);
+    expect(leadsRunningChats(watching(goesOn), "parent")).toBe(true);
+    expect(leadsRunningChats(watching(goesOn), "child")).toBe(false);
+    expect(leadsRunningChats(watching({ ...local, toldAt: at(1) }), "parent")).toBe(false);
   });
 });
 

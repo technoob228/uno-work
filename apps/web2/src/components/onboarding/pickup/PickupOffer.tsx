@@ -4,9 +4,11 @@
  *
  * @module components/onboarding/pickup/PickupOffer
  */
+import type { EnvironmentId } from "@t3tools/contracts";
 import { XIcon } from "lucide-react";
 import { useMemo, useSyncExternalStore } from "react";
 
+import { readEnvironmentTellsChatTree as tellsChatTree } from "../../../environments/handToSupport";
 import { cn } from "../../../lib/utils";
 import type { SidebarThreadSummary } from "../../../types";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
@@ -33,7 +35,8 @@ export function PickupOffer(props: {
         environmentId && status === "online" ? [environmentId] : [],
       ),
     );
-    return offersPickup({ chats, answering, away, now });
+    const tellTree = new Set([...answering].filter((id) => tellsChatTree(id as EnvironmentId)));
+    return offersPickup({ chats, answering, tellTree, away, now });
   }, [away, chats, computers, now]);
   if (!offered) return null;
   return (

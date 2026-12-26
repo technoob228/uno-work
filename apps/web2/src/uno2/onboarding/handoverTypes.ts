@@ -95,6 +95,17 @@ export interface HandoverInventoryThread {
   readonly deep_included: boolean;
   /** Another chat's agent started it and the person never wrote there: it is that chat's work. */
   readonly by_agent?: boolean | undefined;
+  /** The chat whose agent started this one; `computer_name`: it lives on another computer. */
+  readonly parent?:
+    | { readonly thread_id: string; readonly computer_name?: string | undefined }
+    | undefined;
+  /** A short helper of its parent, not work of its own. */
+  readonly helper?: boolean | undefined;
+  /** Its own copy of the project and branch, when it works in one. */
+  readonly worktree_path?: string | undefined;
+  readonly branch?: string | undefined;
+  /** Its turn is over, but commands or agents it left behind still run. */
+  readonly works_behind?: boolean | undefined;
   /** Why it stands still, when it does (`@t3tools/shared/chatStandstill`). */
   readonly stopped?: "limit" | "error" | "unanswered" | undefined;
   /** What it asks the person: its last question, or its card nobody answered. */
@@ -164,6 +175,8 @@ export interface HandoverInventoryResponse {
   readonly schema_version: 1;
   /** Chats say why they stand still; an older computer's excerpts have to tell it. */
   readonly tells_standstill?: true | undefined;
+  /** Chats say who started them; without it only what other computers know of them does. */
+  readonly tells_tree?: true | undefined;
   readonly collected_at: string;
   readonly computer: HandoverInventoryComputer;
   readonly projects: readonly HandoverInventoryProject[];

@@ -35,15 +35,16 @@ export interface OfferAway {
 
 const time = (iso: string | null | undefined): number => Date.parse(iso ?? "") || 0;
 
-function isOpenWork(chat: SidebarThreadSummary, now: number): boolean {
+function isOpenWork(chat: SidebarThreadSummary, now: number, tellsTree: boolean): boolean {
   const { session } = chat;
+  const taken =
+    chat.archivedAt !== null ||
+    chat.agentsClosedAt != null ||
+    chat.handler != null ||
+    isAssistantProjectId(chat.projectId) ||
+    isAgentStartedChat(chat);
   const life = chatLife({
-    taken:
-      chat.archivedAt !== null ||
-      chat.agentsClosedAt != null ||
-      chat.handler != null ||
-      isAssistantProjectId(chat.projectId) ||
-      isAgentStartedChat(chat),
+    taken,
     waits: chat.hasPendingApprovals ? "allow" : chat.hasPendingUserInput ? "answer" : null,
     working:
       session?.orchestrationStatus === "running" || session?.orchestrationStatus === "starting",
@@ -56,8 +57,11 @@ function isOpenWork(chat: SidebarThreadSummary, now: number): boolean {
         stoppedByPerson: chat.latestTurn?.state === "interrupted",
         last: null,
       }),
+    // The screen learns of this only from a computer that says who started whom.
+    behind: tellsTree && (chat.backgroundWork?.count ?? 0) > 0 && session?.status !== "closed",
   });
-  return life !== null && life !== "plan";
+  if (life !== null) return life !== "plan";
+  return tellsTree && !taken && !chat.hasActionableProposedPlan && (chat.childWork?.working ?? 0) > 0;
 }
 
 /** There is something to hand over that the person hasn't been offered yet. */
@@ -65,6 +69,8 @@ export function offersPickup(input: {
   readonly chats: ReadonlyArray<SidebarThreadSummary>;
   /** Computers that answer now (`environmentId`): the screen can't take from the others. */
   readonly answering: ReadonlySet<string>;
+  /** Those of them that say which chat started which. */
+  readonly tellTree?: ReadonlySet<string> | undefined;
   readonly away: OfferAway | null;
   readonly now: number;
 }): boolean {
@@ -75,7 +81,7 @@ export function offersPickup(input: {
     // New work is what the person wrote since, in an old chat too. One they never wrote in was
     // begun by a chat on another computer: a bot may lead that one already.
     if (away && time(chat.latestPersonMessageAt) <= away.at) return false;
-    return isOpenWork(chat, now);
+    return isOpenWork(chat, now, input.tellTree?.has(chat.environmentId) === true);
   });
 }
 

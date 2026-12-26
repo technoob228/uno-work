@@ -176,4 +176,30 @@ describe("the entry on one screen", () => {
     expect(words).toContain("Old box needs an Uno Work update first.");
     expect(words).toContain("2 chats wait for you to approve their plans.");
   });
+
+  it("lists what a chat has started under it, with nothing to tick there", () => {
+    const lead: LiveChat = {
+      ...chat("lead", "working"),
+      started: [
+        {
+          threadId: "w",
+          environmentId: "mac",
+          computerName: "Laptop",
+          title: "Photos",
+          reason: "allow",
+        },
+      ],
+    };
+    const { html, words } = show({ plan: plan([bot("project:shop", { chats: [lead] })]) });
+    expect(words).toContain("1 chat");
+    expect(words).toMatch(/Chat lead .*Working .*Photos · Laptop .*Needs your OK/);
+    expect(html).toContain('data-testid="pickup-started-lead"');
+    expect(html.match(/role="checkbox"/g)).toHaveLength(1);
+    const kept = show({
+      plan: plan([bot("project:shop", { chats: [lead] })]),
+      kept: new Set([lead.key]),
+    });
+    expect(kept.words).toContain("Stays with you");
+    expect(kept.words).not.toContain("Needs your OK");
+  });
 });

@@ -15,6 +15,7 @@ import {
   type ProjectId,
   type ThreadHandler,
 } from "@t3tools/contracts";
+import { chatStandstill } from "@t3tools/shared/chatStandstill";
 import { isPlanLimitText, pendingPlanResume } from "@t3tools/shared/planLimitRules";
 import { isRestartCutOffError } from "@t3tools/shared/turnErrorRetry";
 import { Clock, Duration, Effect, Option, PubSub, Ref, Stream } from "effect";
@@ -70,6 +71,15 @@ const RESOLVED_FIRST_MS = 1_000;
  * that did not happen.
  */
 const RESTART_SETTLE_MS = 90_000;
+/**
+ * A chat that has ended its turn while chats or commands it started still run
+ * is not done: they wake it again, and the bot hears of the turn after that.
+ * Looked at this often meanwhile; once nothing runs any more it has this long
+ * to wake. A command may be a server that never ends: waited for a while only.
+ */
+const GOES_ON_LOOK_MS = 15_000;
+const WAKES_WITHIN_MS = 60_000;
+const COMMANDS_WAIT_MS = 30 * 60_000;
 
 export interface BotEventsOptions {
   readonly env?: NodeJS.ProcessEnv;
@@ -88,6 +98,12 @@ const needsPersonOf = (shell: OrchestrationThreadShell): string | undefined => {
     ...cards.map((card) => card.title),
   ].filter((line) => line.trim().length > 0);
   return words.length === 0 ? undefined : words.join("\n");
+};
+
+/** Its last words ask something: the bot has to hear that at once. */
+const asksSomething = (text: string | undefined): boolean => {
+  const said = chatStandstill({ status: "idle", last: { role: "assistant", text: text ?? "" } });
+  return said.asks !== undefined && said.offer !== true;
 };
 
 /** A bot leads this chat now: not paused by the person's own message there. */
@@ -124,6 +140,12 @@ export const makeBotEvents = (deps: {
     const dueRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const unreachedRef = yield* Ref.make<ReadonlySet<string>>(new Set());
     const unreachedNews = yield* PubSub.unbounded<ThreadId>();
+    /** When a chat whose turn is over was last seen with work of its own still running. */
+    const goesOnRef = yield* Ref.make<
+      ReadonlyMap<string, { readonly turnId: string | undefined; readonly atMs: number }>
+    >(new Map());
+    const goesOnLookMs = Math.min(GOES_ON_LOOK_MS, retryBaseMs * 8);
+    const wakesWithinMs = Math.min(WAKES_WITHIN_MS, retryBaseMs * 30);
     /** Requests taken back here, each once. */
     const dropped = new Set<string>();
 
@@ -415,6 +437,8 @@ export const makeBotEvents = (deps: {
       readonly sentKeys: ReadonlySet<string>;
       /** The turn the person stopped last in this chat. */
       readonly stoppedTurn?: string | undefined;
+      /** Chats it started still run, and wake it when they end. */
+      readonly leadsChats?: boolean | undefined;
       /** The bot doesn't know yet that a request of this chat is over. */
       readonly untold: boolean;
       readonly nowMs: number;
@@ -492,6 +516,31 @@ export const makeBotEvents = (deps: {
           yield* lookAgainAt(shell.id, wordsBy);
           return;
         }
+        const needsPerson = eventType === "turn_completed" ? needsPersonOf(shell) : undefined;
+        const goesOn =
+          eventType === "turn_completed" &&
+          (input.leadsChats === true ||
+            ((shell.backgroundWork?.count ?? 0) > 0 &&
+              nowMs - (Date.parse(turn?.completedAt ?? "") || nowMs) < COMMANDS_WAIT_MS));
+        const turnId = turn?.turnId ?? undefined;
+        if (goesOn) {
+          yield* Ref.update(goesOnRef, (map) =>
+            new Map(map).set(shell.id, { turnId, atMs: nowMs }),
+          );
+        }
+        if (
+          eventType === "turn_completed" &&
+          needsPerson === undefined &&
+          !asksSomething(settled.reply?.text)
+        ) {
+          const seen = (yield* Ref.get(goesOnRef)).get(shell.id);
+          // It has woken since: that turn is the news.
+          const wakesBy = seen?.turnId === turnId ? (seen?.atMs ?? 0) + wakesWithinMs : 0;
+          if (goesOn || nowMs < wakesBy) {
+            yield* lookAgainAt(shell.id, goesOn ? nowMs + goesOnLookMs : wakesBy);
+            return;
+          }
+        }
         const activities = (yield* activitiesOf(shell.id)) ?? [];
         const userInputRequest =
           eventType === "waiting_user_input"
@@ -529,7 +578,8 @@ export const makeBotEvents = (deps: {
             approvalRequest,
             errorMessage,
             resumeAt,
-            needsPerson: eventType === "turn_completed" ? needsPersonOf(shell) : undefined,
+            needsPerson,
+            workGoesOn: goesOn,
             turnCount: turns.length,
           },
           nowMs,
@@ -550,6 +600,11 @@ export const makeBotEvents = (deps: {
     const keepOnly = (watched: ReadonlySet<string>) =>
       Effect.gen(function* () {
         yield* Ref.update(dueRef, (map) =>
+          [...map.keys()].every((id) => watched.has(id))
+            ? map
+            : new Map([...map].filter(([id]) => watched.has(id))),
+        );
+        yield* Ref.update(goesOnRef, (map) =>
           [...map.keys()].every((id) => watched.has(id))
             ? map
             : new Map([...map].filter(([id]) => watched.has(id))),

@@ -2,9 +2,9 @@
  * Which of the person's chats are alive and which bot takes each: one pass
  * over what their computers say (`/api/manager/onboarding/inventory`).
  *
- * What counts as open is in chatLife.ts. A finished chat, an archived one, one
- * that already has a bot or an assistant, and one another chat's agent started
- * are left alone.
+ * What counts as open is in chatLife.ts. A finished chat, an archived one and
+ * one that already has a bot or an assistant are left alone. A chat goes with
+ * everything it started (chatTree.ts): the bot leads the first one only.
  *
  * One bot per project. A bot the person has for a project gets its chats; the
  * main bot takes what belongs to no project. Nobody gets a second team.
@@ -29,6 +29,7 @@ import {
   readableName,
 } from "../teamDesign";
 import { chatLife, type LiveReason } from "./chatLife";
+import { type ChatPlace, chatTree, type StartedChat } from "./chatTree";
 
 export { type LiveReason, OFFER_DAYS, STANDSTILL_DAYS, WAITING_DAYS } from "./chatLife";
 /** More new bots than this is a crowd: the rest of the chats goes to the main one. */
@@ -70,8 +71,19 @@ export interface LiveChat {
   readonly dropped?: true | undefined;
   /** What it was asked to do, for the bot. */
   readonly goal?: string | undefined;
+  /** Open chats it started, on any computer: it goes on leading them itself. */
+  readonly started?: readonly StartedChat[] | undefined;
+  /** Where the work is, for the bot. */
+  readonly state?: ChatState | undefined;
   readonly createdAt: string;
   readonly lastActiveAt: string;
+}
+
+export interface ChatState {
+  readonly folder?: string | undefined;
+  readonly branch?: string | undefined;
+  readonly lastWords?: string | undefined;
+  readonly pullRequests?: readonly string[] | undefined;
 }
 
 /** A project folder on one of the computers. */
@@ -117,9 +129,12 @@ const ageMs = (iso: string, now: number): number => {
   return Number.isFinite(at) ? now - at : Number.POSITIVE_INFINITY;
 };
 
-type Alive = Pick<LiveChat, "reason" | "question" | "dropped">;
+export type Alive = Pick<LiveChat, "reason" | "question" | "dropped">;
 
-/** Null: finished, or somebody already looks after it. "plan": waits for the person's Implement. */
+/**
+ * Null: finished, or somebody already looks after it. "plan": waits for the
+ * person's Implement. By itself, whoever started it.
+ */
 export function aliveAs(
   thread: HandoverInventoryThread,
   now: number,
@@ -139,7 +154,6 @@ export function aliveAs(
       thread.archived ||
       thread.agents_closed ||
       thread.handler_kind ||
-      thread.by_agent ||
       (thread.project_id && isAssistantProjectId(thread.project_id)),
     ),
     waits:
@@ -149,6 +163,7 @@ export function aliveAs(
           ? "answer"
           : null,
     working: thread.status === "running",
+    behind: thread.works_behind === true,
     plan: thread.has_actionable_plan,
     ageMs: ageMs(thread.last_active_at, now),
     standstill: said,
@@ -160,6 +175,20 @@ export function aliveAs(
   // the agent took it for an answer.
   const reported = life.stopped !== "unanswered" && (tellsStandstill || thread.status === "error");
   return { reason: "stopped", ...(reported ? {} : { dropped: true }) };
+}
+
+function stateOf(thread: HandoverInventoryThread): ChatState {
+  const folder = thread.worktree_path?.trim() || thread.workspace_root?.trim();
+  const last = thread.last_messages?.findLast((message) => message.role === "assistant")?.text;
+  const pulls = (thread.pull_requests ?? []).map((pull) =>
+    [`#${pull.number}`, pull.title, pull.state && `(${pull.state})`].filter(Boolean).join(" "),
+  );
+  return {
+    ...(folder ? { folder } : {}),
+    ...(thread.branch ? { branch: thread.branch } : {}),
+    ...(last?.trim() ? { lastWords: last.trim() } : {}),
+    ...(pulls.length > 0 ? { pullRequests: pulls } : {}),
+  };
 }
 
 interface Folder {
@@ -197,6 +226,93 @@ function folderNames(reading: PickupReading): (path: string) => Folder | null {
       canSync: scanned?.auto_sync_eligible === true,
     };
   };
+}
+
+/** What a bot is told of a chat it gets. */
+function liveChat(
+  reading: PickupReading,
+  nameOf: ReturnType<typeof folderNames>,
+  thread: HandoverInventoryThread,
+  { alive, started }: Exclude<ChatPlace, "plan">,
+): { readonly chat: LiveChat; readonly folder: Folder | null } {
+  const { computer, inventory } = reading;
+  const boxId = inventory.computer.box_id ?? computer.boxId;
+  const path = thread.workspace_root?.trim() ?? "";
+  const folder = path ? nameOf(path) : null;
+  const goal = thread.goal_text || thread.first_user_message;
+  return {
+    folder,
+    chat: {
+      key: chatKey(computer.environmentId, thread.thread_id),
+      environmentId: computer.environmentId,
+      computerId:
+        inventory.computer.computer_id ??
+        (boxId !== undefined
+          ? `computer:${boxId}`
+          : (inventory.computer.environment_id ?? computer.environmentId)),
+      ...(boxId !== undefined ? { boxId } : {}),
+      computerName: computer.name,
+      threadId: thread.thread_id,
+      title: thread.title.trim() || "Untitled chat",
+      project: folder?.slug ?? null,
+      projectTitle: folder ? thread.project_name?.trim() || folder.title : null,
+      ...alive,
+      ...(started.length > 0 ? { started } : {}),
+      state: stateOf(thread),
+      ...(goal ? { goal } : {}),
+      createdAt: thread.created_at,
+      lastActiveAt: thread.last_active_at,
+    },
+  };
+}
+
+/** One chat the person picked themselves, open or not. */
+export function pickedChat(
+  reading: PickupReading,
+  picked: { readonly id: string; readonly title: string; readonly createdAt: string },
+  now: number,
+): LiveChat {
+  const known = reading.inventory.threads;
+  // Its computer leaves out what has been quiet for weeks.
+  const thread: HandoverInventoryThread = known.find((one) => one.thread_id === picked.id) ?? {
+    thread_id: picked.id,
+    title: picked.title,
+    status: "idle",
+    pending_approval_count: 0,
+    pending_user_input_count: 0,
+    has_actionable_plan: false,
+    pending_for_you: false,
+    pinned: false,
+    archived: false,
+    agents_closed: false,
+    turn_count: 0,
+    compacted: false,
+    created_at: picked.createdAt,
+    updated_at: picked.createdAt,
+    last_active_at: picked.createdAt,
+    excerpt_bytes: 0,
+    deep_included: false,
+  };
+  // Whoever led it before, and whatever started it: now the person gives it to a bot.
+  const free = {
+    ...thread,
+    agents_closed: false,
+    handler_kind: null,
+    by_agent: false,
+    parent: undefined,
+  };
+  const threads = [...known.filter((one) => one !== thread), free];
+  const here = { ...reading, inventory: { ...reading.inventory, threads } };
+  const place = chatTree([here], now).get(free);
+  return liveChat(
+    here,
+    folderNames(here),
+    free,
+    // Finished: sent on, and its answer tells the bot whether anything is left.
+    place === undefined || place === "plan"
+      ? { alive: { reason: "stopped", ...(place ? {} : { dropped: true as const }) }, started: [] }
+      : place,
+  ).chat;
 }
 
 interface FoundProject {
@@ -261,19 +377,13 @@ export function planPickup(input: {
   const folders = new Map<string, PickupProject>();
   const monthly = new Map<string, number>();
   let plansWaiting = 0;
+  const tree = chatTree(readings, now);
 
   for (const reading of readings) {
     const { computer, inventory, manifest } = reading;
     const nameOf = folderNames(reading);
     const add = ({ key, slug, canSync }: Folder, title: string, path: string) =>
       folders.set(`${computer.id}:${key}`, { slug, title, computerId: computer.id, path, canSync });
-    const boxId = inventory.computer.box_id ?? computer.boxId;
-    const computerId =
-      inventory.computer.computer_id ??
-      (boxId !== undefined
-        ? `computer:${boxId}`
-        : (inventory.computer.environment_id ?? computer.environmentId));
-
     for (const project of manifest?.projects ?? []) {
       const folder = nameOf(project.path);
       if (!folder || project.session_count_30d <= 0) continue;
@@ -283,36 +393,16 @@ export function planPickup(input: {
     }
 
     for (const thread of inventory.threads) {
-      const alive = aliveAs(thread, now, inventory.tells_standstill === true);
-      if (alive === "plan") plansWaiting += 1;
-      if (alive === null || alive === "plan") continue;
-      const path = thread.workspace_root?.trim() ?? "";
-      const folder = path ? nameOf(path) : null;
-      const title = thread.project_name?.trim() || folder?.title || "";
+      const place = tree.get(thread);
+      if (place === "plan") plansWaiting += 1;
+      if (place === undefined || place === "plan") continue;
+      const { chat, folder } = liveChat(reading, nameOf, thread, place);
+      const title = chat.projectTitle ?? "";
       const project = folder
         ? projectOf(folder, title, thread.last_active_at, thread.git_remote)
         : null;
-      if (folder) add(folder, title, path);
-      chats.push({
-        project,
-        chat: {
-          key: chatKey(computer.environmentId, thread.thread_id),
-          environmentId: computer.environmentId,
-          computerId,
-          ...(boxId !== undefined ? { boxId } : {}),
-          computerName: computer.name,
-          threadId: thread.thread_id,
-          title: thread.title.trim() || "Untitled chat",
-          project: folder?.slug ?? null,
-          projectTitle: folder ? title : null,
-          ...alive,
-          ...(thread.goal_text || thread.first_user_message
-            ? { goal: thread.goal_text ?? thread.first_user_message }
-            : {}),
-          createdAt: thread.created_at,
-          lastActiveAt: thread.last_active_at,
-        },
-      });
+      if (folder) add(folder, title, thread.workspace_root!.trim());
+      chats.push({ project, chat });
     }
 
     // The entry's line decides about these too: no second question after the press.

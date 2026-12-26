@@ -58,3 +58,13 @@ export function readEnvironmentSupportsHandToRemote(environmentId: EnvironmentId
     useSavedEnvironmentRuntimeStore.getState().byId[environmentId]?.descriptor,
   );
 }
+
+/** Whether its inventory says which chat started which (`tells_tree`). */
+export function readEnvironmentTellsChatTree(environmentId: EnvironmentId): boolean {
+  const primary = readPrimaryEnvironmentDescriptor();
+  const descriptor =
+    primary?.environmentId === environmentId
+      ? primary
+      : useSavedEnvironmentRuntimeStore.getState().byId[environmentId]?.descriptor;
+  return descriptor?.capabilities.chatTree === true;
+}

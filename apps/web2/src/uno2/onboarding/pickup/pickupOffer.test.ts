@@ -41,7 +41,8 @@ const offers = (
   chats: readonly SidebarThreadSummary[],
   away: OfferAway | null = null,
   now = NOW,
-): boolean => offersPickup({ chats, answering: new Set(["env"]), away, now });
+  tellTree: ReadonlySet<string> = new Set(),
+): boolean => offersPickup({ chats, answering: new Set(["env"]), tellTree, away, now });
 
 describe("the line that offers open chats to the bots", () => {
   it("shows while something waits, goes on or has just broken off", () => {
@@ -75,6 +76,23 @@ describe("the line that offers open chats to the bots", () => {
     for (const one of left) expect(offers([chat(1, one)]), JSON.stringify(one)).toBe(false);
     // Another chat with a bot doesn't take the offer away from the rest.
     expect(offers([chat(1, left[4]), chat(1, asks)])).toBe(true);
+  });
+
+  it("for a chat whose agents still work, where its computer tells the screen so", () => {
+    const tells = new Set(["env"]);
+    const lead = { ...session("ready"), childWork: { working: 2, latestStartedAt: daysAgo(1) } };
+    const behind = { ...session("ready"), backgroundWork: { count: 1 } as never };
+    expect(offers([chat(9, lead)], null, NOW, tells)).toBe(true);
+    expect(offers([chat(0.5, behind)], null, NOW, tells)).toBe(true);
+    expect(offers([chat(2, behind)], null, NOW, tells)).toBe(false);
+    for (const one of [lead, behind]) expect(offers([chat(0.5, one)])).toBe(false);
+    for (const left of [
+      { startedBy: "agent" as const },
+      { archivedAt: daysAgo(1) },
+      { hasActionableProposedPlan: true },
+    ]) {
+      expect(offers([chat(1, { ...lead, ...left })], null, NOW, tells)).toBe(false);
+    }
   });
 
   it("where it stands, the screen has something to hand over", () => {

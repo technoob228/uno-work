@@ -562,6 +562,8 @@ export const BotThreadEvent = Schema.Struct({
   resume_at: Schema.optional(IsoDateTime),
   /** With `turn_completed`: the chat's agent called the person or left a card for them, in its words. */
   needs_person: Schema.optional(Schema.String),
+  /** `turn_completed`: chats or commands it has started still run and wake it again. */
+  work_goes_on: Schema.optional(Schema.Boolean),
   turn_count: Schema.optional(NonNegativeInt),
   timestamp: IsoDateTime,
 });

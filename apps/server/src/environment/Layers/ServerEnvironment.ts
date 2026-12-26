@@ -123,6 +123,7 @@ export const makeServerEnvironment = Effect.fn("makeServerEnvironment")(function
       chatHandoff: true,
       chatHandTo: true,
       chatHandToRemote: true,
+      chatTree: true,
       threadOwner: true,
       threadContinueDirect: true,
       threadContinuePages: true,

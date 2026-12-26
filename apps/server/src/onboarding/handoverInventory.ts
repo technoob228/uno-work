@@ -35,6 +35,10 @@ import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { deriveAgentThreadStatus, type AgentThreadStatus } from "../agentThreads/logic.ts";
+import {
+  readIncomingRemoteChats,
+  readOutgoingRemoteChats,
+} from "../remoteComputers/remoteChatStore.ts";
 import { resolveAssistantsDir } from "../assistants/assistantsDir.ts";
 import { readBotMemory } from "../assistants/botMemoryStore.ts";
 import { resolveManifestDir } from "../machineApps/manifestDir.ts";
@@ -102,6 +106,12 @@ export interface HandoverInventoryThreadPullRequest {
 
 export type HandoverInventoryHandlerKind = "chat" | "assistant" | "bot" | null;
 
+export interface HandoverInventoryParent {
+  readonly thread_id: string;
+  /** On another computer of the person, as that computer calls itself. Absent: on this one. */
+  readonly computer_name?: string;
+}
+
 export interface HandoverInventoryThread {
   readonly thread_id: string;
   readonly title: string;
@@ -133,6 +143,18 @@ export interface HandoverInventoryThread {
   readonly deep_included: boolean;
   /** Another chat's agent started it and the person never wrote there: it is that chat's work. */
   readonly by_agent?: boolean;
+  /**
+   * The chat whose agent started this one, whether or not the person wrote here since.
+   * Ids are the same everywhere, so a tree is put together across computers.
+   */
+  readonly parent?: HandoverInventoryParent;
+  /** A short helper of its parent (a lookup, a second opinion), not work of its own. */
+  readonly helper?: boolean;
+  /** Its own copy of the project and branch, when it works in one. */
+  readonly worktree_path?: string;
+  readonly branch?: string;
+  /** Its turn is over, but commands or agents it left behind still run. */
+  readonly works_behind?: boolean;
   /** Why it stands still, when it does (`@t3tools/shared/chatStandstill`), read from the whole of its last answer and its waiting card. */
   readonly stopped?: "limit" | "error" | "unanswered";
   readonly asks?: string;
@@ -199,6 +221,8 @@ export interface HandoverInventoryResponse {
   readonly schema_version: 1;
   /** Chats say why they stand still; without it the reader works it out from the excerpts. */
   readonly tells_standstill?: true;
+  /** Chats say who started them (`parent`, `helper`) and what runs behind them. */
+  readonly tells_tree?: true;
   readonly collected_at: string;
   readonly computer: HandoverInventoryComputer;
   readonly projects: ReadonlyArray<HandoverInventoryProject>;
@@ -567,6 +591,9 @@ interface ThreadSqlRow {
   readonly agentsClosedAt: string | null;
   readonly assistantRole: string | null;
   readonly startedBy: string | null;
+  readonly spawnedByThreadId: string | null;
+  readonly spawnKind: string | null;
+  readonly backgroundWorkJson: string | null;
   readonly latestPersonMessageAt: string | null;
   readonly sourceJson: string | null;
   readonly handlerJson: string | null;
@@ -735,6 +762,17 @@ function parsePullRequests(
   }
   return out.length > 0 ? out : undefined;
 }
+
+/** As the sidebar tells it: the agent's session is there and says something still runs. */
+const worksBehind = (
+  row: ThreadSqlRow,
+  status: AgentThreadStatus,
+  session: SessionSqlRow | undefined,
+): boolean =>
+  status === "idle" &&
+  session !== undefined &&
+  session.status !== "stopped" &&
+  Number(parseJsonSafe<{ readonly count?: unknown }>(row.backgroundWorkJson)?.count ?? 0) > 0;
 
 const pendingForYouItems = (raw: string | null) => {
   const state = parsePendingForYouState(raw);
@@ -1099,6 +1137,9 @@ export const collectHandoverInventory = (
             agents_closed_at AS "agentsClosedAt",
             assistant_role AS "assistantRole",
             started_by AS "startedBy",
+            spawned_by_thread_id AS "spawnedByThreadId",
+            spawn_kind AS "spawnKind",
+            background_work_json AS "backgroundWorkJson",
             latest_person_message_at AS "latestPersonMessageAt",
             source_json AS "sourceJson",
             handler_json AS "handlerJson",
@@ -1182,6 +1223,69 @@ export const collectHandoverInventory = (
       const idleCutoffMs = nowMs - normalized.idleDays * DAY_MS;
       const oneTurnCutoffMs = nowMs - ONE_TURN_MAX_AGE_MS;
 
+      // A chat started from another computer keeps its parent in a ledger, not in its row.
+      const { stateDir } = options;
+      const [incoming, outgoing] = stateDir
+        ? yield* Effect.promise(() =>
+            Promise.all([
+              readIncomingRemoteChats(stateDir),
+              readOutgoingRemoteChats(stateDir),
+            ]).catch(() => [[], []] as const),
+          )
+        : ([[], []] as const);
+      const parentByThread = new Map<string, HandoverInventoryParent>(
+        incoming.flatMap((entry) =>
+          entry.fromThreadId
+            ? [
+                [
+                  entry.threadId,
+                  {
+                    thread_id: entry.fromThreadId,
+                    computer_name: redactor.redact(
+                      clampSingleLine(
+                        entry.fromComputerName || "Another computer",
+                        MAX_TITLE_CHARS,
+                      ),
+                    ),
+                  },
+                ] as const,
+              ]
+            : [],
+        ),
+      );
+      for (const row of threadRows) {
+        if (row.spawnedByThreadId) {
+          parentByThread.set(row.threadId, { thread_id: row.spawnedByThreadId });
+        }
+      }
+      // However long ago it spoke itself, a chat whose agents work now is in the list.
+      const leadsWork = new Set<string>();
+      const goesOn = (row: ThreadSqlRow): boolean => {
+        const status = sessionByThread.get(row.threadId)?.status;
+        return (
+          status === "running" ||
+          status === "starting" ||
+          Number(row.pendingApprovalCount ?? 0) > 0 ||
+          Number(row.pendingUserInputCount ?? 0) > 0
+        );
+      };
+      for (const start of [
+        ...threadRows.flatMap((row) =>
+          row.archivedAt === null && goesOn(row)
+            ? [parentByThread.get(row.threadId)?.thread_id]
+            : [],
+        ),
+        ...outgoing.flatMap((entry) =>
+          entry.state === "running" ? [entry.conversationThreadId] : [],
+        ),
+      ]) {
+        let id = start;
+        while (id !== undefined && !leadsWork.has(id)) {
+          leadsWork.add(id);
+          id = parentByThread.get(id)?.thread_id;
+        }
+      }
+
       const candidates: Array<EvaluatedThreadCandidate> = [];
 
       for (const row of threadRows) {
@@ -1242,7 +1346,7 @@ export const collectHandoverInventory = (
         const lastActiveMs = parseIsoMs(lastActiveAt);
 
         // Programmatic cutoff for non-active/non-waiting threads
-        if (!isActiveOrWaiting) {
+        if (!isActiveOrWaiting && !leadsWork.has(row.threadId)) {
           // One-turn quick lookups older than 3 days (non-pinned)
           if (row.pinnedAt === null && turnCount <= 1 && lastActiveMs < oneTurnCutoffMs) {
             skippedOldOrEmpty += 1;
@@ -1261,7 +1365,9 @@ export const collectHandoverInventory = (
 
         // Priority: active (running, or active /goal not blocked on waiting) → waiting → error → recent idle
         const priorityBucket =
-          status === "running" || (hasActiveGoal && status !== "waiting")
+          status === "running" ||
+          (hasActiveGoal && status !== "waiting") ||
+          leadsWork.has(row.threadId)
             ? 0
             : status === "waiting" || pendingForYou || hasActionablePlan
               ? 1
@@ -1402,6 +1508,7 @@ export const collectHandoverInventory = (
             })
           : { excerptBytes: 0 };
         const last = lastMessagesByThread.get(row.threadId)?.at(-1);
+        const parent = parentByThread.get(row.threadId);
         const standstill = deepIncluded
           ? chatStandstill({
               status: candidate.status,
@@ -1451,6 +1558,13 @@ export const collectHandoverInventory = (
           deep_included: deepIncluded,
           ...(row.startedBy === "agent" && row.latestPersonMessageAt === null
             ? { by_agent: true }
+            : {}),
+          ...(parent !== undefined ? { parent } : {}),
+          ...(row.worktreePath ? { worktree_path: redactor.redact(row.worktreePath) } : {}),
+          ...(row.branch ? { branch: redactor.redact(clampSingleLine(row.branch, 200)) } : {}),
+          ...(row.spawnKind === "subagent" ? { helper: true } : {}),
+          ...(worksBehind(row, candidate.status, sessionByThread.get(row.threadId))
+            ? { works_behind: true }
             : {}),
           ...(standstill.stopped !== undefined ? { stopped: standstill.stopped } : {}),
           ...(asks !== undefined ? { asks } : {}),
@@ -1568,6 +1682,7 @@ export const collectHandoverInventory = (
     return {
       schema_version: 1,
       tells_standstill: true,
+      tells_tree: true,
       collected_at: new Date(nowMs).toISOString(),
       computer,
       projects,

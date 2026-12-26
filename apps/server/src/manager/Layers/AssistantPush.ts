@@ -112,6 +112,7 @@ import {
 } from "../assistantPush.ts";
 import {
   awaitsChats,
+  leadsRunningChats,
   forgetStarter,
   noteWroteToStarter,
   reportedItself,
@@ -1164,6 +1165,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                 since: watch.since,
                 sentKeys,
                 stoppedTurn: state.hold?.stoppedTurns?.[watch.threadId],
+                leadsChats: leadsRunningChats(state, watch.threadId),
                 untold,
                 nowMs,
               });

@@ -99,6 +99,7 @@ describe("handing chats over", () => {
           project_name: "Магазин",
           pickup_id: "press-1",
           lang: "ru",
+          note: "Waits for: the person's permission for its next step\nWhere the work is: on Cloud",
         },
       }),
     ]);

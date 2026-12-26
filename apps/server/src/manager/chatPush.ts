@@ -153,6 +153,14 @@ export const awaitsChats = (state: PushState, threadId: string): boolean =>
   ) ||
   state.outbox.some((notice) => notice.chat === true && notice.conversationThreadId === threadId);
 
+/** The same, also after it heard of one that ended a turn with work of its own still running. */
+export const leadsRunningChats = (state: PushState, threadId: string): boolean =>
+  awaitsChats(state, threadId) ||
+  state.watches.some(
+    (watch) =>
+      watch.chat === true && watch.toldWorking === true && watch.conversationThreadId === threadId,
+  );
+
 /**
  * Chats started on other computers before this version, whose outcome nobody
  * waits for: recent, never read, not watched yet. Whose chats they are is

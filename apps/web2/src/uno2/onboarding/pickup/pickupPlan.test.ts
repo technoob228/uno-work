@@ -138,7 +138,6 @@ describe("which chats are alive", () => {
     const working = { status: "running" } as const;
     expect(alive({ ...working, handler_kind: "bot", handler_id: "b1" })).toBeNull();
     expect(alive({ ...working, handler_kind: "assistant" })).toBeNull();
-    expect(alive({ ...working, by_agent: true })).toBeNull();
     expect(alive({ ...working, archived: true })).toBeNull();
     expect(alive({ ...working, agents_closed: true })).toBeNull();
     expect(alive({ ...working, project_id: "assistant-home" })).toBeNull();

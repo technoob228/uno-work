@@ -29,6 +29,8 @@ export interface ChatFacts {
   readonly taken: boolean;
   readonly waits: "allow" | "answer" | null;
   readonly working: boolean;
+  /** Its turn is over, but what it started still runs. */
+  readonly behind?: boolean | undefined;
   /** Waits for the person to approve a plan: only they can, in the chat. */
   readonly plan: boolean;
   readonly ageMs: number;
@@ -51,6 +53,8 @@ export function chatLife(chat: ChatFacts): ChatLife | "plan" | null {
   if (!within(STANDSTILL_DAYS)) return null;
   const { stopped, asks, offer } = chat.standstill();
   if (stopped) return { reason: "stopped", stopped };
+  // A server it left running is no work any more the day after.
+  if (!asks && chat.behind && within(OFFER_DAYS)) return { reason: "working" };
   if (!asks || (offer === true && !within(OFFER_DAYS))) return null;
   return { reason: "asks", question: asks };
 }

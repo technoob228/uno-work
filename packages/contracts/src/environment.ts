@@ -50,6 +50,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       daemon takes chats of other computers (`/api/manager/handed-chats`).
       Absent: only chats of the same computer. */
   chatHandToRemote: Schema.optionalKey(Schema.Boolean),
+  /** The onboarding inventory says which chat started which, on any computer, and what a chat
+      left running (`tells_tree`). Absent: the app offers only chats that work themselves. */
+  chatTree: Schema.optionalKey(Schema.Boolean),
   /** Server projects who a chat answers to (28.10): `startedBy`,
       `latestPersonMessageAt` and the agents' person calls
       (`thread.person.call` / `.release`, bridge `/call-person`,

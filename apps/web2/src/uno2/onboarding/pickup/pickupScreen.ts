@@ -5,6 +5,7 @@
  * @module uno2/onboarding/pickup/pickupScreen
  */
 import { joinNames } from "../teamDesign";
+import type { StartedChat } from "./chatTree";
 import type { PickupJob } from "./pickupJob";
 import {
   type LiveChat,
@@ -106,6 +107,25 @@ export const REASON_WORDS: Readonly<Record<LiveReason, string>> = {
   stopped: "Stopped",
   working: "Working",
 };
+
+/** More lines than this under one chat say nothing new. */
+const STARTED_SHOWN = 4;
+
+/** What a chat has started, in lines: who needs the person first, and where it runs when that is elsewhere. */
+export function startedLines(chat: LiveChat): {
+  readonly shown: readonly (StartedChat & { readonly where: string | null })[];
+  readonly more: string | null;
+} {
+  const all = (chat.started ?? []).toSorted((a, b) => Number(needsPerson(b)) - Number(needsPerson(a)));
+  const shown = all.length > STARTED_SHOWN + 1 ? all.slice(0, STARTED_SHOWN) : all;
+  return {
+    shown: shown.map((one) => ({
+      ...one,
+      where: one.environmentId === chat.environmentId ? null : one.computerName,
+    })),
+    more: shown.length < all.length ? `and ${all.length - shown.length} more` : null,
+  };
+}
 
 /** Under a bot's name: its chats by name, or what it is for. */
 export function botLine(

@@ -8,7 +8,7 @@
  *
  * @module components/onboarding/pickup/PickupView
  */
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CornerDownRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { cn } from "../../../lib/utils";
@@ -31,6 +31,7 @@ import {
   REASON_WORDS,
   restLines,
   shownBots,
+  startedLines,
 } from "../../../uno2/onboarding/pickup/pickupScreen";
 import { countAll, type KeysDraft, type KeysProject, keysReading } from "../../../projectKeys/keysDraft";
 import { KeysChoice } from "../../projectKeys/KeysChoice";
@@ -326,6 +327,7 @@ function ChatLine(props: {
   readonly onToggle: (on: boolean) => void;
 }) {
   const { chat, on } = props;
+  const { shown, more } = startedLines(chat);
   return (
     <li>
       <label
@@ -349,6 +351,33 @@ function ChatLine(props: {
           {on ? REASON_WORDS[chat.reason] : "Stays with you"}
         </span>
       </label>
+      {/* It leads them itself, so they go or stay with it: nothing to tick. */}
+      {shown.length > 0 ? (
+        <ul
+          aria-label={`Started by ${chat.title}`}
+          className="flex flex-col pb-1 pl-[1.625rem] text-xs text-muted-foreground"
+          data-testid={`pickup-started-${chat.threadId}`}
+        >
+          {shown.map((one) => (
+            <li
+              key={`${one.environmentId}:${one.threadId}`}
+              className="flex min-h-6 items-center gap-2 py-0.5"
+            >
+              <CornerDownRightIcon aria-hidden className="size-3 shrink-0 opacity-60" />
+              <span className="min-w-0 flex-1 truncate">
+                {one.title}
+                {one.where ? <span className="opacity-75">{` · ${one.where}`}</span> : null}
+              </span>
+              {on ? (
+                <span className={cn("shrink-0", needsPerson(one) && "text-foreground")}>
+                  {REASON_WORDS[one.reason]}
+                </span>
+              ) : null}
+            </li>
+          ))}
+          {more ? <li className="min-h-6 py-0.5 pl-5">{more}</li> : null}
+        </ul>
+      ) : null}
     </li>
   );
 }

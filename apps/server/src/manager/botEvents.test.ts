@@ -105,7 +105,7 @@ interface Stand {
   readonly host: BotHandedHost;
   readonly unreached: Array<string>;
   /** The chat is handed to the bot. */
-  readonly hand: () => Promise<void>;
+  readonly hand: (at?: string) => Promise<void>;
   /** Something happened in the chat. */
   readonly touch: () => Promise<void>;
   /** The person presses Stop in the chat itself. */
@@ -313,15 +313,15 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
             unreached,
             push,
             host: makeBotHandedHost({ engine: engine as never, projections: projections as never }),
-            hand: () =>
+            hand: (at = AGO) =>
               offer({
                 type: "thread.handler-changed",
                 payload: {
                   threadId: THREAD_ID,
-                  handler,
+                  handler: { ...handler, handedAt: at },
                   previousHandler: null,
                   reason: "handed",
-                  updatedAt: AGO,
+                  updatedAt: at,
                 },
               }),
             touch: () =>
@@ -414,6 +414,87 @@ describe("a chat a bot leads", () => {
         });
       },
     );
+  });
+
+  describe("ended its turn, but what it started still runs", () => {
+    const behind = (count: number) =>
+      shellOf({
+        session: session("ready"),
+        ...(count > 0 ? { backgroundWork: { count, since: AGO } } : {}),
+      });
+    const justNow = () => ({ ...turn("completed"), completedAt: new Date().toISOString() });
+    const past = { ...turn("completed"), completedAt: new Date(Date.now() - 5_000).toISOString() };
+
+    it("is not done yet: the bot hears of the turn it wakes with", async () => {
+      await run(
+        { shell: behind(2), turns: [past], text: "Two agents are on it." },
+        async ({ chat, events, hand, touch, until }) => {
+          await hand();
+          await quiet();
+          await touch();
+          await quiet();
+          expect(events).toEqual([]);
+          chat.shell = behind(0);
+          chat.turns = [
+            past,
+            {
+              ...justNow(),
+              turnId: TurnId.make("turn-2"),
+              requestedAt: new Date(Date.now() - 4_000).toISOString(),
+              completedAt: new Date(Date.now() - 3_000).toISOString(),
+            },
+          ];
+          chat.text = "Both are finished.";
+          await touch();
+          await until(() => events.length === 1);
+          expect(events[0]).toMatchObject({ event_type: "turn_completed" });
+          expect(events[0]).not.toHaveProperty("work_goes_on");
+        },
+      );
+    });
+
+    it("never woke: told when nothing has run for a while", async () => {
+      await run(
+        { shell: behind(1), turns: [past], text: "Two agents are on it." },
+        async ({ chat, events, hand, touch, until }) => {
+          await hand();
+          await quiet();
+          chat.shell = behind(0);
+          await touch();
+          await quiet();
+          expect(events).toEqual([]);
+          await until(() => events.length === 1);
+          expect(events[0]).toMatchObject({ last_assistant_text: "Two agents are on it." });
+        },
+      );
+    });
+
+    it("asks something meanwhile: the bot hears it at once, and that the work goes on", async () => {
+      await run(
+        { shell: behind(1), turns: [past], text: "One agent is on it. Which address is right?" },
+        async ({ events, hand, until }) => {
+          await hand();
+          await until(() => events.length === 1);
+          expect(events[0]).toMatchObject({ event_type: "turn_completed", work_goes_on: true });
+        },
+      );
+    });
+
+    it("a server it left running doesn't keep the bot waiting for ever", async () => {
+      const long = { ...past, completedAt: new Date(Date.now() - 31 * 60_000).toISOString() };
+      await run(
+        {
+          shell: behind(1),
+          turns: [{ ...long, requestedAt: long.completedAt }],
+          text: "The site runs.",
+        },
+        async ({ events, hand, until }) => {
+          await hand(new Date(Date.now() - 3_600_000).toISOString());
+          await until(() => events.length === 1);
+          expect(events[0]).not.toHaveProperty("work_goes_on");
+        },
+      );
+    });
   });
 
   it("sends an event until it is heard, always under the same id", async () => {

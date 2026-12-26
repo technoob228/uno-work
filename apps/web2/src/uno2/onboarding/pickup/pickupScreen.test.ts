@@ -16,6 +16,7 @@ import {
   pressLabel,
   restLines,
   shownBots,
+  startedLines,
   withoutKept,
 } from "./pickupScreen";
 
@@ -44,6 +45,35 @@ const bot = (over: Partial<PickupBot> = {}): PickupBot => ({
 });
 const uno = (over: Partial<PickupBot> = {}) => bot({ key: "main", isMain: true, name: "Uno", ...over });
 const plan = (...bots: PickupBot[]): PickupPlan => ({ bots, projects: [], plansWaiting: 0 });
+
+describe("what a chat has started", () => {
+  const started = (id: string, over = {}) => ({
+    threadId: id,
+    environmentId: "e",
+    computerName: "Cloud",
+    title: id,
+    reason: "working" as const,
+    ...over,
+  });
+  it("who needs the person first, where it runs when that is elsewhere, and no long lists", () => {
+    expect(startedLines(chat("a"))).toEqual({ shown: [], more: null });
+    const few = startedLines({
+      ...chat("a"),
+      started: [
+        started("b"),
+        started("c", { environmentId: "mac", computerName: "Laptop", reason: "allow" }),
+      ],
+    });
+    expect(few.shown.map((one) => [one.title, one.where])).toEqual([
+      ["c", "Laptop"],
+      ["b", null],
+    ]);
+    const many = (count: number) =>
+      startedLines({ ...chat("a"), started: Array.from({ length: count }, (_, at) => started(`${at}`)) });
+    expect([many(5).shown.length, many(5).more]).toEqual([5, null]);
+    expect([many(6).shown.length, many(6).more]).toEqual([4, "and 2 more"]);
+  });
+});
 
 describe("which screen it is", () => {
   it("chats first, then bots to make, then Uno alone, then nothing to do", () => {

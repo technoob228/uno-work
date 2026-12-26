@@ -15,6 +15,7 @@ import type { setThreadBotHandler } from "../../../agentsAccess";
 import type { FluidBotsClient } from "../../fluidBotsApi";
 import type { BotTaskAttachedThread, HandoverImportInput } from "../../types";
 import type { PickupJob } from "./pickupJob";
+import { pickupNote } from "./pickupNote";
 import type { LiveChat } from "./pickupPlan";
 
 /** `POST /v1/bots/{id}/handover-import` with `pickup`: what the bot says first. */
@@ -176,6 +177,7 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
     const title = chat.title.replace(/https?:\/\//gi, "");
     const attached: BotTaskAttachedThread & Pick<PickupWords, "lang"> & {
       readonly pickup_id: string;
+      readonly note: string;
     } = {
       computer_id: chat.computerId,
       ...(chat.boxId !== undefined ? { box_id: chat.boxId } : {}),
@@ -185,6 +187,7 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
       ...(chat.projectTitle ? { project_name: chat.projectTitle } : {}),
       pickup_id: id,
       lang: input.lang,
+      note: pickupNote(chat),
     };
     const task = await persistently(
       () =>
