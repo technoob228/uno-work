@@ -11,7 +11,7 @@
  *
  * @module components/uno2/BotInterimStatus
  */
-import type { VoiceInterimUpdate } from "../../uno2/types";
+import type { BotLiveReply, VoiceInterimUpdate } from "../../uno2/types";
 
 function escapeRegExp(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -53,6 +53,7 @@ export function resolveLiveReplyPresentation(input: {
   readonly liveText: string;
   readonly sseInterim: VoiceInterimUpdate | null;
   readonly polledInterim?: VoiceInterimUpdate | null | undefined;
+  readonly polledLiveReply?: BotLiveReply | null | undefined;
 }): LiveReplyPresentation {
   const interim = input.sseInterim ?? input.polledInterim ?? null;
   const hasStreamedText = input.liveText.trim().length > 0;
@@ -62,6 +63,11 @@ export function resolveLiveReplyPresentation(input: {
       return { kind: "streamed", text: input.liveText };
     }
     return { kind: "interim", interim };
+  }
+
+  const polledText = input.polledLiveReply?.text ?? "";
+  if (polledText.trim().length > 0) {
+    return { kind: "streamed", text: polledText };
   }
 
   if (interim) {

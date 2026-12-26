@@ -45,6 +45,7 @@ import { selectEnvironmentState, useStore } from "../../store";
 import { botErrorText as errorText } from "../../uno2/botErrorText";
 import { questionOfCard } from "../../uno2/questionNumber";
 import {
+  activePolledLiveReply,
   clearBotAwaitingReply,
   getBotAwaitingReply,
   markBotAwaitingReply,
@@ -92,6 +93,7 @@ import type {
   BotActivePanelContext,
   BotChoiceCard,
   BotChoiceOption,
+  BotLiveReply,
   BotMessage,
   BotProfile,
   BotTask,
@@ -203,6 +205,20 @@ interface LiveReply {
   readonly interim: VoiceInterimUpdate | null;
   /** The finished reply's id: the live slot stays until that message is on screen. */
   readonly replyId: string | null;
+}
+
+/**
+ * Scroll-follow key for the conversation tail: changes whenever a new message
+ * lands OR a polled `live_reply` grows by more words so pinned views scroll down
+ * smoothly without pulling up-scrolled readers.
+ */
+export function streamTailKey(input: {
+  readonly botId: string | null;
+  readonly lastMessage?: Pick<BotMessage, "id" | "seq"> | undefined;
+  readonly unresolvedOptimisticCount: number;
+  readonly polledLiveReply?: Pick<BotLiveReply, "run_id" | "text"> | null | undefined;
+}): string {
+  return `${input.botId ?? ""}:${input.lastMessage?.id ?? ""}:${input.lastMessage?.seq ?? 0}:${input.unresolvedOptimisticCount}:${input.polledLiveReply?.run_id ?? ""}:${input.polledLiveReply?.text.length ?? 0}`;
 }
 
 /**
@@ -587,8 +603,14 @@ export function FluidBotView(props: {
   }, [pinToEnd, scrollEl, timelineFollow]);
 
   const polledInterim = streamQuery.data?.live_interim ?? null;
+  const polledLiveReply = activePolledLiveReply(streamQuery.data?.live_reply);
   const lastMessage = displayMessages.at(-1);
-  const tailKey = `${botId ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.seq ?? 0}:${unresolvedOptimistic.length}`;
+  const tailKey = streamTailKey({
+    botId,
+    lastMessage,
+    unresolvedOptimisticCount: unresolvedOptimistic.length,
+    polledLiveReply,
+  });
 
   useEffect(() => {
     if (!scrollEl) return;
@@ -1216,21 +1238,25 @@ export function FluidBotView(props: {
   );
 
   // The reply being written: "Thinking" or the 2s interim status + ETA while
-  // slow tools run, then the streamed words, then the persisted reply.
+  // slow tools run, then the streamed words (SSE or polled wake-up `live_reply`),
+  // then the persisted reply.
   const showLive = liveReplyVisible(liveReply, displayMessages);
   const liveStartedAt = showLive
     ? liveReply!.startedAt
-    : (thinkingStartedAt ?? polledInterim?.at ?? null);
+    : (thinkingStartedAt ?? polledLiveReply?.updated_at ?? polledInterim?.at ?? null);
   const livePresentation = resolveLiveReplyPresentation({
     liveStep: showLive ? liveReply!.step : 0,
     liveText: showLive ? liveReply!.text : "",
     sseInterim: showLive ? liveReply!.interim : null,
     polledInterim,
+    polledLiveReply: showLive ? null : polledLiveReply,
   });
   // A button pressed with no network: the answer waits for it and goes out by itself.
   const waitsForNetwork = sendMessage.isPaused || steerTask.isPaused;
   const showLiveSlot =
-    !waitsForNetwork && (showLive || isThinking || polledInterim !== null) && Boolean(botId);
+    !waitsForNetwork &&
+    (showLive || isThinking || polledLiveReply !== null || polledInterim !== null) &&
+    Boolean(botId);
   // Which drawing the bot is at work on (a newer bot service says so).
   const redrawing =
     showLiveSlot && livePresentation.kind === "interim"
@@ -1247,6 +1273,7 @@ export function FluidBotView(props: {
       <div
         key="bot-live-reply"
         data-testid="bot-live-reply"
+        data-live-source={showLive ? "sse" : polledLiveReply ? "polled" : undefined}
         className={ROW_GAP[rowGap(lastKind, "bot")]}
       >
         <MessageItem
@@ -1350,21 +1377,31 @@ export function FluidBotView(props: {
 
   useChatDockInset(focusDockEl, { active: isFocusMode, mode: focusChatMode });
 
-  const dockMessages = useMemo(
-    () =>
-      displayMessages.slice(-8).map((msg) => ({
-        id: MessageId.make(msg.id),
-        role: msg.sender === "user" ? ("user" as const) : ("assistant" as const),
-        text: seenText(msg),
-        plain: Boolean(msg.private),
-        streaming: false,
-      })),
-    [displayMessages],
-  );
+  const dockMessages = useMemo(() => {
+    const items = displayMessages.slice(-8).map((msg) => ({
+      id: MessageId.make(msg.id),
+      role: msg.sender === "user" ? ("user" as const) : ("assistant" as const),
+      text: seenText(msg),
+      plain: Boolean(msg.private),
+      streaming: false,
+    }));
+    if (showLiveSlot && streamed) {
+      items.push({
+        id: MessageId.make("live-reply"),
+        role: "assistant" as const,
+        text: streamed,
+        plain: false,
+        streaming: true,
+      });
+    }
+    return items;
+  }, [displayMessages, showLiveSlot, streamed]);
 
   const dockStatus = chatDockStatus({
     isWorking:
-      isThinking || activeTasks.some((t) => t.status === "running" || t.status === "queued"),
+      isThinking ||
+      Boolean(showLiveSlot && streamed) ||
+      activeTasks.some((t) => t.status === "running" || t.status === "queued"),
     hasPendingApproval: false,
     hasPendingUserInput: activeTasks.some((t) => t.status === "waiting_user"),
   });
@@ -1463,8 +1500,8 @@ export function FluidBotView(props: {
   const headerFace = speaker ? (
     <BotLivingFace
       face={speaker.face}
-      state={workFaceState(taskSections.now, taskLine)}
-      title={taskLine?.text}
+      state={polledLiveReply && !showLive ? "writing" : workFaceState(taskSections.now, taskLine)}
+      title={polledLiveReply && !showLive ? "Writing" : taskLine?.text}
     />
   ) : null;
 
@@ -1627,7 +1664,7 @@ export function FluidBotView(props: {
                   retrying={streamQuery.isFetching}
                   onRetry={() => void streamQuery.refetch()}
                 />
-              ) : displayMessages.length === 0 ? (
+              ) : displayMessages.length === 0 && !streamed ? (
                 activeBot.onboarding?.status === "in_progress" ? (
                   <BotOnboardingSetupCard
                     bot={activeBot}

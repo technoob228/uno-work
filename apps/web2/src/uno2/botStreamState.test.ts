@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { rememberPersonal } from "./personalMessage";
 import {
+  activePolledLiveReply,
   AWAITING_REPLY_TIMEOUT_MS,
   clearAllAwaitingRepliesForTests,
   clearBotAwaitingReply,
   dedupeChoiceCardText,
   getBotAwaitingReply,
+  LIVE_REPLY_STALE_MS,
   markBotAwaitingReply,
   mergeMessagePages,
   mergeStreamWithOptimistic,
@@ -286,6 +288,48 @@ describe("botStreamState", () => {
         writable: true,
       });
     }
+  });
+
+  it("validates polled live_reply freshness (90s TTL) and clears it when final reply lands", () => {
+    const now = Date.parse("2026-12-26T12:00:00.000Z");
+    const fresh = {
+      text: "Готово, проверил все 3 сервиса.",
+      updated_at: new Date(now - 5_000).toISOString(),
+      run_id: "live_1",
+      task_id: "tsk_1",
+    };
+    const exactBoundary = {
+      ...fresh,
+      updated_at: new Date(now - LIVE_REPLY_STALE_MS).toISOString(),
+    };
+    const stale = {
+      ...fresh,
+      updated_at: new Date(now - LIVE_REPLY_STALE_MS - 1).toISOString(),
+    };
+
+    expect(activePolledLiveReply(fresh, now)).toEqual(fresh);
+    expect(activePolledLiveReply(exactBoundary, now)).toEqual(exactBoundary);
+    expect(activePolledLiveReply(stale, now)).toBeNull();
+    expect(activePolledLiveReply({ ...fresh, text: "   " }, now)).toBeNull();
+    expect(activePolledLiveReply(undefined, now)).toBeNull();
+
+    // patchBotStreamCache keeps live_reply on queued user send and clears it on final reply.
+    const withLive: BotStreamResponse = {
+      messages: [msg({ id: "m1", seq: 1, sender: "user", text: "Проверь" })],
+      active_tasks: [],
+      live_reply: fresh,
+    };
+    const stillStreaming = patchBotStreamCache(withLive, {
+      userMessage: msg({ id: "m2", seq: 2, sender: "user", text: "Ок" }),
+      reply: null,
+    });
+    expect(stillStreaming?.live_reply).toEqual(fresh);
+
+    const settled = patchBotStreamCache(withLive, {
+      reply: msg({ id: "m3", seq: 3, sender: "bot", text: "Готово, проверил все 3 сервиса." }),
+    });
+    expect(settled?.live_reply).toBeUndefined();
+    expect(settled?.messages.map((m) => m.id)).toEqual(["m1", "m3"]);
   });
 
   it("keeps personal drafts in sessionStorage only while ordinary drafts stay in localStorage", () => {
