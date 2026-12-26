@@ -337,16 +337,32 @@ describe("words on the work of a chat", () => {
     });
   });
 
+  it("an answer about the limit goes to the bot, any other button to the chat", async () => {
+    const s = service(running);
+    const client = await knowing(s);
+    const about = ["other_model:wait", "other_model:aisrc_1", "other_model:aisrc_1#child-1"];
+    for (const text of about) await client.steerTask("shop", "t1", { text, question_id: "card_5" });
+    expect(s.posts().map((call) => [call.path, call.body])).toEqual(
+      about.map((text) => ["/v1/bots/shop/tasks/t1/steer", { text, question_id: "card_5" }]),
+    );
+    s.calls.length = 0;
+    const words = ["Wait", "Go on with ChatGPT", "Use the other_model: field", "wait"];
+    for (const text of words) await client.steerTask("shop", "t1", { text, question_id: "card_6" });
+    expect(s.posts().map((call) => [call.path, call.body])).toEqual(
+      words.map((text) => [
+        "/v1/bots/shop/handover-import",
+        { tell: { task_id: "t1", text, question_id: "card_6" } },
+      ]),
+    );
+  });
+
   it("a stop, a button about the chat itself and any other task go as before", async () => {
     const s = service(running);
     const client = await knowing(s);
     await client.steerTask("shop", "t1", { text: "", cancel: true });
     await client.steerTask("shop", "t1", { text: "release_attached_thread@card_4" });
-    // "Wait, or go on with ChatGPT?" at a limit: an answer to the bot, no words for the chat.
-    await client.steerTask("shop", "t1", { text: "other_model:aisrc_1", question_id: "card_5" });
     await client.steerTask("shop", "t2", { text: "Короче" });
     expect(s.posts().map((call) => call.path)).toEqual([
-      "/v1/bots/shop/tasks/t1/steer",
       "/v1/bots/shop/tasks/t1/steer",
       "/v1/bots/shop/tasks/t1/steer",
       "/v1/bots/shop/tasks/t2/steer",

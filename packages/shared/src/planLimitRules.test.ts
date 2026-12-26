@@ -38,8 +38,29 @@ describe("the CLIs' own words at the limit", () => {
     expect(isPlanLimitText(text)).toBe(true);
   });
 
-  it("not a warning before it", () => {
+  it("not a warning before it, nor an answer that is about limits", () => {
     expect(isPlanLimitText("You're approaching your 5-hour limit")).toBe(false);
+    expect(isPlanLimitText("The 5-hour limit and the weekly limit are two windows.")).toBe(false);
+    const answer = "A plan has two windows, and either can run out first. ".repeat(12);
+    expect(isPlanLimitText(`${answer}When you've hit your 5-hour limit, wait.`)).toBe(false);
+  });
+
+  it("a reset after midnight is the next day's", () => {
+    const evening = new Date(2026, 11, 26, 22, 10).getTime();
+    const reset = (text: string) =>
+      planResumeTime({ account: null, model: null, stopText: text, now: evening });
+    expect(reset("You've hit your 5-hour limit \u00b7 resets 1:30am (UTC)")).toEqual({
+      kind: "at",
+      source: "text",
+      resumeAt: new Date(
+        new Date(2026, 11, 27, 1, 30).getTime() + PLAN_RESUME_GRACE_MS,
+      ).toISOString(),
+    });
+    expect(reset("You've hit your 5-hour limit \u00b7 resets 12am (UTC)")).toMatchObject({
+      resumeAt: new Date(
+        new Date(2026, 11, 27, 0, 0).getTime() + PLAN_RESUME_GRACE_MS,
+      ).toISOString(),
+    });
   });
 });
 
