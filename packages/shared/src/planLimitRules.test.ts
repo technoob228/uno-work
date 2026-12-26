@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   ACCOUNT_SWITCH_NOTE_BODY,
   blocksWork,
+  isPlanLimitText,
   PLAN_RESUME_ENDED_ACTIVITY,
   PLAN_RESUME_GRACE_MS,
   PLAN_RESUME_NOTE_BODY,
@@ -24,6 +25,22 @@ const account = (over: Partial<PlanLimitsAccount> = {}): PlanLimitsAccount => ({
     { id: "five_hour", kind: "session", label: "5-hour", usedPercent: 100, resetsAt: at(90) },
   ],
   ...over,
+});
+
+describe("the CLIs' own words at the limit", () => {
+  it.each([
+    "You've hit your 5-hour limit \u00b7 resets 8pm (UTC)",
+    "You've hit your session limit \u00b7 resets 3pm (UTC)",
+    "You've hit your weekly limit \u00b7 resets Nov 12, 11am (UTC)",
+    "You've hit your limit \u00b7 resets 3pm",
+    "You\u2019ve hit your usage limit. Upgrade to Pro or try again at 8:00 PM.",
+  ])("%s", (text) => {
+    expect(isPlanLimitText(text)).toBe(true);
+  });
+
+  it("not a warning before it", () => {
+    expect(isPlanLimitText("You're approaching your 5-hour limit")).toBe(false);
+  });
 });
 
 describe("planResumeTime", () => {

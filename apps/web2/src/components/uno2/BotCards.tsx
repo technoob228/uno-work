@@ -73,15 +73,26 @@ export function orderedOptions(options: readonly BotChoiceOption[]): readonly Bo
   );
 }
 
-/** True when a choice card can no longer be answered (explicitly closed or its task moved on). */
+/** "Wait, or go on with your other plan?": the work itself doesn't stop for it (the engine's limitMove.ts). */
+const LIMIT_ANSWER = "other_model:";
+const OVER: ReadonlySet<BotTask["status"]> = new Set(["done", "failed", "cancelled"]);
+
+/**
+ * True when a choice card can no longer be answered (explicitly closed or its
+ * task moved on). A question about a limit comes while the task waits for the
+ * reset by itself: it stays open until the engine closes it or the task is over.
+ */
 export function isChoiceCardClosed(
-  card: Pick<BotChoiceCard, "closed" | "task_id">,
+  card: Pick<BotChoiceCard, "closed" | "task_id" | "options">,
   taskById?: ReadonlyMap<string, BotTask>,
 ): boolean {
   if (card.closed === true) return true;
   if (!card.task_id || !taskById) return false;
   const task = taskById.get(card.task_id);
-  return task !== undefined && task.status !== "waiting_user";
+  if (task === undefined) return false;
+  return card.options.some((option) => option.value?.startsWith(LIMIT_ANSWER))
+    ? OVER.has(task.status)
+    : task.status !== "waiting_user";
 }
 
 /**

@@ -342,8 +342,11 @@ describe("words on the work of a chat", () => {
     const client = await knowing(s);
     await client.steerTask("shop", "t1", { text: "", cancel: true });
     await client.steerTask("shop", "t1", { text: "release_attached_thread@card_4" });
+    // "Wait, or go on with ChatGPT?" at a limit: an answer to the bot, no words for the chat.
+    await client.steerTask("shop", "t1", { text: "other_model:aisrc_1", question_id: "card_5" });
     await client.steerTask("shop", "t2", { text: "Короче" });
     expect(s.posts().map((call) => call.path)).toEqual([
+      "/v1/bots/shop/tasks/t1/steer",
       "/v1/bots/shop/tasks/t1/steer",
       "/v1/bots/shop/tasks/t1/steer",
       "/v1/bots/shop/tasks/t2/steer",

@@ -31,7 +31,7 @@ const HEARD_TRIES = 8;
 const sleep = (ms: number) => new Promise<void>((done) => void setTimeout(done, ms));
 
 /** Buttons that are about the chat and answer nothing in it: the service has a way for them. */
-const ABOUT_THE_CHAT = /^(?:open_thread_for|release_attached_thread)/;
+const ABOUT_THE_CHAT = /^(?:open_thread_for|release_attached_thread|other_model:)/;
 
 /** A request too long for its card has no Allow there, only the button of the service. */
 const TOO_LONG = "It’s too long to show here. Open this chat under Chats to read it all and answer.";

@@ -48,7 +48,7 @@ const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
 const { botSettingsPartOf, parseBotSettingsTab } = await import("./BotSettingsView");
 const { BotSettingsBody } = await import("./BotSettingsSheet");
 const { NEW_BOT_ACCESS, newBotAccess, NewBotForm } = await import("./BotDialogs");
-const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
+const { BotCards, choiceAnswer, isChoiceCardClosed, orderedOptions } = await import("./BotCards");
 const { TraceSteps, traceStepTitle } = await import("./BotTaskTrace");
 const { BotTaskLine, useTaskLine } = await import("./BotTaskLine");
 const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./BotMemoryDrawer");
@@ -588,6 +588,25 @@ describe("Message cards", () => {
       />,
     );
     expect(explicitClosed).toContain('data-testid="bot-choice-closed"');
+  });
+
+  it("keeps a question about a limit open while the work waits for the reset by itself", () => {
+    const card = {
+      task_id: "t1",
+      options: [
+        { label: "Wait", value: "other_model:wait" },
+        { label: "Go on with ChatGPT", value: "other_model:aisrc_1" },
+      ],
+    };
+    const at = (status: BotTask["status"]) => new Map([["t1", { status } as BotTask]]);
+    for (const status of ["running", "queued", "waiting_user"] as const) {
+      expect(isChoiceCardClosed(card, at(status))).toBe(false);
+    }
+    for (const status of ["done", "failed", "cancelled"] as const) {
+      expect(isChoiceCardClosed(card, at(status))).toBe(true);
+    }
+    expect(isChoiceCardClosed({ ...card, closed: true }, at("running"))).toBe(true);
+    expect(isChoiceCardClosed({ ...card, options: [{ label: "Yes" }] }, at("running"))).toBe(true);
   });
 
   it("renders Markdown safely via v1 ChatMarkdown and offers Open in panel for Uno apps", () => {

@@ -102,14 +102,15 @@ export function planAtLimit(
 
 /**
  * The CLIs' own words when the plan is out (Claude Code: "You've hit your
- * limit · resets 3pm", "5-hour limit reached ∙ resets 3pm", older "Claude AI
+ * limit · resets 3pm", "You've hit your 5-hour limit · resets 8pm (UTC)",
+ * "5-hour limit reached ∙ resets 3pm", older "Claude AI
  * usage limit reached|<unix>"; Codex: "You've hit your usage limit … try
  * again at 3:05 PM"). Not "approaching the limit" warnings, not the Uno
  * gateway's own "busy" (turnErrorRetry).
  */
 const PLAN_LIMIT_PATTERNS: ReadonlyArray<RegExp> = [
   /\busage[ _]limit[ _]reached\b/i,
-  /\bhit your (?:\w+[ -])?limit\b/i,
+  /\bhit your (?:[\w-]+[ -])?limit\b/i,
   /\b(?:5-hour|five-hour|session|weekly|opus|sonnet|daily|monthly) limit reached\b/i,
   /\bout of (?:extra )?usage\b/i,
 ];
