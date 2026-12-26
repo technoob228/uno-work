@@ -21,6 +21,8 @@ import {
 } from "@t3tools/contracts";
 import { create } from "zustand";
 
+import { existingMainBot } from "./uno2/onboarding/teamDesign";
+
 export interface HandToThreadView {
   readonly id: ThreadId;
   readonly title: string;
@@ -292,6 +294,42 @@ export function remoteHandToOptions(input: {
 export const handToOptionKey = (option: HandToOption): string =>
   option.computer ? `${option.computer.environmentId}/${option.threadId}` : option.threadId;
 
+/** A bot of the person in the picker: the main one first, the one that leads the chat now left out. */
+export interface HandToBotOption {
+  readonly key: string;
+  readonly id: string;
+  readonly name: string;
+  readonly emoji: string | null;
+  readonly detail: string;
+}
+
+export function handToBots(input: {
+  readonly bots: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly emoji?: string | null | undefined;
+    readonly role?: string | null | undefined;
+  }>;
+  readonly ledBy: string | null;
+  readonly query: string;
+}): ReadonlyArray<HandToBotOption> {
+  const needle = input.query.trim().toLowerCase();
+  const main = existingMainBot(
+    input.bots.map(({ id, name }) => ({ id, name, projects: [] })),
+  )?.id;
+  return input.bots
+    .filter((bot) => bot.id !== input.ledBy && bot.name.toLowerCase().includes(needle))
+    .toSorted((a, b) => Number(b.id === main) - Number(a.id === main))
+    .slice(0, needle.length > 0 ? 12 : 6)
+    .map((bot) => ({
+      key: `bot:${bot.id}`,
+      id: bot.id,
+      name: bot.name,
+      emoji: bot.emoji ?? null,
+      detail: bot.role?.trim() || "Bot",
+    }));
+}
+
 /** The open "Hand to…" picker (one at a time, from the chat menu or the chip). */
 export interface HandToTarget {
   readonly environmentId: EnvironmentId;
@@ -316,6 +354,7 @@ export const HAND_TO_COPY = {
   ownAgentDetail: "Carries on by itself · you see only Needs you and the result",
   handedToast: (title: string, computer?: string | null) =>
     computer ? `Handed to “${title}” on ${computer}` : `Handed to “${title}”`,
+  botDescription: "It asks you in its own chat when it needs you · Take back any time",
   handedDescription: "It moved under them in the sidebar · Take back any time",
   takenBackToast: "It's your chat again",
   failed: "Could not hand this chat over",

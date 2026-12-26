@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   HAND_TO_COPY,
   canHandle,
+  handToBots,
   handToComputers,
   handToOptionKey,
   handToOptions,
@@ -22,6 +23,22 @@ const chat = (
   createdAt: "2026-11-24T10:00:00.000Z",
   archivedAt: null,
   ...extra,
+});
+
+describe("the person's bots in the picker", () => {
+  const bots = [
+    { id: "s", name: "Shop", role: "Runs the shop" },
+    { id: "u", name: "Uno", emoji: "avatar:dawn" },
+    { id: "m", name: "Mail" },
+  ];
+  const names = (query: string, ledBy: string | null = null) =>
+    handToBots({ bots, ledBy, query }).map((bot) => bot.name);
+  it("the main one first, without the one that leads the chat now", () => {
+    expect(names("")).toEqual(["Uno", "Shop", "Mail"]);
+    expect(names("", "u")).toEqual(["Shop", "Mail"]);
+    expect(names(" sho ")).toEqual(["Shop"]);
+    expect(handToBots({ bots: [], ledBy: null, query: "" })).toEqual([]);
+  });
 });
 
 describe("Hand to… picker (T63)", () => {

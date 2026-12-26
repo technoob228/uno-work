@@ -428,7 +428,7 @@ export function usePickupSetup(input: {
 }
 
 /** The shared client, with what the pickup needs of it. */
-function botsClient(): HandOverDeps["client"] & ReturnType<typeof getSharedFluidBotsClient> {
+export function botsClient(): HandOverDeps["client"] & ReturnType<typeof getSharedFluidBotsClient> {
   return getSharedFluidBotsClient() as ReturnType<typeof botsClient>;
 }
 

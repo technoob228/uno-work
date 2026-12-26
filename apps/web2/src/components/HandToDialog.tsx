@@ -1,7 +1,7 @@
 /**
- * "Hand to…" (T63, Misha 24.11): pick who handles a chat — a coordinator (a
- * chat that runs chats), an assistant, another chat, or no one: its own
- * agent. The handler gets a brief and then this chat's Ready and questions;
+ * "Hand to…" (T63, Misha 24.11): pick who handles a chat — one of the
+ * person's bots (handToBot.ts), a coordinator (a chat that runs chats), an
+ * assistant, another chat, or no one: its own agent. The handler gets a brief and then this chat's Ready and questions;
  * approvals, secrets, payments and sign-ins stay with the person. Opened
  * from the chat menu and the chip above the composer (useHandToStore).
  * Chats and assistants on the person's other computers are listed per
@@ -18,9 +18,15 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { setThreadHandedTo, setThreadHandler } from "../agentsAccess";
+import {
+  isBotThreadHandler,
+  setThreadBotHandler,
+  setThreadHandedTo,
+  setThreadHandler,
+} from "../agentsAccess";
 import {
   HAND_TO_COPY,
+  handToBots,
   handToOptionKey,
   handToOptions,
   handlesChats,
@@ -30,8 +36,14 @@ import {
 } from "../handTo.logic";
 import { useHandToComputers } from "../hooks/useHandToComputers";
 import { cn } from "../lib/utils";
+import { useVisibleComputers } from "../uno2/baseHosts";
+import { handToBot, NotHanded } from "../uno2/onboarding/pickup/handToBot";
+import { LIVE_PICKUP_IO } from "../uno2/onboarding/pickup/pickupReader";
+import { useFluidBots } from "../uno2/useUno2Data";
 import { selectEnvironmentState, useStore } from "../store";
 import type { SidebarThreadSummary } from "../types";
+import { botsClient } from "./onboarding/pickup/usePickupSetup";
+import { BotMonogram } from "./uno2/uno2Layout";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -41,6 +53,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "./ui/dialog";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 
 const OWN_AGENT = "own-agent";
 
@@ -61,6 +74,8 @@ export function HandToDialog() {
     setNote("");
   }, [target]);
 
+  const { bots } = useFluidBots({ enabled: target !== null });
+  const allComputers = useVisibleComputers();
   const threads = useMemo(() => Object.values(summaries ?? {}), [summaries]);
   const current = target ? (summaries?.[target.threadId] ?? null) : null;
   const options = useMemo(
@@ -102,17 +117,21 @@ export function HandToDialog() {
   const isCurrent = (option: HandToOption) =>
     option.threadId === current?.handler?.threadId &&
     (option.computer?.boxId ?? null) === (current?.handler?.computer?.boxId ?? null);
+  const ledBy = isBotThreadHandler(current?.handler) ? current.handler.botId : null;
+  const botOptions = handToBots({ bots, ledBy, query });
   const all = [
     ...options.coordinators,
     ...options.assistants,
     ...options.others,
     ...remote.flatMap((group) => group.options),
   ].filter((option) => !isCurrent(option));
-  const fallback = all[0] ? handToOptionKey(all[0]) : OWN_AGENT;
-  const chosenKey =
-    picked !== null && (picked === OWN_AGENT || all.some((o) => handToOptionKey(o) === picked))
-      ? picked
-      : fallback;
+  const keys = [
+    ...botOptions.map((bot) => bot.key),
+    ...all.map(handToOptionKey),
+    OWN_AGENT,
+  ];
+  const chosenKey = picked !== null && keys.includes(picked) ? picked : keys[0]!;
+  const chosenBot = botOptions.find((bot) => bot.key === chosenKey) ?? null;
   const chosen = all.find((option) => handToOptionKey(option) === chosenKey) ?? null;
 
   const handOver = async () => {
@@ -120,7 +139,35 @@ export function HandToDialog() {
     setBusy(true);
     try {
       let done: boolean;
-      if (chosenKey === OWN_AGENT) {
+      if (chosenBot) {
+        const computer = allComputers.find((one) => one.environmentId === target.environmentId);
+        if (!computer) throw new NotHanded("Its computer isn’t answering.");
+        await handToBot({
+          bot: chosenBot,
+          computer: { ...computer, environmentId: target.environmentId },
+          chat: {
+            id: target.threadId,
+            title: target.title,
+            createdAt: current?.createdAt ?? new Date().toISOString(),
+          },
+          words: note,
+          now: Date.now(),
+          deps: {
+            client: botsClient(),
+            setHandler: setThreadBotHandler,
+            online: () => true,
+            readChats: LIVE_PICKUP_IO.readChats,
+          },
+        });
+        toastManager.add(
+          stackedThreadToast({
+            type: "success",
+            title: HAND_TO_COPY.handedToast(chosenBot.name),
+            description: HAND_TO_COPY.botDescription,
+          }),
+        );
+        done = true;
+      } else if (chosenKey === OWN_AGENT) {
         // Today's "Hand to agent": the chat carries on by itself.
         if (current?.handler) {
           await setThreadHandedTo({ ...target, handler: null });
@@ -143,6 +190,15 @@ export function HandToDialog() {
         done = false;
       }
       if (done) close();
+    } catch (error) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: HAND_TO_COPY.failed,
+          description:
+            error instanceof NotHanded ? error.message : "Your bots aren’t answering. Try again.",
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -173,14 +229,15 @@ export function HandToDialog() {
       </button>
     );
   };
+  const heading = (label: string) => (
+    <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium text-muted-foreground">{label}</div>
+  );
   const group = (label: string, list: ReadonlyArray<HandToOption>, icon: ReactNode) => {
     const shown = list.filter((option) => !isCurrent(option));
     if (shown.length === 0) return null;
     return (
       <>
-        <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium text-muted-foreground">
-          {label}
-        </div>
+        {heading(label)}
         {shown.map((option) => row(handToOptionKey(option), option.title, option.detail, icon))}
       </>
     );
@@ -201,13 +258,26 @@ export function HandToDialog() {
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search chats and assistants"
-              aria-label="Search chats and assistants"
+              placeholder="Search bots, assistants and chats"
+              aria-label="Search bots, assistants and chats"
               className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
             />
           </label>
         </div>
         <div className="max-h-[min(30rem,50vh)] overflow-y-auto px-3.5 pb-2">
+          {botOptions.length > 0 ? (
+            <>
+              {heading("Bots")}
+              {botOptions.map((bot) =>
+                row(
+                  bot.key,
+                  bot.name,
+                  bot.detail,
+                  <BotMonogram name={bot.name} bot={bot} size="sm" className="shrink-0" />,
+                ),
+              )}
+            </>
+          ) : null}
           {group(
             "Coordinators",
             options.coordinators,
@@ -237,9 +307,7 @@ export function HandToDialog() {
               {HAND_TO_COPY.handlesChatsNote}
             </div>
           ) : null}
-          <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium text-muted-foreground">
-            No one
-          </div>
+          {heading("No one")}
           {row(
             OWN_AGENT,
             HAND_TO_COPY.ownAgent,
@@ -272,7 +340,7 @@ export function HandToDialog() {
               onClick={() => void handOver()}
               data-testid="hand-to-confirm"
             >
-              Hand over
+              {busy ? "Handing over…" : "Hand over"}
             </Button>
           </div>
         </DialogFooter>

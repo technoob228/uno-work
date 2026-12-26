@@ -136,7 +136,7 @@
     "components/files/RecentFilesList.tsx": 4,
     "components/files/ShareDialog.tsx": 1,
     "components/GitActionsControl.tsx": 2,
-    "components/HandToDialog.tsx": 6,
+    "components/HandToDialog.tsx": 5,
     "components/harness/HarnessSetupList.tsx": 10,
     "components/harness/HarnessSignInDialog.tsx": 5,
     "components/harness/InstallFailureCard.tsx": 3,
