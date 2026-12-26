@@ -102,7 +102,7 @@ interface Chat {
   /** The agents signed in on this computer. */
   agents: ReadonlyArray<string>;
   /** A chat this one has started. */
-  started?: { shell: OrchestrationThreadShell; turns: Array<ProjectionTurn> };
+  started?: { shell: OrchestrationThreadShell; turns: Array<ProjectionTurn>; text?: string };
   /** What the service answers to an event. */
   answer: (event: BotThreadEvent) => { readonly status: number; readonly body?: unknown };
   /** What the service does first; the event is on its way meanwhile. */
@@ -232,7 +232,10 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
               id === STARTED_ID && chat.started !== undefined
                 ? Option.some({
                     ...chat.started.shell,
-                    messages: [],
+                    messages:
+                      chat.started.text === undefined
+                        ? []
+                        : [{ role: "assistant", text: chat.started.text, streaming: false }],
                     proposedPlans: [],
                     activities: [],
                     checkpoints: [],
@@ -680,6 +683,27 @@ describe("a chat a bot leads", () => {
         await until(() => events.length === 1);
         expect(events[0]).toMatchObject({ event_type: "turn_completed", stands: stands("failed") });
       });
+    });
+
+    it("ran into its limit, which Claude Code says as an answer: the first is not done with it", async () => {
+      const over = {
+        session: { ...session("ready")!, threadId: STARTED_ID },
+        latestTurn: { turnId: TurnId.make("turn-9"), state: "completed", completedAt: LATER },
+      } as never;
+      for (const [text, heard] of [
+        ["You've hit your limit · resets 3pm (Europe/Lisbon)", stands("limit")],
+        ["The photos are ready.", undefined],
+      ] as const) {
+        await run(
+          { ...root, started: { ...started(over), text } },
+          async ({ events, hand, until }) => {
+            await hand();
+            await until(() => events.length === 1);
+            expect(events[0]).toMatchObject({ event_type: "turn_completed" });
+            expect(events[0]!.stands).toEqual(heard);
+          },
+        );
+      }
     });
 
     it("works for longer than the bot waits: told, and that the work goes on", async () => {

@@ -128,7 +128,7 @@ import { makeChatReads } from "../chatReads.ts";
 import { makeIsStarter } from "../chatStarter.ts";
 import { pushStateFile, readPushState, writePushState } from "../pushStateFile.ts";
 import { makeRemoteWatches, makeTroubleHold } from "../remoteWatches.ts";
-import { readStartedChats } from "../startedChats.ts";
+import { makeEndedAtLimit, readStartedChats } from "../startedChats.ts";
 import { isThreadBusyForNewTurn, SYSTEM_TURN_ORIGIN_COMPONENT } from "../connectorReplies.ts";
 import { detectReplyLanguage } from "../connectorReplyText.ts";
 import {
@@ -1217,6 +1217,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             trouble,
           });
 
+    const endedAtLimit = makeEndedAtLimit(projections);
     const lookAtWatches = (nowMs: number) =>
       Effect.gen(function* () {
         let state = pruneWatches(yield* Ref.get(stateRef), nowMs);
@@ -1284,6 +1285,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                   threadId: shell.id,
                   nowMs,
                   shellOf,
+                  endedAtLimit,
                   outgoing:
                     remoteComputers === null ? Effect.succeed([]) : remoteComputers.outgoing,
                 }),

@@ -122,7 +122,7 @@ export interface RemoteComputersServiceShape {
   readonly outgoing: Effect.Effect<ReadonlyArray<OutgoingRemoteChat>>;
   readonly noteStatus: (
     threadId: string,
-    status: Pick<ManagerRemoteChatStatus, "state" | "lastMessage" | "title">,
+    status: Pick<ManagerRemoteChatStatus, "state" | "lastMessage" | "error" | "title">,
   ) => Effect.Effect<void>;
   /**
    * One owner request to another computer's daemon (an assistant moving
@@ -447,6 +447,7 @@ export const makeRemoteComputersService = (options?: {
             status.lastMessage === null
               ? null
               : clipMiddle(status.lastMessage, REMOTE_CHAT_LEDGER_MESSAGE_CHARS),
+          error: status.error ? clipMiddle(status.error, REMOTE_CHAT_LEDGER_MESSAGE_CHARS) : null,
           ...(status.title.length > 0 ? { title: status.title } : {}),
           checkedAt: new Date().toISOString(),
         }),

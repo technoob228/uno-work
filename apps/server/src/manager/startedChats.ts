@@ -12,10 +12,12 @@ import {
 } from "@t3tools/contracts";
 import { isPlanLimitText } from "@t3tools/shared/planLimitRules";
 import { isRestartCutOffError } from "@t3tools/shared/turnErrorRetry";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 
 import { deriveAgentThreadStatus } from "../agentThreads/logic.ts";
 import { isOpenToBot } from "../orchestration/threadHandler.ts";
+import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { standsAtLimit } from "../remoteComputers/botChatMove.ts";
 import type { OutgoingRemoteChat } from "../remoteComputers/remoteChatStore.ts";
 import type { PushState, PushWatch } from "./assistantPush.ts";
 import { CHAT_TROUBLE_HOLD_MS } from "./chatPush.ts";
@@ -30,8 +32,8 @@ export interface StartedChats {
   readonly stands: ReadonlyArray<BotStandingChat>;
 }
 
-/** What a chat of this computer is doing now; null: nothing, and nobody waits there. */
-export function stateOfStarted(
+/** What a chat of this computer is doing now; null: its step is over, and nobody waits there. */
+function stateOfStarted(
   shell: OrchestrationThreadShell,
   nowMs: number,
 ): "works" | BotStandingChat["state"] | null {
@@ -55,18 +57,45 @@ function stateOfRemote(
   entry: OutgoingRemoteChat | undefined,
 ): "works" | BotStandingChat["state"] | null {
   if (entry?.state === "waiting-for-you") return "asks";
-  if (entry?.state === "failed") {
-    return isPlanLimitText(entry.lastMessage) ? "limit" : "failed";
+  if (entry?.state === "failed" || entry?.state === "done") {
+    // Claude Code ends such a step as done, with the limit as its last answer.
+    if ([entry.error, entry.lastMessage].some(isPlanLimitText)) return "limit";
+    if (entry.state === "failed") return "failed";
   }
   if (watch.restAt !== undefined) return null;
   return watch.toldAt === undefined || watch.toldWorking === true ? "works" : null;
 }
+
+/**
+ * Did the step a chat has just ended end at its limit? Claude Code ends it as
+ * done, and only its last answer says so. The same rule as when the bot sends
+ * the chat on (`standsAtLimit`). Read once for each step.
+ */
+export const makeEndedAtLimit = (
+  projections: Pick<ProjectionSnapshotQueryShape, "getThreadDetailById">,
+) => {
+  const known = new Map<string, { readonly step: string; readonly atLimit: boolean }>();
+  return (shell: OrchestrationThreadShell): Effect.Effect<boolean> =>
+    Effect.gen(function* () {
+      const step = `${shell.latestTurn?.turnId}|${shell.latestUserMessageAt}`;
+      const before = known.get(shell.id);
+      if (before?.step === step) return before.atLimit;
+      const detail = yield* projections
+        .getThreadDetailById(shell.id)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(detail)) return false;
+      const atLimit = standsAtLimit(shell, detail.value.messages);
+      known.set(shell.id, { step, atLimit });
+      return atLimit;
+    });
+};
 
 export const readStartedChats = (input: {
   readonly state: PushState;
   readonly threadId: ThreadId;
   readonly nowMs: number;
   readonly shellOf: (threadId: string) => Effect.Effect<OrchestrationThreadShell | null>;
+  readonly endedAtLimit: (shell: OrchestrationThreadShell) => Effect.Effect<boolean>;
   readonly outgoing: Effect.Effect<ReadonlyArray<OutgoingRemoteChat>>;
 }): Effect.Effect<StartedChats> =>
   Effect.gen(function* () {
@@ -102,6 +131,7 @@ export const readStartedChats = (input: {
             // The person has it, closed it to agents, or gave it to somebody else: not the bot's to know of.
             open &&= isOpenToBot(shell);
             doing = stateOfStarted(shell, nowMs);
+            if (doing === null && open && (yield* input.endedAtLimit(shell))) doing = "limit";
             title = shell.title;
             next.push({ id: watch.threadId, open });
           }

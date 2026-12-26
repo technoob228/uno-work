@@ -75,6 +75,8 @@ export interface OutgoingRemoteChat {
   /** Last status seen on the other computer (`ManagerRemoteChatStatus.state`). */
   readonly state: string;
   readonly lastMessage: string | null;
+  /** Why it failed there. */
+  readonly error?: string | null | undefined;
   /** When the status was last read (null: never). */
   readonly checkedAt: string | null;
 }
@@ -118,7 +120,9 @@ export function recordOutgoingRemoteChat(stateDir: string, entry: OutgoingRemote
 export function updateOutgoingRemoteChat(
   stateDir: string,
   threadId: string,
-  patch: Partial<Pick<OutgoingRemoteChat, "state" | "lastMessage" | "checkedAt" | "title">>,
+  patch: Partial<
+    Pick<OutgoingRemoteChat, "state" | "lastMessage" | "error" | "checkedAt" | "title">
+  >,
 ) {
   return updateStoreJson<Ledger<OutgoingRemoteChat>>(outgoingFile(stateDir), {}, (current) => {
     const existing = current[threadId];
