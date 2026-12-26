@@ -61,7 +61,7 @@ export function BackChats(props: {
         ref={popup}
         // Nothing in it is chosen by itself: Enter must not hand anything over.
         initialFocus={popup}
-        className="max-w-xl"
+        className="max-w-xl outline-none focus-visible:outline-none"
         showCloseButton={false}
         data-testid="pickup-back-chats"
       >

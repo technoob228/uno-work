@@ -225,7 +225,8 @@ async function finish(setup: PickupSetup, said?: Answer): Promise<boolean> {
       later,
       after: undefined,
       ...(left.size > 0 ? { projects: [...left.values()] } : {}),
-      ...(mainId && from.length > 0 ? { carry: { botId: mainId, computers: from } } : {}),
+      // They have just kept all of it: neither its assistant's memory nor its schedules move.
+      ...(!said && mainId && from.length > 0 ? { carry: { botId: mainId, computers: from } } : {}),
     });
     setup.offerProjects(back, job.keptProjects);
     return true;
