@@ -94,6 +94,8 @@ interface Chat {
   shell: OrchestrationThreadShell;
   turns: Array<ProjectionTurn>;
   text: string;
+  /** When its last words were written; absent: as the step ended. */
+  wroteAt?: string;
   activities: Array<OrchestrationThreadActivity>;
   /** When the live agent was started; null: there is none; undefined: nobody can say. */
   agentSince: string | null | undefined;
@@ -245,8 +247,8 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
                           text: chat.text,
                           streaming: false,
                           turnId: TurnId.make("turn-1"),
-                          createdAt: LATER,
-                          updatedAt: LATER,
+                          createdAt: chat.wroteAt ?? chat.turns.at(-1)?.completedAt ?? LATER,
+                          updatedAt: chat.wroteAt ?? chat.turns.at(-1)?.completedAt ?? LATER,
                         },
                       ],
                       proposedPlans: [],
@@ -492,6 +494,55 @@ describe("a chat a bot leads", () => {
         });
       },
     );
+  });
+
+  describe("was in the middle of a step when the bot got it", () => {
+    // Outside git the row of a step takes the end of its first words, long before the step is over.
+    const firstWords = { ...turn("completed"), completedAt: new Date(0).toISOString() };
+
+    it("the bot hears of the end of that step, with its last words", async () => {
+      await run(
+        { shell: shellOf({ session: session("running") }), turns: [firstWords] },
+        async ({ chat, events, hand, touch, until }) => {
+          await hand(new Date(Date.now() - 100_000).toISOString());
+          await quiet();
+          expect(events).toEqual([]);
+          chat.shell = { ...chat.shell, session: session("ready") };
+          chat.text = "Then the desserts. The menu is complete.";
+          await touch();
+          await until(() => events.length > 0);
+          expect(events).toMatchObject([
+            {
+              event_type: "turn_completed",
+              last_assistant_text: "Then the desserts. The menu is complete.",
+            },
+          ]);
+        },
+      );
+    });
+
+    it("also when that was while nobody looked", async () => {
+      await run(
+        { shell: shellOf({ session: session("ready") }), turns: [firstWords], wroteAt: LATER },
+        async ({ events, hand, until }) => {
+          await hand(new Date(Date.parse(LATER) - 1_000).toISOString());
+          await until(() => events.length > 0);
+          expect(events).toMatchObject([{ event_type: "turn_completed" }]);
+        },
+      );
+    });
+
+    it("a step that was over by then is no news", async () => {
+      await run(
+        { shell: shellOf({ session: session("ready") }), turns: [firstWords] },
+        async ({ events, hand, touch }) => {
+          await hand(new Date(Date.now() - 100_000).toISOString());
+          await touch();
+          await quiet();
+          expect(events).toEqual([]);
+        },
+      );
+    });
   });
 
   describe("ended its turn, but what it started still runs", () => {

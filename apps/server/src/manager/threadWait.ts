@@ -213,6 +213,7 @@ export interface WaitMessage {
   readonly text: string;
   readonly streaming: boolean;
   readonly createdAt: string;
+  readonly updatedAt?: string | undefined;
 }
 
 /** The assistant message that answers `turn`, if it has landed. */

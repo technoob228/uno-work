@@ -178,6 +178,10 @@ export const makeBotEvents = (deps: {
     const goesOnRef = yield* Ref.make<
       ReadonlyMap<string, { readonly turnId: string | undefined; readonly atMs: number }>
     >(new Map());
+    /** When a chat was last seen in the middle of a step. */
+    const atWorkRef = yield* Ref.make<
+      ReadonlyMap<string, { readonly turnId: string; readonly atMs: number }>
+    >(new Map());
     const goesOnLookMs = Math.min(GOES_ON_LOOK_MS, retryBaseMs * 8);
     const wakesWithinMs = Math.min(WAKES_WITHIN_MS, retryBaseMs * 30);
     /** Requests taken back here, each once. */
@@ -484,6 +488,32 @@ export const makeBotEvents = (deps: {
         } satisfies BotThreadLimit;
       });
 
+    const sawAtWork = (shell: OrchestrationThreadShell, atMs: number) => {
+      const turnId = shell.session?.activeTurnId ?? null;
+      return turnId === null
+        ? Effect.void
+        : Ref.update(atWorkRef, (map) => new Map(map).set(shell.id, { turnId, atMs }));
+    };
+
+    /**
+     * The step with the time it really ended. Its row takes the end of its
+     * first words where the folder is not under git, and the step may go on for
+     * long after them: one that was running when the bot got the chat would
+     * look over before that, and the bot would never hear of its end.
+     */
+    const endedTurnOf = (chatId: string, { verdict, reply }: SettledProbe) =>
+      Effect.gen(function* () {
+        const { turn } = verdict;
+        if (turn === null || turn.completedAt === null) return turn;
+        const seen = (yield* Ref.get(atWorkRef)).get(chatId);
+        const endedMs = Math.max(
+          Date.parse(turn.completedAt),
+          Date.parse(reply?.updatedAt ?? "") || 0,
+          seen?.turnId === turn.turnId ? seen.atMs : 0,
+        );
+        return { ...turn, completedAt: new Date(endedMs).toISOString() };
+      });
+
     /**
      * A chat that one led by a bot has started stands at its limit: the bot can
      * send it on with another subscription before its starter is told that it
@@ -499,7 +529,7 @@ export const makeBotEvents = (deps: {
       Effect.gen(function* () {
         const { shell, settled, nowMs } = input;
         const limitLine = limitLineOf(settled);
-        const { turn } = settled.verdict;
+        const turn = yield* endedTurnOf(shell.id, settled);
         if (limitLine === undefined || turn === null || shell.controller !== "agent") return;
         const above = yield* startersOf(projections, shell);
         const root = above.find(botLeads);
@@ -554,7 +584,7 @@ export const makeBotEvents = (deps: {
       Effect.gen(function* () {
         const { shell, settled, since, nowMs } = input;
         const { verdict } = settled;
-        const { turn } = verdict;
+        const turn = yield* endedTurnOf(shell.id, settled);
         const { session } = shell;
         if (isRestartCutOffError(session?.lastError)) {
           const sentOnBy = Date.parse(session?.updatedAt ?? "") + RESTART_SETTLE_MS;
@@ -730,6 +760,11 @@ export const makeBotEvents = (deps: {
             ? map
             : new Map([...map].filter(([id]) => watched.has(id))),
         );
+        yield* Ref.update(atWorkRef, (map) =>
+          [...map.keys()].every((id) => watched.has(id))
+            ? map
+            : new Map([...map].filter(([id]) => watched.has(id))),
+        );
         yield* Ref.update(unreachedRef, (set) =>
           [...set].every((id) => watched.has(id))
             ? set
@@ -752,6 +787,7 @@ export const makeBotEvents = (deps: {
       projectNameOf,
       tellInPassing,
       tellResolved,
+      sawAtWork,
       lookAt,
       lookAtStarted,
       isDue,

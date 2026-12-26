@@ -1256,6 +1256,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             });
           }
           if (settled === null) {
+            if (shell !== null) yield* bots.sawAtWork(shell, nowMs);
             settledChats.delete(watch.threadId);
             yield* trouble.forget(watch.threadId);
             continue;

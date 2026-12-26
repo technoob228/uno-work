@@ -41,6 +41,7 @@ export function BackChats(props: {
   const [busy, setBusy] = useState(false);
   const [silent, setSilent] = useState(false);
   const pressing = useRef(false);
+  const popup = useRef<HTMLDivElement>(null);
   const answer = async (kept: ReadonlySet<string>) => {
     if (pressing.current) return;
     pressing.current = true;
@@ -56,7 +57,14 @@ export function BackChats(props: {
   const count = pickedChats(shown, picked.kept).length;
   return (
     <Dialog open onOpenChange={(open) => (open || busy ? undefined : props.onLater())}>
-      <DialogPopup className="max-w-xl" showCloseButton={false} data-testid="pickup-back-chats">
+      <DialogPopup
+        ref={popup}
+        // Nothing in it is chosen by itself: Enter must not hand anything over.
+        initialFocus={popup}
+        className="max-w-xl"
+        showCloseButton={false}
+        data-testid="pickup-back-chats"
+      >
         <DialogHeader>
           <DialogTitle>
             {joinNames(props.computers)} {one ? "is" : "are"} back. Hand over {its} chats too?
