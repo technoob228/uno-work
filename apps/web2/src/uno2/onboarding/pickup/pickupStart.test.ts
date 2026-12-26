@@ -4,6 +4,7 @@ import type { BotTask } from "../../types";
 import { createDemoFluidBotsStore } from "../../fluidBotsDemo";
 import { applyOnboardingProposal, buildInitialReviewSelections } from "../onboardingApply";
 import {
+  hasRest,
   isLaterComputer,
   parsePickupJob,
   type PickupJob,
@@ -92,6 +93,7 @@ const nothing: HandOverResult = { given: [], away: [], stayed: [] };
 const REST: RestDeps = {
   syncProjects: async () => [],
   bringSetup: async () => undefined,
+  carry: async () => undefined,
   update: () => undefined,
 };
 
@@ -133,6 +135,25 @@ describe("one press", () => {
     confirm();
     await done;
     expect(makeBots).toHaveBeenCalledTimes(1);
+  });
+
+  it("what the old assistant knew and did goes to the main bot behind the chats, and waits its time", async () => {
+    const updates: PickupJob[] = [];
+    const carry = vi.fn(async () => ({ botId: "uno", computers: ["env-2"] }));
+    const { over, saved } = start({
+      carryFrom: ["env-1", "env-2"],
+      rest: { ...REST, carry, update: (job) => updates.push(job) },
+    });
+    await over;
+    const left = { botId: "uno", computers: ["env-1", "env-2"] };
+    expect(saved.at(-1)).toMatchObject({ handed: true, carry: left });
+    expect(carry).toHaveBeenCalledWith(left);
+    // One is too close to its time: the press isn't over, and a new window reads what is left.
+    expect(updates.at(-1)?.carry).toEqual({ botId: "uno", computers: ["env-2"] });
+    const kept = parsePickupJob(JSON.stringify({ ...updates.at(-1), at: Date.now() }));
+    expect(kept?.carry).toEqual({ botId: "uno", computers: ["env-2"] });
+    expect(hasRest(kept!)).toBe(true);
+    expect(hasRest({ ...kept!, carry: undefined })).toBe(false);
   });
 
   it("a silent service is asked again, and the bots are made soon after it's back", async () => {
@@ -249,7 +270,7 @@ describe("one press", () => {
       job: { ...JOB, projects: PLAN.projects },
       had: new Set(["uno"]),
       hello: { brief: "09:00" },
-      rest: { syncProjects, bringSetup, update: (job) => updates.push(job) },
+      rest: { ...REST, syncProjects, bringSetup, update: (job) => updates.push(job) },
     });
     await done;
     // The main bot was there before; the shop's one is new and gets the person's rules.
@@ -273,7 +294,7 @@ describe("one press", () => {
     const bringSetup = vi.fn(async () => undefined);
     await finishRest(
       { ...JOB, handed: true, projects: PLAN.projects },
-      { syncProjects, bringSetup, update: (job) => updates.push(job) },
+      { ...REST, syncProjects, bringSetup, update: (job) => updates.push(job) },
     );
     expect(syncProjects).toHaveBeenCalledTimes(1);
     expect(bringSetup).not.toHaveBeenCalled();
@@ -327,7 +348,7 @@ describe("one press", () => {
     const left = async (syncProjects: () => Promise<readonly PickupProject[]>) => {
       const updates: PickupJob[] = [];
       const bringSetup = async () => undefined;
-      await finishRest(job, { syncProjects, bringSetup, update: (one) => updates.push(one) });
+      await finishRest(job, { ...REST, syncProjects, bringSetup, update: (one) => updates.push(one) });
       return updates.at(-1)!.projects;
     };
     await expect(left(async () => [own])).resolves.toEqual([own]);

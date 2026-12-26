@@ -114,6 +114,15 @@ describe("the entry on one screen", () => {
     expect(none).not.toContain("Keys:");
   });
 
+  it("the old assistant's memory and times are one line before the press, also when there are no chats", () => {
+    const carry = { moves: 3, stays: 2, memory: true };
+    const line =
+      "Your assistant’s memory and 3 schedules move too. 2 more automations keep working as before.";
+    expect(show({ carry }).words).toContain(line);
+    expect(show({ ...states["pickup-nothing"], carry }).words).toContain(line);
+    expect(show().html).not.toContain("pickup-assistant");
+  });
+
   it("no keys, no line; put off, it says so; a computer that can't list them, says what happens", () => {
     expect(show({ keys: keys([]) }).words).not.toMatch(/keys/i);
     const later = show({ keys: keys(["STRIPE_KEY"], putOff(EMPTY_DRAFT)) }).words;

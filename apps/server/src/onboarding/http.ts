@@ -16,12 +16,17 @@
  *   skills, MCP server shapes, memory, sign-in state, permission habits),
  *   secret-free and redacted, <= 200 KB (`setupScanner.ts`).
  *
- * Scan and inventory outputs are never logged.
+ * - `POST /api/manager/onboarding/carry` — the assistant's memory and time
+ *   schedules go to the main bot and back (`assistantCarry.ts`).
+ *
+ * Scan, inventory and carry outputs are never logged.
  *
  * @module onboarding/http
  */
 import * as os from "node:os";
+import * as path from "node:path";
 
+import { ASSISTANT_PROJECT_ID, ProjectId } from "@t3tools/contracts";
 import { Data, Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -30,7 +35,19 @@ import { AutomationsService } from "../automations/AutomationsService.ts";
 import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
+import { ASSISTANT_INSTRUCTIONS_TEMPLATE } from "../manager/Layers/AssistantService.ts";
+import { callMachineConsole, readWorkMachineIdentity } from "../manager/workConsole.ts";
+import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import {
+  assistantHomeDir,
+  carryStep,
+  lookAtCarry,
+  makeOldSchedules,
+  ONBOARDING_CARRY_PATH,
+  readCarriedMemory,
+  rememberedFile,
+} from "./assistantCarry.ts";
 import {
   collectHandoverInventory,
   resolveBooleanField,
@@ -43,6 +60,7 @@ import {
   type OnboardingEnvironmentKind,
   type OnboardingScanManifestV1,
 } from "./onboardingScanner.ts";
+import { ScheduleCarry } from "./scheduleCarry.ts";
 import { runSetupScan, SETUP_SCAN_PATH, type SetupScanV1 } from "./setupScanner.ts";
 
 export const ONBOARDING_SCAN_PATH = "/api/manager/onboarding/scan";
@@ -343,7 +361,96 @@ export const onboardingInventoryRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
 );
 
+/** The steps of one computer go one after another, whichever window asks. */
+let carrying: Promise<unknown> = Promise.resolve();
+const oneCarryAtATime = <A>(work: () => Promise<A>): Promise<A> => {
+  const next = carrying.then(work, work);
+  carrying = next.catch(() => undefined);
+  return next;
+};
+
+class CarryError extends Data.TaggedError("CarryError")<{ readonly cause: unknown }> {}
+
+export const onboardingCarryRouteLayer = HttpRouter.add(
+  "POST",
+  ONBOARDING_CARRY_PATH,
+  Effect.gen(function* () {
+    yield* authenticateOwnerSession;
+    const body = yield* readJsonBody;
+    const config = yield* ServerConfig;
+    const settings = yield* (yield* ServerSettingsService).getSettings.pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const { client } = yield* AutomationsService;
+    const project = yield* (yield* ProjectionSnapshotQuery)
+      .getProjectShellById(ProjectId.make(ASSISTANT_PROJECT_ID))
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const descriptor = yield* (yield* ServerEnvironment).getDescriptor;
+    const run = Effect.runPromiseWith(yield* Effect.context<never>());
+
+    const identity = readWorkMachineIdentity(settings?.uno);
+    const workspaceRoot = assistantHomeDir(
+      Option.isSome(project) ? project.value.workspaceRoot : null,
+    );
+    const computerId = String(descriptor.environmentId);
+    const old = makeOldSchedules({
+      automations: {
+        list: () => run(client.list),
+        setEnabled: (id, enabled) => run(client.update(id, { enabled })),
+        runs: (id) => run(client.runs(id, 100)),
+        runNow: (id) => run(client.runNow(id)),
+      },
+      console:
+        identity === null
+          ? null
+          : (method, at) =>
+              run(
+                callMachineConsole({
+                  identity,
+                  method,
+                  path: at,
+                  ...(method === "GET" ? {} : { body: {} }),
+                }),
+              ),
+      boxId: identity?.boxId ?? 0,
+      workspaceRoot,
+    });
+    const carry = new ScheduleCarry({
+      file: path.join(config.stateDir, "onboarding", "carried-schedules.json"),
+      computerId,
+      old,
+    });
+    const answer = yield* Effect.tryPromise({
+      try: () =>
+        body["action"] === "look"
+          ? lookAtCarry({
+              present: Option.isSome(project),
+              computerId,
+              carry,
+              old,
+              memory: () =>
+                readCarriedMemory({
+                  workspaceRoot,
+                  stateDir: config.stateDir,
+                  template: ASSISTANT_INSTRUCTIONS_TEMPLATE,
+                }),
+              rememberedFile: rememberedFile(config.stateDir),
+              withMemory: body["memory"] === true,
+            })
+          : oneCarryAtATime(() => carryStep(carry, body, rememberedFile(config.stateDir))),
+      catch: (cause) => new CarryError({ cause }),
+    }).pipe(Effect.catchTag("CarryError", () => Effect.succeed("failed" as const)));
+    if (answer === "failed") {
+      return json({ code: "CARRY_FAILED", error: "It didn’t work this time. Try again." }, 502);
+    }
+    return answer === null
+      ? json({ code: "INVALID_REQUEST", error: "Unknown step." }, 400)
+      : json(answer);
+  }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
+);
+
 export const onboardingRouteLayers = [
+  onboardingCarryRouteLayer,
   onboardingScanRouteLayer,
   onboardingSetupScanRouteLayer,
   onboardingInventoryRouteLayer,

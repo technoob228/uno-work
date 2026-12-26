@@ -5,6 +5,7 @@
  *
  * @module uno2/fluidBotsApi
  */
+import type { CarryAnswer } from "./onboarding/pickup/pickupCarry";
 import type {
   AccountSharedBoard,
   BotBurst,
@@ -91,6 +92,8 @@ export interface FluidBotsClient {
     botId: string,
     input: HandoverImportInput,
   ) => Promise<HandoverImportResponse>;
+  /** Memory and schedules of the assistant of Uno 1.x; null: this service can't do it yet. */
+  readonly carry?: (botId: string, body: object) => Promise<CarryAnswer | null>;
   readonly listBursts?: (botId: string) => Promise<readonly BotBurst[]>;
   readonly getBurst?: (botId: string, burstId: string) => Promise<BotBurstDetailResponse>;
   readonly getSharedBoard?: (params?: {

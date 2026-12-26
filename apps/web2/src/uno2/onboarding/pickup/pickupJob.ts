@@ -53,6 +53,13 @@ export interface NewBots {
   readonly botIds: readonly string[];
 }
 
+/** Computers whose assistant hasn't handed everything over yet. */
+export interface CarryLeft {
+  readonly botId: string;
+  /** `ConnectedComputer.environmentId`. */
+  readonly computers: readonly string[];
+}
+
 export interface PickupJob {
   /** The press: bots say each thing once per press. */
   readonly id: string;
@@ -74,6 +81,8 @@ export interface PickupJob {
   readonly projects?: readonly PickupProject[] | undefined;
   /** Left behind the chats: new bots without the person's own rules and memory. */
   readonly setup?: NewBots | undefined;
+  /** Left behind the chats: what the assistant of Uno 1.x knew and did goes to this bot. */
+  readonly carry?: CarryLeft | undefined;
   /** Chats the person kept for themselves (`LiveChat.key`). */
   readonly keptChats: readonly string[];
   /** Projects the person keeps off the cloud (`projectKey`). */
@@ -84,7 +93,9 @@ export interface PickupJob {
 
 /** The chats have their bots, but what goes on behind them isn't over. */
 export const hasRest = (job: PickupJob): boolean =>
-  (job.projects?.length ?? 0) > 0 || job.setup !== undefined;
+  (job.projects?.length ?? 0) > 0 ||
+  job.setup !== undefined ||
+  (job.carry?.computers.length ?? 0) > 0;
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -141,6 +152,7 @@ export function parsePickupJob(text: string | null, now: number = Date.now()): P
     if (typeof at !== "number" || now - at > KEEP_MS) return null;
     const later = Array.isArray(raw["later"]) ? raw["later"].filter(isRecord) : [];
     const setup = isRecord(raw["setup"]) ? raw["setup"] : null;
+    const carry = isRecord(raw["carry"]) ? raw["carry"] : null;
     return {
       id,
       at,
@@ -164,6 +176,9 @@ export function parsePickupJob(text: string | null, now: number = Date.now()): P
       ...(Array.isArray(raw["projects"]) ? { projects: parseProjects(raw["projects"]) } : {}),
       ...(typeof setup?.["mainBotId"] === "string"
         ? { setup: { mainBotId: setup["mainBotId"], botIds: strings(setup["botIds"]) } }
+        : {}),
+      ...(typeof carry?.["botId"] === "string"
+        ? { carry: { botId: carry["botId"], computers: strings(carry["computers"]) } }
         : {}),
       keptChats: strings(raw["keptChats"]),
       keptProjects: strings(raw["keptProjects"]),

@@ -99,6 +99,8 @@ import {
   startPickup,
 } from "../../../uno2/onboarding/pickup/pickupStart";
 import { connectorTitle, joinNames } from "../../../uno2/onboarding/teamDesign";
+import { type CarryPlan, carryPlan } from "../../../uno2/onboarding/pickup/pickupCarry";
+import { carryRest } from "../../../uno2/onboarding/pickup/pickupCarryRest";
 import type { ConnectedComputer } from "../../../uno2/types";
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
@@ -107,6 +109,7 @@ import { projectsAgreed } from "../../projectSync/ProjectSyncWelcome";
 import { toastManager } from "../../ui/toast";
 import { useNowTick } from "../../uno2/AISourcesView";
 import { buildBotConnectorChoices, connectorGrantsByAccount } from "../../uno2/BotSettingsChoices";
+import { botsHere, computerHere } from "./carryHere";
 
 const PROVIDER: Readonly<Record<string, OnboardingConnectedAiSourceRef["provider"]>> = {
   claude: "anthropic",
@@ -132,6 +135,10 @@ export interface PickupSetup {
   readonly computers: readonly ConnectedComputer[];
   /** Key names of the projects that may go to the cloud, by `projectKey`. */
   readonly keys: readonly KeysProject[];
+  /** What the assistant of Uno 1.x hands over; null: nothing, or not known yet. */
+  readonly carry: CarryPlan | null;
+  /** The computers it comes from (`environmentId`). */
+  readonly carryFrom: readonly string[];
   /** Names of the connected apps the main bot gets. */
   readonly apps: readonly string[];
   /** The chats as they are now, for a plan that has been on the screen for a while. */
@@ -151,6 +158,8 @@ interface StartOptions {
   /** Chats that join later: nobody sums up again. */
   readonly quiet?: boolean | undefined;
   readonly landWaitMs?: number | undefined;
+  /** Whose old assistant hands over too; every computer that was read without it. */
+  readonly carryFrom?: readonly string[] | undefined;
 }
 
 export function usePickupSetup(input: {
@@ -222,6 +231,23 @@ export function usePickupSetup(input: {
         : null,
     [existing, modelsKnown, reading.readings, reading.ready],
   );
+
+  const carryFrom = readFrom(reading.readings);
+  const looks = useQuery({
+    queryKey: ["uno2", "carry-look", carryFrom.join()],
+    queryFn: () =>
+      Promise.all(
+        carryFrom.map(async (id) => {
+          const look = await computerHere(all, id)
+            ?.look(false)
+            .catch(() => null);
+          return look ?? null;
+        }),
+      ),
+    enabled: carryFrom.length > 0,
+  });
+  const mainId = plan?.bots.find((bot) => bot.isMain)?.botId ?? null;
+  const carry = useMemo(() => carryPlan(looks.data ?? [], mainId), [looks.data, mainId]);
 
   const storeProjects = useStore(useShallow(selectProjectsAcrossEnvironments));
   // What the press goes by is what is true when it is pressed.
@@ -308,6 +334,7 @@ export function usePickupSetup(input: {
         botsAnswer: () => whenAnswering(() => client.listBots()),
         quiet: options.quiet,
         landWaitMs: options.landWaitMs,
+        carryFrom: options.carryFrom ?? readFrom(at.reading.readings),
         makeBots: (onBots) =>
           applyOnboardingProposal({
             proposal,
@@ -418,6 +445,8 @@ export function usePickupSetup(input: {
     reading,
     plan,
     computers: all,
+    carry,
+    carryFrom,
     keys,
     apps: connected.map(connectorTitle),
     planNow,
@@ -442,10 +471,20 @@ export type AtPress = {
   readonly storeProjects: Parameters<typeof createOnboardingProjectSyncDeps>[0]["storeProjects"];
 };
 
+/** The computers that have been read, as the carrying knows them. */
+const readFrom = (readings: PickupReaderState["readings"]): readonly string[] =>
+  readings.flatMap((one) => (one.computer.environmentId ? [one.computer.environmentId] : []));
+
 const restOf = (job: PickupJob, at: AtPress): RestDeps => ({
   syncProjects: (projects) =>
     syncProjects(projects, new Set(job.keptProjects), job.keys ?? {}, at),
   bringSetup: (bots) => bringSetup(bots, job.lang, at),
+  carry: (left) =>
+    carryRest(left, {
+      computer: (environmentId) => computerHere(at.all, environmentId),
+      bots: botsHere(),
+      tell: (words) => void toastManager.add({ type: "info", ...words }),
+    }),
   update: updatePickupJob,
 });
 

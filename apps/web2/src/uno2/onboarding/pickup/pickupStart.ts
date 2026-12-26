@@ -10,7 +10,13 @@
  * @module uno2/onboarding/pickup/pickupStart
  */
 import type { ApplyOnboardingProposalResult } from "../onboardingApply";
-import { isLaterComputer, type LaterComputer, type NewBots, type PickupJob } from "./pickupJob";
+import {
+  type CarryLeft,
+  isLaterComputer,
+  type LaterComputer,
+  type NewBots,
+  type PickupJob,
+} from "./pickupJob";
 import type { LiveChat, PickupBot, PickupPlan, PickupProject } from "./pickupPlan";
 import { joinNames } from "../teamDesign";
 import { projectKey } from "./pickupProposal";
@@ -32,6 +38,8 @@ export interface RestDeps {
   ) => Promise<readonly PickupProject[]>;
   /** The person's own rules, skills and memory go to the bots just made. */
   readonly bringSetup: (bots: NewBots) => Promise<unknown>;
+  /** What the assistant of Uno 1.x knew and did by the clock. Gives back what isn't over yet. */
+  readonly carry: (left: CarryLeft) => Promise<CarryLeft | undefined>;
   readonly update: (job: PickupJob) => void;
 }
 
@@ -40,7 +48,8 @@ const REST_WAIT_MS = 300_000;
 
 /**
  * Each part is tried once and then it's over: only a window closed meanwhile leaves it for later,
- * and a project that must not leave its computer, until that computer has heard so.
+ * a project that must not leave its computer, until that computer has heard so, and a schedule
+ * too close to its time to be moved now.
  */
 export async function finishRest(job: PickupJob, deps: RestDeps): Promise<void> {
   let left = job;
@@ -59,9 +68,13 @@ export async function finishRest(job: PickupJob, deps: RestDeps): Promise<void> 
     await within(REST_WAIT_MS, deps.bringSetup(bots)).catch(() => undefined);
     over({ setup: undefined });
   };
+  const carry = async (all: CarryLeft): Promise<void> => {
+    over({ carry: await within(REST_WAIT_MS, deps.carry(all)).catch(() => all) });
+  };
   await Promise.all([
     ...(job.projects?.length ? [projects(job.projects)] : []),
     ...(job.setup ? [setup(job.setup)] : []),
+    ...(job.carry?.computers.length ? [carry(job.carry)] : []),
   ]);
 }
 
@@ -85,6 +98,8 @@ export interface StartPickupInput {
   ) => Promise<HandOverResult>;
   readonly hello?: HandOverInput["hello"];
   readonly quiet?: boolean | undefined;
+  /** Computers that may have an assistant of Uno 1.x: what it knew and did goes to the main bot. */
+  readonly carryFrom?: readonly string[] | undefined;
   readonly save: (job: PickupJob) => void;
   readonly rest: RestDeps;
   readonly onGiven?: ((chat: LiveChat) => void) | undefined;
@@ -182,6 +197,8 @@ export function startPickup(input: StartPickupInput): PickupStart {
         (id, index, all) => !input.had.has(id) && all.indexOf(id) === index,
       );
       if (fresh.length > 0) keep({ setup: { mainBotId: made.mainBotId, botIds: fresh } });
+      const from = [...new Set([...(job.carry?.computers ?? []), ...(input.carryFrom ?? [])])];
+      if (from.length > 0) keep({ carry: { botId: made.mainBotId, computers: from } });
       const handing = input.giveChats({
         id: job.id,
         bots: givingBots(plan, made),

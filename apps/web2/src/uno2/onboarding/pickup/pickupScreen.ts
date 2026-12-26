@@ -6,6 +6,7 @@
  */
 import { joinNames } from "../teamDesign";
 import type { StartedChat } from "./chatTree";
+import { type CarryPlan, carryLine } from "./pickupCarry";
 import type { PickupJob } from "./pickupJob";
 import {
   type LiveChat,
@@ -176,6 +177,10 @@ export const learnsLine = (plan: PickupPlan): string | null =>
   plan.bots.some((bot) => bot.botId === null)
     ? "Uno also reads your agents’ rules, skills, memory and some of your messages to set up your profile and new bots."
     : null;
+
+/** What the assistant of Uno 1.x hands over, before the press. */
+export const assistantLine = (carry: CarryPlan | null): string | null =>
+  carry === null ? null : carryLine(carry);
 
 const names = (all: readonly string[]): string =>
   all.length <= 3 ? joinNames(all) : `${all.slice(0, 2).join(", ")} and ${all.length - 2} more`;

@@ -28,6 +28,7 @@ import { SettingsPageContainer } from "../settings/settingsLayout";
 import { cn } from "../../lib/utils";
 import { canonAccountKey, readCanonDraft } from "../../uno2/onboarding/canon/canonDraft";
 import { MagicImportUndoRow } from "../onboarding/magic/MagicImportUndoRow";
+import { CarriedRow } from "../onboarding/pickup/CarriedRow";
 import { ProactivitySettingsSection } from "./ProactivitySettingsSection";
 import { SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
 import { QuietButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
@@ -160,6 +161,7 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
               }
             />
             <MagicImportUndoRow />
+            <CarriedRow />
           </Uno2Section>
           <SettingsFold title="Sidebar and chats" testId="settings-app-chats">
             <GeneralSettingsPanel simple={!devMode} embedded part="chats" />

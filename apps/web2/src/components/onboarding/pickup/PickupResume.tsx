@@ -124,18 +124,33 @@ async function finish(setup: PickupSetup): Promise<void> {
     (one) => !back.some((computer) => isLaterComputer(one, computer)),
   );
   const pressed = asPressed(plan, job, back);
+  const backFrom = back.flatMap((computer) =>
+    computer.environmentId ? [String(computer.environmentId)] : [],
+  );
   if (job.handed && pickedChats(pressed, new Set()).length === 0) {
     // What stays on it is told to it behind this, until it has heard.
     const stay = projectsToSync(pressed).filter((one) => job.keptProjects.includes(projectKey(one)));
     const all = new Map([...(job.projects ?? []), ...stay].map((one) => [projectKey(one), one]));
-    savePickupJob({ ...job, later, ...(all.size > 0 ? { projects: [...all.values()] } : {}) });
+    const mainId = plan.bots.find((bot) => bot.isMain)?.botId;
+    const from = [...new Set([...(job.carry?.computers ?? []), ...backFrom])];
+    savePickupJob({
+      ...job,
+      later,
+      ...(all.size > 0 ? { projects: [...all.values()] } : {}),
+      ...(mainId && from.length > 0 ? { carry: { botId: mainId, computers: from } } : {}),
+    });
     setup.offerProjects(back, job.keptProjects);
     return;
   }
   // The week a computer is waited for counts from the person's own press.
-  const { at, hello, summed, projects, setup: newBots } = job;
-  const next = { ...newPickupJob({ ...job, later }), at, hello, summed, projects, setup: newBots };
-  const start = setup.start(next, pressed, { quiet: job.handed || summed });
+  const { at, hello, summed, projects, setup: newBots, carry } = job;
+  const left = { at, hello, summed, projects, setup: newBots, carry };
+  const next = { ...newPickupJob({ ...job, later }), ...left };
+  const start = setup.start(next, pressed, {
+    quiet: job.handed || summed,
+    // The others have handed over at the press, or the person has taken it back since.
+    ...(job.handed ? { carryFrom: backFrom } : {}),
+  });
   const begun = await start.done.then(
     () => true,
     (error: unknown) => {

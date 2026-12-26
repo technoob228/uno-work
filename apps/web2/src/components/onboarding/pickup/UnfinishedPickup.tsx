@@ -9,6 +9,7 @@ import { type ComponentType, useEffect, useState, useSyncExternalStore } from "r
 
 import { backOfferText, subscribeBackOffer } from "../../../uno2/onboarding/pickup/pickupBack";
 import { pickupJobText, subscribePickupJob } from "../../../uno2/onboarding/pickup/pickupJob";
+import { CarryHalfWay } from "./CarryHalfWay";
 
 const AGAIN_MS = 30_000;
 
@@ -59,6 +60,7 @@ export function UnfinishedPickup() {
     <>
       {Resume ? <Resume /> : null}
       {Back ? <Back /> : null}
+      <CarryHalfWay />
     </>
   );
 }
