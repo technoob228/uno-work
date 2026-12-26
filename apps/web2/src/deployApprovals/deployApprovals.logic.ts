@@ -258,7 +258,7 @@ function openBlockedText(state: DeployOpenState): string | null {
     case "touch-id-off":
       return "Открыть отсюда можно только с Touch ID, а он на консоли выключен. Сейчас — кнопкой «✅» под этим запросом в Telegram.";
     case "no-passkey":
-      return "Сначала привяжите Touch ID: пульт в Telegram → «🔑 Touch ID для Uno Work». Сейчас — кнопкой «✅» в Telegram.";
+      return "Включите Touch ID — ссылка придёт в ваш Telegram, после чего окна можно будет открывать прямо отсюда.";
   }
 }
 
@@ -282,6 +282,17 @@ export function visibleRequests(
   return [...live, ...done];
 }
 
+/** Active cards for the chat composer: waiting requests first, then open windows; never finished history. */
+export function composerDeployRequests(
+  gate: DeployApprovals | null,
+  nowMs: number,
+): ReadonlyArray<DeployRequest> {
+  if (!gate?.approver) return [];
+  const waiting = gate.requests.filter((q) => q.status === "requested");
+  const open = gate.requests.filter((q) => isOpenWindow(q, nowMs));
+  return [...waiting, ...open];
+}
+
 /** Requests that started waiting since the last answer (a system notification each). */
 export function newlyWaiting(
   previous: DeployApprovals | null,
@@ -297,4 +308,29 @@ export function conflictMessage(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
   const message = (body as Record<string, unknown>).message;
   return typeof message === "string" && message !== "" ? message : null;
+}
+
+/** Human-readable error message for `POST /api/v1/ops-gate/inbox/enroll`. */
+export function enrollErrorMessage(
+  status: number,
+  body: unknown,
+  retryAfterMs: number | null = null,
+): string {
+  const detail =
+    body && typeof body === "object"
+      ? (strOrNull((body as Record<string, unknown>).detail) ??
+        strOrNull((body as Record<string, unknown>).message))
+      : null;
+  if (status === 429) {
+    if (retryAfterMs !== null && retryAfterMs > 0) {
+      const sec = Math.max(1, Math.ceil(retryAfterMs / 1000));
+      return `Ссылка уже отправлена — повторите через ${sec} с.`;
+    }
+    return detail ?? "Ссылка уже отправлена — подождите минуту перед повторным запросом.";
+  }
+  if (status === 403) return "Включить Touch ID могут только одобряющие выкатки.";
+  if (status === 503) {
+    return detail ?? "Telegram или Touch ID сейчас недоступны — попробуйте позже.";
+  }
+  return detail ?? "Не удалось отправить ссылку в Telegram.";
 }

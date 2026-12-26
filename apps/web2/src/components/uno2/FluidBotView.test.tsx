@@ -23,10 +23,28 @@ vi.mock("../ui/sidebar", () => ({
 
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
+vi.mock("../../deployApprovals/deployApprovalsStore", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../deployApprovals/deployApprovalsStore")>();
+  const store = Object.assign(
+    <T,>(
+      selector?: (state: ReturnType<typeof actual.useDeployApprovalsStore.getState>) => T,
+    ) => {
+      const state = actual.useDeployApprovalsStore.getState();
+      return selector ? selector(state) : state;
+    },
+    actual.useDeployApprovalsStore,
+  );
+  return { ...actual, useDeployApprovalsStore: store };
+});
+
 const { BotThinkingIndicator, FluidBotView, liveReplyVisible, messageFallbackLine } =
   await import("./FluidBotView");
 const { clearAllAwaitingRepliesForTests, markBotAwaitingReply } =
   await import("../../uno2/botStreamState");
+const { parseDeployApprovals } = await import("../../deployApprovals/deployApprovals.logic");
+const { setDeployApprovalsEnabled, useDeployApprovalsStore } =
+  await import("../../deployApprovals/deployApprovalsStore");
 const { PreviewPaneProvider } = await import("../preview/PreviewPaneContext");
 
 async function scoutClient() {
@@ -666,5 +684,72 @@ describe("FluidBotView", () => {
     expect(html).toContain("never send external emails");
     expect(html).toContain('data-testid="grant-secrets-details"');
     expect(html).toContain("STRIPE_KEY");
+  });
+
+  it("mounts the compact deploy approval card directly above BotComposer only for approvers with pending requests", async () => {
+    const { queryClient } = await scoutClient();
+
+    try {
+      // Non-approver / empty store: zero visual noise.
+      setDeployApprovalsEnabled(false);
+      const quietHtml = renderToStaticMarkup(
+        <QueryClientProvider client={queryClient}>
+          <FluidBotView botId="scout" />
+        </QueryClientProvider>,
+      );
+      expect(quietHtml).not.toContain('data-testid="deploy-approvals-composer"');
+
+      // Approver with 2 pending requests: 1 compact card + «ещё 1» right above BotComposer.
+      useDeployApprovalsStore.setState({
+        enabled: true,
+        gate: parseDeployApprovals({
+          approver: true,
+          frozen: false,
+          web: true,
+          passkeys: 1,
+          requests: [
+            {
+              id: 77,
+              machine: "box-395",
+              summary: "fishcode: deploy button MVP",
+              minutes: 30,
+              status: "requested",
+              approve_url: "https://gate.uno4.work/r/77?do=a",
+            },
+            {
+              id: 76,
+              machine: "box-395",
+              summary: "uno-work: second pending",
+              minutes: 15,
+              status: "requested",
+              approve_url: "https://gate.uno4.work/r/76?do=a",
+            },
+          ],
+        }),
+        stopped: false,
+        busy: {},
+        fastUntil: 0,
+        enrollBusy: false,
+        enrollSent: false,
+        enrollSentAt: 0,
+        enrollError: null,
+        focused: null,
+      });
+
+      const html = renderToStaticMarkup(
+        <QueryClientProvider client={queryClient}>
+          <FluidBotView botId="scout" />
+        </QueryClientProvider>,
+      );
+      const cardPos = html.indexOf('data-testid="deploy-approvals-composer"');
+      const composerPos = html.indexOf('placeholder="Message Scout"');
+      expect(cardPos).toBeGreaterThan(-1);
+      expect(composerPos).toBeGreaterThan(cardPos);
+      expect(html).toContain("Открыть на 30 мин");
+      expect(html).toContain("ещё 1");
+      expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
+    } finally {
+      setDeployApprovalsEnabled(false);
+    }
   });
 });

@@ -176,11 +176,14 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("POST", "/api/v1/work/port-preview")).toBe(true);
     expect(isAllowedAccountRequest("GET", "/api/v1/work/port-preview")).toBe(false);
     expect(isAllowedAccountRequest("GET", "/api/v1/boxes/../tokens")).toBe(false);
-    // Deploy-window requests (13.11): see, deny, close, freeze — never open one.
+    // Deploy-window requests (13.11): see, deny, close, freeze, enroll — never open one.
     expect(isAllowedAccountRequest("GET", "/api/v1/ops-gate/inbox")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/42/deny")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/42/close")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/freeze")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/enroll")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/ops-gate/inbox/enroll")).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/enroll/extra")).toBe(false);
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/42/approve")).toBe(false);
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/unfreeze")).toBe(false);
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/requests/42/approve")).toBe(false);

@@ -84,6 +84,7 @@ export function deployApprovalHandlers() {
     http.post("*/_account/api/v1/ops-gate/inbox/:id/close", ({ params }) =>
       decide(Number(params.id), "approved", "closed", "⏹ Закрыто · в Uno Work"),
     ),
+    http.post("*/_account/api/v1/ops-gate/inbox/enroll", () => HttpResponse.json({ ok: true })),
     http.post("*/_account/api/v1/ops-gate/inbox/freeze", () => {
       frozen = true;
       for (const q of requests) {

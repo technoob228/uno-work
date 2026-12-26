@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  composerDeployRequests,
   conflictMessage,
   deployCardView,
+  enrollErrorMessage,
   minutesLeft,
   newlyWaiting,
   parseDeployApprovals,
@@ -103,6 +105,9 @@ describe("deployCardView", () => {
       expect(view.actions).toEqual(["open", "deny"]);
       expect(view.openState).toBe(state);
       expect(view.openBlocked).toMatch(/Telegram/);
+      if (state === "no-passkey") {
+        expect(view.openBlocked).not.toContain("пульт в Telegram");
+      }
     }
     // The console without Touch ID sends no page address at all (prod today).
     const off = parseDeployApprovals({
@@ -178,5 +183,25 @@ describe("lists and counts", () => {
   it("a 409 carries the console's reason", () => {
     expect(conflictMessage({ ok: false, message: "Уже решено" })).toBe("Уже решено");
     expect(conflictMessage("nope")).toBeNull();
+  });
+
+  it("composerDeployRequests orders waiting before open and excludes finished history", () => {
+    const newerOpen = { ...open, id: 10 };
+    const olderWaiting = { ...waiting, id: 7 };
+    const newerWaiting = { ...waiting, id: 9 };
+    const gate = parseDeployApprovals(raw([newerOpen, olderWaiting, newerWaiting, denied]));
+    expect(composerDeployRequests(gate, NOW).map((q) => q.id)).toEqual([9, 7, 10]);
+    expect(composerDeployRequests(null, NOW)).toEqual([]);
+    expect(composerDeployRequests(parseDeployApprovals({ approver: false, requests: [waiting] }), NOW)).toEqual([]);
+    expect(composerDeployRequests(parseDeployApprovals(raw([denied])), NOW)).toEqual([]);
+  });
+
+  it("enrollErrorMessage maps HTTP statuses to clear Russian messages", () => {
+    expect(enrollErrorMessage(429, null, 42_000)).toContain("42 с");
+    expect(enrollErrorMessage(429, null, null)).toContain("подождите");
+    expect(enrollErrorMessage(403, null, null)).toContain("одобряющие");
+    expect(enrollErrorMessage(503, { detail: "Бот не настроен" }, null)).toBe("Бот не настроен");
+    expect(enrollErrorMessage(503, null, null)).toContain("Telegram");
+    expect(enrollErrorMessage(500, null, null)).toContain("Не удалось");
   });
 });

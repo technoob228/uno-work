@@ -153,13 +153,11 @@ export const FEATURE_FLAGS = [
     default: true,
   },
   {
-    // Misha 13.11: "fine without it for now, keep the work, hide it" — off
-    // everywhere, the stage channel too. Off: no cards, no polling.
     key: "deployApprovals",
     label: "Deploy windows in the Inbox (team)",
     description:
-      "Requests from agents for a window to production show in the Inbox, Needs you and on Home: deny, close or freeze from here. Only for the team's approvers.",
-    default: false,
+      "Requests from agents for a window to production show above the chat composer, in the Inbox, Needs you and on Home: approve with Touch ID, deny, close or freeze from here. Only for the team's approvers.",
+    default: true,
   },
   {
     // Misha 17.12: "the last wave added too much — rip part of it out, we'll

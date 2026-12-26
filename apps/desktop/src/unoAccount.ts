@@ -168,11 +168,13 @@ export const RELEASE_ALLOWED_ACCOUNT_ROUTES: ReadonlyArray<AllowedAccountRouteRu
     query: /^source=(auto|journal|docker)&tail=\d{1,4}$/,
   },
   // Deploy-window requests in the Inbox (13.11): see them, and the safe
-  // answers — deny, close a window now, freeze all. Opening a window is not
-  // here: it needs Touch ID on the gate page the console serves itself.
+  // answers — deny, close a window now, freeze all, or ask the console to DM a
+  // one-time Touch ID enrollment link. Opening a window is not here: it needs
+  // Touch ID on the gate page the console serves itself.
   { method: "GET", pattern: /^\/api\/v1\/ops-gate\/inbox$/ },
   { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/\d{1,12}\/(deny|close)$/ },
   { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/freeze$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/enroll$/ },
 ];
 
 /** Additional console routes permitted only when the Uno Work 2.0 switch is enabled. */

@@ -123,6 +123,7 @@ import {
   navigationReleasesFollow,
 } from "../chat/timelineFollow";
 import { useChatDockInset } from "../chat/useChatDockInset";
+import { DeployApprovalCards } from "../inbox/DeployApprovalCards";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset, useOptionalSidebar } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
@@ -1754,6 +1755,10 @@ export function FluidBotView(props: {
                   onMinimize={() => setFocusChatMode("minimized")}
                 />
               ) : null}
+              <DeployApprovalCards
+                placement="composer"
+                className={isFocusMode ? "mb-0 px-3 pt-2" : undefined}
+              />
               <BotComposer
                 key={activeBot.id}
                 botId={activeBot.id}

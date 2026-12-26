@@ -21,7 +21,7 @@ import {
 import { showSystemNotification } from "../inbox/systemNotifications";
 
 export function DeployApprovalsListener() {
-  // Labs → "Deploy windows in the Inbox": off by default (Misha 13.11).
+  // Labs → "Deploy windows in the Inbox": on by default; non-approvers stop after 1 check.
   const enabled = useFeatureFlag("deployApprovals");
   useEffect(() => {
     setDeployApprovalsEnabled(enabled);
@@ -65,6 +65,8 @@ export function DeployApprovalsListener() {
           visible: document.visibilityState === "visible",
           nowMs: Date.now(),
           fastUntil: state.fastUntil,
+          enrollSent: state.enrollSent,
+          passkeys: state.gate?.passkeys ?? 0,
         }),
       );
     };
@@ -75,9 +77,11 @@ export function DeployApprovalsListener() {
       if (useDeployApprovalsStore.getState().stopped) return;
       void tick();
     };
-    // "Открыть" was pressed: poll fast from now on, not from the next tick.
+    // "Открыть" or "Включить Touch ID" was pressed: poll fast from now on, not from the next tick.
     const unsubscribe = useDeployApprovalsStore.subscribe((state, prev) => {
-      if (state.fastUntil > prev.fastUntil && !running) schedule();
+      const fastStarted =
+        state.fastUntil > prev.fastUntil || (state.enrollSent && !prev.enrollSent);
+      if (fastStarted && !running) schedule();
     });
 
     void tick();

@@ -25,12 +25,15 @@ import {
   type DeployRequest,
   NOT_AN_APPROVER,
   conflictMessage,
+  enrollErrorMessage,
   parseDeployApprovals,
   visibleRequests,
   waitingCount,
 } from "./deployApprovals.logic";
 
 const INBOX_PATH = "/api/v1/ops-gate/inbox";
+/** One-time enroll link lives 15 min on the server; stop fast polling after it expires. */
+export const ENROLL_FAST_POLL_WINDOW_MS = 15 * 60_000;
 
 interface DeployApprovalsState {
   /** The Labs flag is on (DeployApprovalsListener sets it). */
@@ -43,6 +46,14 @@ interface DeployApprovalsState {
   readonly busy: Readonly<Record<string, true>>;
   /** Poll fast until this time (ms). */
   readonly fastUntil: number;
+  /** True while `POST /api/v1/ops-gate/inbox/enroll` is in flight. */
+  readonly enrollBusy: boolean;
+  /** True after an enroll link was sent to Telegram DM, until `passkeys > 0` or expiry. */
+  readonly enrollSent: boolean;
+  /** Timestamp (ms) when `enrollSent` became true (0 when unset). */
+  readonly enrollSentAt: number;
+  /** Last error from `requestEnroll()`, cleared on retry or once passkey appears. */
+  readonly enrollError: string | null;
   /**
    * The request a notification click opened (DeployRequestDialog): the copy
    * the notification was made from, so the card shows at once — the live one
@@ -57,6 +68,10 @@ export const useDeployApprovalsStore = create<DeployApprovalsState>(() => ({
   stopped: false,
   busy: {},
   fastUntil: 0,
+  enrollBusy: false,
+  enrollSent: false,
+  enrollSentAt: 0,
+  enrollError: null,
   focused: null,
 }));
 
@@ -81,7 +96,18 @@ export function setDeployApprovalsEnabled(enabled: boolean): void {
   useDeployApprovalsStore.setState(
     enabled
       ? { enabled: true, stopped: false }
-      : { enabled: false, gate: null, stopped: false, busy: {}, fastUntil: 0, focused: null },
+      : {
+          enabled: false,
+          gate: null,
+          stopped: false,
+          busy: {},
+          fastUntil: 0,
+          enrollBusy: false,
+          enrollSent: false,
+          enrollSentAt: 0,
+          enrollError: null,
+          focused: null,
+        },
   );
 }
 
@@ -122,7 +148,19 @@ export function refreshDeployApprovals(): Promise<DeployApprovals | null> {
       const gate = parseDeployApprovals(await accountRequest("GET", INBOX_PATH));
       // Turned off while it was asking: keep nothing.
       if (!useDeployApprovalsStore.getState().enabled) return null;
-      useDeployApprovalsStore.setState({ gate, stopped: !gate.approver });
+      const nowMs = Date.now();
+      useDeployApprovalsStore.setState((state) => {
+        const enrollExpired =
+          state.enrollSent &&
+          state.enrollSentAt > 0 &&
+          nowMs - state.enrollSentAt >= ENROLL_FAST_POLL_WINDOW_MS;
+        const clearEnroll = gate.passkeys > 0 || !gate.approver || enrollExpired;
+        return {
+          gate,
+          stopped: !gate.approver,
+          ...(clearEnroll ? { enrollSent: false, enrollSentAt: 0, enrollError: null } : {}),
+        };
+      });
       return gate;
     } catch (cause) {
       const status = cause instanceof AccountHttpError ? cause.status : 0;
@@ -146,7 +184,10 @@ export function nextPollDelay(input: {
   readonly visible: boolean;
   readonly nowMs: number;
   readonly fastUntil: number;
+  readonly enrollSent?: boolean;
+  readonly passkeys?: number;
 }): number {
+  if (input.enrollSent && (input.passkeys ?? 0) === 0) return 3_000;
   if (input.nowMs < input.fastUntil) return 3_000;
   return input.visible ? 15_000 : 60_000;
 }
@@ -209,6 +250,43 @@ export function closeDeployWindow(request: DeployRequest): Promise<void> {
 
 export function freezeDeploys(): Promise<void> {
   return answer("freeze", `${INBOX_PATH}/freeze`, "Не получилось заморозить", "Всё заморожено");
+}
+
+/**
+ * Ask the console to DM a one-time Touch ID enrollment link to the approver's
+ * Telegram. On success sets `enrollSent` so the listener polls every 3 s until
+ * `passkeys > 0` and the card flips smoothly to ready.
+ */
+export async function requestEnroll(): Promise<boolean> {
+  const current = useDeployApprovalsStore.getState();
+  if (!current.enabled || current.enrollBusy) return false;
+  useDeployApprovalsStore.setState({ enrollBusy: true, enrollError: null });
+  try {
+    await accountRequest("POST", `${INBOX_PATH}/enroll`);
+    if (!useDeployApprovalsStore.getState().enabled) return false;
+    useDeployApprovalsStore.setState({
+      enrollBusy: false,
+      enrollSent: true,
+      enrollSentAt: Date.now(),
+      enrollError: null,
+    });
+    return true;
+  } catch (cause) {
+    if (!useDeployApprovalsStore.getState().enabled) return false;
+    const message =
+      cause instanceof AccountHttpError
+        ? enrollErrorMessage(cause.status, cause.body, cause.retryAfterMs)
+        : cause instanceof AccountSignInRequiredError
+          ? "Войдите в аккаунт Uno и попробуйте снова."
+          : cause instanceof Error && cause.message
+            ? cause.message
+            : "Не удалось отправить ссылку в Telegram.";
+    useDeployApprovalsStore.setState({
+      enrollBusy: false,
+      enrollError: message,
+    });
+    return false;
+  }
 }
 
 /**
