@@ -13,11 +13,11 @@
  * @module uno2/useUno2Data
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 
 import { accountRequest, accountTransport } from "../account/unoAccount";
 import { getSharedAISourcesClient } from "./aiSourcesClient";
-import { patchBotStreamCache } from "./botStreamState";
+import { activePolledLiveReply, maxBotMessageSeq, patchBotStreamCache } from "./botStreamState";
 import {
   clearFluidBotsApiKey,
   getSharedFluidBotsClient,
@@ -233,23 +233,104 @@ export function useAllBotTasksMap(bots: readonly BotProfile[]) {
 const JUST_SAID_MS = 2 * 60_000;
 /** With work going on the next line often follows at once: a chat just taken over asks for an Allow. */
 const FOLLOWS_MS = 20_000;
+/** Smooth word-by-word refresh cadence while `live_reply` is streaming from a background turn. */
+export const LIVE_REPLY_POLL_MS = 500;
+/** Brisk refresh while awaiting a reply, interim status, or right after a task completes. */
+export const FAST_STREAM_POLL_MS = 1_000;
+/** Active polling while a background task/burst is running so wake-up `live_reply` is caught on its first words. */
+export const ACTIVE_TASK_POLL_MS = 1_500;
+/** Window after a running task finishes during which we keep brisk polling to catch the wake-up reply. */
+export const TASK_JUST_FINISHED_WINDOW_MS = 25_000;
+
+export interface StreamPollContext {
+  /** Timestamp (ms) when a previously running task or burst disappeared/finished, or null. */
+  readonly taskFinishedAtMs?: number | null;
+  /** Whether the browser tab/view is currently visible (default: true). */
+  readonly visible?: boolean;
+}
+
+/** True when at least one background task or burst is actively executing (`running` / `queued`). */
+export function hasWorkingTask(data: BotStreamResponse | undefined): boolean {
+  if (!data) return false;
+  return (
+    data.active_tasks.some((task) => task.status === "running" || task.status === "queued") ||
+    (data.bursts?.some((burst) => burst.status === "running") ?? false)
+  );
+}
+
+/** True when any task or burst that was actively working in `before` is no longer working in `after`. */
+export function didWorkingTaskFinish(
+  before: BotStreamResponse | undefined,
+  after: BotStreamResponse,
+): boolean {
+  if (!before) return false;
+  const workingAfter = new Set(
+    after.active_tasks
+      .filter((task) => task.status === "running" || task.status === "queued")
+      .map((task) => task.id),
+  );
+  if (
+    before.active_tasks.some(
+      (task) =>
+        (task.status === "running" || task.status === "queued") && !workingAfter.has(task.id),
+    )
+  ) {
+    return true;
+  }
+  const runningBurstsAfter = new Set(
+    (after.bursts ?? []).filter((burst) => burst.status === "running").map((burst) => burst.id),
+  );
+  return (before.bursts ?? []).some(
+    (burst) => burst.status === "running" && !runningBurstsAfter.has(burst.id),
+  );
+}
 
 /**
- * Poll faster while waiting for a queued reply / live interim and for what follows the last line
- * (2s), while tasks run and for a while after the last line (5s).
+ * Adaptive stream polling cadence:
+ * - Paused (`false`) whenever the tab/view is hidden (zero background CPU burn).
+ * - 500ms while a background wake-up `live_reply` is actively streaming words.
+ * - 1,000ms while awaiting a reply, showing `live_interim`, or within 25s of a task finishing.
+ * - 1,500ms while a background task or burst is actively running/queued.
+ * - 5,000ms when only waiting on user input or within 2 min of the last line.
+ * - 30,000ms when idle.
  */
 export function streamRefetchMs(
   data: BotStreamResponse | undefined,
   fastPoll: boolean,
   now = Date.now(),
-): number {
-  if (fastPoll || data?.live_interim) return 2_000;
+  context?: StreamPollContext,
+): number | false {
+  if (context?.visible === false) return false;
+  if (activePolledLiveReply(data?.live_reply, now)) return LIVE_REPLY_POLL_MS;
+  if (fastPoll || data?.live_interim) return FAST_STREAM_POLL_MS;
+  const finishedAt = context?.taskFinishedAtMs ?? null;
+  if (finishedAt !== null && now - finishedAt >= 0 && now - finishedAt < TASK_JUST_FINISHED_WINDOW_MS) {
+    return FAST_STREAM_POLL_MS;
+  }
   if (!data) return 30_000;
   const said = Date.parse(data.messages.at(-1)?.created_at ?? "");
+  const working = hasWorkingTask(data);
+  if (working) {
+    return Math.abs(now - said) < FOLLOWS_MS ? FAST_STREAM_POLL_MS : ACTIVE_TASK_POLL_MS;
+  }
   if (data.active_tasks.length > 0 && Math.abs(now - said) < FOLLOWS_MS) return 2_000;
-  const live =
-    data.active_tasks.length > 0 || (data.bursts?.length ?? 0) > 0 || now - said < JUST_SAID_MS;
+  const live = data.active_tasks.length > 0 || now - said < JUST_SAID_MS;
   return live ? 5_000 : 30_000;
+}
+
+function subscribeDocumentVisibility(listener: () => void): () => void {
+  if (typeof document === "undefined") return () => undefined;
+  document.addEventListener("visibilitychange", listener);
+  return () => document.removeEventListener("visibilitychange", listener);
+}
+
+function getDocumentVisible(): boolean {
+  if (typeof document === "undefined") return true;
+  return document.visibilityState !== "hidden";
+}
+
+function useDocumentVisible(): boolean {
+  return useSyncExternalStore(subscribeDocumentVisibility, getDocumentVisible, () => true);
 }
 
 /** What the lists show of a task, its question too: a change here is worth asking for all of them again. */
@@ -275,11 +356,24 @@ export function asTalkHasThem(
 export function useBotStream(botId: string | null, options?: { readonly fastPoll?: boolean }) {
   const fastPoll = options?.fastPoll === true;
   const queryClient = useQueryClient();
+  const visible = useDocumentVisible();
+  const taskFinishedRef = useRef<{ botId: string; atMs: number } | null>(null);
   return useQuery({
     queryKey: uno2QueryKeys.botStream(botId ?? ""),
     queryFn: async () => {
       const before = queryClient.getQueryData<BotStreamResponse>(uno2QueryKeys.botStream(botId!));
       const stream = await getSharedFluidBotsClient().getStream(botId!, { limit: 50 });
+      if (didWorkingTaskFinish(before, stream)) {
+        taskFinishedRef.current = { botId: botId!, atMs: Date.now() };
+      } else if (
+        before &&
+        taskFinishedRef.current?.botId === botId &&
+        !stream.live_reply &&
+        !hasWorkingTask(stream) &&
+        maxBotMessageSeq(stream.messages) > maxBotMessageSeq(before.messages)
+      ) {
+        taskFinishedRef.current = null;
+      }
       // The chat is asked more often: a task open beside it must not show the question before.
       if (before && taskStates(before.active_tasks) !== taskStates(stream.active_tasks)) {
         queryClient.setQueryData<readonly BotTask[]>(
@@ -294,7 +388,17 @@ export function useBotStream(botId: string | null, options?: { readonly fastPoll
     enabled: Boolean(botId),
     staleTime: fastPoll ? 0 : 3_000,
     retry: retryUnlessAuth,
-    refetchInterval: (query) => streamRefetchMs(query.state.data, fastPoll),
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      const taskFinishedAtMs =
+        taskFinishedRef.current && taskFinishedRef.current.botId === botId
+          ? taskFinishedRef.current.atMs
+          : null;
+      return streamRefetchMs(query.state.data, fastPoll, Date.now(), {
+        taskFinishedAtMs,
+        visible,
+      });
+    },
   });
 }
 

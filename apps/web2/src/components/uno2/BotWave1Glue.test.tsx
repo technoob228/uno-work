@@ -239,4 +239,113 @@ describe("Wave 1 UI Glue", () => {
     expect(html).not.toContain("~1–3 мин");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
+
+  it("renders polled live_reply through appearing -> updating -> clearing on final message with zero duplicates or side stripes", async () => {
+    const demo = createDemoFluidBotsStore();
+    const bots = await demo.listBots();
+    const freshAt = new Date().toISOString();
+
+    // Presentation helper: polled live_reply displays streamed text; local SSE wins when active.
+    const polled = {
+      text: "Проверил логи: ошибок нет",
+      updated_at: freshAt,
+      run_id: "live_wake_1",
+      task_id: "tsk_logs",
+    };
+    expect(
+      resolveLiveReplyPresentation({
+        liveStep: 0,
+        liveText: "",
+        sseInterim: null,
+        polledLiveReply: polled,
+      }),
+    ).toEqual({ kind: "streamed", text: "Проверил логи: ошибок нет" });
+    expect(
+      resolveLiveReplyPresentation({
+        liveStep: 1,
+        liveText: "Локальный SSE ответ",
+        sseInterim: null,
+        polledLiveReply: polled,
+      }),
+    ).toEqual({ kind: "streamed", text: "Локальный SSE ответ" });
+
+    const renderWithStream = (stream: {
+      messages: readonly Record<string, unknown>[];
+      live_reply?: typeof polled;
+    }) => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData(uno2QueryKeys.bots, bots);
+      queryClient.setQueryData(uno2QueryKeys.botTasks("scout"), []);
+      queryClient.setQueryData(uno2QueryKeys.botStream("scout"), {
+        active_tasks: [],
+        ...stream,
+      });
+      return renderToStaticMarkup(
+        <QueryClientProvider client={queryClient}>
+          <FluidBotView botId="scout" />
+        </QueryClientProvider>,
+      );
+    };
+
+    const baseMessages = [
+      {
+        seq: 1,
+        id: "m_user",
+        sender: "user",
+        text: "Проверь логи стейджинга",
+        created_at: freshAt,
+      },
+    ];
+
+    // Step 1: live_reply appears after task completion
+    const html1 = renderWithStream({
+      messages: baseMessages,
+      live_reply: { ...polled, text: "Проверил логи стейджинга:" },
+    });
+    expect(html1).toContain('data-testid="bot-live-reply"');
+    expect(html1).toContain('data-live-source="polled"');
+    expect(html1).toContain("Проверил логи стейджинга:");
+    expect(html1).not.toMatch(SIDE_STRIPE_RE);
+
+    // Step 2: live_reply updates word-by-word
+    const html2 = renderWithStream({
+      messages: baseMessages,
+      live_reply: {
+        ...polled,
+        text: "Проверил логи стейджинга: все 3 сервиса отвечают стабильно, 5xx нет.",
+      },
+    });
+    expect(html2).toContain('data-testid="bot-live-reply"');
+    expect(html2).toContain("все 3 сервиса отвечают стабильно, 5xx нет.");
+    expect(html2).not.toMatch(SIDE_STRIPE_RE);
+
+    // Step 3: final message lands and live_reply clears -> zero live slot, zero duplication
+    const finalText = "Проверил логи стейджинга: все 3 сервиса отвечают стабильно, 5xx нет.";
+    const html3 = renderWithStream({
+      messages: [
+        ...baseMessages,
+        {
+          seq: 2,
+          id: "m_final",
+          sender: "bot",
+          text: finalText,
+          created_at: freshAt,
+        },
+      ],
+    });
+    expect(html3).not.toContain('data-testid="bot-live-reply"');
+    expect(html3).toContain('data-testid="bot-message-m_final"');
+    expect(html3.split(finalText).length - 1).toBe(1);
+    expect(html3).not.toMatch(SIDE_STRIPE_RE);
+
+    // Step 4: empty conversation with active live_reply (e.g. first_look) renders live bubble cleanly
+    const htmlEmpty = renderWithStream({
+      messages: [],
+      live_reply: { ...polled, text: "Привет! Я уже посмотрел твои проекты." },
+    });
+    expect(htmlEmpty).toContain('data-testid="bot-live-reply"');
+    expect(htmlEmpty).toContain("Привет! Я уже посмотрел твои проекты.");
+    expect(htmlEmpty).not.toContain('data-testid="bot-starters"');
+    expect(htmlEmpty).not.toMatch(SIDE_STRIPE_RE);
+  });
 });

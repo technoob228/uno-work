@@ -9,7 +9,14 @@
  * @module uno2/botStreamState
  */
 import { repeatsPersonal, seenText } from "./personalMessage";
-import type { BotBurst, BotCard, BotMessage, BotStreamResponse, BotTask } from "./types";
+import type {
+  BotBurst,
+  BotCard,
+  BotLiveReply,
+  BotMessage,
+  BotStreamResponse,
+  BotTask,
+} from "./types";
 import { ownStorage } from "./ownStorage";
 
 // ── Optimistic user messages ─────────────────────────────────────────────────
@@ -152,6 +159,23 @@ export function messageLanded(
   );
 }
 
+/** Client-side stale guard matching the engine's 90s TTL for `live_reply`. */
+export const LIVE_REPLY_STALE_MS = 90_000;
+
+/**
+ * Returns `live_reply` only when it carries visible words and is still fresh
+ * (not older than 90s). Returns `null` when empty, absent, or stale.
+ */
+export function activePolledLiveReply(
+  liveReply: BotLiveReply | null | undefined,
+  nowMs = Date.now(),
+): BotLiveReply | null {
+  if (!liveReply || liveReply.text.trim().length === 0) return null;
+  const updatedMs = Date.parse(liveReply.updated_at);
+  if (Number.isFinite(updatedMs) && nowMs - updatedMs > LIVE_REPLY_STALE_MS) return null;
+  return liveReply;
+}
+
 /**
  * Immediately patches a cached `BotStreamResponse` with `user_message`, `reply`,
  * `spawned_tasks`, and an answered `card_id` so the UI never flashes waiting for
@@ -211,12 +235,14 @@ export function patchBotStreamCache(
     bursts = [...byBurstId.values()];
   }
 
-  // Once the final reply lands, clear any transient live_interim carried from polling.
+  // Once the final reply lands, clear any transient live_interim / live_reply carried from polling.
   const keepLiveInterim = !patch.reply && previous.live_interim;
+  const keepLiveReply = !patch.reply && previous.live_reply;
   return {
     messages,
     active_tasks: activeTasks,
     ...(keepLiveInterim ? { live_interim: previous.live_interim } : {}),
+    ...(keepLiveReply ? { live_reply: previous.live_reply } : {}),
     ...(bursts && bursts.length > 0 ? { bursts } : {}),
   };
 }

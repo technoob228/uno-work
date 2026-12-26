@@ -918,11 +918,21 @@ export interface BotMemoryResponse {
   readonly workspace_pulse?: BotWorkspacePulse | null;
 }
 
+/** In-progress reply words written during background/timer turns (`GET /stream`). */
+export interface BotLiveReply {
+  readonly text: string;
+  readonly updated_at: string;
+  readonly run_id: string;
+  readonly task_id?: string;
+}
+
 export interface BotStreamResponse {
   readonly messages: readonly BotMessage[];
   readonly active_tasks: readonly BotTask[];
   /** Transient live interim status while a slow Voice lookup is in-flight; cleared on turn finish. */
   readonly live_interim?: VoiceInterimUpdate;
+  /** In-progress reply words from a wake-up / timer-triggered turn; cleared once the final message lands. */
+  readonly live_reply?: BotLiveReply;
   /** Active parallel bursts for this bot. */
   readonly bursts?: readonly BotBurst[];
 }
