@@ -63,6 +63,16 @@ describe("handedChat", () => {
         formatHandedNote({ kind: "handed-elsewhere", threadId: "t", title: "Pricing" }),
       )?.kind,
     ).toBe("handed-elsewhere");
+    expect(
+      parseHandedNote(
+        formatHandedNote({
+          kind: "handed-elsewhere",
+          threadId: "t",
+          title: "Pricing",
+          bot: "Shop",
+        }),
+      )?.line,
+    ).toBe("You handed “Pricing” to Shop.");
     expect(parseHandedNote("hi")).toBeNull();
   });
 });

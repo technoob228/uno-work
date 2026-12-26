@@ -33,6 +33,7 @@ import {
   assistantTokenLabel,
   type OrchestrationEvent,
   type OrchestrationThreadShell,
+  type ThreadHandler,
 } from "@t3tools/contracts";
 import {
   formatHandedBrief,
@@ -64,7 +65,7 @@ import { ManagerConnectorPendingReplyRepository } from "../../persistence/Servic
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { ProviderRegistry } from "../../provider/Services/ProviderRegistry.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
-import { readChosenByPerson } from "../../remoteComputers/botChatMove.ts";
+import { readChosenByPerson, usualModel } from "../../remoteComputers/botChatMove.ts";
 import { remoteComputersOption } from "../../remoteComputers/RemoteComputers.ts";
 import { readHandedIn } from "../../remoteComputers/handedRemote.ts";
 import {
@@ -115,7 +116,6 @@ import {
 } from "../assistantPush.ts";
 import {
   awaitsChats,
-  leadsRunningChats,
   forgetStarter,
   noteWroteToStarter,
   reportedItself,
@@ -128,6 +128,7 @@ import { makeChatReads } from "../chatReads.ts";
 import { makeIsStarter } from "../chatStarter.ts";
 import { pushStateFile, readPushState, writePushState } from "../pushStateFile.ts";
 import { makeRemoteWatches, makeTroubleHold } from "../remoteWatches.ts";
+import { readStartedChats } from "../startedChats.ts";
 import { isThreadBusyForNewTurn, SYSTEM_TURN_ORIGIN_COMPONENT } from "../connectorReplies.ts";
 import { detectReplyLanguage } from "../connectorReplyText.ts";
 import {
@@ -144,6 +145,8 @@ import { ManagerTelegramService } from "./TelegramConnector.ts";
 
 /** How often the loop looks at marked chats and the outbox. */
 const TICK = Duration.seconds(1);
+/** How the key of a letter to the leader before a bot ends. */
+const TAKEN_BY_BOT = ":bot";
 /** Every watched chat is looked at this often even without an event. */
 const PROBE_EVERY_MS = 10_000;
 /** ...and one whose turn is over this often: a probe reads the whole chat, an event marks it anyway. */
@@ -277,7 +280,15 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                   ),
                 ),
       providers,
-      chosenByPerson: sql === null ? null : (threadId) => readChosenByPerson(sql, threadId),
+      chosenByPerson:
+        sql === null || serverSettings === null || providers === null
+          ? null
+          : (chat) =>
+              Effect.gen(function* () {
+                const settings = yield* serverSettings.getSettings;
+                const isUsual = usualModel(settings, chat.projectId, yield* providers);
+                return yield* readChosenByPerson(sql, chat.id, isUsual);
+              }).pipe(Effect.orElseSucceed(() => true)),
       projections,
       turnRepository,
       serverSettings,
@@ -536,6 +547,49 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
       text?: string,
     ): string => formatHandedNote({ kind, threadId, title, text });
 
+    /**
+     * A chat another chat led is a bot's from now on: the one before hears just
+     * that. What waited for it about this chat is no longer its to do.
+     */
+    const takenByBot = (
+      state: PushState,
+      input: {
+        readonly key: string;
+        readonly threadId: string;
+        readonly title: string;
+        readonly previous: ThreadHandler;
+        readonly bot: string | undefined;
+        readonly at: string;
+      },
+    ): PushState => {
+      const { threadId, previous } = input;
+      const itsOwn = (entry: { readonly key: string; readonly conversationThreadId: string }) =>
+        entry.conversationThreadId === previous.threadId;
+      return letterFor(
+        {
+          ...state,
+          outbox: state.outbox.filter(
+            (notice) => !(notice.handed === true && notice.threadId === threadId && itsOwn(notice)),
+          ),
+          letters: (state.letters ?? []).filter(
+            (letter) => !(itsOwn(letter) && letter.text.includes(`(threadId ${threadId})`)),
+          ),
+        },
+        {
+          key: input.key,
+          handlerThreadId: previous.threadId,
+          text: formatHandedNote({
+            kind: "handed-elsewhere",
+            threadId,
+            title: input.title,
+            bot: input.bot,
+          }),
+          at: input.at,
+          remote: remoteOf(previous.computer, threadId, "off"),
+        },
+      );
+    };
+
     /** The brief: the chat's first request, its latest answer, the person's note. */
     const briefOf = (
       threadId: string,
@@ -650,6 +704,16 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             );
           }
           if (handler?.kind === "bot") {
+            if (previousHandler !== null && previousHandler.kind !== "bot") {
+              state = takenByBot(state, {
+                key: `handed:${event.eventId}${TAKEN_BY_BOT}`,
+                threadId,
+                title,
+                previous: previousHandler,
+                bot: handler.label ?? handler.title ?? undefined,
+                at,
+              });
+            }
             if (handler.pausedByHuman !== true) {
               state = yield* handedWatchFor(state, threadId, handler.threadId, at, null);
               yield* Ref.update(dirtyRef, (set) => new Set(set).add(threadId));
@@ -719,6 +783,38 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             reason,
           }),
         );
+      });
+
+    /** The person keeps agents out of a chat a bot leads, or lets them in again: for the bot, as taking it over. */
+    const onAgentsClosed = (threadId: ThreadId, closedAt: string | null, at: string) =>
+      Effect.gen(function* () {
+        const shell = yield* shellOf(threadId);
+        const handler = shell?.handler;
+        if (!shell || handler?.kind !== "bot" || !handler.botId || handler.pausedByHuman === true) {
+          return;
+        }
+        const { boxId, computerId } = yield* bots.identity;
+        yield* bots.tellInPassing(
+          buildBotThreadEvent({
+            eventType: closedAt === null ? "human_resumed" : "human_took_over",
+            botId: handler.botId,
+            threadId,
+            mode: handler.mode ?? "takeover",
+            attachedTaskId: handler.attachedTaskId ?? null,
+            computerId,
+            boxId,
+            title: shell.title,
+            projectName: yield* bots.projectNameOf(shell.projectId),
+            summary:
+              closedAt === null
+                ? "The chat is open to agents again."
+                : "The person closed the chat to agents; bot handling paused.",
+            timestamp: at,
+          }),
+        );
+        if (closedAt === null) {
+          yield* Ref.update(dirtyRef, (set) => new Set(set).add(threadId));
+        }
       });
 
     /** The person wrote in a handed chat: it stays with the handler, who hears it. */
@@ -1030,6 +1126,11 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           yield* exclusive(onMessageSent(event));
           // ...and on: a watched chat's message marks it for a look.
         }
+        if (event.type === "thread.meta-updated" && event.payload.agentsClosedAt !== undefined) {
+          const { threadId, agentsClosedAt } = event.payload;
+          yield* onAgentsClosed(threadId, agentsClosedAt, event.occurredAt);
+          return;
+        }
         if (event.type === "thread.archived" || event.type === "thread.deleted") {
           // The person put it away: nothing to report.
           yield* exclusive(
@@ -1177,7 +1278,14 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                 since: watch.since,
                 sentKeys,
                 stoppedTurn: state.hold?.stoppedTurns?.[watch.threadId],
-                leadsChats: leadsRunningChats(state, watch.threadId),
+                started: readStartedChats({
+                  state,
+                  threadId: shell.id,
+                  nowMs,
+                  shellOf,
+                  outgoing:
+                    remoteComputers === null ? Effect.succeed([]) : remoteComputers.outgoing,
+                }),
                 untold,
                 nowMs,
               });
@@ -1665,6 +1773,18 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
 
     const chatOf: AssistantPushServiceShape["chatOf"] = (threadId) => viaOf(threadId);
 
+    const ledUntilNow: NonNullable<AssistantPushServiceShape["ledUntilNow"]> = (input) =>
+      Ref.get(stateRef).pipe(
+        Effect.map((state) =>
+          (state.letters ?? []).some(
+            (letter) =>
+              letter.key.endsWith(TAKEN_BY_BOT) &&
+              letter.conversationThreadId === input.leaderThreadId &&
+              letter.text.includes(`(threadId ${input.threadId})`),
+          ),
+        ),
+      );
+
     const queueHandedLetter: NonNullable<AssistantPushServiceShape["queueHandedLetter"]> = (
       letter,
     ) =>
@@ -1782,6 +1902,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
       outcomeOf,
       chatOf,
       queueHandedLetter,
+      ledUntilNow,
       tellRemoteHandler,
       tellViaChat,
       reportsOutcomeOf,

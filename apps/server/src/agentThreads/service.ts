@@ -240,6 +240,11 @@ export interface AgentThreadsDeps {
     readonly handlerThreadId: string;
     readonly text: string;
   }) => Effect.Effect<{ readonly computer: string } | null>;
+  /** The person gave the chat to a bot while the caller led it, and the caller has not read that yet. Absent: never. */
+  readonly ledUntilNow?: (input: {
+    readonly threadId: string;
+    readonly leaderThreadId: string;
+  }) => Effect.Effect<boolean>;
   /**
    * The outcome of a chat this one started comes back to it by itself
    * (manager/chatPush.ts). False (the push is off) or absent: it reads it.
@@ -1362,6 +1367,17 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
           block = agentDeliveryBlock(caller, target);
         }
         if (block !== null) return yield* fail(block.status, block.error, block.message);
+        if (
+          target.handler?.kind === "bot" &&
+          deps.ledUntilNow !== undefined &&
+          (yield* deps.ledUntilNow({ threadId: target.id, leaderThreadId: caller.id }))
+        ) {
+          return yield* fail(
+            409,
+            "handed_elsewhere",
+            "The person handed this chat to a bot, which leads it now. Don't write there any more.",
+          );
+        }
         // The decider runs the turn in the target's own mode, so a caller may
         // not drive a thread that is allowed more than the caller itself.
         if (isRuntimeModeWider(target.runtimeMode, callerMode)) {

@@ -535,6 +535,61 @@ describe("X5 · Bot 2.0 handler in decider.ts & contracts", () => {
     expect(String(approvalRespondExit)).toContain("approval_human_only");
   });
 
+  it("a chat the led one has started: the write itself is refused once the person has a say there", async () => {
+    const child = ThreadId.make("thread-child");
+    const middle = ThreadId.make("thread-middle");
+    const send = (
+      root: Partial<OrchestrationThread>,
+      between: Partial<OrchestrationThread>,
+      last: Partial<OrchestrationThread> = {},
+    ) =>
+      Effect.runPromiseExit(
+        decideOrchestrationCommand({
+          command: {
+            type: "thread.turn.start",
+            commandId: CommandId.make("cmd-move"),
+            threadId: child,
+            message: {
+              messageId: MessageId.make("msg-move"),
+              role: "user",
+              text: "Go on",
+              attachments: [],
+            },
+            runtimeMode: "auto-accept-edits",
+            interactionMode: "default",
+            createdAt: T2,
+          },
+          readModel: makeReadModel([
+            makeReadModelThread(THREAD_ID, { handler: botHandlerOf(), ...root }),
+            makeReadModelThread(middle, {
+              spawnedByThreadId: THREAD_ID,
+              controller: "agent",
+              ...between,
+            }),
+            makeReadModelThread(child, {
+              spawnedByThreadId: middle,
+              controller: "agent",
+              ...last,
+            }),
+          ]),
+          origin: systemCommandOrigin("bot-move", `bot:${BOT_ID}`),
+        }),
+      ).then((exit) => exit._tag);
+    const other = botHandlerOf({ botId: OTHER_BOT_ID });
+    expect(await send({}, {})).toBe("Success");
+    expect([
+      await send({ handler: null }, {}),
+      await send({ handler: other }, {}),
+      await send({ handler: botHandlerOf({ pausedByHuman: true }) }, {}),
+      await send({ agentsClosedAt: T1 }, {}),
+      await send({}, { agentsClosedAt: T1 }),
+      await send({}, { handler: other }),
+      await send({}, { controller: "human" }),
+      await send({}, {}, { agentsClosedAt: T1 }),
+      await send({}, {}, { controller: "human" }),
+    ]).toEqual(Array.from({ length: 9 }, () => "Failure"));
+  });
+
   it("supports human_resumed in BotThreadEventType and canonical daemonComputerId priority", () => {
     expect(Schema.decodeUnknownSync(BotThreadEventType)("human_resumed")).toBe("human_resumed");
     expect(daemonComputerId(142, { UNO_COMPUTER_ID: "ignored" }, "env_mac_1")).toBe("computer:142");

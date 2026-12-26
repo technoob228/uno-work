@@ -7,11 +7,18 @@ import {
   type OrchestrationCommand,
   type OrchestrationThreadShell,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { Effect, Option } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { canGoElsewhere, chosenByPerson, moveAsked, selectionForMove } from "./botChatMove.ts";
+import {
+  canGoElsewhere,
+  chosenByPerson,
+  moveAsked,
+  selectionForMove,
+  usualModel,
+} from "./botChatMove.ts";
 import { couldNotMove, makeBotHandedHost } from "./botHandedHttp.ts";
 
 const ROOT = ThreadId.make("root");
@@ -26,7 +33,7 @@ const provider = (driver: string, more: object = {}): ServerProvider =>
     enabled: true,
     installed: true,
     status: "ready",
-    auth: { status: "authenticated" },
+    auth: { status: "authenticated", type: driver === "codex" ? "chatgpt" : "max" },
     models: [
       driver === "codex"
         ? { slug: "gpt-6.3", name: "GPT-6.3", isCustom: false, capabilities: null }
@@ -41,6 +48,8 @@ const provider = (driver: string, more: object = {}): ServerProvider =>
     ...more,
   }) as unknown as ServerProvider;
 const BOTH = [provider("codex"), provider("claudeAgent")];
+/** Signed in some other way than with a subscription: Codex stands, Claude is the only other one. */
+const claudeBy = (auth: object) => ({ providers: [BOTH[0]!, provider("claudeAgent", { auth })] });
 
 const shellOf = (id: ThreadId, more: object = {}): OrchestrationThreadShell =>
   ({
@@ -187,12 +196,12 @@ describe("the bot sends a chat on with another subscription", () => {
     ]);
   });
 
+  const GRANDCHILD = ThreadId.make("grandchild");
+  const grandchild = shellOf(GRANDCHILD, { spawnedByThreadId: CHILD, controller: "agent" });
+
   it("also one that such a chat has started", async () => {
-    const grandchild = ThreadId.make("grandchild");
-    const { ask } = stand({
-      chats: [child(), shellOf(grandchild, { spawnedByThreadId: CHILD, controller: "agent" })],
-    });
-    expect((await ask({ move_chat: grandchild })).status).toBe(200);
+    const { ask } = stand({ chats: [child(), grandchild] });
+    expect((await ask({ move_chat: GRANDCHILD })).status).toBe(200);
   });
 
   const running = {
@@ -214,21 +223,14 @@ describe("the bot sends a chat on with another subscription", () => {
 
   for (const [name, options, answers] of [
     ["nobody else is signed in here", { providers: [provider("codex")] }, {}],
+    ["the other one is signed out", claudeBy({ status: "unauthenticated" }), {}],
+    ["the other one runs on paid Uno AI", claudeBy({ status: "authenticated", type: "unoAi" }), {}],
     [
-      "the other one is signed out",
-      { providers: [BOTH[0]!, provider("claudeAgent", { auth: { status: "unauthenticated" } })] },
+      "the other one is paid for by a key",
+      claudeBy({ status: "authenticated", type: "apiKey" }),
       {},
     ],
-    [
-      "the other one runs on paid Uno AI",
-      {
-        providers: [
-          BOTH[0]!,
-          provider("claudeAgent", { auth: { status: "authenticated", type: "unoAi" } }),
-        ],
-      },
-      {},
-    ],
+    ["nobody can say who pays for the other one", claudeBy({ status: "authenticated" }), {}],
     ["it is the one that is at its limit", {}, { move_harness: "codex", move_model: "gpt-6.3" }],
     ["nobody knows such an agent", {}, { move_harness: "somebody" }],
     [
@@ -252,6 +254,21 @@ describe("the bot sends a chat on with another subscription", () => {
       "that chat asks something",
       { chats: [child({ hasPendingApprovals: true })] },
       { move_chat: CHILD },
+    ],
+    [
+      "the chat between them is closed to agents",
+      { chats: [child({ agentsClosedAt: NOW }), grandchild] },
+      { move_chat: GRANDCHILD },
+    ],
+    [
+      "another bot leads the chat between them, and the person writes there now",
+      { chats: [child({ handler: { ...handler, botId: "b", pausedByHuman: true } }), grandchild] },
+      { move_chat: GRANDCHILD },
+    ],
+    [
+      "the person has taken the chat between them",
+      { chats: [child({ controller: "human" }), grandchild] },
+      { move_chat: GRANDCHILD },
     ],
     ["there is no such chat", {}, { move_chat: "gone" }],
   ] as const) {
@@ -289,7 +306,9 @@ describe("who can take a chat", () => {
   it("no model named: the strongest it has; the bot's two names of Antigravity", () => {
     const move = { model: undefined, effort: undefined, chat: undefined };
     expect(selectionForMove({ ...move, harness: "codex" }, BOTH)?.model).toBe("gpt-6.3");
-    const agy = provider("antigravity", { auth: { status: "unknown" } });
+    const agy = provider("antigravity", {
+      auth: { status: "authenticated", type: "google-keyring" },
+    });
     for (const harness of ["antigravity", "gemini"]) {
       expect(selectionForMove({ ...move, harness, model: "neon" }, [agy])?.instanceId).toBe(
         "antigravity",
@@ -304,6 +323,28 @@ describe("who can take a chat", () => {
   });
 });
 
+describe("who pays for an agent", () => {
+  const paid = (driver: string, type: string) =>
+    canGoElsewhere("grok", [provider(driver, { auth: { status: "authenticated", type } })]);
+
+  it("only a subscription may take a chat", () => {
+    expect([
+      paid("codex", "chatgpt"),
+      paid("claudeAgent", "pro"),
+      paid("antigravity", "google-file"),
+      paid("gemini", "oauth-personal"),
+    ]).toEqual([true, true, true, true]);
+    expect([
+      paid("codex", "apiKey"),
+      paid("codex", "amazonBedrock"),
+      paid("claudeAgent", "apiKey"),
+      paid("antigravity", "gemini-api-key"),
+      paid("antigravity", "agent-platform"),
+      paid("gemini", "vertex-ai"),
+    ]).toEqual([false, false, false, false, false, false]);
+  });
+});
+
 describe("whose choice the model of a chat is", () => {
   const row = (model: string, origin?: object, options?: object) => ({
     payload: JSON.stringify({ modelSelection: { instanceId: "x", model, ...options } }),
@@ -313,13 +354,34 @@ describe("whose choice the model of a chat is", () => {
   const bot = { kind: "system", component: "bot-handed" };
 
   it.each([
-    ["what it began with is their default", [row("a"), renamed], false],
+    ["it began with what is theirs by default", [row("a"), renamed], false],
+    ["they began it with another one", [row("b"), renamed], true],
+    ["an agent began it with another one", [row("b", { kind: "agent" })], false],
+    ["nothing is written of how it began", [renamed], true],
     ["they changed it", [row("a"), row("b")], true],
     ["they changed it in Telegram", [row("a"), row("b", { kind: "connector" })], true],
     ["only how long it thinks", [row("a"), row("a", undefined, { options: [1] })], false],
     ["the bot moved it since", [row("a"), row("b"), row("c", bot)], false],
     ["they changed it after the bot", [row("a"), row("b", bot), row("a")], true],
   ])("%s", (_name, rows, expected) => {
-    expect(chosenByPerson(rows)).toBe(expected);
+    expect(chosenByPerson(rows, ({ model }) => model === "a")).toBe(expected);
+  });
+
+  it("theirs by default: the project's own, else the computer's; nothing set is not known", () => {
+    const settings = (model: string | null, own?: string) =>
+      ({
+        defaultModelSelection: model === null ? null : { instanceId: "claudeAgent", model },
+        projectSettingsOverrides:
+          own === undefined
+            ? {}
+            : { shop: { defaultModelSelection: { instanceId: "codex", model: own } } },
+      }) as unknown as ServerSettings;
+    const opus = { instanceId: "claudeAgent", model: "claude-opus-5-6" };
+    const codex = { instanceId: "codex", model: "gpt-6.3" };
+    expect(usualModel(settings("opus"), "shop", BOTH)(opus)).toBe(true);
+    expect(usualModel(settings("opus"), "shop", BOTH)(codex)).toBe(false);
+    expect(usualModel(settings("opus", "gpt-6.3"), "shop", BOTH)(codex)).toBe(true);
+    expect(usualModel(settings("opus", "gpt-6.3"), "shop", BOTH)(opus)).toBe(false);
+    expect(usualModel(settings(null), "shop", BOTH)(opus)).toBe(false);
   });
 });

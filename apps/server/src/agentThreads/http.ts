@@ -72,6 +72,7 @@ const makeRequestContext = Effect.gen(function* () {
           ...(push.outcomeOf ? { outcomeOf: push.outcomeOf } : {}),
         }
       : {}),
+    ...(push?.ledUntilNow ? { ledUntilNow: push.ledUntilNow } : {}),
     ...(push?.tellRemoteHandler ? { toRemoteHandler: push.tellRemoteHandler } : {}),
     // Unreadable settings fall back to the narrow default.
     getAgentThreadsScope: serverSettings.getSettings.pipe(

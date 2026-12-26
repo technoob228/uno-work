@@ -35,6 +35,7 @@ import {
   type BotThreadApprovalRequest,
   type BotThreadEvent,
   type BotThreadEventType,
+  type BotStandingChat,
   type BotThreadLimit,
   type BotThreadResolvedRequest,
   type BotThreadUserInputQuestion,
@@ -75,6 +76,7 @@ export const BOT_EVENT_SUMMARY_MAX_CHARS = 600;
 export const BOT_EVENT_ERROR_MAX_CHARS = 1_000;
 export const BOT_EVENT_REQUEST_MAX_CHARS = 4_000;
 export const BOT_EVENT_TIMEOUT_MS = 10_000;
+const BOT_EVENT_MAX_STANDS = 20;
 export const BOT_PULL_EVERY_MS = 3_000;
 export const BOT_PULL_PAUSED_EVERY_MS = 15_000;
 /** `reason` of a release: the bot has told the person how the work ended, nobody has asked for the chat. */
@@ -393,6 +395,7 @@ export interface BuildBotThreadEventInput {
   readonly limit?: BotThreadLimit | undefined;
   readonly needsPerson?: string | undefined;
   readonly workGoesOn?: boolean | undefined;
+  readonly stands?: ReadonlyArray<BotStandingChat> | undefined;
   readonly errorMessage?: string | null | undefined;
   readonly turnCount?: number | undefined;
   readonly timestamp?: string | undefined;
@@ -439,6 +442,14 @@ export function buildBotThreadEvent(input: BuildBotThreadEventInput): BotThreadE
     ...(limit !== undefined ? { limit } : {}),
     ...(needsPerson !== undefined ? { needs_person: needsPerson } : {}),
     ...(input.workGoesOn === true ? { work_goes_on: true } : {}),
+    ...(input.stands === undefined || input.stands.length === 0
+      ? {}
+      : {
+          stands: input.stands.slice(0, BOT_EVENT_MAX_STANDS).map((one) => ({
+            ...one,
+            chat_title: redactAndClip(one.chat_title, 200) ?? "",
+          })),
+        }),
     ...(errorMessage !== undefined ? { error_message: errorMessage } : {}),
     ...(input.turnCount !== undefined && input.turnCount >= 0
       ? { turn_count: Math.trunc(input.turnCount) }

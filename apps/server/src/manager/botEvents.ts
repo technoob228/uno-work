@@ -26,6 +26,7 @@ import * as crypto from "node:crypto";
 import type { ServerEnvironmentShape } from "../environment/Services/ServerEnvironment.ts";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { isWithinReach } from "../orchestration/threadHandler.ts";
 import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
 import { canGoElsewhere, harnessOfDriver, startersOf } from "../remoteComputers/botChatMove.ts";
 import {
@@ -47,6 +48,7 @@ import type { ServerSettingsShape } from "../serverSettings.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
 import { accountWideKeyFor } from "../workspaceRegistry/unoComputer.ts";
 import { botQuestionKey, LIMIT_KEY, openBotRequests } from "./botEventKeys.ts";
+import type { StartedChats } from "./startedChats.ts";
 import type { SettledProbe } from "./threadSettlement.ts";
 
 /** After so many tries in a row the chat asks the person itself; the bot is told on, once a minute. */
@@ -79,11 +81,12 @@ const RESTART_SETTLE_MS = 90_000;
  * A chat that has ended its turn while chats or commands it started still run
  * is not done: they wake it again, and the bot hears of the turn after that.
  * Looked at this often meanwhile; once nothing runs any more it has this long
- * to wake. A command may be a server that never ends: waited for a while only.
+ * to wake. A command may be a server that never ends, a chat may work for days:
+ * waited for a while only.
  */
 const GOES_ON_LOOK_MS = 15_000;
 const WAKES_WITHIN_MS = 60_000;
-const COMMANDS_WAIT_MS = 30 * 60_000;
+const GOES_ON_WAIT_MS = 30 * 60_000;
 
 export interface BotEventsOptions {
   readonly env?: NodeJS.ProcessEnv;
@@ -110,6 +113,21 @@ const asksSomething = (text: string | undefined): boolean => {
   return said.asks !== undefined && said.offer !== true;
 };
 
+const NOTHING_STARTED: StartedChats = { works: false, stands: [] };
+
+/** One more that stands is news, the same ones are not. */
+const standsKey = (stands: StartedChats["stands"]): string =>
+  `stands ${crypto
+    .createHash("sha256")
+    .update(
+      stands
+        .map((one) => `${one.chat} ${one.state}`)
+        .toSorted()
+        .join("|"),
+    )
+    .digest("hex")
+    .slice(0, 16)}`;
+
 /** The line of a plan's limit a step ended with: Claude Code ends it well, with that as its answer; Codex with an error. */
 const limitLineOf = (settled: SettledProbe): string | undefined => {
   const { status, error } = settled.verdict;
@@ -118,13 +136,14 @@ const limitLineOf = (settled: SettledProbe): string | undefined => {
     : undefined;
 };
 
-/** A bot leads this chat now: not paused by the person's own message there. */
+/** A bot leads this chat now: not paused by the person's own message there, nor closed by them to agents. */
 export const botLeads = (
   shell: OrchestrationThreadShell,
 ): shell is OrchestrationThreadShell & { readonly handler: BotHandler } =>
   shell.handler?.kind === "bot" &&
   typeof shell.handler.botId === "string" &&
-  shell.handler.pausedByHuman !== true;
+  shell.handler.pausedByHuman !== true &&
+  (shell.agentsClosedAt ?? null) === null;
 
 type BotShell = OrchestrationThreadShell & { readonly handler: BotHandler };
 
@@ -136,7 +155,7 @@ export const makeBotEvents = (deps: {
   readonly agentSince: ((threadId: ThreadId) => Effect.Effect<string | null>) | null;
   /** The agents on this computer, and whether the person chose a chat's model: null in test wirings. */
   readonly providers: Effect.Effect<ReadonlyArray<ServerProvider>> | null;
-  readonly chosenByPerson: ((threadId: ThreadId) => Effect.Effect<boolean>) | null;
+  readonly chosenByPerson: ((chat: OrchestrationThreadShell) => Effect.Effect<boolean>) | null;
   readonly projections: ProjectionSnapshotQueryShape;
   readonly turnRepository: ProjectionTurnRepositoryShape;
   readonly serverSettings: ServerSettingsShape | null;
@@ -452,12 +471,10 @@ export const makeBotEvents = (deps: {
         if (driver === null || harness === null || deps.providers === null) return undefined;
         const canMove =
           root.handler.mode !== "drain_and_close" &&
-          (root.agentsClosedAt ?? null) === null &&
-          (chat.agentsClosedAt ?? null) === null &&
           !couldNotMove(chat.id, chat.latestTurn?.turnId ?? null) &&
           canGoElsewhere(driver, yield* deps.providers);
         const byPerson =
-          canMove && deps.chosenByPerson !== null && (yield* deps.chosenByPerson(chat.id));
+          canMove && deps.chosenByPerson !== null && (yield* deps.chosenByPerson(chat));
         return {
           can_move: canMove,
           harness,
@@ -484,8 +501,9 @@ export const makeBotEvents = (deps: {
         const limitLine = limitLineOf(settled);
         const { turn } = settled.verdict;
         if (limitLine === undefined || turn === null || shell.controller !== "agent") return;
-        const root = (yield* startersOf(projections, shell)).find(botLeads);
-        if (root === undefined) return;
+        const above = yield* startersOf(projections, shell);
+        const root = above.find(botLeads);
+        if (root === undefined || !isWithinReach(shell, above, root.id)) return;
         const resumeAt = pendingPlanResume((yield* activitiesOf(shell.id)) ?? [])?.resumeAt;
         // It stopped before the bot had the work, and nothing goes on by itself there: left as it is.
         if (resumeAt === undefined && (turn.completedAt ?? "") < root.handler.handedAt) return;
@@ -527,8 +545,8 @@ export const makeBotEvents = (deps: {
       readonly sentKeys: ReadonlySet<string>;
       /** The turn the person stopped last in this chat. */
       readonly stoppedTurn?: string | undefined;
-      /** Chats it started still run, and wake it when they end. */
-      readonly leadsChats?: boolean | undefined;
+      /** How the chats it has started are doing. */
+      readonly started: Effect.Effect<StartedChats>;
       /** The bot doesn't know yet that a request of this chat is over. */
       readonly untold: boolean;
       readonly nowMs: number;
@@ -603,11 +621,12 @@ export const makeBotEvents = (deps: {
           return;
         }
         const needsPerson = eventType === "turn_completed" ? needsPersonOf(shell) : undefined;
+        const started = eventType === "turn_completed" ? yield* input.started : NOTHING_STARTED;
+        const { stands } = started;
+        const waitsYet = nowMs - (Date.parse(turn?.completedAt ?? "") || nowMs) < GOES_ON_WAIT_MS;
         const goesOn =
-          eventType === "turn_completed" &&
-          (input.leadsChats === true ||
-            ((shell.backgroundWork?.count ?? 0) > 0 &&
-              nowMs - (Date.parse(turn?.completedAt ?? "") || nowMs) < COMMANDS_WAIT_MS));
+          started.works ||
+          (eventType === "turn_completed" && (shell.backgroundWork?.count ?? 0) > 0 && waitsYet);
         const turnId = turn?.turnId ?? undefined;
         if (goesOn) {
           yield* Ref.update(goesOnRef, (map) =>
@@ -617,12 +636,13 @@ export const makeBotEvents = (deps: {
         if (
           eventType === "turn_completed" &&
           needsPerson === undefined &&
+          stands.length === 0 &&
           !asksSomething(settled.reply?.text)
         ) {
           const seen = (yield* Ref.get(goesOnRef)).get(shell.id);
           // It has woken since: that turn is the news.
           const wakesBy = seen?.turnId === turnId ? (seen?.atMs ?? 0) + wakesWithinMs : 0;
-          if (goesOn || nowMs < wakesBy) {
+          if (waitsYet && (goesOn || nowMs < wakesBy)) {
             yield* lookAgainAt(shell.id, goesOn ? nowMs + goesOnLookMs : wakesBy);
             return;
           }
@@ -652,8 +672,17 @@ export const makeBotEvents = (deps: {
                 (resumeAt ?? "") +
                 (couldNotMove(shell.id, turnId ?? null) ? " stays" : "")
               : (errorMessage ?? "none").slice(0, 64)));
-        const botKey = `bot:${shell.handler.botId}|${shell.id}|${turn?.turnId ?? since}|${eventType}|${request}`;
+        const stem = `bot:${shell.handler.botId}|${shell.id}|${turn?.turnId ?? since}|${eventType}|`;
+        const botKey = `${stem}${stands.length === 0 ? request : standsKey(stands)}`;
         if (input.sentKeys.has(botKey)) return;
+        // Told with what stood then; that it stands no more wakes the chat, and its next turn is the news.
+        if (
+          eventType === "turn_completed" &&
+          stands.length === 0 &&
+          [...input.sentKeys].some((key) => key.startsWith(stem))
+        ) {
+          return;
+        }
         const turns = yield* deps.turnRepository
           .listByThreadId({ threadId: shell.id })
           .pipe(Effect.orElseSucceed(() => []));
@@ -671,6 +700,7 @@ export const makeBotEvents = (deps: {
             limit: limitLine ? yield* limitOf(shell, shell) : undefined,
             needsPerson,
             workGoesOn: goesOn,
+            stands,
             turnCount: turns.length,
           },
           nowMs,

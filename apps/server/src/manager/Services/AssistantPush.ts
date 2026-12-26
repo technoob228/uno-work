@@ -105,6 +105,15 @@ export interface AssistantPushServiceShape {
     readonly at: string;
   }) => Effect.Effect<void>;
   /**
+   * The person gave the chat this one led to a bot, and it has not read that
+   * yet (it is at work): it writes there no more, or two would lead it.
+   * Absent in test wirings.
+   */
+  readonly ledUntilNow?: (input: {
+    readonly threadId: string;
+    readonly leaderThreadId: string;
+  }) => Effect.Effect<boolean>;
+  /**
    * A handed chat's agent writes to its handler on another computer (T63-C):
    * the text goes there as a letter. False: the chat isn't handed to a chat
    * on another computer (or the bridge is off). Absent in test wirings.

@@ -555,6 +555,15 @@ export const BotThreadLimit = Schema.Struct({
 });
 export type BotThreadLimit = typeof BotThreadLimit.Type;
 
+/** A chat that the one a bot leads has started, and that goes no further by itself. */
+export const BotStandingChat = Schema.Struct({
+  chat: Schema.String,
+  chat_title: Schema.String,
+  /** It waits for the person, has fallen, or stands at its plan's limit. */
+  state: Schema.Literals(["asks", "failed", "limit"]),
+});
+export type BotStandingChat = typeof BotStandingChat.Type;
+
 export const BotThreadEvent = Schema.Struct({
   event_id: Schema.String,
   event_type: BotThreadEventType,
@@ -580,6 +589,8 @@ export const BotThreadEvent = Schema.Struct({
   needs_person: Schema.optional(Schema.String),
   /** `turn_completed`: chats or commands it has started still run and wake it again. */
   work_goes_on: Schema.optional(Schema.Boolean),
+  /** With `turn_completed`: chats it has started that stand and will not wake it. */
+  stands: Schema.optional(Schema.Array(BotStandingChat)),
   turn_count: Schema.optional(NonNegativeInt),
   timestamp: IsoDateTime,
 });

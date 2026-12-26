@@ -31,6 +31,7 @@ import {
   handlerGoneCall,
   pausedBotHandlerPayload,
   planThreadHandlerSet,
+  botMoveFailure,
   requireBotHandedInvariants,
 } from "./threadHandler.ts";
 
@@ -1532,6 +1533,17 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         thread: targetThread,
         checkDrainMode: true,
       });
+      const beyondReach = botMoveFailure({
+        origin,
+        thread: targetThread,
+        threads: readModel.threads,
+      });
+      if (beyondReach !== null) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: beyondReach,
+        });
+      }
       const mkTurnBase = () =>
         withEventBase({
           aggregateKind: "thread",

@@ -17,6 +17,7 @@ import {
   type OrchestrationThreadActivity,
   type OrchestrationThreadShell,
   type ServerProvider,
+  type ThreadHandler,
 } from "@t3tools/contracts";
 import { PLAN_RESUME_SCHEDULED_ACTIVITY } from "@t3tools/shared/planLimitRules";
 import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry";
@@ -114,7 +115,9 @@ interface Stand {
   readonly host: BotHandedHost;
   readonly unreached: Array<string>;
   /** The chat is handed to the bot. */
-  readonly hand: (at?: string) => Promise<void>;
+  readonly hand: (at?: string, from?: ThreadHandler) => Promise<void>;
+  /** The person keeps agents out of the chat, or lets them in again. */
+  readonly close: (at: string | null) => Promise<void>;
   /** Something happened in the chat. */
   readonly touch: () => Promise<void>;
   /** The person presses Stop in the chat itself. */
@@ -296,7 +299,10 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
                     enabled: true,
                     installed: true,
                     status: "ready",
-                    auth: { status: "authenticated" },
+                    auth: {
+                      status: "authenticated",
+                      type: driver === "codex" ? "chatgpt" : "max",
+                    },
                     models: [{ slug: "best", name: "Best", isCustom: false }],
                   }) as unknown as ServerProvider,
               ),
@@ -378,13 +384,20 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
               projections: projections as never,
               providers: Effect.succeed([]),
             }),
-            hand: (at = AGO) =>
+            close: (at) => {
+              chat.shell = { ...chat.shell, agentsClosedAt: at };
+              return offer({
+                type: "thread.meta-updated",
+                payload: { threadId: THREAD_ID, agentsClosedAt: at, updatedAt: LATER },
+              });
+            },
+            hand: (at = AGO, from) =>
               offer({
                 type: "thread.handler-changed",
                 payload: {
                   threadId: THREAD_ID,
                   handler: { ...handler, handedAt: at },
-                  previousHandler: null,
+                  previousHandler: from ?? null,
                   reason: "handed",
                   updatedAt: at,
                 },
@@ -562,6 +575,146 @@ describe("a chat a bot leads", () => {
     });
   });
 
+  describe("ended its turn, and a chat it has started", () => {
+    const endedAt = new Date(Date.now() - 90_000).toISOString();
+    const root = {
+      shell: shellOf({ session: session("ready") }),
+      turns: [{ ...turn("completed"), completedAt: endedAt }],
+      text: "The photos are with another chat.",
+    };
+    const started = (
+      more: Partial<OrchestrationThreadShell> = {},
+    ): NonNullable<Chat["started"]> => ({
+      shell: shellOf({
+        id: STARTED_ID,
+        title: "Photos",
+        handler: null,
+        spawnedByThreadId: THREAD_ID,
+        controller: "agent",
+        session: { ...session("running")!, threadId: STARTED_ID },
+        latestTurn: { turnId: TurnId.make("turn-9"), state: "running" } as never,
+        ...more,
+      }),
+      turns: [{ ...turn("running"), threadId: STARTED_ID, turnId: TurnId.make("turn-9") }],
+    });
+    const asks = { hasPendingApprovals: true };
+    const fell = {
+      session: { ...session("error", "The disk is full")!, threadId: STARTED_ID },
+      latestTurn: { turnId: TurnId.make("turn-9"), state: "error", completedAt: LATER } as never,
+    };
+    const stands = (state: string) => [{ chat: STARTED_ID, chat_title: "Photos", state }];
+
+    it("works: the bot waits; then that one asks the person, and it hears at once", async () => {
+      const chat = started();
+      await run({ ...root, started: chat }, async ({ events, hand, touch, until }) => {
+        await hand();
+        await quiet();
+        expect(events).toEqual([]);
+        chat.shell = started(asks).shell;
+        await touch();
+        await until(() => events.length === 1);
+        expect(events[0]).toMatchObject({ event_type: "turn_completed", stands: stands("asks") });
+        expect(events[0]).not.toHaveProperty("work_goes_on");
+        // Allowed: it works again, and that is no news of the first.
+        chat.shell = started().shell;
+        await touch();
+        await quiet();
+        expect(events).toHaveLength(1);
+      });
+    });
+
+    it("has fallen: said with the end of the first", async () => {
+      await run({ ...root, started: started(fell) }, async ({ events, hand, until }) => {
+        await hand();
+        await until(() => events.length === 1);
+        expect(events[0]).toMatchObject({ event_type: "turn_completed", stands: stands("failed") });
+      });
+    });
+
+    it("works for longer than the bot waits: told, and that the work goes on", async () => {
+      const ago = new Date(Date.now() - 31 * 60_000).toISOString();
+      await run(
+        {
+          ...root,
+          turns: [{ ...turn("completed"), requestedAt: ago, completedAt: ago }],
+          started: started(),
+        },
+        async ({ events, hand, until }) => {
+          await hand(new Date(Date.now() - 3_600_000).toISOString());
+          await until(() => events.length === 1);
+          expect(events[0]).toMatchObject({ event_type: "turn_completed", work_goes_on: true });
+          expect(events[0]).not.toHaveProperty("stands");
+        },
+      );
+    });
+
+    it("the person has that one, or closed it to agents: nothing of it reaches the bot", async () => {
+      for (const taken of [{ controller: "human" as const }, { agentsClosedAt: AGO }]) {
+        await run(
+          { ...root, started: started({ ...asks, ...taken }) },
+          async ({ events, hand, until }) => {
+            await hand();
+            await until(() => events.length === 1);
+            expect(events[0]).toMatchObject({ event_type: "turn_completed" });
+            expect(events[0]).not.toHaveProperty("stands");
+          },
+        );
+      }
+    });
+  });
+
+  it("another chat led it: that one hears once that a bot does now, and writes there no more", async () => {
+    const leader = shellOf({ id: STARTED_ID, title: "Coordinator", handler: null });
+    const busy = { ...leader, session: { ...session("running")!, threadId: STARTED_ID } };
+    const was: ThreadHandler = {
+      threadId: STARTED_ID,
+      kind: "chat",
+      title: "Coordinator",
+      handedAt: AGO,
+    };
+    await run(
+      { shell: shellOf({ session: session("running") }), started: { shell: busy, turns: [] } },
+      async ({ chat, dispatched, hand, push, until }) => {
+        const led = () =>
+          Effect.runPromise(push.ledUntilNow!({ threadId: THREAD_ID, leaderThreadId: STARTED_ID }));
+        const told = () => dispatched.filter((command) => command.type === "thread.turn.start");
+        expect(await led()).toBe(false);
+        await hand(AGO, was);
+        await quiet();
+        // It is at work: it hears that after its step, and has no say in the chat meanwhile.
+        expect([told().length, await led()]).toEqual([0, true]);
+        chat.started = { shell: leader, turns: [] };
+        await until(() => told().length === 1);
+        expect(told()[0]).toMatchObject({
+          threadId: STARTED_ID,
+          message: { text: expect.stringContaining("The bot “Shop” leads it now.") },
+        });
+        await quiet();
+        expect([told().length, await led()]).toEqual([1, false]);
+      },
+    );
+  });
+
+  it("closed to agents by the person: nothing of it reaches the bot, and it asks them itself", async () => {
+    await run(asksToRun(), async ({ chat, events, close, hand, touch, push, until }) => {
+      await hand();
+      await until(() => events.length === 1);
+      await close(LATER);
+      await until(() => events.length === 2);
+      expect(events.at(-1)).toMatchObject({ event_type: "human_took_over" });
+      const known = events.length;
+      chat.shell = { ...shellOf({ session: session("ready") }), agentsClosedAt: LATER };
+      chat.turns = [turn("completed")];
+      await touch();
+      await quiet();
+      expect(events).toHaveLength(known);
+      expect(await Effect.runPromise(push.botAsksFor!(THREAD_ID))).toBe(false);
+      await close(null);
+      await until(() => events.some((event) => event.event_type === "turn_completed"));
+      expect(events[known]).toMatchObject({ event_type: "human_resumed" });
+    });
+  });
+
   it("sends an event until it is heard, always under the same id", async () => {
     let calls = 0;
     await run(
@@ -696,6 +849,8 @@ describe("a chat a bot leads", () => {
             can_move: true,
             harness: "claude",
             model: "claude-opus-4-6",
+            // Nothing is written of who chose the model: the bot asks.
+            by_person: true,
           });
         },
       );

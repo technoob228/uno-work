@@ -418,6 +418,56 @@ export function botIdFromOrigin(origin: OrchestrationCommandOrigin | undefined):
   return match?.[1] ?? null;
 }
 
+/** A bot sends a chat on that the one it leads has started (remoteComputers/botChatMove.ts). */
+export const BOT_MOVE_ORIGIN_COMPONENT = "bot-move";
+
+type Reached = Pick<OrchestrationThread, "id" | "controller" | "handler" | "agentsClosedAt">;
+
+/** Nobody but the starter's bot has a say there: not taken by the person, not closed, not led by another. */
+export const isOpenToBot = (thread: Omit<Reached, "id">): boolean =>
+  (thread.controller ?? "human") === "agent" &&
+  (thread.handler ?? null) === null &&
+  (thread.agentsClosedAt ?? null) === null;
+
+/**
+ * May the bot of `rootId` have a say in this chat? Only when nobody took it, or
+ * a chat on the way up to that one, for themselves. `above`: the nearest first.
+ */
+export const isWithinReach = (
+  thread: Reached,
+  above: ReadonlyArray<Reached>,
+  rootId: string,
+): boolean => {
+  const at = above.findIndex((starter) => starter.id === rootId);
+  return at >= 0 && [thread, ...above.slice(0, at)].every(isOpenToBot);
+};
+
+/** The same at the moment of the write; null: allowed, or not such a write. */
+export function botMoveFailure(input: {
+  readonly origin: OrchestrationCommandOrigin | undefined;
+  readonly thread: OrchestrationThread;
+  readonly threads: ReadonlyArray<OrchestrationThread>;
+}): string | null {
+  const { origin, thread, threads } = input;
+  if (origin?.kind !== "system" || origin.component !== BOT_MOVE_ORIGIN_COMPONENT) return null;
+  const botId = /^bot:(\S+)/.exec(origin.reason?.trim() ?? "")?.[1];
+  const above: Array<OrchestrationThread> = [];
+  let next = thread.spawnedByThreadId ?? null;
+  while (next !== null && !above.some((starter) => starter.id === next)) {
+    const starter = threads.find((entry) => entry.id === next);
+    if (starter === undefined) break;
+    above.push(starter);
+    if (starter.handler?.kind === "bot" && starter.handler.botId === botId) {
+      const leads =
+        starter.handler.pausedByHuman !== true && (starter.agentsClosedAt ?? null) === null;
+      if (leads && isWithinReach(thread, above, starter.id)) return null;
+      break;
+    }
+    next = starter.spawnedByThreadId ?? null;
+  }
+  return `not_thread_handler: Thread '${thread.id}' is not within reach of this bot.`;
+}
+
 /** Whether `origin` is allowed to clear (`handler: null`) the current thread handler. */
 export function canReleaseThreadHandler(input: {
   readonly origin: OrchestrationCommandOrigin | undefined;
