@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +36,30 @@ describe("embedded App SDK", () => {
 });
 
 describe("installSdkFiles", () => {
+  it("puts a file in place whole: written twice at once, nobody reads half of it", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "uno-sdk-"));
+    try {
+      const file = path.join(home, ".uno", "sdk", "js", "uno-sync.mjs");
+      await installSdkFiles(home);
+      const whole = readFileSync(file, "utf8").length;
+      for (let round = 0; round < 40; round += 1) {
+        writeFileSync(file, "x".repeat(whole + 1));
+        const at = { work: true };
+        const writing = Promise.all([installSdkFiles(home), installSdkFiles(home)]).finally(
+          () => (at.work = false),
+        );
+        while (at.work) {
+          expect(readFileSync(file, "utf8").length).toBeGreaterThanOrEqual(whole);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        await writing;
+      }
+      expect(readdirSync(path.dirname(file)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("writes each module after the ones it imports (a run started meanwhile finds them)", () => {
     const files = sdkFiles();
     const order = files.map(([relative]) => relative);

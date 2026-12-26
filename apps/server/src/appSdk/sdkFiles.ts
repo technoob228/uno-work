@@ -15,7 +15,7 @@
  *   ~/.uno/sdk/daemon.json     (where this daemon's settings.json and console are, for the
  *                               helper to find the computer's key; no secrets in it)
  */
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { APP_SDK_BUNDLE } from "./sdkBundle.generated.ts";
@@ -91,6 +91,8 @@ export function sdkFiles(): ReadonlyArray<readonly [string, string]> {
   ];
 }
 
+let copies = 0;
+
 export async function installSdkFiles(
   home: string,
   daemon?: SdkDaemonPointer | undefined,
@@ -104,7 +106,13 @@ export async function installSdkFiles(
     const current = await readFile(file, "utf8").catch(() => null);
     if (current !== body) {
       await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, body, { mode: executable ? 0o755 : 0o644 });
+      // Put in place whole: whoever imports it at this moment must not find it half written.
+      const whole = `${file}.${process.pid}-${(copies += 1)}.tmp`;
+      await writeFile(whole, body, { mode: executable ? 0o755 : 0o644 });
+      await rename(whole, file).catch(async (error: unknown) => {
+        await rm(whole, { force: true });
+        throw error;
+      });
     }
     // `mode` applies only to a new file; an older copy may lack the exec bit.
     if (executable) await chmod(file, 0o755);
