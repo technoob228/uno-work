@@ -1,59 +1,123 @@
 /**
  * For a person who has bots and runs chats by hand as before: one quiet line
- * in the sidebar that opens the pickup. It is said once: a press or a "no"
- * puts it away for good, and so does a chat that a bot leads already.
+ * in the sidebar that opens the pickup. It goes by the rule of the screen
+ * (chatLife.ts) and says only what is certain from the list: where the line
+ * stands, the screen has something to hand over. A chat that merely ended with
+ * a question the list doesn't know of; the screen finds it all the same.
+ *
+ * After a press, or when the screen had nothing to hand over, the line is gone
+ * until there is new work by hand. After a "no" it also rests for a week.
  *
  * @module uno2/onboarding/pickup/pickupOffer
  */
 import { isAssistantProjectId } from "@t3tools/contracts";
+import { chatStandstill } from "@t3tools/shared/chatStandstill";
 
-import { isLedByBot } from "../../../agentTasks.logic";
 import { threadActivityAt } from "../../../components/computer/home/homeModel";
-import { resolveSidebarThreadStatus } from "../../../components/Sidebar.logic";
 import { isAgentStartedChat } from "../../../components/Sidebar.owner";
 import type { SidebarThreadSummary } from "../../../types";
 import { ownStorage } from "../../ownStorage";
+import { chatLife } from "./chatLife";
 
-const KEY = "uno2.pickup.offer.v1";
-const DAY_MS = 24 * 60 * 60_000;
-const WAITING_DAYS = 14;
-const STANDSTILL_DAYS = 3;
+const KEY = "uno2.pickup.offer.v2";
+/** Before 0.0.253: "1", put away for good. */
+const OLD_KEY = "uno2.pickup.offer.v1";
+/** What the person has only just begun is in their hands: nothing to offer yet. */
+const YOUNG_MS = 60 * 60_000;
+const REST_MS = 7 * 24 * 60 * 60_000;
 
-/** Something a bot could take over: it goes on, waits for the person, or broke off lately. */
-function isLive(chat: SidebarThreadSummary, now: number): boolean {
-  if (chat.archivedAt !== null || isAssistantProjectId(chat.projectId)) return false;
-  if (isAgentStartedChat(chat)) return false;
-  const days = (now - threadActivityAt(chat)) / DAY_MS;
-  switch (resolveSidebarThreadStatus(chat)) {
-    case "approval":
-    case "input":
-    case "working":
-      return days <= WAITING_DAYS;
-    case "failed":
-    case "stopped":
-      return days <= STANDSTILL_DAYS;
-    default:
-      return false;
-  }
+/** The last time the line was put away; work since then is new. */
+export interface OfferAway {
+  readonly at: number;
+  /** Not before this, whatever comes up. */
+  readonly until: number;
 }
 
-/** The line makes sense: nothing was handed over yet, and there is something to hand over. */
-export function chatsForBots(chats: ReadonlyArray<SidebarThreadSummary>, now: number): boolean {
-  return !chats.some((chat) => isLedByBot(chat)) && chats.some((chat) => isLive(chat, now));
+const time = (iso: string | null | undefined): number => Date.parse(iso ?? "") || 0;
+
+function isOpenWork(chat: SidebarThreadSummary, now: number): boolean {
+  const { session } = chat;
+  const life = chatLife({
+    taken:
+      chat.archivedAt !== null ||
+      chat.agentsClosedAt != null ||
+      chat.handler != null ||
+      isAssistantProjectId(chat.projectId) ||
+      isAgentStartedChat(chat),
+    waits: chat.hasPendingApprovals ? "allow" : chat.hasPendingUserInput ? "answer" : null,
+    working:
+      session?.orchestrationStatus === "running" || session?.orchestrationStatus === "starting",
+    plan: chat.hasActionableProposedPlan,
+    ageMs: now - threadActivityAt(chat),
+    standstill: () =>
+      chatStandstill({
+        status: session?.orchestrationStatus === "error" ? "error" : "idle",
+        lastError: session?.lastError,
+        stoppedByPerson: chat.latestTurn?.state === "interrupted",
+        last: null,
+      }),
+  });
+  return life !== null && life !== "plan";
 }
 
-export function isPickupOffered(): boolean {
+/** There is something to hand over that the person hasn't been offered yet. */
+export function offersPickup(input: {
+  readonly chats: ReadonlyArray<SidebarThreadSummary>;
+  /** Computers that answer now (`environmentId`): the screen can't take from the others. */
+  readonly answering: ReadonlySet<string>;
+  readonly away: OfferAway | null;
+  readonly now: number;
+}): boolean {
+  const { chats, answering, away, now } = input;
+  if (away && now < away.until) return false;
+  return chats.some((chat) => {
+    if (!answering.has(chat.environmentId) || now - time(chat.createdAt) < YOUNG_MS) return false;
+    // New work is what the person wrote since, in an old chat too. One they never wrote in was
+    // begun by a chat on another computer: a bot may lead that one already.
+    if (away && time(chat.latestPersonMessageAt) <= away.at) return false;
+    return isOpenWork(chat, now);
+  });
+}
+
+const listeners = new Set<() => void>();
+let known: { readonly raw: string; readonly away: OfferAway | null } | null = null;
+
+export function readOfferAway(now: number = Date.now()): OfferAway | null {
   try {
-    return (ownStorage()?.getItem(KEY) ?? null) === null;
+    const store = ownStorage();
+    if (store?.getItem(OLD_KEY) != null) {
+      store.setItem(KEY, JSON.stringify({ at: now, until: now }));
+      store.removeItem(OLD_KEY);
+    }
+    const raw = store?.getItem(KEY) ?? "";
+    if (known?.raw !== raw) {
+      const { at, until } = raw ? JSON.parse(raw) : {};
+      const fine = Number.isFinite(at) && Number.isFinite(until);
+      known = { raw, away: fine ? { at, until } : null };
+    }
+    return known.away;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function putPickupOfferAway(): void {
+/** "no": the person closed the line. Otherwise they have been to the screen. */
+export function putPickupOfferAway(why: "no" | "seen" = "seen", now: number = Date.now()): void {
   try {
-    ownStorage()?.setItem(KEY, "1");
+    const until = Math.max(readOfferAway(now)?.until ?? 0, why === "no" ? now + REST_MS : now);
+    ownStorage()?.setItem(KEY, JSON.stringify({ at: now, until }));
   } catch {
     // Said again after a reload, nothing worse.
   }
+  for (const tell of listeners) tell();
+}
+
+/** This window's and the others'. */
+export function watchOfferAway(tell: () => void): () => void {
+  listeners.add(tell);
+  globalThis.addEventListener?.("storage", tell);
+  return () => {
+    listeners.delete(tell);
+    globalThis.removeEventListener?.("storage", tell);
+  };
 }

@@ -2,9 +2,9 @@
  * Which of the person's chats are alive and which bot takes each: one pass
  * over what their computers say (`/api/manager/onboarding/inventory`).
  *
- * Alive: work goes on, it waits for the person, or it broke off in the last
- * days. A finished chat, an archived one, one that already has a bot or an
- * assistant, and one another chat's agent started are left alone.
+ * What counts as open is in chatLife.ts. A finished chat, an archived one, one
+ * that already has a bot or an assistant, and one another chat's agent started
+ * are left alone.
  *
  * One bot per project. A bot the person has for a project gets its chats; the
  * main bot takes what belongs to no project. Nobody gets a second team.
@@ -28,14 +28,9 @@ import {
   MIN_CHATS_FOR_OWN_BOT,
   readableName,
 } from "../teamDesign";
+import { chatLife, type LiveReason } from "./chatLife";
 
-const DAY_MS = 86_400_000;
-/** A request older than this is forgotten, not waiting. */
-export const WAITING_DAYS = 14;
-/** Broke off or ended with a question this recently: the person still means it. */
-export const STANDSTILL_DAYS = 3;
-/** "Want me to…?" is worth an answer for a day. */
-export const OFFER_DAYS = 1;
+export { type LiveReason, OFFER_DAYS, STANDSTILL_DAYS, WAITING_DAYS } from "./chatLife";
 /** More new bots than this is a crowd: the rest of the chats goes to the main one. */
 export const MAX_NEW_BOTS = 8;
 
@@ -56,12 +51,6 @@ export interface PickupReading {
   /** Ids of its projects that have a copy in the cloud from before. */
   readonly inCloud?: readonly string[] | undefined;
 }
-
-/**
- * allow = asks to run something; answer = asks and shows the choices;
- * asks = its last words are a question; stopped = broke off; working.
- */
-export type LiveReason = "allow" | "answer" | "asks" | "stopped" | "working";
 
 export interface LiveChat {
   readonly key: string;
@@ -136,31 +125,41 @@ export function aliveAs(
   now: number,
   tellsStandstill: boolean,
 ): Alive | "plan" | null {
-  if (thread.archived || thread.agents_closed || thread.handler_kind || thread.by_agent) {
-    return null;
-  }
-  if (thread.project_id && isAssistantProjectId(thread.project_id)) return null;
-  const age = ageMs(thread.last_active_at, now);
-  if (thread.pending_approval_count > 0 || thread.pending_user_input_count > 0) {
-    if (age > WAITING_DAYS * DAY_MS) return null;
-    return { reason: thread.pending_approval_count > 0 ? "allow" : "answer" };
-  }
-  if (thread.status === "running") return { reason: "working" };
-  if (thread.has_actionable_plan) return age <= WAITING_DAYS * DAY_MS ? "plan" : null;
-  if (age > STANDSTILL_DAYS * DAY_MS) return null;
-
-  const said = tellsStandstill
-    ? thread
-    : chatStandstill({ status: thread.status, last: thread.last_messages?.at(-1) });
-  // An older computer doesn't say that the person stopped it themselves: left alone then.
-  if (said.stopped && (tellsStandstill || said.stopped !== "unanswered")) {
-    // A failure is reported to the bot by the computer itself, and by an older one unless
-    // the agent took it for an answer.
-    const reported = said.stopped !== "unanswered" && (tellsStandstill || thread.status === "error");
-    return { reason: "stopped", ...(reported ? {} : { dropped: true }) };
-  }
-  if (!said.asks || (said.offer === true && age > OFFER_DAYS * DAY_MS)) return null;
-  return { reason: "asks", question: said.asks };
+  const said = () => {
+    if (tellsStandstill) {
+      const { stopped, asks, offer } = thread;
+      return { ...(stopped ? { stopped } : {}), ...(asks ? { asks } : {}), ...(offer ? { offer } : {}) };
+    }
+    const read = chatStandstill({ status: thread.status, last: thread.last_messages?.at(-1) });
+    // An older computer doesn't say that the person stopped it themselves: left alone then.
+    return read.stopped === "unanswered" ? {} : read;
+  };
+  const life = chatLife({
+    taken: Boolean(
+      thread.archived ||
+      thread.agents_closed ||
+      thread.handler_kind ||
+      thread.by_agent ||
+      (thread.project_id && isAssistantProjectId(thread.project_id)),
+    ),
+    waits:
+      thread.pending_approval_count > 0
+        ? "allow"
+        : thread.pending_user_input_count > 0
+          ? "answer"
+          : null,
+    working: thread.status === "running",
+    plan: thread.has_actionable_plan,
+    ageMs: ageMs(thread.last_active_at, now),
+    standstill: said,
+  });
+  if (life === null || life === "plan") return life;
+  if (life.reason === "asks") return life;
+  if (life.reason !== "stopped") return { reason: life.reason };
+  // A failure is reported to the bot by the computer itself, and by an older one unless
+  // the agent took it for an answer.
+  const reported = life.stopped !== "unanswered" && (tellsStandstill || thread.status === "error");
+  return { reason: "stopped", ...(reported ? {} : { dropped: true }) };
 }
 
 interface Folder {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,6 +66,11 @@ vi.mock("../../spaces", () => ({
 }));
 
 const devModeState = vi.hoisted(() => ({ enabled: false }));
+vi.mock("../../uno2/baseHosts", async (original) => ({
+  ...(await original<typeof import("../../uno2/baseHosts")>()),
+  useVisibleComputers: () => [{ id: "one", environmentId: "env", name: "Cloud", status: "online" }],
+}));
+
 vi.mock("../../devMode", () => ({
   useDevMode: () => devModeState.enabled,
 }));
@@ -152,9 +157,28 @@ async function seededClient(): Promise<QueryClient> {
   return queryClient;
 }
 
+/** One chat that waits for the person since yesterday. */
+const OPEN = {
+  now: Date.parse("2026-12-24T12:00:00Z"),
+  chats: [
+    {
+      id: "c",
+      environmentId: "env",
+      projectId: "p",
+      title: "Chat",
+      createdAt: "2026-12-23T12:00:00Z",
+      updatedAt: "2026-12-23T12:00:00Z",
+      archivedAt: null,
+      session: null,
+      latestTurn: null,
+      hasPendingApprovals: true,
+    },
+  ],
+} as unknown as NonNullable<ComponentProps<typeof Uno2SidebarNav>["offer"]>;
+
 function renderSidebar(
   queryClient: QueryClient,
-  chats: { readonly ledChats?: number; readonly offerBots?: boolean } = {},
+  chats: { readonly ledChats?: number; readonly offer?: ComponentProps<typeof Uno2SidebarNav>["offer"] } = {},
 ): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>
@@ -163,7 +187,7 @@ function renderSidebar(
         onNewThread={vi.fn()}
         threadsControls={<span data-testid="threads-controls-marker" />}
         ledChats={chats.ledChats ?? 0}
-        offerBots={chats.offerBots ?? false}
+        offer={chats.offer}
       />
     </QueryClientProvider>,
   );
@@ -244,10 +268,10 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
   it("offers the open chats to the bots in one line, and only to somebody who has bots", async () => {
     const offer = 'data-testid="uno2-offer-pickup"';
     expect(renderSidebar(await seededClient())).not.toContain(offer);
-    expect(renderSidebar(await seededClient(), { offerBots: true })).toContain(offer);
+    expect(renderSidebar(await seededClient(), { offer: OPEN })).toContain(offer);
     const nobody = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     nobody.setQueryData(uno2QueryKeys.bots, []);
-    expect(renderSidebar(nobody, { offerBots: true })).not.toContain(offer);
+    expect(renderSidebar(nobody, { offer: OPEN })).not.toContain(offer);
   });
 
   it("an account with no bots yet still sees its threads, open", () => {

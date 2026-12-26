@@ -62,9 +62,9 @@ import {
   RotateCwIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
-  XIcon,
 } from "lucide-react";
 import {
+  type ComponentProps,
   memo,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -121,7 +121,7 @@ import {
   type SidebarBotItem,
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
-import { isPickupOffered, putPickupOfferAway } from "../../uno2/onboarding/pickup/pickupOffer";
+import { PickupOffer } from "../onboarding/pickup/PickupOffer";
 import { matchingSidebarPreset } from "../../uno2/workspaceUiModel";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
@@ -588,8 +588,8 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   readonly threadsControls?: ReactNode;
   /** How many chats bots lead: with any, the list folds and stays within reach. */
   readonly ledChats: number;
-  /** There are chats a bot could take over, and none was handed over yet. */
-  readonly offerBots: boolean;
+  /** The person's chats: open ones are offered to the bots. */
+  readonly offer?: Pick<ComponentProps<typeof PickupOffer>, "chats" | "now"> | undefined;
 }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -609,7 +609,6 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
 
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
   const [threadWasOpen, setThreadWasOpen] = useState(false);
-  const [pickupPutAway, setPickupPutAway] = useState(() => !isPickupOffered());
   const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
   const [overBotId, setOverBotId] = useState<string | null>(null);
   const [draggingSectionId, setDraggingSectionId] = useState<string | null>(null);
@@ -950,36 +949,16 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           </ul>
         </SortableContext>
       </DndContext>
-      {props.offerBots && bots.length > 0 && !pickupPutAway ? (
-        <div className="group/offer flex items-center">
-          <button
-            type="button"
-            onClick={() => {
-              closeOverlay();
-              void navigate({ to: "/onboarding", search: { rerun: "1" } });
-            }}
-            data-testid="uno2-offer-pickup"
-            className={cn(ROW_CLASS, "flex-1 text-muted-foreground hover:bg-sidebar-row-hover")}
-          >
-            <span className="min-w-0 flex-1 truncate">Let bots run your open chats</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              putPickupOfferAway();
-              setPickupPutAway(true);
-            }}
-            aria-label="Don’t show this again"
-            title="Don’t show this again"
-            data-testid="uno2-offer-pickup-close"
-            className={cn(
-              ICON_BUTTON_CLASS,
-              "opacity-0 group-focus-within/offer:opacity-100 group-hover/offer:opacity-100 pointer-coarse:opacity-100",
-            )}
-          >
-            <XIcon className="size-3.5" />
-          </button>
-        </div>
+      {props.offer && bots.length > 0 ? (
+        <PickupOffer
+          {...props.offer}
+          rowClass={ROW_CLASS}
+          buttonClass={ICON_BUTTON_CLASS}
+          onOpen={() => {
+            closeOverlay();
+            void navigate({ to: "/onboarding", search: { rerun: "1" } });
+          }}
+        />
       ) : null}
     </section>
   );

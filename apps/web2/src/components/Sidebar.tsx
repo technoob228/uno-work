@@ -287,7 +287,6 @@ import {
   UnoFace,
 } from "./sidebar/SidebarDParts";
 import { Uno2SidebarNav } from "./uno2/Uno2SidebarNav";
-import { chatsForBots } from "../uno2/onboarding/pickup/pickupOffer";
 import { isUno2ThreadsChat, resolveChatListExtras } from "../uno2/sidebar2.logic";
 import {
   LegacySidebarDChatsBar,
@@ -2476,10 +2475,6 @@ export default function Sidebar() {
   );
   const agentChatCount = agentChats.threads.length + agentChats.subagents.length;
   const [ledShelfExpanded, setLedShelfExpanded] = useState(false);
-  const offerBots = useMemo(
-    () => unoWorkV2 && chatsForBots(threads, Date.parse(now)),
-    [now, threads, unoWorkV2],
-  );
   // Folded, the button still shows the open chat, like the shelves below.
   const renderedAgentChats = useMemo(() => {
     if (agentsShelfExpanded) return agentChats;
@@ -5445,7 +5440,7 @@ export default function Sidebar() {
                 threadsControls={sidebarViewMenu ? dChatsBar("icon") : null}
                 onNewThread={() => handleNewThreadClick()}
                 ledChats={ledChats.length}
-                offerBots={offerBots}
+                offer={{ chats: threads, now: Date.parse(now) }}
               />
             </>
           ) : (

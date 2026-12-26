@@ -331,6 +331,17 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
     void navigate({ to: "/", replace: true });
   }, [navigate, updateSettings]);
 
+  // They leave a screen that had nothing to hand over: the line in the sidebar goes too.
+  // On leaving, because a slow computer may still bring its chats.
+  const nothing = useRef(false);
+  nothing.current = plan !== null && pickupScreen(plan) === "nothing";
+  useEffect(
+    () => () => {
+      if (nothing.current) putPickupOfferAway();
+    },
+    [],
+  );
+
   const signIn = useUnoSignIn(setup.retryBots);
   const main = plan?.bots.find((bot) => bot.isMain);
   const problem =
