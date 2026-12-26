@@ -540,6 +540,21 @@ export const BotThreadResolvedRequest = Schema.Struct({
 });
 export type BotThreadResolvedRequest = typeof BotThreadResolvedRequest.Type;
 
+/** With an `error` that is a plan's limit: may the bot send the chat on with another subscription (`answers.move_*` of its reply)? */
+export const BotThreadLimit = Schema.Struct({
+  /** This computer can do it, and somebody else is signed in on it. */
+  can_move: Schema.Boolean,
+  /** Whose limit it is: "claude", "codex", "antigravity". */
+  harness: Schema.String,
+  model: Schema.optional(Schema.String),
+  /** The person chose this chat's model themselves: ask, don't move. */
+  by_person: Schema.optional(Schema.Boolean),
+  /** Not the chat the bot leads stands, but one it has started. */
+  chat: Schema.optional(Schema.String),
+  chat_title: Schema.optional(Schema.String),
+});
+export type BotThreadLimit = typeof BotThreadLimit.Type;
+
 export const BotThreadEvent = Schema.Struct({
   event_id: Schema.String,
   event_type: BotThreadEventType,
@@ -560,6 +575,7 @@ export const BotThreadEvent = Schema.Struct({
   error_message: Schema.optional(Schema.NullOr(Schema.String)),
   /** With `error`: this computer sends the chat on by itself then (the plan's limit renews). */
   resume_at: Schema.optional(IsoDateTime),
+  limit: Schema.optional(BotThreadLimit),
   /** With `turn_completed`: the chat's agent called the person or left a card for them, in its words. */
   needs_person: Schema.optional(Schema.String),
   /** `turn_completed`: chats or commands it has started still run and wake it again. */

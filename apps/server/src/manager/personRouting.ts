@@ -110,7 +110,7 @@ const FAMILIES = ["opus", "sonnet", "haiku", "fable", "codex", "mini", "nano"] a
  * The table's model as this provider offers it: the slug itself, else the
  * newest of the same family (the ROUTING notes' rule), else as written.
  */
-function offeredModel(provider: ServerProvider, model: string): string {
+export function offeredModel(provider: ServerProvider, model: string): string {
   // The provider's own names first (Claude Code: `fable` → its default Fable).
   const offered = resolveSelectableModel(provider.driver, model, provider.models);
   if (offered !== null) return offered;

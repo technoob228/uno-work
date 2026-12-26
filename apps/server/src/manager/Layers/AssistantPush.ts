@@ -41,6 +41,7 @@ import {
   type HandedNoteKind,
 } from "@t3tools/shared/handedChat";
 import { Clock, Duration, Effect, Layer, Option, Ref, Semaphore, Stream } from "effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as crypto from "node:crypto";
 import * as os from "node:os";
 
@@ -61,7 +62,9 @@ import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/Projectio
 import { ManagerCapabilityTokenRepository } from "../../persistence/Services/ManagerCapabilityTokens.ts";
 import { ManagerConnectorPendingReplyRepository } from "../../persistence/Services/ManagerConnectorPendingReplies.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { ProviderRegistry } from "../../provider/Services/ProviderRegistry.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
+import { readChosenByPerson } from "../../remoteComputers/botChatMove.ts";
 import { remoteComputersOption } from "../../remoteComputers/RemoteComputers.ts";
 import { readHandedIn } from "../../remoteComputers/handedRemote.ts";
 import {
@@ -201,7 +204,14 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const outsideThreads = Option.getOrNull(yield* Effect.serviceOption(OutsideThreads));
     const providerService = Option.getOrNull(yield* Effect.serviceOption(ProviderService));
     const file = serverConfig === null ? null : pushStateFile(serverConfig.stateDir);
-    const botHandedHost = makeBotHandedHost({ engine, projections });
+    const providerRegistry = Option.getOrNull(yield* Effect.serviceOption(ProviderRegistry));
+    const sql = Option.getOrNull(yield* Effect.serviceOption(SqlClient.SqlClient));
+    const providers = providerRegistry?.getProviders ?? null;
+    const botHandedHost = makeBotHandedHost({
+      engine,
+      projections,
+      providers: providers ?? undefined,
+    });
     const lastBotPullAtRef = yield* Ref.make<number>(0);
     const botChats = yield* makeBotChatsLook(
       projections.getShellSnapshot().pipe(
@@ -266,6 +276,8 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                       sessions.find((session) => session.threadId === threadId)?.createdAt ?? null,
                   ),
                 ),
+      providers,
+      chosenByPerson: sql === null ? null : (threadId) => readChosenByPerson(sql, threadId),
       projections,
       turnRepository,
       serverSettings,
@@ -1171,6 +1183,9 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
               });
             }
             continue;
+          }
+          if (shell !== null && watch.chat === true) {
+            yield* bots.lookAtStarted({ shell, settled, sentKeys, nowMs });
           }
           const project =
             shell === null

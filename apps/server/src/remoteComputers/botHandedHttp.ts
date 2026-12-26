@@ -35,11 +35,13 @@ import {
   type BotThreadApprovalRequest,
   type BotThreadEvent,
   type BotThreadEventType,
+  type BotThreadLimit,
   type BotThreadResolvedRequest,
   type BotThreadUserInputQuestion,
   type BotThreadUserInputRequest,
   type ManagerPendingApprovalSummary,
   type OrchestrationThreadActivity,
+  type ServerProvider,
   type ThreadHandlerBotMode,
 } from "@t3tools/contracts";
 import { Data, Effect, Option, Schema } from "effect";
@@ -59,10 +61,12 @@ import {
   ProjectionSnapshotQuery,
   type ProjectionSnapshotQueryShape,
 } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { ProviderRegistry } from "../provider/Services/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
 import { controlPlaneBaseUrl } from "../workspaceRegistry/unoCloudParse.ts";
 import { accountWideKeyFor } from "../workspaceRegistry/unoComputer.ts";
+import { moveAsked, moveChat } from "./botChatMove.ts";
 
 export const BOT_HANDED_PATH = "/api/manager/bot-handed";
 export const BOT_HANDED_MAX_TEXT_CHARS = 32_000;
@@ -211,6 +215,25 @@ export function takeAskNextThreads(): ReadonlyArray<string> {
   askNextThreads.clear();
   return threads;
 }
+
+// ── A chat that could not be moved to another subscription ─────────────
+// On a Mac the bot hears of it with the next look at the chat (botEvents.ts).
+
+const UNMOVED_CAP = 200;
+/** By chat: the step it stood at then. */
+const unmoved = new Map<string, string | null>();
+
+export const couldNotMove = (threadId: string, turnId: string | null): boolean =>
+  unmoved.has(threadId) && unmoved.get(threadId) === turnId;
+
+const noteUnmoved = (threadId: string, turnId: string | null) => {
+  unmoved.delete(threadId);
+  unmoved.set(threadId, turnId);
+  askNextThreads.add(threadId);
+  if (unmoved.size <= UNMOVED_CAP) return;
+  const oldest = unmoved.keys().next().value;
+  if (oldest !== undefined) unmoved.delete(oldest);
+};
 
 const keepPartialAnswers = (requestId: string, answers: Readonly<Record<string, unknown>>) => {
   partialAnswers.delete(requestId);
@@ -367,6 +390,7 @@ export interface BuildBotThreadEventInput {
   readonly approvalRequest?: BotThreadApprovalRequest | undefined;
   readonly resolvedRequest?: BotThreadResolvedRequest | undefined;
   readonly resumeAt?: string | undefined;
+  readonly limit?: BotThreadLimit | undefined;
   readonly needsPerson?: string | undefined;
   readonly workGoesOn?: boolean | undefined;
   readonly errorMessage?: string | null | undefined;
@@ -390,6 +414,11 @@ export function buildBotThreadEvent(input: BuildBotThreadEventInput): BotThreadE
       : undefined);
   const errorMessage = redactAndClip(input.errorMessage, BOT_EVENT_ERROR_MAX_CHARS);
   const needsPerson = redactAndClip(input.needsPerson, BOT_EVENT_SUMMARY_MAX_CHARS);
+  const chatTitle = redactAndClip(input.limit?.chat_title, 200);
+  const limit = input.limit && {
+    ...input.limit,
+    ...(chatTitle === undefined ? {} : { chat_title: chatTitle }),
+  };
   return {
     event_id: input.eventId ?? `evt_${crypto.randomUUID()}`,
     event_type: input.eventType,
@@ -407,6 +436,7 @@ export function buildBotThreadEvent(input: BuildBotThreadEventInput): BotThreadE
     ...(input.approvalRequest !== undefined ? { approval_request: input.approvalRequest } : {}),
     ...(input.resolvedRequest !== undefined ? { resolved_request: input.resolvedRequest } : {}),
     ...(input.resumeAt !== undefined ? { resume_at: input.resumeAt } : {}),
+    ...(limit !== undefined ? { limit } : {}),
     ...(needsPerson !== undefined ? { needs_person: needsPerson } : {}),
     ...(input.workGoesOn === true ? { work_goes_on: true } : {}),
     ...(errorMessage !== undefined ? { error_message: errorMessage } : {}),
@@ -539,6 +569,8 @@ export interface BotHandedHostDeps {
     ProjectionSnapshotQueryShape,
     "getThreadShellById" | "getThreadDetailById"
   >;
+  /** The agents on this computer. Absent: no chat moves to another one. */
+  readonly providers?: Effect.Effect<ReadonlyArray<ServerProvider>> | undefined;
   readonly nowMs?: () => number;
   readonly newId?: () => string;
 }
@@ -550,6 +582,8 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
   const reply = (
     rawThreadId: string,
     req: BotHandedReplyRequest,
+    /** Fetched from the console's queue (a Mac): the bot does not see what became of it. */
+    from?: { readonly queue: boolean },
   ): Effect.Effect<BotHandedReplyResult> =>
     Effect.gen(function* () {
       const threadIdStr = rawThreadId.trim();
@@ -676,6 +710,39 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
             "invalid_payload",
             `"text" must be 1–${BOT_HANDED_MAX_TEXT_CHARS} characters for send_message.`,
           );
+        }
+        const move = moveAsked(req.answers);
+        if (move !== null) {
+          const done = yield* moveChat({
+            engine: deps.engine,
+            projections: deps.projections,
+            providers: deps.providers === undefined ? [] : yield* deps.providers,
+            root: shell,
+            move,
+            text,
+            botId: req.bot_id,
+            correlationId: req.correlation_id ?? newId(),
+            nowIso,
+          });
+          if (done.kind === "busy") {
+            return fail(409, "target_busy", "This thread currently has a turn in progress.");
+          }
+          if (done.kind === "cannot") {
+            yield* Effect.logInfo("bot-handed: a chat stays with its subscription").pipe(
+              Effect.annotateLogs({ threadId, chat: move.chat, to: move.harness, why: done.why }),
+            );
+            if (from?.queue === true) noteUnmoved(move.chat ?? threadId, done.turnId);
+            return fail(409, "cannot_move", `The chat can't be moved: ${done.why}.`);
+          }
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              action: "send_message",
+              thread_id: done.threadId,
+              message_id: done.messageId,
+            },
+          };
         }
         if (shell.hasPendingUserInput) {
           return fail(
@@ -931,7 +998,7 @@ export const pullBotHandedReplies = (input: {
       if (itemRec === null || typeof itemRec["thread_id"] !== "string") continue;
       const decoded = Schema.decodeUnknownOption(BotHandedReplyRequest)(itemRec["request"] ?? raw);
       if (Option.isNone(decoded)) continue;
-      const res = yield* input.host.reply(itemRec["thread_id"], decoded.value);
+      const res = yield* input.host.reply(itemRec["thread_id"], decoded.value, { queue: true });
       if (res.status >= 200 && res.status < 300) applied += 1;
       results.push({
         ...(typeof itemRec["reply_id"] === "string" ? { reply_id: itemRec["reply_id"] } : {}),
@@ -954,7 +1021,8 @@ const respond = (reply: BotHandedReplyResult) =>
 export const makeBotHandedHostLive = Effect.gen(function* () {
   const engine = yield* OrchestrationEngineService;
   const projections = yield* ProjectionSnapshotQuery;
-  return makeBotHandedHost({ engine, projections });
+  const registry = Option.getOrNull(yield* Effect.serviceOption(ProviderRegistry));
+  return makeBotHandedHost({ engine, projections, providers: registry?.getProviders });
 });
 
 export const botHandedReplyRouteLayer = HttpRouter.add(

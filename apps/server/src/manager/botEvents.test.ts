@@ -16,6 +16,7 @@ import {
   type OrchestrationEvent,
   type OrchestrationThreadActivity,
   type OrchestrationThreadShell,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { PLAN_RESUME_SCHEDULED_ACTIVITY } from "@t3tools/shared/planLimitRules";
 import { ORPHANED_PROVIDER_SESSION_ERROR } from "@t3tools/shared/turnErrorRetry";
@@ -36,6 +37,7 @@ import {
   ProjectionTurnRepository,
   type ProjectionTurn,
 } from "../persistence/Services/ProjectionTurns.ts";
+import { ProviderRegistry } from "../provider/Services/ProviderRegistry.ts";
 import { ProviderService } from "../provider/Services/ProviderService.ts";
 import {
   makeBotHandedHost,
@@ -43,13 +45,16 @@ import {
   type BotHandedHost,
 } from "../remoteComputers/botHandedHttp.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { EMPTY_PUSH_STATE } from "./assistantPush.ts";
 import { openBotRequests } from "./botEventKeys.ts";
 import { makeAssistantPush } from "./Layers/AssistantPush.ts";
 import { ManagerSlackService } from "./Layers/SlackConnector.ts";
 import { ManagerTelegramService } from "./Layers/TelegramConnector.ts";
+import { pushStateFile, writePushState } from "./pushStateFile.ts";
 import type { AssistantPushServiceShape } from "./Services/AssistantPush.ts";
 
 const THREAD_ID = ThreadId.make("thread-shop");
+const STARTED_ID = ThreadId.make("thread-photos");
 const BOT_ID = "bot-shop";
 const TASK_ID = "task-1";
 /** Long enough ago for everything that waits a moment for a later word. */
@@ -91,6 +96,10 @@ interface Chat {
   activities: Array<OrchestrationThreadActivity>;
   /** When the live agent was started; null: there is none; undefined: nobody can say. */
   agentSince: string | null | undefined;
+  /** The agents signed in on this computer. */
+  agents: ReadonlyArray<string>;
+  /** A chat this one has started. */
+  started?: { shell: OrchestrationThreadShell; turns: Array<ProjectionTurn> };
   /** What the service answers to an event. */
   answer: (event: BotThreadEvent) => { readonly status: number; readonly body?: unknown };
   /** What the service does first; the event is on its way meanwhile. */
@@ -175,6 +184,7 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
     text: "Done.",
     activities: [],
     agentSince: undefined,
+    agents: ["claudeAgent"],
     answer: () => ({ status: 200, body: { ok: true } }),
     ...chatOf,
   };
@@ -205,28 +215,42 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
         };
         const projections = {
           getThreadShellById: (id: ThreadId) =>
-            Effect.succeed(id === THREAD_ID ? Option.some(chat.shell) : Option.none()),
-          getThreadDetailById: (id: ThreadId) =>
             Effect.succeed(
               id === THREAD_ID
+                ? Option.some(chat.shell)
+                : id === STARTED_ID
+                  ? Option.fromNullishOr(chat.started?.shell)
+                  : Option.none(),
+            ),
+          getThreadDetailById: (id: ThreadId) =>
+            Effect.succeed(
+              id === STARTED_ID && chat.started !== undefined
                 ? Option.some({
-                    ...chat.shell,
-                    messages: [
-                      {
-                        id: MessageId.make("asst-1"),
-                        role: "assistant",
-                        text: chat.text,
-                        streaming: false,
-                        turnId: TurnId.make("turn-1"),
-                        createdAt: LATER,
-                        updatedAt: LATER,
-                      },
-                    ],
+                    ...chat.started.shell,
+                    messages: [],
                     proposedPlans: [],
-                    activities: chat.activities,
+                    activities: [],
                     checkpoints: [],
                   } as never)
-                : Option.none(),
+                : id === THREAD_ID
+                  ? Option.some({
+                      ...chat.shell,
+                      messages: [
+                        {
+                          id: MessageId.make("asst-1"),
+                          role: "assistant",
+                          text: chat.text,
+                          streaming: false,
+                          turnId: TurnId.make("turn-1"),
+                          createdAt: LATER,
+                          updatedAt: LATER,
+                        },
+                      ],
+                      proposedPlans: [],
+                      activities: chat.activities,
+                      checkpoints: [],
+                    } as never)
+                  : Option.none(),
             ),
           getProjectShellById: () =>
             Effect.succeed(
@@ -239,7 +263,10 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
           Layer.succeed(OrchestrationEngineService, engine as never),
           Layer.succeed(ProjectionSnapshotQuery, projections as never),
           Layer.succeed(ProjectionTurnRepository, {
-            listByThreadId: () => Effect.sync(() => chat.turns),
+            listByThreadId: ({ threadId }: { threadId: ThreadId }) =>
+              Effect.sync(() =>
+                threadId === STARTED_ID ? (chat.started?.turns ?? []) : chat.turns,
+              ),
           } as never),
           Layer.succeed(ProjectionPendingApprovalRepository, {
             listByThreadId: () => Effect.succeed([]),
@@ -259,6 +286,22 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
             }),
           } as never),
           Layer.succeed(ServerConfig, { stateDir } as never),
+          Layer.succeed(ProviderRegistry, {
+            getProviders: Effect.sync(() =>
+              chat.agents.map(
+                (driver) =>
+                  ({
+                    instanceId: driver,
+                    driver,
+                    enabled: true,
+                    installed: true,
+                    status: "ready",
+                    auth: { status: "authenticated" },
+                    models: [{ slug: "best", name: "Best", isCustom: false }],
+                  }) as unknown as ServerProvider,
+              ),
+            ),
+          } as never),
           chat.agentSince === undefined
             ? Layer.empty
             : Layer.succeed(ProviderService, {
@@ -269,6 +312,24 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
               } as never),
         );
         const context = yield* Layer.build(layer);
+        if (chat.started !== undefined) {
+          yield* Effect.promise(() =>
+            writePushState(pushStateFile(stateDir), {
+              ...EMPTY_PUSH_STATE,
+              watches: [
+                {
+                  threadId: STARTED_ID,
+                  assistantProjectId: "",
+                  conversationThreadId: THREAD_ID,
+                  via: null,
+                  since: AGO,
+                  startedAt: AGO,
+                  chat: true,
+                },
+              ],
+            }),
+          );
+        }
         const open = makeAssistantPush({
           tick: "10 millis",
           botEventBaseUrl: "http://console.test",
@@ -312,7 +373,11 @@ const run = (chatOf: Partial<Chat>, body: (stand: Stand) => Promise<void>) => {
             dispatched,
             unreached,
             push,
-            host: makeBotHandedHost({ engine: engine as never, projections: projections as never }),
+            host: makeBotHandedHost({
+              engine: engine as never,
+              projections: projections as never,
+              providers: Effect.succeed([]),
+            }),
             hand: (at = AGO) =>
               offer({
                 type: "thread.handler-changed",
@@ -607,6 +672,155 @@ describe("a chat a bot leads", () => {
         });
       },
     );
+  });
+
+  describe("the plan's limit, and what can be done about it", () => {
+    const FULL = "You've hit your usage limit · resets 3pm";
+    const atLimit: Partial<Chat> = {
+      turns: [turn("completed")],
+      text: FULL,
+      shell: shellOf({
+        session: session("ready"),
+        latestTurn: { turnId: TurnId.make("turn-1"), state: "completed" } as never,
+      }),
+      activities: [activity(PLAN_RESUME_SCHEDULED_ACTIVITY, { resumeAt: LATER })],
+    };
+
+    it("somebody else is signed in here: the chat can go on with them", async () => {
+      await run(
+        { ...atLimit, agents: ["claudeAgent", "codex"] },
+        async ({ events, hand, until }) => {
+          await hand();
+          await until(() => events.length === 1);
+          expect(events[0]!.limit).toEqual({
+            can_move: true,
+            harness: "claude",
+            model: "claude-opus-4-6",
+          });
+        },
+      );
+    });
+
+    it("nobody else is: it can't", async () => {
+      await run(atLimit, async ({ events, hand, until }) => {
+        await hand();
+        await until(() => events.length === 1);
+        expect(events[0]!.limit).toMatchObject({ can_move: false, harness: "claude" });
+      });
+    });
+
+    it("on a Mac the bot does not see that the chat stayed: it is told once more", async () => {
+      await run(
+        { ...atLimit, agents: ["claudeAgent", "codex"] },
+        async ({ events, hand, host, until }) => {
+          await hand();
+          await until(() => events.length === 1);
+          const { status } = await Effect.runPromise(
+            host.reply(
+              THREAD_ID,
+              {
+                bot_id: BOT_ID,
+                action: "send_message",
+                text: "Go on.",
+                correlation_id: "move-1",
+                answers: { move_harness: "codex" },
+              },
+              { queue: true },
+            ),
+          );
+          expect(status).toBe(409);
+          await until(() => events.length === 2);
+          expect(events[1]).toMatchObject({ event_type: "error", limit: { can_move: false } });
+          await quiet();
+          expect(events).toHaveLength(2);
+        },
+      );
+    });
+
+    const works = shellOf({ session: session("running") });
+    const started = (
+      more: Partial<OrchestrationThreadShell> = {},
+    ): NonNullable<Chat["started"]> => ({
+      shell: shellOf({
+        id: STARTED_ID,
+        title: "Photos",
+        handler: null,
+        spawnedByThreadId: THREAD_ID,
+        controller: "agent",
+        session: { ...session("error", FULL)!, threadId: STARTED_ID, providerName: "codex" },
+        latestTurn: { turnId: TurnId.make("turn-9"), state: "error" } as never,
+        ...more,
+      }),
+      turns: [{ ...turn("error"), threadId: STARTED_ID, turnId: TurnId.make("turn-9") }],
+    });
+
+    it("a chat it has started stands: the bot hears which one, by the way of the first", async () => {
+      await run(
+        { shell: works, agents: ["claudeAgent", "codex"], started: started() },
+        async ({ events, until }) => {
+          await until(() => events.length === 1);
+          expect(events[0]).toMatchObject({
+            event_type: "error",
+            thread_id: THREAD_ID,
+            attached_task_id: TASK_ID,
+            turn_count: 1,
+            limit: { can_move: true, harness: "codex", chat: STARTED_ID, chat_title: "Photos" },
+          });
+          await quiet();
+          expect(events).toHaveLength(1);
+        },
+      );
+    });
+
+    it("nobody can take that one, or the person writes there: only its starter hears of it", async () => {
+      await run({ shell: works, agents: ["codex"], started: started() }, async ({ events }) => {
+        await quiet();
+        expect(events).toEqual([]);
+      });
+      await run(
+        {
+          shell: works,
+          agents: ["claudeAgent", "codex"],
+          started: started({ controller: "human" }),
+        },
+        async ({ events }) => {
+          await quiet();
+          expect(events).toEqual([]);
+        },
+      );
+    });
+
+    it("it stopped long before the bot had the work: left as it is", async () => {
+      const chat = started();
+      await run(
+        {
+          shell: works,
+          agents: ["claudeAgent", "codex"],
+          started: {
+            ...chat,
+            turns: chat.turns.map((row) => ({ ...row, completedAt: "2026-01-01T00:00:00.000Z" })),
+          },
+        },
+        async ({ events }) => {
+          await quiet();
+          expect(events).toEqual([]);
+        },
+      );
+    });
+
+    it("no bot leads the first one: nobody is told anything new", async () => {
+      await run(
+        {
+          shell: shellOf({ handler: null, session: session("running") }),
+          agents: ["claudeAgent", "codex"],
+          started: started(),
+        },
+        async ({ events }) => {
+          await quiet();
+          expect(events).toEqual([]);
+        },
+      );
+    });
   });
 
   it("puts several questions one after another and gets the answers together", async () => {

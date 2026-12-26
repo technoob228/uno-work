@@ -11,8 +11,10 @@ import {
   CommandId,
   EventId,
   ThreadId,
+  type BotThreadLimit,
   type OrchestrationThreadShell,
   type ProjectId,
+  type ServerProvider,
   type ThreadHandler,
 } from "@t3tools/contracts";
 import { chatStandstill } from "@t3tools/shared/chatStandstill";
@@ -25,10 +27,12 @@ import type { ServerEnvironmentShape } from "../environment/Services/ServerEnvir
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
+import { canGoElsewhere, harnessOfDriver, startersOf } from "../remoteComputers/botChatMove.ts";
 import {
   answeredSoFar,
   botEventIdOf,
   buildBotThreadEvent,
+  couldNotMove,
   daemonComputerId,
   extractPendingApprovalRequest,
   extractPendingUserInputRequest,
@@ -106,6 +110,14 @@ const asksSomething = (text: string | undefined): boolean => {
   return said.asks !== undefined && said.offer !== true;
 };
 
+/** The line of a plan's limit a step ended with: Claude Code ends it well, with that as its answer; Codex with an error. */
+const limitLineOf = (settled: SettledProbe): string | undefined => {
+  const { status, error } = settled.verdict;
+  return status === "completed" || status === "error"
+    ? ([error, settled.reply?.text].find((line) => isPlanLimitText(line)) ?? undefined)
+    : undefined;
+};
+
 /** A bot leads this chat now: not paused by the person's own message there. */
 export const botLeads = (
   shell: OrchestrationThreadShell,
@@ -122,6 +134,9 @@ export const makeBotEvents = (deps: {
   readonly dispatch: OrchestrationEngineShape["dispatch"];
   /** When the agent of a chat that lives now was started, null when there is none. Absent in test wirings. */
   readonly agentSince: ((threadId: ThreadId) => Effect.Effect<string | null>) | null;
+  /** The agents on this computer, and whether the person chose a chat's model: null in test wirings. */
+  readonly providers: Effect.Effect<ReadonlyArray<ServerProvider>> | null;
+  readonly chosenByPerson: ((threadId: ThreadId) => Effect.Effect<boolean>) | null;
   readonly projections: ProjectionSnapshotQueryShape;
   readonly turnRepository: ProjectionTurnRepositoryShape;
   readonly serverSettings: ServerSettingsShape | null;
@@ -429,6 +444,81 @@ export const makeBotEvents = (deps: {
         return lost.length > 0;
       });
 
+    /** What the bot may do about a limit. `chat` is the led one, or one it has started. */
+    const limitOf = (root: BotShell, chat: OrchestrationThreadShell) =>
+      Effect.gen(function* () {
+        const driver = chat.session?.providerName ?? null;
+        const harness = harnessOfDriver(driver);
+        if (driver === null || harness === null || deps.providers === null) return undefined;
+        const canMove =
+          root.handler.mode !== "drain_and_close" &&
+          (root.agentsClosedAt ?? null) === null &&
+          (chat.agentsClosedAt ?? null) === null &&
+          !couldNotMove(chat.id, chat.latestTurn?.turnId ?? null) &&
+          canGoElsewhere(driver, yield* deps.providers);
+        const byPerson =
+          canMove && deps.chosenByPerson !== null && (yield* deps.chosenByPerson(chat.id));
+        return {
+          can_move: canMove,
+          harness,
+          model: chat.modelSelection.model,
+          ...(byPerson ? { by_person: true } : {}),
+          ...(chat.id === root.id ? {} : { chat: chat.id, chat_title: chat.title }),
+        } satisfies BotThreadLimit;
+      });
+
+    /**
+     * A chat that one led by a bot has started stands at its limit: the bot can
+     * send it on with another subscription before its starter is told that it
+     * failed (chatPush.ts holds that back for a minute). Only when it can be
+     * moved: otherwise its starter hears of it, as ever.
+     */
+    const lookAtStarted = (input: {
+      readonly shell: OrchestrationThreadShell;
+      readonly settled: SettledProbe;
+      readonly sentKeys: ReadonlySet<string>;
+      readonly nowMs: number;
+    }) =>
+      Effect.gen(function* () {
+        const { shell, settled, nowMs } = input;
+        const limitLine = limitLineOf(settled);
+        const { turn } = settled.verdict;
+        if (limitLine === undefined || turn === null || shell.controller !== "agent") return;
+        const root = (yield* startersOf(projections, shell)).find(botLeads);
+        if (root === undefined) return;
+        const resumeAt = pendingPlanResume((yield* activitiesOf(shell.id)) ?? [])?.resumeAt;
+        // It stopped before the bot had the work, and nothing goes on by itself there: left as it is.
+        if (resumeAt === undefined && (turn.completedAt ?? "") < root.handler.handedAt) return;
+        const settlesAt = Date.parse(turn.completedAt ?? "") + LIMIT_SETTLE_MS;
+        if (resumeAt === undefined && nowMs < settlesAt) {
+          yield* lookAgainAt(shell.id, settlesAt);
+          return;
+        }
+        const stays = couldNotMove(shell.id, turn.turnId);
+        const botKey = `bot:${root.handler.botId}|${root.id}|${turn.turnId}|error|${LIMIT_KEY}${shell.id}${stays ? " stays" : ""}`;
+        if (input.sentKeys.has(botKey)) return;
+        const limit = yield* limitOf(root, shell);
+        // Nobody else here could take it, and the bot was not told otherwise.
+        if (limit === undefined || (!limit.can_move && !stays)) return;
+        const turns = yield* deps.turnRepository
+          .listByThreadId({ threadId: shell.id })
+          .pipe(Effect.orElseSucceed(() => []));
+        yield* tell({
+          botKey,
+          threadId: shell.id,
+          event: {
+            ...(yield* aboutChat(root, nowMs)),
+            eventType: "error",
+            lastAssistantText: null,
+            errorMessage: limitLine,
+            resumeAt,
+            limit,
+            turnCount: turns.length,
+          },
+          nowMs,
+        });
+      });
+
     /** One look at a chat a bot leads: what is new there goes to the bot, once. */
     const lookAt = (input: {
       readonly shell: BotShell;
@@ -489,11 +579,7 @@ export const makeBotEvents = (deps: {
           });
           return;
         }
-        // Claude Code ends such a turn well, with the limit as its answer; Codex with an error.
-        const limitLine =
-          verdict.status === "completed" || verdict.status === "error"
-            ? [verdict.error, settled.reply?.text].find((line) => isPlanLimitText(line))
-            : undefined;
+        const limitLine = limitLineOf(settled);
         const eventType =
           limitLine || verdict.status === "error"
             ? "error"
@@ -561,7 +647,11 @@ export const makeBotEvents = (deps: {
         const request = userInputRequest
           ? botQuestionKey(userInputRequest.request_id, answeredSoFar(userInputRequest.request_id))
           : (approvalRequest?.request_id ??
-            (limitLine ? LIMIT_KEY + (resumeAt ?? "") : (errorMessage ?? "none").slice(0, 64)));
+            (limitLine
+              ? LIMIT_KEY +
+                (resumeAt ?? "") +
+                (couldNotMove(shell.id, turnId ?? null) ? " stays" : "")
+              : (errorMessage ?? "none").slice(0, 64)));
         const botKey = `bot:${shell.handler.botId}|${shell.id}|${turn?.turnId ?? since}|${eventType}|${request}`;
         if (input.sentKeys.has(botKey)) return;
         const turns = yield* deps.turnRepository
@@ -578,6 +668,7 @@ export const makeBotEvents = (deps: {
             approvalRequest,
             errorMessage,
             resumeAt,
+            limit: limitLine ? yield* limitOf(shell, shell) : undefined,
             needsPerson,
             workGoesOn: goesOn,
             turnCount: turns.length,
@@ -632,6 +723,7 @@ export const makeBotEvents = (deps: {
       tellInPassing,
       tellResolved,
       lookAt,
+      lookAtStarted,
       isDue,
       keepOnly,
       asksFor,
