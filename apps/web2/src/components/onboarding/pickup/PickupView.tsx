@@ -9,7 +9,7 @@
  * @module components/onboarding/pickup/PickupView
  */
 import { CheckIcon, ChevronDownIcon, CornerDownRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { cn } from "../../../lib/utils";
 import {
@@ -20,7 +20,11 @@ import {
 } from "../../../uno2/onboarding/pickup/pickupPlan";
 import type { CarryPlan } from "../../../uno2/onboarding/pickup/pickupCarry";
 import {
+  asideChats,
+  asideLine,
   botLine,
+  type ChatRow,
+  chatRows,
   cloudLine,
   countOf,
   assistantLine,
@@ -30,10 +34,10 @@ import {
   type PickupScreenId,
   pickupScreen,
   pressLabel,
-  REASON_WORDS,
   restLines,
   shownBots,
   startedLines,
+  stateWords,
 } from "../../../uno2/onboarding/pickup/pickupScreen";
 import { countAll, type KeysDraft, type KeysProject, keysReading } from "../../../projectKeys/keysDraft";
 import { KeysChoice } from "../../projectKeys/KeysChoice";
@@ -55,6 +59,8 @@ export interface PickupViewProps {
   /** Chats the person keeps for themselves. */
   readonly kept: ReadonlySet<string>;
   readonly onKeepChat: (key: string, keep: boolean) => void;
+  /** The name of a chat on a computer that wasn't read, when the app remembers it. */
+  readonly titleOf?: ((threadId: string) => string | null) | undefined;
   readonly projects: readonly {
     readonly key: string;
     readonly title: string;
@@ -181,22 +187,7 @@ export function PickupView(props: PickupViewProps) {
         ) : null}
         {screen === "reading" ? <ReadingRows /> : null}
         {plan && (screen === "chats" || screen === "bots") ? (
-          <CanonList testId="pickup-bots">
-            {shownBots(plan).map((bot) => (
-              <BotRow
-                key={bot.key}
-                bot={bot}
-                kept={kept}
-                apps={props.apps}
-                alone={plan.bots.length === 1}
-                // Worth a word only beside bots the person has.
-                fresh={bot.botId === null && plan.bots.some((one) => one.botId !== null)}
-                going={going}
-                given={props.given}
-                onKeepChat={props.onKeepChat}
-              />
-            ))}
-          </CanonList>
+          <HandOverList {...props} plan={plan} />
         ) : null}
         {plan && screen !== "nothing" ? (
           <StaysBehind later={props.later} outdated={props.outdated} plansWaiting={plan.plansWaiting} />
@@ -235,20 +226,23 @@ function ReadingRows() {
   );
 }
 
-function BotRow(props: {
-  readonly bot: PickupBot;
-  readonly kept: ReadonlySet<string>;
-  readonly apps: readonly string[];
-  readonly alone: boolean;
-  readonly fresh: boolean;
-  readonly going: boolean;
-  readonly given: ReadonlySet<string>;
-  readonly onKeepChat: (key: string, keep: boolean) => void;
-}) {
-  const { bot, kept, going } = props;
-  const [open, setOpen] = useState(false);
+function BotRow(
+  props: TickProps & {
+    readonly bot: PickupBot;
+    readonly apps: readonly string[];
+    readonly alone: boolean;
+    readonly fresh: boolean;
+    readonly given: ReadonlySet<string>;
+    readonly titleOf: PickupViewProps["titleOf"];
+    readonly open: boolean;
+  },
+) {
+  const { bot, kept, disabled: going } = props;
+  const [open, setOpen] = useState(props.open);
   const listId = useId();
-  const has = bot.chats.length > 0;
+  const rows = chatRows(bot, props.titleOf);
+  const has = rows.length > 0;
+  const ticks = { kept, disabled: going, onKeepChat: props.onKeepChat };
   const taken = bot.chats.filter((chat) => !kept.has(chat.key));
   const done = going && taken.length > 0 && taken.every((chat) => props.given.has(chat.key));
   const count = countOf(bot, kept);
@@ -314,38 +308,116 @@ function BotRow(props: {
         {body}
       </button>
       <ul id={listId} hidden={!open} className="flex flex-col pr-5 pb-3 pl-[4.375rem]">
-        {bot.chats.map((chat) => (
-          <ChatLine
-            key={chat.key}
-            chat={chat}
-            on={!kept.has(chat.key)}
-            disabled={going}
-            onToggle={(on) => props.onKeepChat(chat.key, !on)}
-          />
-        ))}
+        {rows.map((row) =>
+          "chat" in row ? (
+            <ChatLine key={row.key} chat={row.chat} {...ticks} />
+          ) : (
+            <GroupLine key={row.key} row={row} {...ticks} />
+          ),
+        )}
       </ul>
     </div>
   );
 }
 
-function ChatLine(props: {
-  readonly chat: LiveChat;
-  readonly on: boolean;
-  readonly disabled: boolean;
-  readonly onToggle: (on: boolean) => void;
+const LINE = "flex min-h-8 cursor-pointer items-center gap-2.5 py-1 text-[0.8125rem]";
+
+/** Opens and closes what is under a line. */
+function More(props: {
+  readonly open: boolean;
+  readonly controls: string;
+  readonly onToggle: () => void;
+  readonly testId: string;
+  readonly className?: string;
+  readonly children: ReactNode;
 }) {
-  const { chat, on } = props;
-  const { shown, more } = startedLines(chat);
+  return (
+    // ui-primitives-ok: a quiet line of text that opens the list under it
+    <button
+      type="button"
+      aria-expanded={props.open}
+      aria-controls={props.controls}
+      onClick={props.onToggle}
+      data-testid={props.testId}
+      className={cn(
+        "flex min-h-6 cursor-pointer items-center gap-1.5 rounded-sm text-left text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+        props.className,
+      )}
+    >
+      {props.children}
+      <ChevronDownIcon
+        aria-hidden
+        className={cn("size-3.5 transition-transform duration-200", props.open && "rotate-180")}
+      />
+    </button>
+  );
+}
+
+interface TickProps {
+  readonly kept: ReadonlySet<string>;
+  readonly disabled: boolean;
+  readonly onKeepChat: (key: string, keep: boolean) => void;
+}
+
+/** Several chats one other chat has started, on a computer nobody has read: one tick for all. */
+function GroupLine(
+  props: TickProps & {
+    readonly row: Extract<ChatRow, { readonly chats: readonly LiveChat[] }>;
+  },
+) {
+  const { row, kept } = props;
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const on = row.chats.filter((chat) => !kept.has(chat.key)).length;
   return (
     <li>
-      <label
-        className="flex min-h-8 cursor-pointer items-center gap-2.5 py-1 text-[0.8125rem]"
-        data-testid={`pickup-chat-${chat.threadId}`}
+      <label className={LINE} data-testid={`pickup-group-${row.key}`}>
+        <Checkbox
+          checked={on === row.chats.length}
+          indeterminate={on > 0 && on < row.chats.length}
+          disabled={props.disabled}
+          onCheckedChange={() => {
+            for (const chat of row.chats) props.onKeepChat(chat.key, on === row.chats.length);
+          }}
+        />
+        <span
+          className={cn("min-w-0 flex-1 truncate", on > 0 ? "text-foreground" : "text-muted-foreground")}
+        >
+          {row.title}
+        </span>
+        {on === 0 ? <span className="shrink-0 text-muted-foreground">Stays with you</span> : null}
+      </label>
+      <More
+        open={open}
+        controls={listId}
+        onToggle={() => setOpen((was) => !was)}
+        testId={`pickup-group-more-${row.key}`}
+        className="mb-1 ml-[1.625rem]"
       >
+        {row.chats.length} chats
+      </More>
+      <ul id={listId} hidden={!open} className="flex flex-col pb-1 pl-[1.625rem]">
+        {row.chats.map((chat) => (
+          <ChatLine key={chat.key} chat={chat} {...props} />
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+function ChatLine(props: TickProps & { readonly chat: LiveChat }) {
+  const { chat } = props;
+  const on = !props.kept.has(chat.key);
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const started = startedLines(chat);
+  return (
+    <li>
+      <label className={LINE} data-testid={`pickup-chat-${chat.threadId}`}>
         <Checkbox
           checked={on}
           disabled={props.disabled}
-          onCheckedChange={(next) => props.onToggle(next === true)}
+          onCheckedChange={(next) => props.onKeepChat(chat.key, next !== true)}
         />
         <span className={cn("min-w-0 flex-1 truncate", on ? "text-foreground" : "text-muted-foreground")}>
           {chat.title}
@@ -356,37 +428,114 @@ function ChatLine(props: {
             on && needsPerson(chat) ? "text-foreground" : "text-muted-foreground",
           )}
         >
-          {on ? REASON_WORDS[chat.reason] : "Stays with you"}
+          {on ? stateWords(chat) : "Stays with you"}
         </span>
       </label>
       {/* It leads them itself, so they go or stay with it: nothing to tick. */}
-      {shown.length > 0 ? (
-        <ul
-          aria-label={`Started by ${chat.title}`}
-          className="flex flex-col pb-1 pl-[1.625rem] text-xs text-muted-foreground"
-          data-testid={`pickup-started-${chat.threadId}`}
-        >
-          {shown.map((one) => (
-            <li
-              key={`${one.environmentId}:${one.threadId}`}
-              className="flex min-h-6 items-center gap-2 py-0.5"
-            >
-              <CornerDownRightIcon aria-hidden className="size-3 shrink-0 opacity-60" />
-              <span className="min-w-0 flex-1 truncate">
-                {one.title}
-                {one.where ? <span className="opacity-75">{` · ${one.where}`}</span> : null}
-              </span>
-              {on ? (
-                <span className={cn("shrink-0", needsPerson(one) && "text-foreground")}>
-                  {REASON_WORDS[one.reason]}
+      {started ? (
+        <>
+          <More
+            open={open}
+            controls={listId}
+            onToggle={() => setOpen((was) => !was)}
+            testId={`pickup-more-${chat.threadId}`}
+            className="mb-1 ml-[1.625rem]"
+          >
+            {started.line}
+            {on && started.needYou ? (
+              <span className="text-foreground">{started.needYou}</span>
+            ) : null}
+          </More>
+          <ul
+            id={listId}
+            hidden={!open}
+            aria-label={`Started by ${chat.title}`}
+            className="flex flex-col pb-1 pl-[1.625rem] text-xs text-muted-foreground"
+            data-testid={`pickup-started-${chat.threadId}`}
+          >
+            {started.all.map((one) => (
+              <li
+                key={`${one.environmentId}:${one.threadId}`}
+                className="flex min-h-6 items-center gap-2 py-0.5"
+              >
+                <CornerDownRightIcon aria-hidden className="size-3 shrink-0 opacity-60" />
+                <span className="min-w-0 flex-1 truncate">
+                  {one.title}
+                  {one.where ? <span className="opacity-75">{` · ${one.where}`}</span> : null}
                 </span>
-              ) : null}
-            </li>
-          ))}
-          {more ? <li className="min-h-6 py-0.5 pl-5">{more}</li> : null}
-        </ul>
+                {on ? <span className="shrink-0">{one.words}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </>
       ) : null}
     </li>
+  );
+}
+
+/** Chats that never became work: one line for all, and nothing is ticked there. */
+function Aside(props: TickProps & { readonly chats: readonly LiveChat[] }) {
+  const { chats } = props;
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  if (chats.length === 0) return null;
+  const on = chats.filter((chat) => !props.kept.has(chat.key)).length;
+  return (
+    <div className="flex flex-col items-center gap-1" data-testid="pickup-aside">
+      <More
+        open={open}
+        controls={listId}
+        onToggle={() => setOpen((was) => !was)}
+        testId="pickup-aside-open"
+        className="text-[0.8125rem]"
+      >
+        {asideLine(chats.length)}
+        {on > 0 ? <span className="text-foreground">{`${on} ticked`}</span> : null}
+      </More>
+      <div id={listId} hidden={!open} className="w-full">
+        <p className="pb-1 text-center text-xs text-muted-foreground">
+          They stay with you. Tick the ones a bot should take.
+        </p>
+        <ul className="flex max-h-[40vh] flex-col overflow-y-auto px-5">
+          {chats.map((chat) => (
+            <ChatLine key={chat.key} {...props} chat={chat} />
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/** Which bot takes which chats, with a tick at each. The same list for a computer that comes back later. */
+export function HandOverList(
+  props: Pick<PickupViewProps, "kept" | "apps" | "going" | "given" | "onKeepChat" | "titleOf"> & {
+    readonly plan: PickupPlan;
+    /** The lists are open from the start. */
+    readonly open?: boolean | undefined;
+  },
+) {
+  const { plan } = props;
+  const ticks = { kept: props.kept, disabled: props.going, onKeepChat: props.onKeepChat };
+  return (
+    <>
+      <CanonList testId="pickup-bots">
+        {shownBots(plan).map((bot) => (
+          <BotRow
+            key={bot.key}
+            bot={bot}
+            {...ticks}
+            apps={props.apps}
+            alone={plan.bots.length === 1}
+            // Worth a word only beside bots the person has.
+            fresh={bot.botId === null && plan.bots.some((one) => one.botId !== null)}
+            given={props.given}
+            titleOf={props.titleOf}
+            open={props.open ?? false}
+          />
+        ))}
+      </CanonList>
+      <Aside chats={asideChats(plan)} {...ticks} />
+    </>
   );
 }
 

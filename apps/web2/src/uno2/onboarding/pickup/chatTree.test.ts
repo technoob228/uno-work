@@ -85,7 +85,7 @@ describe("a chat goes with everything it started", () => {
           chat("done", by("root")),
         ]),
       ),
-    ).toEqual(["root: working > asking asks, leaf working"]);
+    ).toEqual(["root: working > asking asks, done done, leaf working"]);
   });
 
   it("across computers, whichever of them is read first and also with an older one above", () => {
@@ -179,6 +179,77 @@ describe("a chat goes with everything it started", () => {
       "root: working > child working",
       "root: working > child working",
     ]);
+  });
+});
+
+describe("a chat that works in passes", () => {
+  const between: Over = { passes: true };
+
+  it("goes on between two of them, whether a step or a schedule woke it last", () => {
+    expect(
+      told(
+        computer("Cloud", [
+          chat("lead", between),
+          chat("weekly", { ...between, last_active_at: ago(24 * 6) }),
+          chat("finished"),
+        ]),
+      ),
+    ).toEqual(["lead: working", "weekly: working"]);
+  });
+
+  it("is itself what it says when it asks or broke off", () => {
+    expect(
+      told(
+        computer("Cloud", [
+          chat("asks", { ...between, asks: "Which one?" }),
+          chat("fell", { ...between, status: "error", stopped: "error" }),
+        ]),
+      ),
+    ).toEqual(["asks: asks", "fell: stopped"]);
+  });
+
+  it("goes with the one that leads it, with those that have just finished there", () => {
+    expect(
+      told(
+        computer("Cloud", [
+          chat("lead", between),
+          chat("a", by("lead", between)),
+          chat("b", by("a", { ...between, last_active_at: ago(12) })),
+          chat("done", by("lead", { last_active_at: ago(30) })),
+          chat("long done", by("lead", { last_active_at: ago(60) })),
+          chat("helper", by("lead", { helper: true })),
+        ]),
+      ),
+    ).toEqual(["lead: working > a working, done done, b working"]);
+  });
+
+  it("the one above has been silent for days: each stands for itself, with what it started", () => {
+    const cloud = (over: Over = {}) =>
+      told(
+        computer("Cloud", [
+          chat("old", { last_active_at: LONG }),
+          chat("lead", by("old", { by_agent: false, ...between })),
+          chat("other", by("old", between)),
+          chat("worker", by("lead", { ...between, ...over })),
+        ]),
+      );
+    expect(cloud()).toEqual(["lead: working > worker working", "other: working"]);
+    // Work that runs now is led by the first one still.
+    expect(cloud(WORKS)).toEqual([
+      "old: working > lead working, other working, worker working",
+    ]);
+  });
+
+  it("names the chat above on a computer that wasn't read, for those of one to go together", () => {
+    const [place] = chatTree(
+      [
+        computer("Cloud", [
+          chat("a", by("root", { ...between, parent: { thread_id: "root", computer_name: "Mac" } })),
+        ]),
+      ],
+      NOW,
+    ).values();
+    expect(place).toMatchObject({ startedBy: { threadId: "root", computerName: "Mac" } });
   });
 });
 

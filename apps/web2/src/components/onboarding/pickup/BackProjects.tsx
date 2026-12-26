@@ -1,6 +1,6 @@
 /**
- * A computer that was asleep at "Hand over" is back and its chats have joined.
- * Its projects stay there: here they are named, with the same words about the
+ * A computer that was asleep at "Hand over" is back, and the person has decided
+ * about its chats (BackChats.tsx). Its projects stay there: here they are named, with the same words about the
  * keys as in the entry, and go to the cloud only when the person says so. They
  * may say it later: nothing goes until then.
  *
@@ -163,7 +163,7 @@ function Question(props: {
           <DialogDescription>
             {silent
               ? `${joinNames(computers)} didn’t answer. Try again, or leave it for later: nothing goes until you say so.`
-              : `Your bots have ${one ? "its" : "their"} chats already. ${single ? "The project is" : "The projects are"} still only there.`}
+              : `${single ? "The project is" : "The projects are"} still only there.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="text-center text-[0.8125rem] leading-relaxed text-pretty text-muted-foreground">

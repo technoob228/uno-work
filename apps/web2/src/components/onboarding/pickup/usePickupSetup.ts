@@ -105,7 +105,7 @@ import type { ConnectedComputer } from "../../../uno2/types";
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
-import { projectsAgreed } from "../../projectSync/ProjectSyncWelcome";
+import { projectsAgreed, projectsPutOff } from "../../projectSync/ProjectSyncWelcome";
 import { toastManager } from "../../ui/toast";
 import { useNowTick } from "../../uno2/AISourcesView";
 import { buildBotConnectorChoices, connectorGrantsByAccount } from "../../uno2/BotSettingsChoices";
@@ -330,6 +330,8 @@ export function usePickupSetup(input: {
           await settleKept(projectsToSync(plan), new Set(job.keptProjects), at);
           // The entry has just said what goes to the cloud: nothing asks or tells it again.
           if (projects.size > 0) projectsAgreed();
+          // Projects from before are asked about at the next start, not over what the bots say now.
+          projectsPutOff();
         },
         botsAnswer: () => whenAnswering(() => client.listBots()),
         quiet: options.quiet,

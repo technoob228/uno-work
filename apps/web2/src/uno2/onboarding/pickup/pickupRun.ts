@@ -57,8 +57,6 @@ export interface HandOverDeps {
 export interface HandOverInput {
   readonly id: string;
   readonly bots: readonly GivingBot[];
-  /** Names of the computers that didn't answer while reading. */
-  readonly later: readonly string[];
   readonly lang: "ru" | "en";
   /** A main bot made by this press: when its summary comes. */
   readonly hello?: { readonly brief: string } | undefined;
@@ -280,7 +278,9 @@ export async function handOver(input: HandOverInput): Promise<HandOverResult> {
       : [];
   });
   if (main) {
-    const later = [...new Set([...input.later, ...away.map((chat) => chat.computerName)])];
+    // Pressed and not taken: these join by themselves. A computer nobody has read is not
+    // spoken of here, the person is asked about its chats when it is back.
+    const later = [...new Set(away.map((chat) => chat.computerName))];
     await start(
       main,
       input.quiet

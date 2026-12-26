@@ -202,7 +202,6 @@ export function startPickup(input: StartPickupInput): PickupStart {
       const handing = input.giveChats({
         id: job.id,
         bots: givingBots(plan, made),
-        later: job.later.map((computer) => computer.name),
         lang: job.lang,
         hello: input.hello,
         quiet: input.quiet,
@@ -232,10 +231,11 @@ export function startPickup(input: StartPickupInput): PickupStart {
       give({ mainBotId: bots.mainBotId, botIdByTempId: bots.botIdByTempId }));
 
     const silent = new Map<string, LaterComputer>();
-    for (const { environmentId, boxId, computerName } of result.away) {
+    for (const { key, environmentId, boxId, computerName } of result.away) {
       const computer = { id: environmentId, ...(boxId !== undefined ? { boxId } : {}) };
       if (job.later.some((one) => isLaterComputer(one, computer))) continue;
-      silent.set(environmentId, { ...computer, name: computerName });
+      const pressed = [...(silent.get(environmentId)?.pressed ?? []), key];
+      silent.set(environmentId, { ...computer, name: computerName, pressed });
     }
     keep({ handed: true, untold: {}, later: [...job.later, ...silent.values()] });
     return { result, mainBotId: bots.mainBotId };

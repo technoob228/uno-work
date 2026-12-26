@@ -24,6 +24,10 @@ const cutStart = (text: string, max: number): string => {
   return line.length <= max ? line : `…${line.slice(1 - max).trimStart()}`;
 };
 
+/** What it leads now: the finished ones are for the screen only. */
+const leadsOf = (chat: LiveChat) =>
+  (chat.started ?? []).flatMap(({ reason, ...one }) => (reason === "done" ? [] : [{ ...one, reason }]));
+
 const waitsFor = (chat: LiveChat): string => {
   switch (chat.reason) {
     case "allow":
@@ -35,7 +39,8 @@ const waitsFor = (chat: LiveChat): string => {
     case "stopped":
       return "nothing, it has stopped";
     case "working":
-      return chat.started?.length ? "the chats it has started" : "nothing, it is working";
+      if (chat.between) return "nothing: it works in passes and goes on by itself";
+      return leadsOf(chat).length > 0 ? "the chats it has started" : "nothing, it is working";
   }
 };
 
@@ -48,7 +53,8 @@ const DOES = {
 } as const;
 
 export function pickupNote(chat: LiveChat): string {
-  const { state, started = [] } = chat;
+  const { state } = chat;
+  const started = leadsOf(chat);
   const where = [
     state?.folder && `folder ${state.folder}`,
     state?.branch && `branch ${state.branch}`,

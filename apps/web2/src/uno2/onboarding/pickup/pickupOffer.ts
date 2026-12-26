@@ -35,7 +35,18 @@ export interface OfferAway {
 
 const time = (iso: string | null | undefined): number => Date.parse(iso ?? "") || 0;
 
-function isOpenWork(chat: SidebarThreadSummary, now: number, tellsTree: boolean): boolean {
+/** What a computer says of its chats over days (`/api/manager/onboarding/rhythm`), by id. */
+export interface ChatRhythms {
+  readonly passes: ReadonlySet<string>;
+  readonly barely: ReadonlySet<string>;
+}
+
+function isOpenWork(
+  chat: SidebarThreadSummary,
+  now: number,
+  tellsTree: boolean,
+  rhythms: ChatRhythms | undefined,
+): boolean {
   const { session } = chat;
   const taken =
     chat.archivedAt !== null ||
@@ -59,8 +70,11 @@ function isOpenWork(chat: SidebarThreadSummary, now: number, tellsTree: boolean)
       }),
     // The screen learns of this only from a computer that says who started whom.
     behind: tellsTree && (chat.backgroundWork?.count ?? 0) > 0 && session?.status !== "closed",
+    passes: rhythms?.passes.has(chat.id) === true,
+    // Not told yet: one that has stopped may be such a one, so it is no reason for the line.
+    barely: tellsTree && rhythms?.barely.has(chat.id) !== false ? "others" : undefined,
   });
-  if (life !== null) return life !== "plan";
+  if (life !== null) return life !== "plan" && !("barely" in life);
   return tellsTree && !taken && !chat.hasActionableProposedPlan && (chat.childWork?.working ?? 0) > 0;
 }
 
@@ -71,6 +85,8 @@ export function offersPickup(input: {
   readonly answering: ReadonlySet<string>;
   /** Those of them that say which chat started which. */
   readonly tellTree?: ReadonlySet<string> | undefined;
+  /** What those say of their chats over days, by `environmentId`; one that hasn't answered isn't here. */
+  readonly rhythms?: ReadonlyMap<string, ChatRhythms> | undefined;
   readonly away: OfferAway | null;
   readonly now: number;
 }): boolean {
@@ -81,7 +97,12 @@ export function offersPickup(input: {
     // New work is what the person wrote since, in an old chat too. One they never wrote in was
     // begun by a chat on another computer: a bot may lead that one already.
     if (away && time(chat.latestPersonMessageAt) <= away.at) return false;
-    return isOpenWork(chat, now, input.tellTree?.has(chat.environmentId) === true);
+    return isOpenWork(
+      chat,
+      now,
+      input.tellTree?.has(chat.environmentId) === true,
+      input.rhythms?.get(chat.environmentId),
+    );
   });
 }
 

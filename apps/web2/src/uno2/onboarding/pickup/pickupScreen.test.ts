@@ -5,7 +5,12 @@ import type { LiveChat, PickupBot, PickupPlan } from "./pickupPlan";
 import { projectKey } from "./pickupProposal";
 import {
   asListed,
+  asideChats,
+  asideLine,
   asPressed,
+  chatRows,
+  keptBeside,
+  keptOf,
   botLine,
   cloudLine,
   stayLine,
@@ -56,22 +61,61 @@ describe("what a chat has started", () => {
     ...over,
   });
   it("who needs the person first, where it runs when that is elsewhere, and no long lists", () => {
-    expect(startedLines(chat("a"))).toEqual({ shown: [], more: null });
+    expect(startedLines(chat("a"))).toBeNull();
     const few = startedLines({
       ...chat("a"),
       started: [
         started("b"),
+        started("d", { reason: "done" }),
         started("c", { environmentId: "mac", computerName: "Laptop", reason: "allow" }),
       ],
-    });
-    expect(few.shown.map((one) => [one.title, one.where])).toEqual([
-      ["c", "Laptop"],
-      ["b", null],
+    })!;
+    expect([few.line, few.needYou]).toEqual(["3 more chats", "1 needs you"]);
+    expect(few.all.map((one) => [one.title, one.where, one.words])).toEqual([
+      ["c", "Laptop", "Needs your OK"],
+      ["b", null, "Working"],
+      ["d", null, "Done"],
     ]);
-    const many = (count: number) =>
-      startedLines({ ...chat("a"), started: Array.from({ length: count }, (_, at) => started(`${at}`)) });
-    expect([many(5).shown.length, many(5).more]).toEqual([5, null]);
-    expect([many(6).shown.length, many(6).more]).toEqual([4, "and 2 more"]);
+    expect(startedLines({ ...chat("a"), started: [started("b")] })).toMatchObject({
+      line: "1 more chat",
+      needYou: null,
+    });
+  });
+
+  it("chats begun by one that lives on a computer nobody read are one line, named after it when known", () => {
+    const from = (id: string, root: string) => ({
+      ...chat(id),
+      startedBy: { threadId: root, computerName: "Laptop" },
+    });
+    const shop = bot({ chats: [from("a", "r1"), chat("b"), from("c", "r1"), from("d", "r2")] });
+    const rows = (titleOf?: (id: string) => string | null) =>
+      chatRows(shop, titleOf).map((row) =>
+        "chat" in row ? row.chat.key : [row.title, row.chats.map((one) => one.key)],
+      );
+    expect(rows()).toEqual([["Started on Laptop", ["a", "c"]], "b", "d"]);
+    expect(rows((id) => (id === "r1" ? "Spring sale" : null))[0]).toEqual(["Spring sale", ["a", "c"]]);
+  });
+});
+
+describe("chats that stopped at their first step", () => {
+  const tried: LiveChat = { ...chat("t", "stopped"), barely: true as const, lastActiveAt: "2" };
+  const older: LiveChat = { ...chat("o", "stopped"), barely: true as const, lastActiveAt: "1" };
+  const now = plan(bot({ chats: [chat("a"), older] }), uno({ chats: [tried] }));
+
+  it("stand apart, unticked, and don't count as something to hand over", () => {
+    expect(asideChats(now).map((one) => one.key)).toEqual(["t", "o"]);
+    expect([asideLine(1), asideLine(2)]).toEqual([
+      "One chat stopped early and never went on",
+      "2 chats stopped early and never went on",
+    ]);
+    expect(chatRows(now.bots[0]!).map((row) => row.key)).toEqual(["a"]);
+    expect(pickedChats(now, keptOf(now, new Set(), new Set())).map((one) => one.key)).toEqual(["a"]);
+    expect(pickupScreen(plan(uno({ botId: "u", chats: [tried] })))).toBe("nothing");
+  });
+
+  it("go when the person ticks them, and what they took out stays out", () => {
+    const kept = keptOf(now, new Set(["a"]), new Set(["t"]));
+    expect(pickedChats(now, kept).map((one) => one.key)).toEqual(["t"]);
   });
 });
 
@@ -129,6 +173,28 @@ describe("a press finished later", () => {
     const pressed = asPressed(now, job(), []);
     expect(keys(pressed)).toEqual([["a", "studio"], [], []]);
     expect(pressed.projects.map((one) => one.slug)).toEqual(["shop"]);
+    // A computer that was away then has come back meanwhile: nobody has seen its chats.
+    expect(keys(asPressed(now, job(), [{ environmentId: "studio" }]))).toEqual([["a"], [], []]);
+  });
+
+  it("chats of a returned computer go alone, also when that is closed half way", () => {
+    const office = { ...chat("office"), environmentId: "office", computerId: "office" };
+    const read = { ...now, bots: [...now.bots, uno({ chats: [office] })] };
+    const handed = job({ handed: true });
+    const pressed = asPressed(read, handed, [{ environmentId: "studio" }]);
+    const later = [{ id: "office", name: "Office" }];
+    const kept = keptBeside(read, pressed, handed, later);
+    // The one still to be asked about isn't answered for.
+    expect(kept.toSorted()).toEqual(["a", "kept", "newer"]);
+    const goesOn = asPressed(read, job({ keptChats: kept, later }), [{ environmentId: "office" }]);
+    expect(pickedChats(goesOn, new Set()).map((one) => one.key)).toEqual(["studio"]);
+  });
+
+  it("of a computer that fell silent during the press only what was pressed", () => {
+    const more = { ...studio, key: "unseen", threadId: "unseen" };
+    const read = { ...now, bots: [bot({ key: "shop", chats: [studio, more] })] };
+    const back = { environmentId: "studio", pressed: ["studio"] };
+    expect(keys(asPressed(read, job({ handed: true }), [back]))).toEqual([["studio"]]);
   });
 
   it("a computer that is back brings its chats; its projects nobody has seen in the list stay there", () => {
@@ -222,14 +288,14 @@ describe("what it says", () => {
   it("what is left out is said, once each", () => {
     expect(restLines({ later: [], outdated: [], plansWaiting: 0 })).toEqual([]);
     expect(restLines({ later: ["Studio"], outdated: ["Office"], plansWaiting: 1 })).toEqual([
-      "Studio isn’t answering. Its chats join when it’s back, its projects are asked about separately.",
+      "Studio isn’t answering. Nothing of it is handed over: Uno shows you its chats and projects when it’s back.",
       "Office needs an Uno Work update first. Its chats stay with you.",
       "One chat waits for you to approve its plan. It stays with you.",
     ]);
     expect(
       restLines({ later: ["A", "B", "C", "D", "E"], outdated: [], plansWaiting: 2 }),
     ).toEqual([
-      "A, B and 3 more aren’t answering. Their chats join when they’re back, their projects are asked about separately.",
+      "A, B and 3 more aren’t answering. Nothing of them is handed over: Uno shows you their chats and projects when they’re back.",
       "2 chats wait for you to approve their plans. They stay with you.",
     ]);
   });

@@ -443,7 +443,7 @@ export const isWithinReach = (
 };
 
 /** The same at the moment of the write; null: allowed, or not such a write. */
-export function botMoveFailure(input: {
+function botMoveFailure(input: {
   readonly origin: OrchestrationCommandOrigin | undefined;
   readonly thread: OrchestrationThread;
   readonly threads: ReadonlyArray<OrchestrationThread>;
@@ -541,14 +541,15 @@ export function botHandedInvariantFailure(input: {
 export function requireBotHandedInvariants(input: {
   readonly command: OrchestrationCommand;
   readonly origin: OrchestrationCommandOrigin | undefined;
-  readonly thread: Pick<
-    OrchestrationThread,
-    "id" | "archivedAt" | "handler" | "agentsClosedAt" | "activities"
-  >;
+  readonly thread: OrchestrationThread;
+  /** A step: one by which a bot moves a chat has to be within its reach. */
+  readonly threads?: ReadonlyArray<OrchestrationThread>;
   readonly checkDrainMode: boolean;
   readonly userInputRequestId?: string | undefined;
 }): Effect.Effect<void, OrchestrationCommandInvariantError> {
-  const detail = botHandedInvariantFailure(input);
+  const { threads } = input;
+  const detail =
+    botHandedInvariantFailure(input) ?? (threads ? botMoveFailure({ ...input, threads }) : null);
   return detail === null
     ? Effect.void
     : Effect.fail(

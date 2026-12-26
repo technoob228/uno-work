@@ -1,7 +1,7 @@
 /**
  * Reads the person's computers for the pickup: all at once, each on its own.
  * What has answered is shown without waiting for the slow ones; a computer
- * that is asleep or silent is only named, its chats join when it is back.
+ * that is asleep or silent is only named, the person is asked about its chats when it is back.
  *
  * Read-only: nothing on the computers changes. Tested in pickupReader.test.ts.
  *

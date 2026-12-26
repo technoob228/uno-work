@@ -7,7 +7,7 @@
 import { joinNames } from "../teamDesign";
 import type { StartedChat } from "./chatTree";
 import { type CarryPlan, carryLine } from "./pickupCarry";
-import type { PickupJob } from "./pickupJob";
+import { isLaterComputer, type LaterComputer, type PickupJob } from "./pickupJob";
 import {
   type LiveChat,
   type LiveReason,
@@ -24,13 +24,36 @@ import { MORNING, projectKey } from "./pickupProposal";
  */
 export type PickupScreenId = "reading" | "chats" | "bots" | "meet" | "nothing";
 
+/** Chats that are work. Those that never became it are shown apart (`asideChats`). */
+const workOf = (bot: PickupBot): readonly LiveChat[] => bot.chats.filter((chat) => !chat.barely);
+
 /** Bots the press changes: new ones and those that get chats. The rest is not the person's concern here. */
 export const shownBots = (plan: PickupPlan): readonly PickupBot[] =>
-  plan.bots.filter((bot) => bot.botId === null || bot.chats.length > 0);
+  plan.bots.filter((bot) => bot.botId === null || workOf(bot).length > 0);
+
+/** They stopped at their first step or two: one line for all of them, and nothing is ticked there. */
+export const asideChats = (plan: PickupPlan): readonly LiveChat[] =>
+  plan.bots
+    .flatMap((bot) => bot.chats.filter((chat) => chat.barely))
+    .toSorted((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
+
+export const asideLine = (count: number): string =>
+  count === 1 ? "One chat stopped early and never went on" : `${count} chats stopped early and never went on`;
+
+/** What stays with the person: what they took out, and of the chats apart all they haven't ticked. */
+export const keptOf = (
+  plan: PickupPlan,
+  out: ReadonlySet<string>,
+  ticked: ReadonlySet<string>,
+): ReadonlySet<string> =>
+  new Set([
+    ...out,
+    ...asideChats(plan).flatMap((chat) => (ticked.has(chat.key) ? [] : [chat.key])),
+  ]);
 
 export function pickupScreen(plan: PickupPlan | null): PickupScreenId {
   if (plan === null) return "reading";
-  if (plan.bots.some((bot) => bot.chats.length > 0)) return "chats";
+  if (plan.bots.some((bot) => workOf(bot).length > 0)) return "chats";
   const fresh = plan.bots.filter((bot) => bot.botId === null);
   if (fresh.length === 0) return "nothing";
   return fresh.length === 1 && fresh[0]!.isMain ? "meet" : "bots";
@@ -48,36 +71,64 @@ export const withoutKept = (plan: PickupPlan, kept: ReadonlySet<string>): Pickup
   })),
 });
 
+/** A computer that is back; `pressed`: only these chats of it were handed over (`LaterComputer`). */
+export interface BackComputer {
+  readonly environmentId?: string | null | undefined;
+  readonly pressed?: readonly string[] | undefined;
+}
+
 /**
  * For a press that is finished later: only what its screen showed or said. A
  * chat begun since then, or a project that came up, stays with the person.
- * The computers that were away (`back`) bring their chats, as it was said;
- * their projects nobody has seen in the list, so they are asked about apart.
+ * Of the computers that were away then (`back`) nobody has seen anything: while
+ * that press goes on their chats are left out, and once it is over the plan is
+ * theirs alone, for the person to look at and press again. Their projects are
+ * asked about apart.
  */
 export function asPressed(
   plan: PickupPlan,
   job: PickupJob,
-  back: readonly { readonly environmentId: string }[],
+  back: readonly BackComputer[],
 ): PickupPlan {
   // Those that stay come along too: their computer has to hear it, also one that is just back.
   const known = new Set([...(job.projects ?? []).map(projectKey), ...job.keptProjects]);
-  const isBack = (environmentId: string) =>
-    back.some((computer) => computer.environmentId === environmentId);
+  const backOf = (chat: LiveChat) =>
+    back.find((computer) => computer.environmentId === chat.environmentId);
+  const goes = (chat: LiveChat): boolean => {
+    const computer = backOf(chat);
+    if (!computer) return !job.handed && Date.parse(chat.createdAt) <= job.at;
+    return job.handed && (computer.pressed?.includes(chat.key) ?? true);
+  };
   const { bots, projects } = withoutKept(plan, new Set(job.keptChats));
   return {
     ...plan,
     bots: bots
       .map((bot) => ({
         ...bot,
-        chats: bot.chats.filter(
-          (chat) =>
-            Date.parse(chat.createdAt) <= job.at &&
-            (!job.handed || isBack(chat.environmentId)),
-        ),
+        chats: bot.chats.filter(goes),
       }))
       .filter((bot) => !job.handed || bot.botId !== null || bot.isMain || bot.chats.length > 0),
     projects: projects.filter((project) => known.has(projectKey(project))),
   };
+}
+
+/**
+ * The chats that stay when only those of a returned computer go (`pressed`):
+ * closed half way it goes on as an unfinished press, and takes nothing else.
+ * Not those of computers the person is still to be asked about (`later`).
+ */
+export function keptBeside(
+  plan: PickupPlan,
+  pressed: PickupPlan,
+  job: PickupJob,
+  later: readonly LaterComputer[],
+): readonly string[] {
+  const goes = new Set(pickedChats(pressed, new Set()).map((chat) => chat.key));
+  const stays = pickedChats(plan, goes).filter(
+    ({ computerId, environmentId, boxId }) =>
+      !later.some((one) => isLaterComputer(one, { id: computerId, environmentId, boxId })),
+  );
+  return [...new Set([...job.keptChats, ...stays.map((chat) => chat.key)])];
 }
 
 /** The chats may have been read anew since the screen was drawn: of the projects only those in its list go. */
@@ -85,6 +136,9 @@ export const asListed = (plan: PickupPlan, listed: ReadonlySet<string>): PickupP
   ...plan,
   projects: plan.projects.filter((project) => listed.has(projectKey(project))),
 });
+
+const needYouWord = (count: number): string | null =>
+  count === 0 ? null : count === 1 ? "1 needs you" : `${count} need you`;
 
 const chatsWord = (count: number): string => `${count} ${count === 1 ? "chat" : "chats"}`;
 
@@ -94,10 +148,9 @@ export function countOf(
   kept: ReadonlySet<string>,
 ): { readonly chats: string; readonly needYou: string | null } {
   const chats = bot.chats.filter((chat) => !kept.has(chat.key));
-  const waiting = chats.filter(needsPerson).length;
   return {
     chats: chats.length === 0 ? "" : chatsWord(chats.length),
-    needYou: waiting === 0 ? null : waiting === 1 ? "1 needs you" : `${waiting} need you`,
+    needYou: needYouWord(chats.filter(needsPerson).length),
   };
 }
 
@@ -109,23 +162,55 @@ export const REASON_WORDS: Readonly<Record<LiveReason, string>> = {
   working: "Working",
 };
 
-/** More lines than this under one chat say nothing new. */
-const STARTED_SHOWN = 4;
+export const stateWords = (chat: LiveChat): string =>
+  chat.between ? "Ongoing" : REASON_WORDS[chat.reason];
 
-/** What a chat has started, in lines: who needs the person first, and where it runs when that is elsewhere. */
+const asksPerson = ({ reason }: StartedChat): boolean => reason !== "done" && needsPerson({ reason });
+const STARTED_ORDER = { allow: 0, answer: 0, asks: 0, stopped: 1, working: 2, done: 3 } as const;
+
+/** What a chat has started: one line for all, and each of them when it is opened, who needs the person first. */
 export function startedLines(chat: LiveChat): {
-  readonly shown: readonly (StartedChat & { readonly where: string | null })[];
-  readonly more: string | null;
-} {
-  const all = (chat.started ?? []).toSorted((a, b) => Number(needsPerson(b)) - Number(needsPerson(a)));
-  const shown = all.length > STARTED_SHOWN + 1 ? all.slice(0, STARTED_SHOWN) : all;
-  return {
-    shown: shown.map((one) => ({
+  readonly line: string;
+  readonly needYou: string | null;
+  readonly all: readonly (StartedChat & { readonly where: string | null; readonly words: string })[];
+} | null {
+  const all = (chat.started ?? [])
+    .toSorted((a, b) => STARTED_ORDER[a.reason] - STARTED_ORDER[b.reason])
+    .map((one) => ({
       ...one,
       where: one.environmentId === chat.environmentId ? null : one.computerName,
-    })),
-    more: shown.length < all.length ? `and ${all.length - shown.length} more` : null,
+      words: one.reason === "done" ? "Done" : REASON_WORDS[one.reason],
+    }));
+  if (all.length === 0) return null;
+  return {
+    line: `${all.length} more ${all.length === 1 ? "chat" : "chats"}`,
+    needYou: needYouWord(all.filter(asksPerson).length),
+    all,
   };
+}
+
+/** One line of a bot's list: a chat with all it has started, or chats of one that lives where nobody looked. */
+export type ChatRow =
+  | { readonly key: string; readonly chat: LiveChat }
+  | { readonly key: string; readonly title: string; readonly chats: readonly LiveChat[] };
+
+/** `titleOf`: the name of a chat on a computer that wasn't read, when the app remembers it. */
+export function chatRows(
+  bot: PickupBot,
+  titleOf: (threadId: string) => string | null = () => null,
+): readonly ChatRow[] {
+  const work = workOf(bot);
+  const rows = new Map<string, ChatRow>();
+  for (const chat of work) {
+    const by = chat.startedBy;
+    const together = by ? work.filter((one) => one.startedBy?.threadId === by.threadId) : [];
+    if (!by || together.length < 2) rows.set(chat.key, { key: chat.key, chat });
+    else {
+      const title = titleOf(by.threadId) ?? `Started on ${by.computerName}`;
+      rows.set(`by:${by.threadId}`, { key: `by:${by.threadId}`, title, chats: together });
+    }
+  }
+  return [...rows.values()];
 }
 
 /** Under a bot's name: its chats by name, or what it is for. */
@@ -133,7 +218,8 @@ export function botLine(
   bot: PickupBot,
   more: { readonly alone: boolean; readonly apps: readonly string[] },
 ): string {
-  if (bot.chats.length > 0) return bot.chats.map((chat) => chat.title).join(", ");
+  const work = workOf(bot);
+  if (work.length > 0) return work.map((chat) => chat.title).join(", ");
   if (!bot.isMain) return "Takes new tasks in this project";
   const does = more.alone ? "Takes any task" : "Takes any other task";
   const apps = more.apps.length > 0 ? ` Can use ${joinNames(more.apps)}.` : "";
@@ -196,8 +282,8 @@ export function restLines(input: {
     ...(later.length > 0
       ? [
           later.length === 1
-            ? `${later[0]} isn’t answering. Its chats join when it’s back, its projects are asked about separately.`
-            : `${names(later)} aren’t answering. Their chats join when they’re back, their projects are asked about separately.`,
+            ? `${later[0]} isn’t answering. Nothing of it is handed over: Uno shows you its chats and projects when it’s back.`
+            : `${names(later)} aren’t answering. Nothing of them is handed over: Uno shows you their chats and projects when they’re back.`,
         ]
       : []),
     ...(outdated.length > 0

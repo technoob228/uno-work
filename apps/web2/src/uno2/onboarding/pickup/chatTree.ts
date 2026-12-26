@@ -5,7 +5,9 @@
  * that started it, or left alone.
  *
  * - While anything below a chat works or waits, the chat is at work, also when
- *   its own turn is long over.
+ *   its own turn is long over. One that has been silent for days while those
+ *   below only come back to their work now and then leads them no more: each
+ *   of them stands for itself, with what it started.
  * - A chat handed to another one (Hand to…) is below that one.
  * - Nobody gets a second leader: under a chat that has a handler all is left
  *   as it is, and a chat below another is never offered beside it.
@@ -19,21 +21,30 @@
 import { isAssistantProjectId } from "@t3tools/contracts";
 
 import type { HandoverInventoryThread } from "../handoverTypes";
-import type { LiveReason } from "./chatLife";
+import { type LiveReason, STANDSTILL_DAYS } from "./chatLife";
 import { type Alive, aliveAs, type PickupReading } from "./pickupPlan";
 
-/** An open chat another one started. */
+const DAY_MS = 86_400_000;
+/** What was finished this recently is still shown under the one that started it. */
+const DONE_DAYS = 2;
+
+/** An open chat another one started, or one that has just finished. */
 export interface StartedChat {
   readonly threadId: string;
   readonly environmentId: string;
   readonly computerName: string;
   readonly title: string;
-  readonly reason: LiveReason;
+  readonly reason: LiveReason | "done";
 }
 
 export type ChatPlace =
   | "plan"
-  | { readonly alive: Alive; readonly started: readonly StartedChat[] };
+  | {
+      readonly alive: Alive;
+      readonly started: readonly StartedChat[];
+      /** The chat that started it, on a computer that wasn't read. */
+      readonly startedBy?: { readonly threadId: string; readonly computerName: string } | undefined;
+    };
 
 interface Node {
   readonly thread: HandoverInventoryThread;
@@ -49,10 +60,18 @@ const leadsNobody = (thread: HandoverInventoryThread): boolean =>
   thread.agents_closed ||
   Boolean(thread.project_id && isAssistantProjectId(thread.project_id));
 
-const goesOn = ({ alive }: Node): boolean =>
+/** Somebody else leads it, or it was put away: not one that has simply finished. */
+const isLed = (thread: HandoverInventoryThread): boolean =>
+  Boolean(thread.handler_kind) || leadsNobody(thread);
+
+/** A step of it runs or waits for the person now. */
+const isAtWork = ({ alive }: Node): boolean =>
   alive !== null &&
   alive !== "plan" &&
+  !alive.between &&
   (alive.reason === "working" || alive.reason === "allow" || alive.reason === "answer");
+
+const goesOn = (node: Node): boolean => isAtWork(node) || node.thread.passes === true;
 
 /** Chats that are nowhere in the answer are left alone. */
 export function chatTree(
@@ -97,52 +116,72 @@ export function chatTree(
   }
 
   const places = new Map<HandoverInventoryThread, ChatPlace>();
-  const alone = (node: Node) => {
+  const isRecent = ({ thread }: Node, days: number) =>
+    now - (Date.parse(thread.last_active_at) || 0) <= days * DAY_MS;
+  const startedBy = (node: Node) => {
+    const { parent, handler_kind } = node.thread;
+    return node.parent === null && parent && !handler_kind && parent.computer_name
+      ? { startedBy: { threadId: parent.thread_id, computerName: parent.computer_name } }
+      : {};
+  };
+  /** `isFirst`: nobody is above it, or nobody who leads it any more. */
+  const alone = (node: Node, isFirst: boolean) => {
     if (node.alive === null) return;
     const { by_agent, helper, handler_kind } = node.thread;
     if (handler_kind) return;
     // Another agent's work, cut off from it: only while it goes on, and no helper.
     // An older computer doesn't say whose it is.
-    const cutOff = node.parent === null && node.reading.inventory.tells_tree === true;
+    const cutOff = isFirst && node.reading.inventory.tells_tree === true;
     if (by_agent && !(cutOff && !helper && goesOn(node))) return;
-    places.set(node.thread, node.alive === "plan" ? "plan" : { alive: node.alive, started: [] });
+    places.set(
+      node.thread,
+      node.alive === "plan" ? "plan" : { alive: node.alive, started: [], ...startedBy(node) },
+    );
   };
-  for (const root of nodes) {
-    if (root.parent !== null) continue;
+  const placeFirst = (root: Node) => {
     const below = under(root);
-    if (below.length === 0) {
-      alone(root);
-      continue;
+    if (below.length === 0) return alone(root, true);
+    if (root.thread.handler_kind || leadsNobody(root.thread)) return;
+    const silent = root.alive === null && !isRecent(root, STANDSTILL_DAYS);
+    if (silent && below.some(goesOn) && !below.some(isAtWork)) {
+      for (const child of root.children) placeFirst(child);
+      return;
     }
-    if (root.thread.handler_kind || leadsNobody(root.thread)) continue;
     const works = below.some(goesOn);
     if (root.alive === "plan") {
       places.set(root.thread, "plan");
-      continue;
+      return;
     }
     if (!works && root.alive === null) {
-      for (const node of below) alone(node);
-      continue;
+      for (const node of below) alone(node, false);
+      return;
     }
     // It waits for those below: that is no request left without an answer.
-    const waits = root.alive === null || (works && root.alive.dropped === true);
+    const waits =
+      root.alive === null ||
+      (works && root.alive.dropped === true) ||
+      (root.alive.between === true && below.some(isAtWork));
     places.set(root.thread, {
       alive: waits ? { reason: "working" } : (root.alive as Alive),
-      started: below.flatMap(({ thread, reading, alive }) =>
-        alive === null || alive === "plan"
-          ? []
-          : [
-              {
-                threadId: thread.thread_id,
-                environmentId: reading.computer.environmentId,
-                computerName: reading.computer.name,
-                title: thread.title.trim() || "Untitled chat",
-                reason: alive.reason,
-              },
-            ],
-      ),
+      started: below.flatMap((node) => {
+        const { thread, reading, alive } = node;
+        const done =
+          alive === null && !thread.helper && !isLed(thread) && isRecent(node, DONE_DAYS);
+        if (alive === "plan" || (alive === null && !done)) return [];
+        return [
+          {
+            threadId: thread.thread_id,
+            environmentId: reading.computer.environmentId,
+            computerName: reading.computer.name,
+            title: thread.title.trim() || "Untitled chat",
+            reason: alive?.reason ?? "done",
+          },
+        ];
+      }),
+      ...startedBy(root),
     });
-  }
+  };
+  for (const root of nodes) if (root.parent === null) placeFirst(root);
   return places;
 }
 

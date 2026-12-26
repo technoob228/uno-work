@@ -253,7 +253,8 @@ describe("one press", () => {
     await done;
     expect(saved.at(-1)!.later).toEqual([
       { id: "row-9", boxId: 9, name: "Office" },
-      { id: "env-2", boxId: 8, name: "Studio" },
+      // Seen and pressed: these go on by themselves when it answers, and nothing else of it.
+      { id: "env-2", boxId: 8, name: "Studio", pressed: ["env-1:a", "env-1:b"] },
     ]);
   });
 

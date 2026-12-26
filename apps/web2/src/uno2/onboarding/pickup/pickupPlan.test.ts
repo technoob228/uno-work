@@ -113,7 +113,7 @@ describe("which chats are alive", () => {
     aliveAs(thread(over), NOW, tells);
 
   it("work goes on, waits for the person, or broke off in the last days", () => {
-    expect(alive({ status: "running", last_active_at: ago(200) })).toEqual({ reason: "working" });
+    expect(alive({ status: "running", last_active_at: ago(60) })).toEqual({ reason: "working" });
     expect(alive({ status: "waiting", pending_approval_count: 1 })).toEqual({ reason: "allow" });
     expect(alive({ status: "waiting", pending_user_input_count: 1 })).toEqual({ reason: "answer" });
     expect(alive({ status: "error", stopped: "limit" })).toEqual({ reason: "stopped" });
@@ -122,8 +122,29 @@ describe("which chats are alive", () => {
     expect(alive({ asks: "Which address?" })).toEqual({ reason: "asks", question: "Which address?" });
   });
 
+  it("one that works in passes goes on between them", () => {
+    const between = { reason: "working", between: true };
+    expect(alive({ passes: true })).toEqual(between);
+    // A schedule wakes it once a week.
+    expect(alive({ passes: true, last_active_at: ago(24 * 6) })).toEqual(between);
+    expect(alive({ passes: true, status: "running" })).toEqual({ reason: "working" });
+    expect(alive({ passes: true, asks: "Which address?" })).toMatchObject({ reason: "asks" });
+  });
+
+  it("one that never became work is shown apart", () => {
+    const fell = { status: "error", stopped: "error" } as const;
+    expect(alive({ ...fell, barely: "others" })).toEqual({ reason: "stopped", barely: true });
+    expect(alive({ ...fell, barely: "theirs" })).toEqual({ reason: "stopped", barely: true });
+    expect(alive({ asks: "What shall I do?", barely: "theirs" })).toMatchObject({ barely: true });
+    // A schedule's chat asks the person.
+    expect(alive({ asks: "Send it?", barely: "others" })).not.toHaveProperty("barely");
+    expect(alive({ barely: "others", pending_approval_count: 1 })).toEqual({ reason: "allow" });
+  });
+
   it("finished and forgotten chats are left alone", () => {
     expect(alive({})).toBeNull();
+    // Its first step never began, or went down with its agent.
+    expect(alive({ status: "running", last_active_at: ago(200) })).toBeNull();
     expect(alive({ stopped: "error", last_active_at: ago(24 * 4) })).toBeNull();
     expect(alive({ asks: "Which address?", last_active_at: ago(24 * 4) })).toBeNull();
     expect(alive({ pending_approval_count: 1, last_active_at: ago(24 * 20) })).toBeNull();
@@ -400,6 +421,20 @@ describe("which bot takes them", () => {
     const main = result.bots.at(-1)!;
     expect(main).toMatchObject({ isMain: true, projects: expect.arrayContaining(["p11"]) });
     expect(main.chats.length).toBeGreaterThan(0);
+  });
+
+  it("chats that never became work make no bot: the main one has them, last and unticked", () => {
+    const fell = { status: "error", stopped: "error", barely: "others" } as const;
+    const result = plan([
+      reading([
+        thread({ thread_id: "try", ...fell, project_name: "old", workspace_root: "/w/old" }),
+        thread({ thread_id: "work", status: "running", project_name: "shop" }),
+      ]),
+    ]);
+    expect(shape(result)).toEqual([
+      { name: "Shop", chats: ["work"] },
+      { name: "Uno", chats: ["try"] },
+    ]);
   });
 
   it("nothing found: the main bot alone", () => {

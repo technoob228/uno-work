@@ -59,7 +59,7 @@ function world(over: Partial<HandOverDeps> = {}) {
     ...over,
   };
   const go = (bots: readonly GivingBot[], hello?: HandOverInput["hello"]) =>
-    handOver({ ...PRESS, bots, later: [], hello, deps });
+    handOver({ ...PRESS, bots, hello, deps });
   return { said, createTask, steerTask, setHandler, deps, go };
 }
 
@@ -133,7 +133,7 @@ describe("handing chats over", () => {
     ]);
   });
 
-  it("a computer that fell silent: its chats join later, the others are not held up", async () => {
+  it("a computer that fell silent: its chats wait for it, the others are not held up", async () => {
     const { said, steerTask, setHandler, deps, go } = world({
       online: (environmentId) => environmentId !== "env-off",
     });
@@ -210,7 +210,7 @@ describe("handing chats over", () => {
     const told: string[] = [];
     const bots = [bot("shop", [chat("bad")]), bot("uno", [chat("a"), chat("bad")], true)];
     await expect(
-      handOver({ ...PRESS, bots, later: ["Office"], deps, onTold: (botId) => told.push(botId) }),
+      handOver({ ...PRESS, bots, deps, onTold: (botId) => told.push(botId) }),
     ).rejects.toThrow("HTTP 422");
     expect(said.map((one) => one.botId)).toEqual(["uno"]);
     // The shop's bot had nothing to say yet.
@@ -220,7 +220,7 @@ describe("handing chats over", () => {
   it("chats that join later: only the bots that get them speak", async () => {
     const { said, deps } = world();
     const bots = [bot("shop", [chat("a")]), bot("uno", [], true)];
-    await handOver({ id: "press-2", bots, later: ["Office"], lang: "ru", quiet: true, deps });
+    await handOver({ id: "press-2", bots, lang: "ru", quiet: true, deps });
     expect(said.map((one) => one.botId)).toEqual(["shop"]);
   });
 

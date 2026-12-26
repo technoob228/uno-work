@@ -54,7 +54,6 @@ export async function handToBot(input: HandToBotInput): Promise<LiveChat> {
   const { given } = await handOver({
     id: `hand-${chat.threadId}-${input.now}`,
     bots: [{ botId: bot.id, name: bot.name, isMain: false, chats: [chat] }],
-    later: [],
     lang: /[а-яё]/i.test(`${words} ${chat.title} ${chat.goal ?? ""}`) ? "ru" : "en",
     quiet: true,
     deps,

@@ -4,7 +4,7 @@
  * chat from different places, so each says its facts and the rule is here.
  *
  * Alive: work goes on, it waits for the person, or it broke off in the last
- * days. Pure, tested in pickupPlan.test.ts and pickupOffer.test.ts.
+ * days. One that works in passes goes on between them too. Pure, tested in pickupPlan.test.ts and pickupOffer.test.ts.
  *
  * @module uno2/onboarding/pickup/chatLife
  */
@@ -31,6 +31,10 @@ export interface ChatFacts {
   readonly working: boolean;
   /** Its turn is over, but what it started still runs. */
   readonly behind?: boolean | undefined;
+  /** Comes back to its work every few hours, or a schedule writes there: its computer says so. */
+  readonly passes?: boolean | undefined;
+  /** A step or two and no more: begun by the person and left for a day, or by somebody else. */
+  readonly barely?: "theirs" | "others" | undefined;
   /** Waits for the person to approve a plan: only they can, in the chat. */
   readonly plan: boolean;
   readonly ageMs: number;
@@ -39,22 +43,31 @@ export interface ChatFacts {
 }
 
 export type ChatLife =
-  | { readonly reason: Exclude<LiveReason, "asks" | "stopped"> }
-  | { readonly reason: "stopped"; readonly stopped: NonNullable<ChatStandstill["stopped"]> }
-  | { readonly reason: "asks"; readonly question: string };
+  /** `between`: no step runs now, it works in passes. */
+  | { readonly reason: Exclude<LiveReason, "asks" | "stopped">; readonly between?: true }
+  /** `barely`: it never became work, so it is shown apart, and only the person's own tick hands it over. */
+  | {
+      readonly reason: "stopped";
+      readonly stopped: NonNullable<ChatStandstill["stopped"]>;
+      readonly barely?: true;
+    }
+  | { readonly reason: "asks"; readonly question: string; readonly barely?: true };
 
 /** Null: finished, or not to be touched. "plan": waits for the person's Implement. */
 export function chatLife(chat: ChatFacts): ChatLife | "plan" | null {
   if (chat.taken) return null;
   const within = (days: number) => chat.ageMs <= days * DAY_MS;
   if (chat.waits) return within(WAITING_DAYS) ? { reason: chat.waits } : null;
-  if (chat.working) return { reason: "working" };
+  // Nothing is heard of a step for days: it went down with its agent, or never began.
+  if (chat.working && within(STANDSTILL_DAYS)) return { reason: "working" };
   if (chat.plan) return within(WAITING_DAYS) ? "plan" : null;
-  if (!within(STANDSTILL_DAYS)) return null;
+  const between = chat.passes ? ({ reason: "working", between: true } as const) : null;
+  if (!within(STANDSTILL_DAYS)) return between;
   const { stopped, asks, offer } = chat.standstill();
-  if (stopped) return { reason: "stopped", stopped };
+  if (stopped) return { reason: "stopped", stopped, ...(chat.barely ? { barely: true } : {}) };
   // A server it left running is no work any more the day after.
   if (!asks && chat.behind && within(OFFER_DAYS)) return { reason: "working" };
-  if (!asks || (offer === true && !within(OFFER_DAYS))) return null;
-  return { reason: "asks", question: asks };
+  if (!asks || (offer === true && !within(OFFER_DAYS))) return between;
+  // "Hi", and it asked what to do. What a schedule's chat asks is meant for the person.
+  return { reason: "asks", question: asks, ...(chat.barely === "theirs" ? { barely: true } : {}) };
 }

@@ -27,12 +27,18 @@ export const setPickupFinishing = (is: boolean): void => {
 /** A computer that stays away longer has other chats by then: the person starts anew. */
 const KEEP_MS = 7 * 86_400_000;
 
-/** A computer whose chats join when it is back. */
+/** A computer that is waited for after the press. */
 export interface LaterComputer {
   /** `ConnectedComputer.id`; a cloud one that slept is known again by its number. */
   readonly id: string;
   readonly boxId?: number | undefined;
   readonly name: string;
+  /**
+   * It fell silent during the press: these chats of it (`LiveChat.key`) were
+   * pressed and join when it is back. Without them it was away already, nobody
+   * has seen its chats, and the person is asked first.
+   */
+  readonly pressed?: readonly string[] | undefined;
 }
 
 export const isLaterComputer = (
@@ -69,8 +75,10 @@ export interface PickupJob {
   readonly lang: "ru" | "en";
   /** False: closed before every chat found then had its bot. */
   readonly handed: boolean;
-  /** Computers that didn't answer: their chats join when they are back. */
+  /** Computers that are waited for. */
   readonly later: readonly LaterComputer[];
+  /** "Later" to a computer that is back: not asked about again before this (ms). */
+  readonly after?: number | undefined;
   /** Bots that have chats and haven't spoken of them yet. */
   readonly untold?: Readonly<Record<string, readonly GivenChat[]>> | undefined;
   /** The main bot was made by this press and hasn't said its first words. */
@@ -166,10 +174,12 @@ export function parsePickupJob(text: string | null, now: number = Date.now()): P
                 id: one["id"],
                 name: one["name"],
                 ...(typeof one["boxId"] === "number" ? { boxId: one["boxId"] } : {}),
+                ...(Array.isArray(one["pressed"]) ? { pressed: strings(one["pressed"]) } : {}),
               },
             ]
           : [],
       ),
+      ...(typeof raw["after"] === "number" ? { after: raw["after"] } : {}),
       ...(isRecord(raw["untold"]) ? { untold: untoldOf(raw["untold"]) } : {}),
       ...(raw["hello"] === true ? { hello: true } : {}),
       ...(raw["summed"] === true ? { summed: true } : {}),

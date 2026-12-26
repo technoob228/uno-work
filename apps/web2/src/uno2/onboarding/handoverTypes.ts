@@ -106,6 +106,10 @@ export interface HandoverInventoryThread {
   readonly branch?: string | undefined;
   /** Its turn is over, but commands or agents it left behind still run. */
   readonly works_behind?: boolean | undefined;
+  /** It works in passes or by a schedule: between two steps it is not finished. */
+  readonly passes?: boolean | undefined;
+  /** A step or two and no more: begun by the person and left for a day, or by somebody else. */
+  readonly barely?: "theirs" | "others" | undefined;
   /** Why it stands still, when it does (`@t3tools/shared/chatStandstill`). */
   readonly stopped?: "limit" | "error" | "unanswered" | undefined;
   /** What it asks the person: its last question, or its card nobody answered. */

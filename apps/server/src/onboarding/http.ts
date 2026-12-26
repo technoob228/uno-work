@@ -7,6 +7,7 @@
  *   Returns: `OnboardingScanManifestV1` (strictly metadata-only + `scan_audit`, <= 64 KB).
  *
  * - `POST /api/manager/onboarding/inventory`
+ * - `GET /api/manager/onboarding/rhythm`
  *   Body: `{ include_uno_chats?: boolean, include_cli_history?: boolean, read_cli_history?: boolean, idle_days?: number, max_deep_chats?: number }`
  *   Returns: `HandoverInventoryResponse` (strictly read-only, secret-redacted, <= 2 KB excerpt per deep thread).
  *
@@ -31,7 +32,10 @@ import { Data, Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-import { AutomationsService } from "../automations/AutomationsService.ts";
+import {
+  AutomationsService,
+  type AutomationsServiceShape,
+} from "../automations/AutomationsService.ts";
 import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
@@ -48,6 +52,7 @@ import {
   readCarriedMemory,
   rememberedFile,
 } from "./assistantCarry.ts";
+import { readChatRhythms } from "./chatRhythm.ts";
 import {
   collectHandoverInventory,
   resolveBooleanField,
@@ -65,6 +70,7 @@ import { runSetupScan, SETUP_SCAN_PATH, type SetupScanV1 } from "./setupScanner.
 
 export const ONBOARDING_SCAN_PATH = "/api/manager/onboarding/scan";
 export const ONBOARDING_INVENTORY_PATH = "/api/manager/onboarding/inventory";
+export const ONBOARDING_RHYTHM_PATH = "/api/manager/onboarding/rhythm";
 const SCAN_HTTP_TIMEOUT_MS = 25_000;
 export const INVENTORY_HTTP_TIMEOUT_MS = 22_000;
 export const ONBOARDING_SETUP_SCAN_PATH = SETUP_SCAN_PATH;
@@ -312,6 +318,33 @@ export function runHandoverInventoryWithTimeout<R>(
   );
 }
 
+const listedAutomations = (service: Pick<AutomationsServiceShape, "list">) =>
+  service.list.pipe(
+    Effect.timeoutOption(AUTOMATIONS_LIST_TIMEOUT_MS),
+    Effect.map((listResult) =>
+      Option.isSome(listResult) && listResult.value.available ? listResult.value.automations : [],
+    ),
+    Effect.catchCause(() => Effect.succeed([])),
+  );
+
+/** For the line in the sidebar that offers the entry: what the list of chats there doesn't say. */
+export const onboardingRhythmRouteLayer = HttpRouter.add(
+  "GET",
+  ONBOARDING_RHYTHM_PATH,
+  Effect.gen(function* () {
+    yield* authenticateOwnerSession;
+    const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
+    if (Option.isNone(sqlOption)) return json({ code: "RHYTHM_UNAVAILABLE" }, 503);
+    const rhythms = yield* readChatRhythms(
+      yield* listedAutomations(yield* AutomationsService),
+      Date.now(),
+    ).pipe(Effect.provideService(SqlClient.SqlClient, sqlOption.value));
+    const those = (is: "passes" | "barely") =>
+      [...rhythms].flatMap(([threadId, rhythm]) => (rhythm[is] ? [threadId] : []));
+    return json({ passes: those("passes"), barely: those("barely") });
+  }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
+);
+
 export const onboardingInventoryRouteLayer = HttpRouter.add(
   "POST",
   ONBOARDING_INVENTORY_PATH,
@@ -344,16 +377,7 @@ export const onboardingInventoryRouteLayer = HttpRouter.add(
         computerName: descriptor.label || os.hostname() || "This computer",
         boxId: settings?.uno?.boxId ?? null,
         stateDir: config.stateDir,
-        listAutomations: () =>
-          automationsService.list.pipe(
-            Effect.timeoutOption(AUTOMATIONS_LIST_TIMEOUT_MS),
-            Effect.map((listResult) =>
-              Option.isSome(listResult) && listResult.value.available
-                ? listResult.value.automations
-                : [],
-            ),
-            Effect.catchCause(() => Effect.succeed([])),
-          ),
+        listAutomations: () => listedAutomations(automationsService),
       }).pipe(Effect.provideService(SqlClient.SqlClient, sqlOption.value)),
     );
 
@@ -454,4 +478,5 @@ export const onboardingRouteLayers = [
   onboardingScanRouteLayer,
   onboardingSetupScanRouteLayer,
   onboardingInventoryRouteLayer,
+  onboardingRhythmRouteLayer,
 ] as const;

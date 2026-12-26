@@ -141,7 +141,7 @@ function makeFixture(options?: {
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly personalDefault?: Effect.Effect<ModelSelection | null>;
   readonly defaultModelSelection?: ModelSelection | null;
-  readonly handed?: Pick<AgentThreadsDeps, "handedElsewhere" | "toRemoteHandler" | "ledUntilNow">;
+  readonly handed?: Pick<AgentThreadsDeps, "handedElsewhere" | "toRemoteHandler">;
   readonly outcomes?: Pick<AgentThreadsDeps, "outcomesComeBack" | "noteRead" | "carryLetters">;
 }): Fixture {
   const dispatched: Fixture["dispatched"] = [];
@@ -1978,30 +1978,6 @@ describe("agent threads bridge: Hand to… across computers (T63-C)", () => {
         },
       ]);
       assert.strictEqual(dispatched.length, 0);
-    }),
-  );
-
-  it.effect("the leader before a bot, still at work, writes into that chat no more", () =>
-    Effect.gen(function* () {
-      const bot = { threadId: "bot:shop" as ThreadId, kind: "bot" as const, botId: "shop" };
-      const { handlers, dispatched } = makeFixture({
-        threads: [
-          threadShell(CALLER),
-          threadShell(CHILD, { handler: { ...bot, handedAt: T0 } }),
-          threadShell(FOREIGN, { handler: { ...bot, handedAt: T0 } }),
-        ],
-        handed: {
-          ledUntilNow: ({ threadId, leaderThreadId }) =>
-            Effect.succeed(threadId === CHILD && leaderThreadId === CALLER),
-        },
-      });
-      const send = (threadId: string) =>
-        handlers.sendMessage(scoped(), { threadId, body: { text: "Go on" } });
-      const refused = yield* send(CHILD);
-      assert.deepStrictEqual([refused.status, body(refused).error], [409, "handed_elsewhere"]);
-      assert.strictEqual(dispatched.length, 0);
-      // Chats it never led are open to it, as ever.
-      assert.strictEqual((yield* send(FOREIGN)).status, 200);
     }),
   );
 

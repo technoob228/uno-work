@@ -54,6 +54,7 @@ import {
   readRegularFileLimited,
   type GitDirInfo,
 } from "./handoverInventoryFs.ts";
+import { readChatRhythms } from "./chatRhythm.ts";
 import { createSecretRedactor, sanitizeGitRemote, type SecretRedactor } from "./secretRedactor.ts";
 
 export {
@@ -155,6 +156,10 @@ export interface HandoverInventoryThread {
   readonly branch?: string;
   /** Its turn is over, but commands or agents it left behind still run. */
   readonly works_behind?: boolean;
+  /** It works in passes or by a schedule: between two steps it is not finished (chatRhythm.ts). */
+  readonly passes?: boolean;
+  /** A step or two and no more: begun by the person and left for a day, or by somebody else. */
+  readonly barely?: "theirs" | "others";
   /** Why it stands still, when it does (`@t3tools/shared/chatStandstill`), read from the whole of its last answer and its waiting card. */
   readonly stopped?: "limit" | "error" | "unanswered";
   readonly asks?: string;
@@ -1110,8 +1115,14 @@ export const collectHandoverInventory = (
     let skippedAgentsClosed = 0;
     let skippedOldOrEmpty = 0;
     const threads: Array<HandoverInventoryThread> = [];
+    const rawAutomations = options.listAutomations
+      ? yield* options
+          .listAutomations()
+          .pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<Automation>)))
+      : ([] as ReadonlyArray<Automation>);
 
     if (normalized.includeUnoChats) {
+      const rhythms = yield* readChatRhythms(rawAutomations, nowMs);
       const [
         threadRows,
         sessionRows,
@@ -1566,6 +1577,7 @@ export const collectHandoverInventory = (
           ...(worksBehind(row, candidate.status, sessionByThread.get(row.threadId))
             ? { works_behind: true }
             : {}),
+          ...rhythms.get(row.threadId),
           ...(standstill.stopped !== undefined ? { stopped: standstill.stopped } : {}),
           ...(asks !== undefined ? { asks } : {}),
           ...(standstill.offer === true && card === undefined ? { offer: true } : {}),
@@ -1600,13 +1612,7 @@ export const collectHandoverInventory = (
       }),
     );
 
-    // 4. Read active automations (read-only, redacted <= 512 bytes)
-    const rawAutomations = options.listAutomations
-      ? yield* options
-          .listAutomations()
-          .pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<Automation>)))
-      : ([] as ReadonlyArray<Automation>);
-
+    // 4. The active automations (redacted <= 512 bytes)
     const automations: Array<HandoverInventoryAutomation> = [];
     for (const automation of rawAutomations) {
       if (!automation.enabled) continue;

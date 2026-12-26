@@ -1,7 +1,7 @@
 /**
- * The projects of a computer that was asleep at the press. Its chats joined by
- * themselves, as it was said; its projects nobody has seen in the list, so they
- * stay there until the person has looked at them and pressed again.
+ * The projects of a computer that was asleep at the press. Nobody has seen them
+ * in the list, so they stay there until the person has looked at them and pressed
+ * again. Its chats are asked about before that (PickupResume, BackChats).
  *
  * It is kept in this browser until answered, for the account that pressed.
  *

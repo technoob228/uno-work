@@ -69,10 +69,16 @@ export interface LiveChat {
   readonly question?: string | undefined;
   /** Stopped, and its computer has nothing to report about it: the bot has to send it on. */
   readonly dropped?: true | undefined;
+  /** Works in passes, and no step runs now. */
+  readonly between?: true | undefined;
+  /** A step or two, and it never went on: stays with the person unless they tick it. */
+  readonly barely?: true | undefined;
   /** What it was asked to do, for the bot. */
   readonly goal?: string | undefined;
   /** Open chats it started, on any computer: it goes on leading them itself. */
   readonly started?: readonly StartedChat[] | undefined;
+  /** The chat that started it, on a computer that wasn't read: those of one are shown together. */
+  readonly startedBy?: { readonly threadId: string; readonly computerName: string } | undefined;
   /** Where the work is, for the bot. */
   readonly state?: ChatState | undefined;
   readonly createdAt: string;
@@ -129,7 +135,7 @@ const ageMs = (iso: string, now: number): number => {
   return Number.isFinite(at) ? now - at : Number.POSITIVE_INFINITY;
 };
 
-export type Alive = Pick<LiveChat, "reason" | "question" | "dropped">;
+export type Alive = Pick<LiveChat, "reason" | "question" | "dropped" | "barely" | "between">;
 
 /**
  * Null: finished, or somebody already looks after it. "plan": waits for the
@@ -164,17 +170,23 @@ export function aliveAs(
           : null,
     working: thread.status === "running",
     behind: thread.works_behind === true,
+    passes: thread.passes === true,
+    barely: thread.barely,
     plan: thread.has_actionable_plan,
     ageMs: ageMs(thread.last_active_at, now),
     standstill: said,
   });
   if (life === null || life === "plan") return life;
   if (life.reason === "asks") return life;
-  if (life.reason !== "stopped") return { reason: life.reason };
+  if (life.reason !== "stopped") return life;
   // A failure is reported to the bot by the computer itself, and by an older one unless
   // the agent took it for an answer.
   const reported = life.stopped !== "unanswered" && (tellsStandstill || thread.status === "error");
-  return { reason: "stopped", ...(reported ? {} : { dropped: true }) };
+  return {
+    reason: "stopped",
+    ...(reported ? {} : { dropped: true }),
+    ...(life.barely ? { barely: true } : {}),
+  };
 }
 
 function stateOf(thread: HandoverInventoryThread): ChatState {
@@ -233,7 +245,7 @@ function liveChat(
   reading: PickupReading,
   nameOf: ReturnType<typeof folderNames>,
   thread: HandoverInventoryThread,
-  { alive, started }: Exclude<ChatPlace, "plan">,
+  { alive, started, startedBy }: Exclude<ChatPlace, "plan">,
 ): { readonly chat: LiveChat; readonly folder: Folder | null } {
   const { computer, inventory } = reading;
   const boxId = inventory.computer.box_id ?? computer.boxId;
@@ -258,6 +270,7 @@ function liveChat(
       projectTitle: folder ? thread.project_name?.trim() || folder.title : null,
       ...alive,
       ...(started.length > 0 ? { started } : {}),
+      ...(startedBy ? { startedBy } : {}),
       state: stateOf(thread),
       ...(goal ? { goal } : {}),
       createdAt: thread.created_at,
@@ -337,10 +350,11 @@ const chatOrder = (a: LiveChat, b: LiveChat): number =>
   a.key.localeCompare(b.key);
 
 const waitingFor = (bot: PickupBot): number => bot.chats.filter(needsPerson).length;
+const workOf = (bot: PickupBot): number => bot.chats.filter((chat) => !chat.barely).length;
 
 const botOrder = (a: PickupBot, b: PickupBot): number =>
   waitingFor(b) - waitingFor(a) ||
-  b.chats.length - a.chats.length ||
+  workOf(b) - workOf(a) ||
   a.name.localeCompare(b.name);
 
 export function planPickup(input: {
@@ -451,6 +465,11 @@ export function planPickup(input: {
   const names = new Set<string>();
   for (const [project, list] of byProject) {
     const bot = botFor(project);
+    // Chats that never became work are no reason for a bot.
+    if (!bot && list.length > 0 && list.every((chat) => chat.barely)) {
+      forMain.chats.push(...list);
+      continue;
+    }
     if (!bot) {
       // Two folders with one title: the second goes by its folder.
       const title = readableName(project.title) || project.key;

@@ -51,6 +51,7 @@ import { projectsPutOff } from "../../projectSync/ProjectSyncWelcome";
 import { AddAISourceDialog } from "../../uno2/AddAISourceDialog";
 import { PickupView } from "./PickupView";
 import { loadPickupResume } from "./UnfinishedPickup";
+import { usePicked } from "./usePicked";
 import { sayWhatWasLeft, usePickupSetup } from "./usePickupSetup";
 
 /** A plan older than this is read once more before the press. */
@@ -85,6 +86,12 @@ const takeTurn = (): Promise<(() => void) | null> =>
 /** Before the bots are asked: reading the chats anew, words left from an earlier press. */
 const PREPARE_MS = 20_000;
 
+/** A chat of a computer that is away: the app has its list from before. */
+const titleOfChat = (threadId: string): string | null =>
+  selectSidebarThreadsAcrossEnvironments(useStore.getState())
+    .find((thread) => thread.id === threadId)
+    ?.title.trim() || null;
+
 const reasonOf = (error: unknown): string => {
   // They have pressed already: the line coming back is enough (`online` below).
   if (globalThis.navigator?.onLine === false) {
@@ -103,7 +110,6 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
   const setup = usePickupSetup({ rerun: props.rerun });
   const unfinished = useMemo(() => readPickupJob(setup.account), [setup.account]);
 
-  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const [keptProjects, setKeptProjects] = useState<ReadonlySet<string>>(new Set());
   const [keysDraft, setKeysDraft] = useState<KeysDraft>(EMPTY_DRAFT);
   const [press, setPress] = useState<Press | null>(inFlight);
@@ -116,6 +122,8 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
 
   // What was on the screen when they pressed stays there until it is done.
   const plan = press?.plan ?? setup.plan;
+  const picked = usePicked(plan);
+  const { kept, set: setPicked } = picked;
   const planAt = useRef(Date.now());
   useEffect(() => {
     planAt.current = Date.now();
@@ -124,9 +132,9 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
   // An earlier press that isn't over: what they took out then is still out.
   useEffect(() => {
     if (!unfinished) return;
-    setKept((was) => new Set([...was, ...unfinished.keptChats]));
+    setPicked(unfinished.keptChats, []);
     setKeptProjects((was) => new Set([...was, ...unfinished.keptProjects]));
-  }, [unfinished]);
+  }, [setPicked, unfinished]);
 
   const open = useRef(true);
   useEffect(() => {
@@ -171,10 +179,10 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
     if (inFlight) void followRef.current(inFlight);
   }, []);
 
-  /** Computers that didn't answer at that press and do now. */
+  /** Computers that were waited for after that press and answer now. */
   const backOf = (job: PickupJob) =>
     setup.reading.readings.flatMap(({ computer }) =>
-      job.later.some((one) => isLaterComputer(one, computer)) ? [computer] : [],
+      job.later.flatMap((one) => (isLaterComputer(one, computer) ? [{ ...one, ...computer }] : [])),
     );
   const backOfRef = useRef(backOf);
   backOfRef.current = backOf;
@@ -228,6 +236,7 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
       const fresh = await within(PREPARE_MS, setup.planNow()).catch(() => null);
       if (!fresh) return stop(reasonOf(null));
       now = asListed(fresh, listed);
+      if (!choice.earlier) choice = { ...choice, chats: picked.keptIn(now) };
     }
     const back = choice.earlier ? backOf(choice.earlier) : [];
     if (choice.earlier) now = asPressed(now, choice.earlier, back);
@@ -237,7 +246,8 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
       ...newPickupJob({
         account: setup.account,
         lang: broken?.lang ?? pickupLanguage(now),
-        later: setup.reading.later,
+        // Those that are back haven't been shown: they are asked about after this.
+        later: [...setup.reading.later, ...back],
         keptChats: stillKept(
           choice.chats,
           new Set(pickedChats(now, new Set()).map((chat) => chat.key)),
@@ -271,10 +281,6 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
     inFlight = one;
     atWork += 1;
     void one.start.done.then(ended, ended);
-    void one.start.done.then(
-      () => setup.offerProjects(back, job.keptProjects),
-      () => undefined,
-    );
     void one.start.over.finally(() => {
       atWork -= 1;
       release();
@@ -312,10 +318,10 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
       pickedChats(setup.plan, new Set(pressed.map((chat) => chat.key))).map((chat) => chat.key),
     );
     const projects = new Set(unfinished.keptProjects);
-    setKept(chats);
+    setPicked(chats, pressed.map((chat) => chat.key));
     setKeptProjects(projects);
     void handRef.current({ chats, projects, earlier: unfinished });
-  }, [setup.plan, unfinished]);
+  }, [setPicked, setup.plan, unfinished]);
 
   // The line is back: they have pressed already, nobody has to press again.
   useEffect(() => {
@@ -393,7 +399,8 @@ export function PickupOnboarding(props: { readonly rerun: boolean }) {
         desktop={isElectron}
         plan={plan}
         kept={kept}
-        onKeepChat={(key, keep) => setKept((was) => toggled(was, key, keep))}
+        onKeepChat={picked.keepChat}
+        titleOf={titleOfChat}
         projects={(plan ? projectsToSync(plan) : []).map((project) => ({
           key: projectKey(project),
           title: project.title,

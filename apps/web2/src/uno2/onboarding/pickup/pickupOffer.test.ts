@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { SidebarThreadSummary } from "../../../types";
 import type { HandoverInventoryThread } from "../handoverTypes";
-import { type OfferAway, offersPickup, putPickupOfferAway, readOfferAway } from "./pickupOffer";
+import {
+  type ChatRhythms,
+  type OfferAway,
+  offersPickup,
+  putPickupOfferAway,
+  readOfferAway,
+} from "./pickupOffer";
 import { aliveAs } from "./pickupPlan";
 
 const NOW = Date.parse("2026-12-24T12:00:00Z");
@@ -42,7 +48,8 @@ const offers = (
   away: OfferAway | null = null,
   now = NOW,
   tellTree: ReadonlySet<string> = new Set(),
-): boolean => offersPickup({ chats, answering: new Set(["env"]), tellTree, away, now });
+  rhythms?: ReadonlyMap<string, ChatRhythms>,
+): boolean => offersPickup({ chats, answering: new Set(["env"]), tellTree, rhythms, away, now });
 
 describe("the line that offers open chats to the bots", () => {
   it("shows while something waits, goes on or has just broken off", () => {
@@ -93,6 +100,21 @@ describe("the line that offers open chats to the bots", () => {
     ]) {
       expect(offers([chat(1, { ...lead, ...left })], null, NOW, tells)).toBe(false);
     }
+  });
+
+  it("what its computer says of a chat over days counts: passes do, a try that fell does not", () => {
+    const tells = new Set(["env"]);
+    const says = (passes: readonly string[], barely: readonly string[] = []) =>
+      new Map([["env", { passes: new Set(passes), barely: new Set(barely) }]]);
+    const line = (more: Partial<SidebarThreadSummary>, rhythms?: ReadonlyMap<string, ChatRhythms>) =>
+      offers([chat(1, more)], null, NOW, tells, rhythms);
+    expect(line({}, says(["c"]))).toBe(true);
+    expect(line({}, says([]))).toBe(false);
+    expect(line({ startedBy: "agent" }, says(["c"]))).toBe(false);
+    expect(line(failed, says([]))).toBe(true);
+    expect(line(failed, says([], ["c"]))).toBe(false);
+    expect(line(failed)).toBe(false);
+    expect(line(asks)).toBe(true);
   });
 
   it("where it stands, the screen has something to hand over", () => {

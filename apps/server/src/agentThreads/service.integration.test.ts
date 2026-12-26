@@ -30,7 +30,9 @@ afterEach(async () => {
   dispose = undefined;
 });
 
-async function createSystem() {
+async function createSystem(
+  handed: Pick<Parameters<typeof makeAgentThreadsHandlers>[0], "ledUntilNow"> = {},
+) {
   const layer = Layer.mergeAll(
     OrchestrationEngineLive.pipe(
       Layer.provide(OrchestrationProjectionSnapshotQueryLive),
@@ -84,6 +86,7 @@ async function createSystem() {
     projections,
     getAgentThreadsScope: Effect.succeed("own-project"),
     getProviders: Effect.succeed([]),
+    ...handed,
   });
   const humanSends = (threadId: ThreadId, text: string) =>
     run(
@@ -122,6 +125,16 @@ async function createSystem() {
         agentsClosedAt,
       }),
     );
+  const humanHandsToBot = (threadId: ThreadId, botId: string) =>
+    run(
+      engine.dispatch({
+        type: "thread.handler.set",
+        commandId: CommandId.make(`cmd-hand-${crypto.randomUUID()}`),
+        threadId,
+        handler: { threadId: ThreadId.make(`bot:${botId}`), kind: "bot", botId, title: "Shop" },
+        createdAt: new Date().toISOString(),
+      }),
+    );
   /** Stands in for a harness that finished its turn: the chat is free. */
   const sessionIdle = (threadId: ThreadId) =>
     run(
@@ -148,6 +161,7 @@ async function createSystem() {
     humanSends,
     humanSetsController,
     humanSetsAgentsClosed,
+    humanHandsToBot,
     sessionIdle,
   };
 }
@@ -155,6 +169,31 @@ async function createSystem() {
 const body = (reply: { readonly body: unknown }) => reply.body as Record<string, any>;
 
 describe("agent threads bridge (real engine)", () => {
+  it("the leader before a bot, still at work, writes into that chat no more", async () => {
+    const led = new Set<string>();
+    const { run, handlers, humanHandsToBot, sessionIdle } = await createSystem({
+      ledUntilNow: ({ threadId, leaderThreadId }) =>
+        Effect.succeed(led.has(threadId) && leaderThreadId === CALLER),
+    });
+    const begin = async () => {
+      const threadId = ThreadId.make(
+        body(await run(handlers.createThread(auth, { text: "Do it" }))).threadId,
+      );
+      await sessionIdle(threadId);
+      await humanHandsToBot(threadId, "shop");
+      return threadId;
+    };
+    const send = async (threadId: ThreadId) => {
+      const reply = await run(handlers.sendMessage(auth, { threadId, body: { text: "Go on" } }));
+      return [reply.status, body(reply).error];
+    };
+    const [taken, told] = [await begin(), await begin()];
+    led.add(taken);
+    expect(await send(taken)).toEqual([409, "handed_elsewhere"]);
+    // Once it has read who leads the chat now, it decides itself, as ever.
+    expect(await send(told)).toEqual([200, undefined]);
+  });
+
   it("spawn → send → human writes → parent waits for a free chat → release", async () => {
     const system = await createSystem();
     const { run, handlers } = system;
