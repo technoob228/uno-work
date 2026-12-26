@@ -93,6 +93,7 @@ import type {
   BotActivePanelContext,
   BotChoiceCard,
   BotChoiceOption,
+  BotLiveReply,
   BotMessage,
   BotProfile,
   BotTask,
@@ -203,6 +204,20 @@ interface LiveReply {
   readonly interim: VoiceInterimUpdate | null;
   /** The finished reply's id: the live slot stays until that message is on screen. */
   readonly replyId: string | null;
+}
+
+/**
+ * Scroll-follow key for the conversation tail: changes whenever a new message
+ * lands OR a polled `live_reply` grows by more words so pinned views scroll down
+ * smoothly without pulling up-scrolled readers.
+ */
+export function streamTailKey(input: {
+  readonly botId: string | null;
+  readonly lastMessage?: Pick<BotMessage, "id" | "seq"> | undefined;
+  readonly unresolvedOptimisticCount: number;
+  readonly polledLiveReply?: Pick<BotLiveReply, "run_id" | "text"> | null | undefined;
+}): string {
+  return `${input.botId ?? ""}:${input.lastMessage?.id ?? ""}:${input.lastMessage?.seq ?? 0}:${input.unresolvedOptimisticCount}:${input.polledLiveReply?.run_id ?? ""}:${input.polledLiveReply?.text.length ?? 0}`;
 }
 
 /**
@@ -589,7 +604,12 @@ export function FluidBotView(props: {
   const polledInterim = streamQuery.data?.live_interim ?? null;
   const polledLiveReply = activePolledLiveReply(streamQuery.data?.live_reply);
   const lastMessage = displayMessages.at(-1);
-  const tailKey = `${botId ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.seq ?? 0}:${unresolvedOptimistic.length}:${polledLiveReply?.run_id ?? ""}`;
+  const tailKey = streamTailKey({
+    botId,
+    lastMessage,
+    unresolvedOptimisticCount: unresolvedOptimistic.length,
+    polledLiveReply,
+  });
 
   useEffect(() => {
     if (!scrollEl) return;

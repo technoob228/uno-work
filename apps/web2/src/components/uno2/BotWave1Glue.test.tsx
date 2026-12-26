@@ -33,7 +33,7 @@ vi.mock("../ui/sidebar", () => ({
 
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
-const { FluidBotView } = await import("./FluidBotView");
+const { FluidBotView, streamTailKey } = await import("./FluidBotView");
 
 const SIDE_STRIPE_RE = /border-l-[2-9]|border-s-[2-9]|border-r-[2-9]|shadow-\[inset/;
 
@@ -347,5 +347,28 @@ describe("Wave 1 UI Glue", () => {
     expect(htmlEmpty).toContain("Привет! Я уже посмотрел твои проекты.");
     expect(htmlEmpty).not.toContain('data-testid="bot-starters"');
     expect(htmlEmpty).not.toMatch(SIDE_STRIPE_RE);
+
+    // Step 5: auto-scroll tail key updates as polled live_reply.text grows for the same run_id
+    const lastMessage = { id: "m_user", seq: 1 };
+    const kIdle = streamTailKey({
+      botId: "scout",
+      lastMessage,
+      unresolvedOptimisticCount: 0,
+      polledLiveReply: null,
+    });
+    const kChunk1 = streamTailKey({
+      botId: "scout",
+      lastMessage,
+      unresolvedOptimisticCount: 0,
+      polledLiveReply: { run_id: "live_wake_1", text: "Проверил логи" },
+    });
+    const kChunk2 = streamTailKey({
+      botId: "scout",
+      lastMessage,
+      unresolvedOptimisticCount: 0,
+      polledLiveReply: { run_id: "live_wake_1", text: "Проверил логи: все 3 сервиса отвечают стабильно." },
+    });
+    expect(kChunk1).not.toBe(kIdle);
+    expect(kChunk2).not.toBe(kChunk1);
   });
 });
