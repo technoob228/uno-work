@@ -22,6 +22,7 @@ import { ServerConfig } from "../config.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { newChatRuntimeMode } from "../orchestration/projectThreadModes.ts";
 import { ProviderRegistry } from "../provider/Services/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { REMOTE_CHATS_PATH } from "./RemoteComputers.ts";
@@ -58,6 +59,7 @@ export const makeHost = Effect.gen(function* () {
     engine,
     projections,
     getProviders: providers.getProviders,
+    newChatRuntimeMode: (projectId) => newChatRuntimeMode(settings.getSettings, projectId),
     getHarnessUnoCredits: settings.getSettings.pipe(
       Effect.map((value) => value.harnessUnoCredits),
       Effect.orElseSucceed(() => ({})),

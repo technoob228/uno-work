@@ -9,7 +9,13 @@
  * (`approval-required`), NOT the app-wide `DEFAULT_RUNTIME_MODE`
  * (`full-access`): nothing automated may widen its own permissions.
  */
-import type { ProjectId, ProviderInteractionMode, RuntimeMode, ThreadId } from "@t3tools/contracts";
+import type {
+  ProjectId,
+  ProviderInteractionMode,
+  RuntimeMode,
+  ServerSettings,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Effect, Option } from "effect";
 
 import type { ProjectionSnapshotQueryShape } from "./Services/ProjectionSnapshotQuery.ts";
@@ -52,6 +58,32 @@ export function inheritProjectThreadModes(
       interactionMode: shell.value.interactionMode,
     };
   });
+}
+
+/**
+ * The access the person set for new chats of a project: the project's own
+ * setting, else the computer's (Settings → AI → New chats). A chat an agent
+ * starts takes it, still capped by the chat that asked. Taking the mode of
+ * the project's first chat made a full-access chat's helper ask for every
+ * command in a project with no chats, and then every later chat there too
+ * (Misha 28.12). Unreadable settings: null, the caller keeps to the narrow rule.
+ */
+export function newChatRuntimeMode<E, R>(
+  getSettings: Effect.Effect<
+    Pick<ServerSettings, "defaultRuntimeMode" | "projectSettingsOverrides">,
+    E,
+    R
+  >,
+  projectId: ProjectId,
+): Effect.Effect<RuntimeMode | null, never, R> {
+  return getSettings.pipe(
+    Effect.map(
+      (settings): RuntimeMode | null =>
+        settings.projectSettingsOverrides[projectId]?.defaultRuntimeMode ??
+        settings.defaultRuntimeMode,
+    ),
+    Effect.orElseSucceed(() => null),
+  );
 }
 
 /**

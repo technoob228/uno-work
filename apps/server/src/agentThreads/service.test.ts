@@ -137,6 +137,7 @@ function makeFixture(options?: {
   readonly callerAssistant?: (caller: OrchestrationThreadShell) => AssistantAccessView | null;
   /** Thread every project inherits its modes from (default: none). */
   readonly inheritModesFrom?: ThreadId;
+  readonly newChatMode?: "full-access" | "auto-accept-edits" | "approval-required";
   readonly remote?: AgentThreadsRemoteDeps;
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly personalDefault?: Effect.Effect<ModelSelection | null>;
@@ -224,6 +225,9 @@ function makeFixture(options?: {
           }
         : {}),
     getProviders: Effect.succeed(options?.providers ?? providers),
+    ...(options?.newChatMode
+      ? { newChatRuntimeMode: () => Effect.succeed(options.newChatMode!) }
+      : {}),
     ...(options?.personalDefault ? { personalDefault: options.personalDefault } : {}),
     ...(options?.defaultModelSelection !== undefined
       ? { getDefaultModelSelection: Effect.succeed(options.defaultModelSelection) }
@@ -1414,6 +1418,31 @@ describe("agent threads bridge: no permission escalation", () => {
       >;
       assert.strictEqual(create.runtimeMode, "approval-required");
       assert.strictEqual(turn.runtimeMode, "approval-required");
+    }),
+  );
+
+  it.effect("another project's new chat takes the person's access for new chats", () =>
+    Effect.gen(function* () {
+      for (const caller of ["full-access", "auto-accept-edits"] as const) {
+        const { handlers, dispatched } = makeFixture({
+          scope: "any-project",
+          newChatMode: "full-access",
+          inheritModesFrom: "thread-asks" as ThreadId,
+          threads: [
+            threadShell(CALLER, { runtimeMode: caller }),
+            threadShell("thread-asks" as ThreadId, {
+              projectId: OTHER_PROJECT,
+              runtimeMode: "approval-required",
+            }),
+          ],
+        });
+        yield* handlers.createThread(scoped(), { text: "hi", projectId: OTHER_PROJECT });
+        const create = dispatched[0]?.command as Extract<
+          OrchestrationCommand,
+          { type: "thread.create" }
+        >;
+        assert.strictEqual(create.runtimeMode, caller);
+      }
     }),
   );
 

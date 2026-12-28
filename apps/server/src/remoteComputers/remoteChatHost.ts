@@ -42,6 +42,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationThreadShell,
   ProjectId,
+  type RuntimeMode,
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -107,6 +108,8 @@ export interface RemoteChatHostDeps {
     | "getFirstActiveThreadIdByProjectId"
   >;
   readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
+  /** The access the person set for new chats of a project; null: unreadable. */
+  readonly newChatRuntimeMode?: (projectId: ProjectId) => Effect.Effect<RuntimeMode | null>;
   /** Settings `harnessUnoCredits`: harnesses allowed to run on Uno credits here. */
   readonly getHarnessUnoCredits?: Effect.Effect<Readonly<Record<string, boolean>>>;
   readonly incoming: {
@@ -383,9 +386,14 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
       const modelSelection = yield* resolveModel(input, project);
       if (isReply(modelSelection)) return modelSelection;
       const inherited = yield* inheritProjectThreadModes(deps.projections, project.id);
-      // Never wider than the assistant that asked, nor than the project's chats.
+      // The person's own setting for new chats here; an assistant's project
+      // keeps the mode of its chats (its preset). Never wider than the chat that asked.
+      const own =
+        deps.newChatRuntimeMode === undefined || isAssistantProjectId(project.id)
+          ? null
+          : yield* deps.newChatRuntimeMode(project.id);
       const runtimeMode = capRuntimeMode(
-        inherited.runtimeMode,
+        own ?? inherited.runtimeMode,
         input.runtimeMode ?? "approval-required",
       );
       const title = (input.title?.trim() || defaultTitleFromText(text)).slice(0, MAX_TITLE_CHARS);
