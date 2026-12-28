@@ -75,8 +75,19 @@ vi.mock("../../devMode", () => ({
   useDevMode: () => devModeState.enabled,
 }));
 
+const deployApprovalsState = vi.hoisted(() => ({
+  gate: null as { approver: boolean; frozen: boolean } | null,
+  busy: {} as Readonly<Record<string, true>>,
+}));
 vi.mock("../../deployApprovals/deployApprovalsStore", () => ({
   useDeployLiveCount: () => 0,
+  useDeployApprovalsStore: (
+    selector: (state: {
+      gate: { approver: boolean; frozen: boolean } | null;
+      busy: Readonly<Record<string, true>>;
+    }) => unknown,
+  ) => selector(deployApprovalsState),
+  freezeDeploys: vi.fn(),
 }));
 
 vi.mock("../../chatRequests/chatRequestsStore", () => ({
@@ -195,12 +206,16 @@ function renderSidebar(
 
 beforeEach(() => {
   devModeState.enabled = false;
+  deployApprovalsState.gate = null;
+  deployApprovalsState.busy = {};
   Object.assign(useWorkspaceUiStore.getInitialState(), INITIAL_STATE);
   resetWorkspaceUiStoreForTests();
 });
 
 afterEach(() => {
   devModeState.enabled = false;
+  deployApprovalsState.gate = null;
+  deployApprovalsState.busy = {};
   Object.assign(useWorkspaceUiStore.getInitialState(), INITIAL_STATE);
   resetWorkspaceUiStoreForTests();
 });
@@ -793,6 +808,8 @@ describe("the sidebar's apps", () => {
     expect(webHtml).toContain('data-testid="uno2-rail-search"');
     expect(webHtml).toContain('data-testid="uno2-rail-files"');
     expect(webHtml).toContain('data-testid="inbox-bell"');
+    expect(webHtml).not.toContain('data-testid="deploy-freeze-rail-trigger"');
+    expect(webHtml).not.toContain('data-testid="deploy-freeze-rail-status"');
     expect(webHtml).toContain('data-testid="uno2-rail-bot-juniper"');
     expect(webHtml).toContain('data-testid="uno2-rail-bot-scout"');
     expect(webHtml).toContain('data-testid="uno2-rail-pin-f1"');
@@ -805,6 +822,16 @@ describe("the sidebar's apps", () => {
 
     const elecHtml = renderRail(true);
     expect(elecHtml).toContain("pt-[60px]");
+
+    deployApprovalsState.gate = { approver: true, frozen: false };
+    const approverHtml = renderRail(false);
+    expect(approverHtml).toContain('data-testid="deploy-freeze-rail-trigger"');
+    expect(approverHtml).not.toMatch(SIDE_STRIPE);
+
+    deployApprovalsState.gate = { approver: true, frozen: true };
+    const frozenHtml = renderRail(false);
+    expect(frozenHtml).toContain('data-testid="deploy-freeze-rail-status"');
+    expect(frozenHtml).not.toMatch(SIDE_STRIPE);
   });
 
   it("has no counter among the places: they are dragged, and it slid from under the pointer", async () => {

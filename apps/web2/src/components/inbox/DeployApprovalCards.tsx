@@ -41,13 +41,14 @@ export const DeployApprovalCards = memo(function DeployApprovalCards(props: {
   readonly liveOnly?: boolean;
   readonly className?: string;
 }) {
+  const enabled = useDeployApprovalsStore((state) => state.enabled);
   const gate = useDeployApprovalsStore((state) => state.gate);
   const busy = useDeployApprovalsStore((state) => state.busy);
   // Re-render every minute: "осталось N мин" and windows running out.
   useMinuteClock();
   const nowMs = Date.now();
   const requests = visibleRequests(gate, nowMs, props.liveOnly ? 0 : 3);
-  if (!gate?.approver || requests.length === 0) return null;
+  if (!enabled || !gate?.approver || requests.length === 0) return null;
   const anyLive = requests.some((q) => deployCardView(q, nowMs, gate).tone !== "done");
 
   return (

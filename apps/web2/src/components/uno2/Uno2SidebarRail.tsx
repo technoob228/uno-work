@@ -52,6 +52,7 @@ import {
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFullscreenFiles } from "../files/filesPanelTab";
 import { InboxBell } from "../inbox/InboxBell";
+import { DeployFreezeControl } from "../inbox/DeployFreezeControl";
 import { SidebarDAccountMenu, useSidebarDComputerName } from "../sidebar/SidebarDParts";
 import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -213,6 +214,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           <SearchIcon />
         </Uno2RailButton>
         <InboxBell variant="rail" />
+        <DeployFreezeControl variant="rail" />
       </div>
 
       <div className="no-drag scrollbar-hide flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-0.5">
