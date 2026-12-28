@@ -57,6 +57,15 @@ export function demoTalks(botId: string): BotTalksResponse {
   const talks = TALKS[botId] ?? [];
   return {
     talks: talks.map(shown),
+    team: {
+      known: talks.length
+        ? [
+            { id: "telegram:1001", name: "Nora", where: "Bakery team" },
+            { id: "telegram:1002", name: "Tom", where: "Bakery team" },
+            { id: "telegram:77", name: "Lena", where: "" },
+          ]
+        : [],
+    },
     refused: talks.flatMap((talk) =>
       talk.lines.flatMap((line, index) => {
         const ask = talk.lines[index - 1];

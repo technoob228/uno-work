@@ -35,15 +35,16 @@ import {
 import { BotConnectionsSection, BotSchedulesSection } from "./BotSettingsSections";
 import { BOT_SETTINGS_TABS, type BotSettingsSectionTab } from "./BotSettingsView";
 import { BotShortcutSlot } from "./BotShortcutSlot";
+import { WhoAsks } from "./team/TeamRules";
 import { SegmentedTabs } from "./unifiedSettingsLayout";
 import { BotMonogram } from "./uno2Layout";
 
-/** Accepted initial tab identifiers (`telegram` aliases to `connections`). */
-export type BotSettingsPart = BotSettingsSectionTab | "telegram";
+/** Accepted initial tab identifiers (`telegram` aliases to `connections`, `team` to its side of `access`). */
+export type BotSettingsPart = BotSettingsSectionTab | "telegram" | "team";
 
 function resolveInitialTab(part: BotSettingsPart | null | undefined): BotSettingsSectionTab {
   if (part === "telegram" || part === "connections") return "connections";
-  if (part === "access") return "access";
+  if (part === "access" || part === "team") return "access";
   if (part === "schedules") return "schedules";
   return "role";
 }
@@ -153,9 +154,11 @@ export function BotSettingsBody(props: {
             Permissions for {bot.name}: choose which projects, connectors, and computers it can work
             with.
           </p>
-          <BotProjectsSection bot={bot} />
-          <BotConnectorsSection bot={bot} />
-          <BotComputersSection bot={bot} onNavigateAway={props.onClose} />
+          <WhoAsks bot={bot} team={props.initialPart === "team"}>
+            <BotProjectsSection bot={bot} />
+            <BotConnectorsSection bot={bot} />
+            <BotComputersSection bot={bot} onNavigateAway={props.onClose} />
+          </WhoAsks>
         </div>
       ) : null}
 
