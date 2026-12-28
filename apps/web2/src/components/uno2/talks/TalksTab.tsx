@@ -194,7 +194,7 @@ function LineNote({ note, botId }: { readonly note: BotTalkLine["note"]; readonl
             void navigate({
               to: "/bots/$botId/settings",
               params: { botId },
-              search: { tab: "access" },
+              search: { tab: "team" },
             })
           }
         >

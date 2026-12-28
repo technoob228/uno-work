@@ -202,6 +202,25 @@ export interface BotRoutingRule {
   readonly source_id?: string;
 }
 
+/** `off` is also what has no rule at all. */
+export type BotTeamRule = "off" | "read" | "ask" | "full";
+
+/** Who else may set work for the bot, and with what of the owner's it does that work. */
+export interface BotTeam {
+  /** `telegram:<number of the account>`; the name is only to show. */
+  readonly people: readonly { readonly id: string; readonly name: string }[];
+  readonly projects: readonly string[];
+  /** By the key of a connector (as in `connectors`) or `computer:<id>`. */
+  readonly rules: Readonly<Record<string, BotTeamRule>>;
+}
+
+export interface BotKnownPerson {
+  readonly id: string;
+  readonly name: string;
+  /** The group they were seen in; empty for a private chat. */
+  readonly where: string;
+}
+
 export interface BotProfile {
   readonly id: string;
   readonly name: string;
@@ -229,6 +248,7 @@ export interface BotProfile {
   /** Connected personal Mac hand IDs known to this bot (never auto-granted by `"*"`). */
   readonly personal_mac_ids?: readonly string[];
   readonly onboarding?: BotOnboardingState;
+  readonly team?: BotTeam;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -858,6 +878,8 @@ export interface BotRefusal {
 export interface BotTalksResponse {
   readonly talks: readonly BotTalk[];
   readonly refused?: readonly BotRefusal[];
+  /** Set where the bot service keeps rules for a team: whoever has written to the bot. */
+  readonly team?: { readonly known: readonly BotKnownPerson[] };
 }
 
 export interface BotTask {
@@ -1153,6 +1175,8 @@ export interface UpdateBotInput {
   readonly duties?: readonly string[];
   readonly default_hand?: string;
   readonly connectors?: readonly string[];
+  /** null takes the team away. */
+  readonly team?: BotTeam | null;
   readonly routing_rules?: readonly BotRoutingRule[];
   readonly workspace_paths?: Readonly<Record<string, string>>;
   /** Replace the Telegram binding (e.g. `{ connected: false }` to disconnect). */

@@ -148,6 +148,8 @@ export function ProjectChips(props: {
   readonly onChange: (next: readonly string[]) => void;
   readonly disabled?: boolean | undefined;
   readonly testIdPrefix: string;
+  /** Only projects by name, out of these when the bot itself has no others. */
+  readonly byNameFrom?: readonly string[] | undefined;
 }) {
   const knowledge = useKnowledgeProjects(true);
   const discovered = knowledge.data?.projects ?? [];
@@ -164,10 +166,12 @@ export function ProjectChips(props: {
   );
   const allSelected = isAllBotProjectsSelected(props.selected);
   const specificSelected = specificBotProjects(props.selected);
+  const own = props.byNameFrom;
   const slugs = botProjectChoices({
     selected: specificSelected,
-    workProjects: workNames,
-    knowledge: discovered.map((project) => project.slug),
+    workProjects: own && !isAllBotProjectsSelected(own) ? own : workNames,
+    knowledge:
+      own && !isAllBotProjectsSelected(own) ? [] : discovered.map((project) => project.slug),
   });
   const [pickerOpen, setPickerOpen] = useState(false);
   const toggle = (slug: string) => props.onChange(toggleBotProject(props.selected, slug));
@@ -180,17 +184,19 @@ export function ProjectChips(props: {
   const hiddenCount = slugs.length - visibleSlugs.length;
   return (
     <div className="flex flex-wrap gap-1.5" data-testid={`${props.testIdPrefix}-chips`}>
-      <Chip
-        on={allSelected}
-        disabled={props.disabled ?? false}
-        onClick={() => {
-          props.onChange(selectAllBotProjects());
-          setPickerOpen(false);
-        }}
-        testId={`${props.testIdPrefix}-all`}
-      >
-        All projects
-      </Chip>
+      {own ? null : (
+        <Chip
+          on={allSelected}
+          disabled={props.disabled ?? false}
+          onClick={() => {
+            props.onChange(selectAllBotProjects());
+            setPickerOpen(false);
+          }}
+          testId={`${props.testIdPrefix}-all`}
+        >
+          All projects
+        </Chip>
+      )}
       {visibleSlugs.map((slug) => {
         const info = discovered.find((project) => project.slug === slug);
         return (
