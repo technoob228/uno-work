@@ -7,7 +7,7 @@ import { ChevronRightIcon, SendIcon } from "lucide-react";
 
 import { useBotReviewPanelStore } from "../../../uno2/botReviewPanelStore";
 import { useBotTasks } from "../../../uno2/useUno2Data";
-import { usePreviewPaneActions } from "../../preview/PreviewPaneContext";
+import { useOptionalPreviewPaneActions } from "../../preview/PreviewPaneContext";
 
 export function OriginLink(props: {
   readonly botId: string;
@@ -18,8 +18,8 @@ export function OriginLink(props: {
 
 function Link({ botId, taskId }: { readonly botId: string; readonly taskId: string }) {
   const origin = useBotTasks(botId).data?.find(({ id }) => id === taskId)?.origin;
-  const { setOpen } = usePreviewPaneActions();
-  if (!origin) return null;
+  const panel = useOptionalPreviewPaneActions();
+  if (!origin || !panel) return null;
   return (
     <button
       type="button"
@@ -28,7 +28,7 @@ function Link({ botId, taskId }: { readonly botId: string; readonly taskId: stri
         useBotReviewPanelStore
           .getState()
           .showTalks({ botId, talkId: origin.talk_id, seq: origin.seq });
-        setOpen(true);
+        panel.setOpen(true);
       }}
       // ui-primitives-ok: a caption that opens the talk
       className="mb-1 inline-flex max-w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
