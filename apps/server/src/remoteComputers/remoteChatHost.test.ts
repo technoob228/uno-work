@@ -68,6 +68,7 @@ function host(options: {
   /** The chat's messages; one answer otherwise. */
   readonly messages?: () => ReadonlyArray<Record<string, unknown>>;
   readonly outcomeOf?: RemoteChatHostDeps["outcomeOf"];
+  readonly newChatRuntimeMode?: RemoteChatHostDeps["newChatRuntimeMode"];
 }) {
   const projects = options.projects ?? [project(SITE), project(UNO)];
   const threads = new Map((options.threads ?? []).map((entry) => [entry.id as string, entry]));
@@ -138,6 +139,7 @@ function host(options: {
       list: Effect.sync(() => [...incoming]),
     },
     ...(options.outcomeOf ? { outcomeOf: options.outcomeOf } : {}),
+    ...(options.newChatRuntimeMode ? { newChatRuntimeMode: options.newChatRuntimeMode } : {}),
     startedChats: Effect.succeed(options.ledger ?? new Map()),
     assistantName: (projectId, title) => Effect.succeed(projectId === UNO ? "Uno" : title),
     home: "/home/uno",
@@ -155,6 +157,33 @@ const startedBy = {
 };
 
 describe("remote chat host", () => {
+  it("takes the person's access for new chats in a project with no chats, capped by the asker", async () => {
+    // 28.12: a full-access chat's helper asked for every command there.
+    const modeFor = async (
+      setting: "full-access" | "approval-required" | null,
+      asked: "full-access" | "auto-accept-edits",
+    ) => {
+      const { remoteHost, dispatched } = host({
+        threads: [thread("elsewhere", { projectId: "other" as ProjectId })],
+        newChatRuntimeMode: () => Effect.succeed(setting),
+      });
+      await Effect.runPromise(
+        remoteHost.create({
+          text: "Run the checks",
+          cwd: "~/projects/project-site",
+          runtimeMode: asked,
+          startedBy,
+        }),
+      );
+      const created = dispatched[0]!.command;
+      return created.type === "thread.create" ? created.runtimeMode : null;
+    };
+    expect(await modeFor("full-access", "full-access")).toBe("full-access");
+    expect(await modeFor("full-access", "auto-accept-edits")).toBe("auto-accept-edits");
+    expect(await modeFor("approval-required", "full-access")).toBe("approval-required");
+    expect(await modeFor(null, "full-access")).toBe("approval-required");
+  });
+
   it("starts the chat in the folder's project, never wider than asked, records who", async () => {
     const { remoteHost, dispatched, incoming } = host({
       threads: [thread("earlier", { updatedAt: "2026-10-27T10:00:00.000Z" })],

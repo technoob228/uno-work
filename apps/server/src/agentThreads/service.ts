@@ -23,6 +23,7 @@
  */
 import {
   CommandId,
+  isAssistantProjectId,
   type ManagerRemoteChatStatus,
   MessageId,
   type ModelSelection,
@@ -172,6 +173,8 @@ export interface AgentThreadsDeps {
     caller: OrchestrationThreadShell,
   ) => Effect.Effect<AssistantAccessView | null>;
   readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
+  /** The access the person set for new chats of a project; null: unreadable. */
+  readonly newChatRuntimeMode?: (projectId: ProjectId) => Effect.Effect<RuntimeMode | null>;
   /** Settings `harnessUnoCredits` (Claude Code on Uno credits allowed here). Absent: {}. */
   readonly getHarnessUnoCredits?: Effect.Effect<Readonly<Record<string, boolean>>>;
   /**
@@ -880,11 +883,20 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
         const inherited = sameProject
           ? { runtimeMode: caller.runtimeMode, interactionMode: caller.interactionMode }
           : yield* inheritProjectThreadModes(deps.projections, project.id);
+        // Another project: the access the person set for new chats there (an
+        // assistant's project keeps the mode of its chats).
+        const own =
+          sameProject || deps.newChatRuntimeMode === undefined || isAssistantProjectId(project.id)
+            ? null
+            : yield* deps.newChatRuntimeMode(project.id);
         // Never spawn a thread with more permissions than the caller has
         // (nor than its assistant's preset allows).
         const modes = {
           ...inherited,
-          runtimeMode: capRuntimeMode(inherited.runtimeMode, effectiveRuntime(caller, assistant)),
+          runtimeMode: capRuntimeMode(
+            own ?? inherited.runtimeMode,
+            effectiveRuntime(caller, assistant),
+          ),
         };
         const threadTitle = title.value ?? defaultTitleFromText(text.value);
         const threadId = ThreadId.make(crypto.randomUUID());
