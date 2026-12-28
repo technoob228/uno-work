@@ -20,6 +20,7 @@ import { type BotFaceState, type BotSpeaker, BotTurnFace } from "./BotLivingFace
 import { BotMessageContent, withContentKeys } from "./BotMessageContent";
 import type { BotRow } from "./botRows.logic";
 import { providerLabel } from "./BotTaskTrace";
+import { OriginLink } from "./talks/OriginLink";
 import { formatTime, type UnsentActions, UserMessageBubble } from "./BotUserMessage";
 import { BotWorkNotes } from "./BotWorkNotes";
 import { PersonalText } from "./PersonalText";
@@ -209,6 +210,9 @@ export function MessageItem(props: {
       data-message-id={message.id}
     >
       {face}
+      {message.cards?.length ? (
+        <OriginLink botId={props.botId} taskId={message.task_ids?.[0]} />
+      ) : null}
       {words || message.private ? (
         <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }} data-thread-find-text>
           {message.private ? (

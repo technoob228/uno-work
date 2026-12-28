@@ -48,6 +48,8 @@ import { PANEL_ATTENTION_HANDLERS } from "../uno2/tasks/panelAttention";
 import { PanelNews } from "../uno2/tasks/PanelNews";
 import { TabComposer } from "../uno2/tasks/TabComposer";
 import { TabTaskLink, TaskResultBar, TaskResultTab } from "../uno2/tasks/TaskResultTab";
+import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
+import { TalksTabButton } from "../uno2/talks/TalksTabButton";
 import { TasksTabButton } from "../uno2/tasks/TasksTabButton";
 import { isTaskResultTab } from "../uno2/tasks/taskTabs";
 import { useTasksTab } from "../uno2/tasks/useTasksTab";
@@ -627,6 +629,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
 
   const paneVisible = !suppressed && open && (files.length > 0 || currentChatThreadId !== null);
   const showTasks = paneVisible && tasksOnTop && !launcherRequested;
+  const talksOpen = useBotReviewPanelStore(
+    (state) => state.talks !== null && state.talks.botId === tasksTab.botId,
+  );
   const showLauncher =
     paneVisible && (launcherRequested || (files.length === 0 && !isBotThread));
   const active = showLauncher ? undefined : files.find((f) => f.id === tasksTab.tab);
@@ -833,11 +838,26 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           </Button>
         ) : null}
         {tasksTab.botId !== null && paneVisible ? (
-          <TasksTabButton
-            botId={tasksTab.botId}
-            active={showTasks}
-            onPress={tasksTab.press}
-          />
+          <>
+            <TasksTabButton
+              botId={tasksTab.botId}
+              active={showTasks && !talksOpen}
+              onPress={() => {
+                if (talksOpen) useBotReviewPanelStore.getState().showTalks(null);
+                if (!talksOpen || !showTasks) tasksTab.press();
+              }}
+            />
+            <TalksTabButton
+              botId={tasksTab.botId}
+              active={showTasks && talksOpen}
+              onPress={() => {
+                if (!showTasks) tasksTab.press();
+                useBotReviewPanelStore
+                  .getState()
+                  .showTalks({ botId: tasksTab.botId!, talkId: null, seq: null });
+              }}
+            />
+          </>
         ) : null}
         <div
           ref={tabStripRef}

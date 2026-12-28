@@ -14,6 +14,7 @@ import {
   inboxItemIdFor,
   isActiveBotTask,
 } from "./fluidBotsApi";
+import { demoTalkPage, demoTalks } from "./botTalksDemo";
 import { DEMO_VOICE_ROUTE, type DemoBotRecord, seedDemoBots } from "./fluidBotsDemoSeed";
 import { synthesizeAccountSharedBoard } from "./sharedBoard.logic";
 import type {
@@ -673,6 +674,14 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const filtered =
         before !== undefined ? rec.messages.filter((msg) => msg.seq < before) : rec.messages;
       return { messages: filtered.slice(-limit), active_tasks: rec.tasks.filter(isActiveBotTask) };
+    },
+    async listTalks(botId) {
+      requireBot(botId);
+      return demoTalks(botId);
+    },
+    async getTalk(botId, talkId, params) {
+      requireBot(botId);
+      return demoTalkPage(botId, talkId, params);
     },
     async sendMessage(botId, input) {
       const rec = requireBot(botId);

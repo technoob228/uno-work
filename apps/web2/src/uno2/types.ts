@@ -800,6 +800,66 @@ export interface TaskUsageSummary {
   readonly cost_usd?: number | null;
 }
 
+/** Somebody else's words a task began with. */
+export interface BotTaskOrigin {
+  readonly talk_id: string;
+  readonly seq: number;
+  readonly who: string;
+  readonly place: "telegram";
+  readonly title: string;
+  readonly text: string;
+  readonly at: string;
+}
+
+/** A talk the bot has with others: a Telegram group, or somebody else in private. */
+export interface BotTalk {
+  readonly id: string;
+  readonly place: "telegram";
+  readonly title: string;
+  readonly people: readonly string[];
+  readonly direct: boolean;
+  /** `who`: null is the bot itself. */
+  readonly last: { readonly who: string | null; readonly text: string; readonly at: string };
+  readonly refused: number;
+}
+
+export interface BotTalkLine {
+  readonly seq: number;
+  readonly who: string | null;
+  /** The owner's own words in a group. */
+  readonly me?: true;
+  readonly text: string;
+  readonly at: string;
+  readonly note?: {
+    readonly kind: "refused" | "asked" | "task";
+    readonly what?: string;
+    readonly task_id?: string;
+  };
+}
+
+export interface BotTalkPage {
+  readonly talk: BotTalk;
+  readonly lines: readonly BotTalkLine[];
+  readonly more: boolean;
+  readonly newer: boolean;
+}
+
+export interface BotRefusal {
+  readonly talk_id: string;
+  readonly title: string;
+  readonly seq: number;
+  readonly ask_seq?: number;
+  readonly who: string | null;
+  readonly text: string;
+  readonly at: string;
+  readonly what: string;
+}
+
+export interface BotTalksResponse {
+  readonly talks: readonly BotTalk[];
+  readonly refused?: readonly BotRefusal[];
+}
+
 export interface BotTask {
   readonly id: string;
   readonly bot_id: string;
@@ -825,6 +885,8 @@ export interface BotTask {
   readonly second_try?: { readonly error: string; readonly at: string };
   /** What the person said was wrong with that attempt. */
   readonly feedback?: string;
+  /** Set when the task began with somebody else's message. */
+  readonly origin?: BotTaskOrigin;
   /** Set while `waiting_user`: what the task asks. */
   readonly waiting_question?: string;
   readonly waiting_options?: readonly BotChoiceOption[];
