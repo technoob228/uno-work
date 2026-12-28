@@ -64,6 +64,7 @@ import { SidebarDNetworkButton } from "./SidebarDNetworkButton";
 import { SidebarPinRow } from "./SidebarPinRow";
 import { isWebApp } from "../../webMode";
 import { BellPanel, InboxBell } from "../inbox/InboxBell";
+import { DeployFreezeControl } from "../inbox/DeployFreezeControl";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarHeader, useSidebar } from "../ui/sidebar";
@@ -323,7 +324,8 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
 }) {
   const computerName = useSidebarDComputerName();
   const openPalette = useCommandPaletteStore((store) => store.setOpen);
-  const { isMobile, setOpen } = useSidebar();
+  const { isMobile, open, openMobile, setOpen } = useSidebar();
+  const headerShown = isMobile ? openMobile !== false : open !== false;
   const row = (
     <>
       <SidebarDAccountMenu computerName={computerName} variant="header" />
@@ -331,6 +333,7 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
         <SidebarDNetworkButton iconOnly={props.compactNetwork === true} />
       )}
       {props.inbox ? <InboxBell variant="header" /> : null}
+      {headerShown ? <DeployFreezeControl variant="header" /> : null}
       <SidebarDHeaderIcon
         label="Search"
         hint={`Search commands, projects and chats · ${searchShortcut()}`}

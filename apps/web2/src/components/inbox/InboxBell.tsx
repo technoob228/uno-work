@@ -24,6 +24,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { DeployApprovalCards } from "./DeployApprovalCards";
+import { DeployFreezeControl } from "./DeployFreezeControl";
 import { useChatRequestsWaitingCount } from "../../chatRequests/chatRequestsStore";
 import { useUnifiedNeedsYou } from "../../uno2/useUnifiedNeedsYou";
 import { useOpenThread, WaitingThreadRows } from "../computer/home/HomeThreads";
@@ -185,6 +186,7 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
           </Tooltip>
         ) : null}
       </header>
+      <DeployFreezeControl variant="panel" />
       <div className="flex gap-1 px-3 pt-2 pb-1.5" role="tablist" aria-label="Filter">
         {BELL_FILTERS.map((chip) => (
           <button

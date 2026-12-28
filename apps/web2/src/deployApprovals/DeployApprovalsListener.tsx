@@ -1,12 +1,12 @@
 /**
- * Keeps the deploy-window requests fresh (deployApprovalsStore.ts) and pops
- * a system notification when a new one starts waiting. Mounted once, next to
- * the Inbox listener; separate from it — these come from the console, not
- * from a computer's daemon. A notification click opens that request's card
- * at once, over whatever is on screen (DeployRequestDialog, T68).
+ * Keeps the ops-gate approver + frozen status fresh (deployApprovalsStore.ts)
+ * so approvers always have the single quiet «Закрыть выкатки» button, while
+ * keeping per-deploy cards, counts, and system notifications strictly behind
+ * the Labs flag `deployApprovals` (off by default).
  */
 import { useEffect } from "react";
 
+import { subscribeAccountIdentity } from "../account/accountIdentity";
 import { DeployRequestDialog } from "../components/inbox/DeployRequestDialog";
 import { useFeatureFlag } from "../hooks/useFeatureFlags";
 
@@ -15,6 +15,7 @@ import {
   focusDeployRequest,
   nextPollDelay,
   refreshDeployApprovals,
+  resetDeployApprovalsGate,
   setDeployApprovalsEnabled,
   useDeployApprovalsStore,
 } from "./deployApprovalsStore";
@@ -22,23 +23,45 @@ import { showSystemNotification } from "../inbox/systemNotifications";
 
 export function DeployApprovalsListener() {
   // Labs → "Deploy windows in the Inbox": off by default (Misha 13.11).
-  const enabled = useFeatureFlag("deployApprovals");
+  // When off: silent check for approver + frozen status only (no cards, no
+  // waiting counts, no system notifications). Non-approvers stop after 1 check.
+  const cardsEnabled = useFeatureFlag("deployApprovals");
   useEffect(() => {
-    setDeployApprovalsEnabled(enabled);
-    if (!enabled) return;
+    setDeployApprovalsEnabled(cardsEnabled);
     let timer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
     let running = false;
 
+    const clearTimer = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    };
+
+    const schedule = () => {
+      clearTimer();
+      if (disposed) return;
+      const state = useDeployApprovalsStore.getState();
+      if (state.stopped) return;
+      const delay = nextPollDelay({
+        visible: document.visibilityState === "visible",
+        nowMs: Date.now(),
+        fastUntil: state.fastUntil,
+        cardsEnabled,
+      });
+      if (delay === null) return;
+      timer = setTimeout(() => void tick(), delay);
+    };
+
     const tick = async () => {
       if (disposed || running) return;
+      if (!cardsEnabled && document.visibilityState !== "visible") return;
       running = true;
       const previous = useDeployApprovalsStore.getState().gate;
       const next = await refreshDeployApprovals().finally(() => {
         running = false;
       });
       if (disposed) return;
-      if (next) {
+      if (cardsEnabled && next) {
         for (const request of newlyWaiting(previous, next)) {
           showSystemNotification({
             tag: `ops-gate:${request.id}`,
@@ -53,44 +76,50 @@ export function DeployApprovalsListener() {
       schedule();
     };
 
-    const schedule = () => {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      if (disposed) return;
-      const state = useDeployApprovalsStore.getState();
-      if (state.stopped) return;
-      timer = setTimeout(
-        () => void tick(),
-        nextPollDelay({
-          visible: document.visibilityState === "visible",
-          nowMs: Date.now(),
-          fastUntil: state.fastUntil,
-        }),
-      );
-    };
-
-    // Back from the browser's Touch ID page, or the window shown again: ask now.
-    const now = () => {
-      if (document.visibilityState !== "visible" || running) return;
-      if (useDeployApprovalsStore.getState().stopped) return;
+    // Window focused or tab shown again: ask now; when hidden in freeze-only
+    // mode, pause polling until visible again.
+    const onFocusOrVisibility = () => {
+      if (document.visibilityState !== "visible") {
+        if (!cardsEnabled) clearTimer();
+        return;
+      }
+      if (running || useDeployApprovalsStore.getState().stopped) return;
       void tick();
     };
-    // "Открыть" was pressed: poll fast from now on, not from the next tick.
-    const unsubscribe = useDeployApprovalsStore.subscribe((state, prev) => {
-      if (state.fastUntil > prev.fastUntil && !running) schedule();
+    // "Открыть" was pressed (Labs on): poll fast from now on, not from the next tick.
+    const unsubscribeStore = useDeployApprovalsStore.subscribe((state, prev) => {
+      if (cardsEnabled && state.fastUntil > prev.fastUntil && !running) schedule();
+    });
+    // Sign-out wipes gate state immediately; sign-in after 401/sign-out checks once.
+    const unsubscribeIdentity = subscribeAccountIdentity((event) => {
+      if (event.kind === "signed-out") {
+        clearTimer();
+        resetDeployApprovalsGate({ stopped: true, needsSignIn: true });
+        return;
+      }
+      if (event.kind === "known") {
+        const state = useDeployApprovalsStore.getState();
+        if (state.needsSignIn && !running) {
+          useDeployApprovalsStore.setState({ stopped: false, needsSignIn: false });
+          void tick();
+        }
+      }
     });
 
-    void tick();
-    window.addEventListener("focus", now);
-    document.addEventListener("visibilitychange", now);
+    if (!useDeployApprovalsStore.getState().stopped) {
+      void tick();
+    }
+    window.addEventListener("focus", onFocusOrVisibility);
+    document.addEventListener("visibilitychange", onFocusOrVisibility);
     return () => {
       disposed = true;
-      if (timer) clearTimeout(timer);
-      unsubscribe();
-      window.removeEventListener("focus", now);
-      document.removeEventListener("visibilitychange", now);
+      clearTimer();
+      unsubscribeStore();
+      unsubscribeIdentity();
+      window.removeEventListener("focus", onFocusOrVisibility);
+      document.removeEventListener("visibilitychange", onFocusOrVisibility);
     };
-  }, [enabled]);
+  }, [cardsEnabled]);
 
-  return enabled ? <DeployRequestDialog /> : null;
+  return cardsEnabled ? <DeployRequestDialog /> : null;
 }

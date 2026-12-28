@@ -21,13 +21,14 @@ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { DeployCard } from "./DeployApprovalCards";
 
 export const DeployRequestDialog = memo(function DeployRequestDialog() {
+  const enabled = useDeployApprovalsStore((state) => state.enabled);
   const request = useFocusedDeployRequest();
   const gate = useDeployApprovalsStore((state) => state.gate);
   const busy = useDeployApprovalsStore((state) =>
     request ? state.busy[String(request.id)] === true : false,
   );
   useMinuteClock();
-  if (!request || !gate?.approver) return null;
+  if (!enabled || !request || !gate?.approver) return null;
   return (
     <Dialog
       open
