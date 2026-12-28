@@ -36,8 +36,12 @@ export function HtmlFileFrame(props: {
 }) {
   const sandbox = props.sandbox ?? "";
   const { environmentId, path } = props;
+  // A new version of the file (the agent edited it) reloads the page.
+  const version = `${props.content.length}:${hash(props.content)}`;
   const site = useQuery({
-    queryKey: ["previewSiteUrl", environmentId, path],
+    // The link dies after a few hours, so a new version asks for a fresh one:
+    // a panel left open since morning used to reload a dead link ("Not found").
+    queryKey: ["previewSiteUrl", environmentId, path, version],
     queryFn: () => previewSiteUrl(environmentId!, path!),
     enabled: Boolean(environmentId && path),
     staleTime: 60 * 60_000,
@@ -56,8 +60,6 @@ export function HtmlFileFrame(props: {
       />
     );
   }
-  // A new version of the file (the agent edited it) reloads the page.
-  const version = `${props.content.length}:${hash(props.content)}`;
   return (
     <iframe
       key={version}
