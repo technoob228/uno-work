@@ -21,7 +21,8 @@ export const BOT_SETTINGS_TABS = [
   { id: "schedules", label: "Recurring" },
 ] as const;
 
-export type BotSettingsTab = BotSettingsSectionTab;
+/** `team`: the side of Access that is about the team. */
+export type BotSettingsTab = BotSettingsSectionTab | "team";
 
 const ALIAS_TABS: ReadonlyMap<string, BotSettingsSectionTab> = new Map([
   ["general", "role"],
@@ -38,12 +39,13 @@ export function parseBotSettingsTab(value: unknown): BotSettingsTab {
   const normalized = value.trim().toLowerCase();
   const alias = ALIAS_TABS.get(normalized);
   if (alias) return alias;
+  if (normalized === "team") return "team";
   return BOT_SETTINGS_TABS.some((tab) => tab.id === normalized)
     ? (normalized as BotSettingsTab)
     : "role";
 }
 
 /** Maps a route tab onto the sheet's initial tab (`null` defaults to `role`). */
-export function botSettingsPartOf(tab: BotSettingsTab): BotSettingsSectionTab {
+export function botSettingsPartOf(tab: BotSettingsTab): BotSettingsTab {
   return tab;
 }
