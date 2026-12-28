@@ -21,6 +21,7 @@ import { needRows } from "../../../uno2/taskBoard.logic";
 import { DeliverablesShelfPanel } from "../DeliverablesShelfPanel";
 import { TaskPage } from "../TaskPage";
 import { TextAction } from "../uno2Layout";
+import { TalksTab } from "../talks/TalksTab";
 import { tasksOfBot, useParkTask, useTaskApp } from "../useTaskApp";
 import { ListComposer } from "./ListComposer";
 import { PanelNews } from "./PanelNews";
@@ -85,6 +86,9 @@ export function BotTasksTab(props: {
   const [partId, setPartId] = useState<string | null>(null);
   if (!card && partId !== null) setPartId(null);
 
+  const talks = useBotReviewPanelStore((state) => state.talks);
+  if (talks?.botId === botId) return <TalksTab at={talks} />;
+
   const news = props.shown ? <PanelNews botId={botId} /> : null;
   const found = card ? findTaskGroup(data.groups, card.botId, card.taskId, data) : null;
   if (card && found) {
@@ -123,6 +127,7 @@ export function BotTasksTab(props: {
             ? (id) => void navigate({ to: "/bots/$botId", params: { botId: id } })
             : props.onOpenChat
         }
+        talkHere={!elsewhere}
         onPark={(parked) => park(group, parked)}
       />
     );

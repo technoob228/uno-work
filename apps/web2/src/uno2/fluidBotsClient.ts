@@ -686,6 +686,18 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         () => demo.getStream(botId, params),
       );
     },
+    listTalks(botId) {
+      return requestJson(`${bot(botId)}/talks?refused=1`, { method: "GET" }, () =>
+        demo.listTalks(botId),
+      );
+    },
+    getTalk(botId, talkId, params) {
+      const search = new URLSearchParams({ limit: String(params?.limit ?? 50) });
+      if (params?.before !== undefined) search.set("before", String(params.before));
+      return requestJson(`${bot(botId)}/talks/${enc(talkId)}?${search}`, { method: "GET" }, () =>
+        demo.getTalk(botId, talkId, params),
+      );
+    },
     sendMessage(botId, input, options) {
       const onDelta = options?.onDelta;
       const onInterim = options?.onInterim;

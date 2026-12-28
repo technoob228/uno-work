@@ -17,14 +17,29 @@ export interface TaskLocation {
   readonly taskId: string;
 }
 
+/** The bot's talks with others, in the place of its tasks. */
+export interface TalksLocation {
+  readonly botId: string;
+  /** null: the list. */
+  readonly talkId: string | null;
+  /** The message that brought the person here. */
+  readonly seq: number | null;
+}
+
 interface BotReviewPanelState {
   readonly open: boolean;
   /** The task whose page is shown; null shows the list. */
   readonly task: TaskLocation | null;
   readonly tab: BotReviewPanelTab;
+  readonly talks: TalksLocation | null;
+  readonly showTalks: (talks: TalksLocation | null) => void;
   /** True when clicking the pill opened a previously-closed right panel. */
   readonly openedPaneWithReview: boolean;
-  readonly openReview: (options?: { readonly openedPane?: boolean }) => void;
+  /** `keepTalks`: the panel itself says that it is on screen, nobody asked for the tasks. */
+  readonly openReview: (options?: {
+    readonly openedPane?: boolean;
+    readonly keepTalks?: boolean;
+  }) => void;
   readonly openTask: (task: TaskLocation, options?: { readonly openedPane?: boolean }) => void;
   /** Move between the list and a task inside the open panel. */
   readonly showTask: (task: TaskLocation | null) => void;
@@ -38,11 +53,14 @@ export const useBotReviewPanelStore = create<BotReviewPanelState>((set) => ({
   open: false,
   task: null,
   tab: "review",
+  talks: null,
+  showTalks: (talks) => set({ talks, task: null }),
   openedPaneWithReview: false,
   openReview: (options) =>
     set((state) => ({
       open: true,
       task: null,
+      talks: options?.keepTalks ? state.talks : null,
       tab: "review",
       openedPaneWithReview: options?.openedPane ?? state.openedPaneWithReview,
     })),
@@ -50,17 +68,19 @@ export const useBotReviewPanelStore = create<BotReviewPanelState>((set) => ({
     set((state) => ({
       open: true,
       task,
+      talks: null,
       tab: "review",
       openedPaneWithReview: options?.openedPane ?? state.openedPaneWithReview,
     })),
-  showTask: (task) => set({ task }),
+  showTask: (task) => set({ task, talks: null }),
   openDeliverables: (options) =>
     set((state) => ({
       open: true,
+      talks: null,
       tab: "deliverables",
       openedPaneWithReview: options?.openedPane ?? state.openedPaneWithReview,
     })),
-  setTab: (tab) => set({ tab, task: null }),
-  closeReview: () => set({ open: false, task: null, openedPaneWithReview: false }),
-  reset: () => set({ open: false, task: null, tab: "review", openedPaneWithReview: false }),
+  setTab: (tab) => set({ tab, task: null, talks: null }),
+  closeReview: () => set({ open: false, task: null, talks: null, openedPaneWithReview: false }),
+  reset: () => set({ open: false, task: null, talks: null, tab: "review", openedPaneWithReview: false }),
 }));

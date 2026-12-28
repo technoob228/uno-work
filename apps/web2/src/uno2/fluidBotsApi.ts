@@ -17,6 +17,8 @@ import type {
   BotProfile,
   BotSchedule,
   BotStreamResponse,
+  BotTalkPage,
+  BotTalksResponse,
   BotTelegramLink,
   BotTask,
   BotTaskDetailResponse,
@@ -65,6 +67,13 @@ export interface FluidBotsClient {
     botId: string,
     params?: { readonly limit?: number; readonly before?: number },
   ) => Promise<BotStreamResponse>;
+  /** What others and the bot have said to each other; to look at, never to answer in. */
+  readonly listTalks: (botId: string) => Promise<BotTalksResponse>;
+  readonly getTalk: (
+    botId: string,
+    talkId: string,
+    params?: { readonly limit?: number; readonly before?: number },
+  ) => Promise<BotTalkPage>;
   readonly sendMessage: (
     botId: string,
     input: SendBotMessageInput,
