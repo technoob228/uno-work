@@ -58,6 +58,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { BotInlineArtifactImage } from "./BotArtifactImage";
 import { BotMessageContent } from "./BotMessageContent";
 import { BotProjectsContext } from "./botProjectsContext";
+import { OriginCard } from "./talks/TaskOrigin";
 import { ArtifactList } from "./tasks/ArtifactList";
 import { useFullTask } from "./tasks/fullTask";
 import { ModelMark, WorkDot } from "./tasks/ModelMark";
@@ -412,6 +413,8 @@ export function TaskPage(props: {
   readonly later: LaterMark;
   readonly onBack: () => void;
   readonly onOpenPart: (taskId: string) => void;
+  /** This panel is of the same bot: the talk the task came out of opens in it. */
+  readonly talkHere?: boolean;
   /** To the bot's chat; absent where that chat is right beside. */
   readonly onOpenChat?: ((botId: string) => void) | undefined;
   /** Puts the task aside, or takes it back into the list. */
@@ -515,6 +518,8 @@ export function TaskPage(props: {
                 </span>
               </p>
             </header>
+
+            <OriginCard botId={group.bot.id} origin={task.origin} here={props.talkHere ?? false} />
 
             {task.feedback ? (
               <p

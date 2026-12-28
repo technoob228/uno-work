@@ -69,6 +69,7 @@ export const uno2QueryKeys = {
   bots: ["uno2", "bots"] as const,
   botStream: (botId: string) => ["uno2", "bots", botId, "stream"] as const,
   botTasks: (botId: string) => ["uno2", "bots", botId, "tasks"] as const,
+  botTalks: (botId: string) => ["uno2", "bots", botId, "talks"] as const,
   botBursts: (botId: string) => ["uno2", "bots", botId, "bursts"] as const,
   botBurst: (botId: string, burstId: string) => ["uno2", "bots", botId, "bursts", burstId] as const,
   sharedBoard: ["uno2", "shared-board"] as const,

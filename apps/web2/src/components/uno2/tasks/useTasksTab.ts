@@ -111,7 +111,9 @@ export function useTasksTab(launcher: {
       case "say_shown": {
         const card = useTasksTabStore.getState().cards[botId ?? ""];
         const how = { openedPane: fileIds.length === 0 };
-        if (botId && card) tasks.openTask({ botId, taskId: card }, how);
+        if (tasks.talks && tasks.talks.botId === botId)
+          tasks.openReview({ ...how, keepTalks: true });
+        else if (botId && card) tasks.openTask({ botId, taskId: card }, how);
         else tasks.openReview(how);
         return;
       }

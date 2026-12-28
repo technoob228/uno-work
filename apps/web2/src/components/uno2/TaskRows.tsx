@@ -18,6 +18,7 @@ import {
 import { type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { OriginWords } from "./talks/TaskOrigin";
 import { formatRelativeTime, scheduleSubtitle } from "../../uno2/botSchedules.logic";
 import { groupLabel, shortTitle, type TaskAppGroup } from "../../uno2/taskApp.logic";
 import {
@@ -97,7 +98,7 @@ export function TaskRow(props: {
           data-testid={`task-row-${task.id}`}
           data-state={outcome.state}
           // ui-primitives-ok: a list row
-          className={cn(ROW_CLASS, !line && "items-center")}
+          className={cn(ROW_CLASS, !line && !task.origin && "items-center")}
         >
           <RowMark group={group} hideBot={props.hideBot ?? false} />
           <span className="min-w-0 flex-1">
@@ -116,6 +117,7 @@ export function TaskRow(props: {
                 </span>
               ) : null}
             </span>
+            <OriginWords origin={task.origin} />
             {line ? (
               <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
                 {line}
