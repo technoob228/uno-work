@@ -113,6 +113,27 @@ export function teamServiceIconKind(key: string, provider?: string): TeamService
   return "other";
 }
 
+const SERVICE_LABELS: Readonly<Record<string, string>> = {
+  "google-calendar": "Google Calendar",
+  google_calendar: "Google Calendar",
+  calendar: "Google Calendar",
+  linear: "Linear",
+  github: "GitHub",
+  gmail: "Gmail",
+  "google-drive": "Google Drive",
+  notion: "Notion",
+  slack: "Slack",
+};
+
+/** Cleans up lowercase MCP or slug labels (`linear` → `Linear`, `google-calendar` → `Google Calendar`). */
+export function teamServiceLabel(label: string): string {
+  const clean = label.trim();
+  if (!clean) return label;
+  const known = SERVICE_LABELS[clean.toLowerCase()];
+  if (known) return known;
+  return clean === clean.toLowerCase() ? clean[0]!.toUpperCase() + clean.slice(1) : clean;
+}
+
 export interface TeamPerson extends BotKnownPerson {
   readonly on: boolean;
 }
