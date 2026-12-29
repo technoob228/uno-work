@@ -47,6 +47,7 @@ import {
   teamPeople,
   teamPersonDescription,
   teamServiceIconKind,
+  teamServiceLabel,
   withPerson,
   withRule,
 } from "./team.logic";
@@ -244,7 +245,7 @@ function TeamRules(props: {
               ruleKey={choice.key}
               kind="connector"
               icon={<ServiceIcon keyName={choice.key} provider={choice.provider} />}
-              title={choice.label}
+              title={teamServiceLabel(choice.label)}
               account={choice.account || choice.displayLabel || null}
               disabled={pending}
               onRule={(rule) => set(withRule(team, choice.key, rule))}

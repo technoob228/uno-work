@@ -149,6 +149,10 @@ describe("Team rules & Connections DOINC support", () => {
       },
     };
     queryClient.setQueryData(uno2QueryKeys.botTalks("scout"), demoTalks("scout"));
+    queryClient.setQueryData(uno2QueryKeys.workConnectors, [
+      { provider: "gmail", name: "Gmail", connected: true, account: "owner@example.com" },
+      { provider: "github", name: "GitHub", connected: true, account: "owner" },
+    ]);
 
     const html = render(
       queryClient,
@@ -165,7 +169,9 @@ describe("Team rules & Connections DOINC support", () => {
     expect(html).not.toContain("Telegram e5f67890");
     expect(html).toContain('data-testid="team-rule-github"');
     expect(html).toContain('data-testid="team-rule-mcp:linear"');
+    expect(html).toContain(">Linear<");
     expect(html).toContain('data-testid="team-rule-google-calendar"');
+    expect(html).toContain(">Google Calendar<");
     expect(html).toContain('data-testid="team-rule-gmail"');
   });
 
