@@ -125,7 +125,7 @@ describe("Talks & DOINC rendering", () => {
 describe("Team rules & Connections DOINC support", () => {
   it("falls back gracefully to owner-only permissions when team capability is absent", async () => {
     const { bots, queryClient } = await makeClient();
-    const scout: BotProfile = { ...bots.find((b) => b.id === "scout")!, team: undefined };
+    const { team: _team, ...scout } = bots.find((b) => b.id === "scout")!;
     const html = render(
       queryClient,
       <WhoAsks bot={scout} team>
