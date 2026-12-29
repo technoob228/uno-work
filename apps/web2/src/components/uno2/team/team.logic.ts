@@ -4,6 +4,7 @@
  * @module components/uno2/team/team.logic
  */
 import type { BotKnownPerson, BotTeam, BotTeamRule } from "../../../uno2/types";
+import { type KnownTalkPlace, talkPlaceKind, talkPlaceName } from "../talks/talks.logic";
 
 export const NO_TEAM: BotTeam = { people: [], projects: [], rules: {} };
 
@@ -54,9 +55,62 @@ export function withRule(team: BotTeam, key: string, rule: BotTeamRule): BotTeam
   return { ...team, rules: rule === "off" ? rest : { ...rest, [ruleKey(key)]: rule } };
 }
 
-export function withPerson(team: BotTeam, person: { id: string; name: string }, on: boolean): BotTeam {
+export function withPerson(
+  team: BotTeam,
+  person: { id: string; name: string },
+  on: boolean,
+): BotTeam {
   const people = team.people.filter(({ id }) => id !== person.id);
   return { ...team, people: on ? [...people, { id: person.id, name: person.name }] : people };
+}
+
+export interface ParsedTeamPersonId {
+  readonly place: KnownTalkPlace;
+  readonly placeName: string;
+  readonly handle: string;
+}
+
+/** Splits `telegram:1001`, `doinc:<pubkey>`, `slack:U123` for display without truncating non-Telegram ids. */
+export function parseTeamPersonId(id: string): ParsedTeamPersonId {
+  const trimmed = id.trim();
+  const colon = trimmed.indexOf(":");
+  if (colon <= 0) {
+    return { place: "other", placeName: "Account", handle: trimmed };
+  }
+  const provider = trimmed.slice(0, colon);
+  const raw = trimmed.slice(colon + 1).trim();
+  const place = talkPlaceKind(provider, trimmed);
+  const placeName = talkPlaceName(provider, trimmed);
+  const handle = raw.length > 14 ? `${raw.slice(0, 8)}…` : raw;
+  return { place, placeName, handle };
+}
+
+export function teamPersonDescription(person: Pick<BotKnownPerson, "id" | "where">): string {
+  const parsed = parseTeamPersonId(person.id);
+  const source = parsed.handle ? `${parsed.placeName} ${parsed.handle}` : parsed.placeName;
+  return `${person.where || "Private chat"} · ${source}`;
+}
+
+export type TeamServiceIconKind =
+  | "github"
+  | "linear"
+  | "calendar"
+  | "mail"
+  | "drive"
+  | "notion"
+  | "slack"
+  | "other";
+
+export function teamServiceIconKind(key: string, provider?: string): TeamServiceIconKind {
+  const joined = `${provider ?? ""} ${key}`.toLowerCase();
+  if (joined.includes("github")) return "github";
+  if (joined.includes("linear")) return "linear";
+  if (joined.includes("calendar")) return "calendar";
+  if (joined.includes("gmail") || joined.includes("mail")) return "mail";
+  if (joined.includes("drive")) return "drive";
+  if (joined.includes("notion")) return "notion";
+  if (joined.includes("slack")) return "slack";
+  return "other";
 }
 
 export interface TeamPerson extends BotKnownPerson {
@@ -68,7 +122,12 @@ export function teamPeople(team: BotTeam, known: readonly BotKnownPerson[]): rea
   const inTeam = new Set(team.people.map(({ id }) => id));
   return [
     // The name the owner has agreed to stays: a new one is the person's own doing.
-    ...team.people.map(({ id, name }) => ({ id, name, where: seen.get(id)?.where ?? "", on: true })),
+    ...team.people.map(({ id, name }) => ({
+      id,
+      name,
+      where: seen.get(id)?.where ?? "",
+      on: true,
+    })),
     ...known.filter(({ id }) => !inTeam.has(id)).map((person) => ({ ...person, on: false })),
   ];
 }

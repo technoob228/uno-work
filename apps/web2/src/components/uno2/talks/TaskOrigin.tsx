@@ -3,11 +3,12 @@
  *
  * @module components/uno2/talks/TaskOrigin
  */
-import { ChevronRightIcon, SendIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 
 import { useBotReviewPanelStore } from "../../../uno2/botReviewPanelStore";
 import type { BotTaskOrigin } from "../../../uno2/types";
-import { talkTime } from "./talks.logic";
+import { PlaceIcon } from "./PlaceIcon";
+import { talkInPlace, talkTime, talkTitleWithPlace } from "./talks.logic";
 
 /** In the row of a task. */
 export function OriginWords({ origin }: { readonly origin: BotTaskOrigin | undefined }) {
@@ -17,8 +18,10 @@ export function OriginWords({ origin }: { readonly origin: BotTaskOrigin | undef
       className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
       data-testid="task-origin"
     >
-      <SendIcon className="size-3 shrink-0" />
-      <span className="truncate">{origin.who} in Telegram</span>
+      <PlaceIcon place={origin.place} talkId={origin.talk_id} className="size-3 shrink-0" />
+      <span className="truncate">
+        {origin.who} {talkInPlace(origin.place, origin.talk_id)}
+      </span>
     </span>
   );
 }
@@ -41,8 +44,10 @@ export function OriginCard(props: {
         {origin.text}
       </span>
       <span className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
-        <SendIcon className="size-3 shrink-0" />
-        <span className="min-w-0 truncate">{origin.title}</span>
+        <PlaceIcon place={origin.place} talkId={origin.talk_id} className="size-3 shrink-0" />
+        <span className="min-w-0 truncate">
+          {talkTitleWithPlace(origin.title, origin.place, origin.talk_id)}
+        </span>
         {here ? <ChevronRightIcon className="size-3 shrink-0" /> : null}
       </span>
     </>

@@ -7,10 +7,12 @@
  * @module components/uno2/BotSettingsSections
  */
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, PlusIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { botErrorText as errorText } from "../../uno2/botErrorText";
+import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type {
   BotProfile,
@@ -23,9 +25,13 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { parseTelegramChatId } from "../helper/telegramPageLogic";
+import { useOptionalPreviewPaneActions } from "../preview/PreviewPaneContext";
 import { BotMemoryList } from "./BotMemoryDrawer";
 import { NewScheduleDialog, ScheduleRow } from "./BotSchedules";
 import { TelegramLinkControls, useTelegramLinking } from "./BotTelegramLink";
+import { talkPlaceKind } from "./talks/talks.logic";
+import { useBotTalks } from "./talks/useBotTalks";
+import { parseTeamPersonId } from "./team/team.logic";
 import { SegmentedTabs } from "./unifiedSettingsLayout";
 import {
   BOTFATHER_URL,
@@ -459,14 +465,79 @@ function TelegramGroupsAndAccessSection(props: {
   );
 }
 
+function BotDoincSection(props: { readonly bot: BotProfile }) {
+  const { bot } = props;
+  const navigate = useNavigate();
+  const panel = useOptionalPreviewPaneActions();
+  const talksData = useBotTalks(bot.id, false).data;
+  const doincTalks = (talksData?.talks ?? []).filter(
+    (talk) => talkPlaceKind(talk.place, talk.id) === "doinc",
+  );
+  const hasDoincPeople =
+    (talksData?.team?.known ?? []).some((person) => parseTeamPersonId(person.id).place === "doinc") ||
+    (bot.team?.people ?? []).some((person) => parseTeamPersonId(person.id).place === "doinc");
+
+  if (doincTalks.length === 0 && !hasDoincPeople) return null;
+
+  const channels = [...new Set(doincTalks.filter((talk) => !talk.direct).map((talk) => talk.title))];
+  const summary =
+    channels.length > 0
+      ? `Active in ${channels.slice(0, 4).join(", ")}${channels.length > 4 ? ` +${channels.length - 4}` : ""} · Replies when @mentioned or in direct messages.`
+      : "Replies when @mentioned or in direct messages.";
+  const canConfigureTeam = talksData?.team?.known !== undefined || bot.team !== undefined;
+
+  return (
+    <Uno2Section label="DOINC" testId="bot-settings-doinc">
+      <Uno2Row
+        leading={<StatusDot tone="ok" />}
+        title="Connected to DOINC"
+        description={summary}
+        testId="bot-doinc-status"
+      />
+      {panel || canConfigureTeam ? (
+        <div className="flex flex-wrap items-center gap-2 px-5 py-3">
+          {panel && doincTalks.length > 0 ? (
+            <QuietButton
+              onClick={() => {
+                useBotReviewPanelStore
+                  .getState()
+                  .showTalks({ botId: bot.id, talkId: null, seq: null });
+                panel.setOpen(true);
+              }}
+              data-testid="bot-doinc-open-talks"
+            >
+              View talks
+            </QuietButton>
+          ) : null}
+          {canConfigureTeam ? (
+            <QuietButton
+              onClick={() =>
+                void navigate({
+                  to: "/bots/$botId/settings",
+                  params: { botId: bot.id },
+                  search: { tab: "team" },
+                })
+              }
+              data-testid="bot-doinc-team-access"
+            >
+              When the team asks
+            </QuietButton>
+          ) : null}
+        </div>
+      ) : null}
+    </Uno2Section>
+  );
+}
+
 /**
- * Connections tab body: Telegram (with group chats & access). Slack shows up
- * here when it works — no "coming soon" row meanwhile (night QA 18.12).
+ * Connections tab body: Telegram (with group chats & access) and DOINC when active.
+ * Slack shows up here when it works — no "coming soon" row meanwhile (night QA 18.12).
  */
 export function BotConnectionsSection(props: { readonly bot: BotProfile }) {
   return (
     <div className="flex flex-col gap-7" data-testid="bot-settings-connections">
       <BotTelegramSection bot={props.bot} />
+      <BotDoincSection bot={props.bot} />
     </div>
   );
 }
