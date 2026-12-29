@@ -1,23 +1,30 @@
 /**
- * Over a question the bot puts to the person because of somebody else: who it is.
+ * Over a question the bot puts to the person because of somebody else: who it is and where.
  *
  * @module components/uno2/talks/OriginLink
  */
-import { ChevronRightIcon, SendIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 
 import { useBotReviewPanelStore } from "../../../uno2/botReviewPanelStore";
 import { useBotTasks } from "../../../uno2/useUno2Data";
 import { useOptionalPreviewPaneActions } from "../../preview/PreviewPaneContext";
+import { PlaceIcon } from "./PlaceIcon";
+import { talkInPlace } from "./talks.logic";
 
 export function OriginLink(props: {
   readonly botId: string;
-  readonly taskId: string | undefined;
+  readonly taskId?: string | undefined;
+  readonly taskIds?: readonly string[] | undefined;
 }) {
-  return props.taskId ? <Link botId={props.botId} taskId={props.taskId} /> : null;
+  const ids = props.taskIds?.length ? props.taskIds : props.taskId ? [props.taskId] : [];
+  return ids.length > 0 ? <Link botId={props.botId} taskIds={ids} /> : null;
 }
 
-function Link({ botId, taskId }: { readonly botId: string; readonly taskId: string }) {
-  const origin = useBotTasks(botId).data?.find(({ id }) => id === taskId)?.origin;
+function Link({ botId, taskIds }: { readonly botId: string; readonly taskIds: readonly string[] }) {
+  const tasks = useBotTasks(botId).data;
+  const origin = taskIds
+    .map((taskId) => tasks?.find(({ id }) => id === taskId)?.origin)
+    .find((item) => item !== undefined);
   const panel = useOptionalPreviewPaneActions();
   if (!origin || !panel) return null;
   return (
@@ -33,8 +40,10 @@ function Link({ botId, taskId }: { readonly botId: string; readonly taskId: stri
       // ui-primitives-ok: a caption that opens the talk
       className="mb-1 inline-flex max-w-full cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
     >
-      <SendIcon className="size-3 shrink-0" />
-      <span className="truncate">{origin.who} in Telegram</span>
+      <PlaceIcon place={origin.place} talkId={origin.talk_id} className="size-3 shrink-0" />
+      <span className="truncate">
+        {origin.who} {talkInPlace(origin.place, origin.talk_id)}
+      </span>
       <ChevronRightIcon className="size-3 shrink-0" />
     </button>
   );

@@ -1,6 +1,6 @@
 /**
- * Beside Tasks in a bot's panel, once the bot has spoken with anybody else. No
- * count: nothing there waits for the person.
+ * Beside Tasks in a bot's panel whenever the bot service supports Talks.
+ * No count: nothing there waits for the person.
  *
  * @module components/uno2/talks/TalksTabButton
  */
@@ -15,7 +15,7 @@ export function TalksTabButton(props: {
   readonly onPress: () => void;
 }) {
   const talks = useBotTalks(props.botId, props.active);
-  if (!props.active && !talks.data?.talks.length) return null;
+  if (!props.active && !talks.data) return null;
   return (
     <button
       type="button"

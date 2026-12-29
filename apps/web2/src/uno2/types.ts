@@ -205,9 +205,12 @@ export interface BotRoutingRule {
 /** `off` is also what has no rule at all. */
 export type BotTeamRule = "off" | "read" | "ask" | "full";
 
+/** Where a talk with others took place (`telegram`, `doinc`, `call`, `slack`, …). */
+export type BotTalkPlace = "telegram" | "doinc" | "call" | "slack" | (string & {});
+
 /** Who else may set work for the bot, and with what of the owner's it does that work. */
 export interface BotTeam {
-  /** `telegram:<number of the account>`; the name is only to show. */
+  /** Account id such as `telegram:<number>` or `doinc:<id>`; the name is only to show. */
   readonly people: readonly { readonly id: string; readonly name: string }[];
   readonly projects: readonly string[];
   /** By the key of a connector (as in `connectors`) or `computer:<id>`. */
@@ -825,16 +828,16 @@ export interface BotTaskOrigin {
   readonly talk_id: string;
   readonly seq: number;
   readonly who: string;
-  readonly place: "telegram";
+  readonly place: BotTalkPlace;
   readonly title: string;
   readonly text: string;
   readonly at: string;
 }
 
-/** A talk the bot has with others: a Telegram group, or somebody else in private. */
+/** A talk the bot has with others: a Telegram group, a DOINC channel, a call, or a private chat. */
 export interface BotTalk {
   readonly id: string;
-  readonly place: "telegram";
+  readonly place: BotTalkPlace;
   readonly title: string;
   readonly people: readonly string[];
   readonly direct: boolean;
@@ -866,6 +869,7 @@ export interface BotTalkPage {
 
 export interface BotRefusal {
   readonly talk_id: string;
+  readonly place?: BotTalkPlace;
   readonly title: string;
   readonly seq: number;
   readonly ask_seq?: number;

@@ -1,17 +1,11 @@
 /**
- * What others ask the bot and what it answers: all its talks, or one of them.
- * The person only looks; to answer they write in Telegram themselves.
+ * What others ask the bot and what it answers: all its talks (Telegram, DOINC, calls),
+ * or one of them. The person only looks; to answer they write in that channel themselves.
  *
  * @module components/uno2/talks/TalksTab
  */
 import { useNavigate } from "@tanstack/react-router";
-import {
-  ArrowLeftIcon,
-  BanIcon,
-  ListChecksIcon,
-  MessageCircleQuestionIcon,
-  SendIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, BanIcon, ListChecksIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../../lib/utils";
@@ -19,7 +13,8 @@ import { type TalksLocation, useBotReviewPanelStore } from "../../../uno2/botRev
 import type { BotRefusal, BotTalk, BotTalkLine } from "../../../uno2/types";
 import { useFluidBots } from "../../../uno2/useUno2Data";
 import { BotMonogram, TextAction } from "../uno2Layout";
-import { refusedWords, talkTime } from "./talks.logic";
+import { PlaceIcon } from "./PlaceIcon";
+import { refusedWords, talkPlaceName, talkTime, talkTitleWithPlace } from "./talks.logic";
 import { useBotTalks, useTalkPages } from "./useBotTalks";
 
 type Filter = "all" | "refused";
@@ -41,9 +36,11 @@ export function TalksTab({ at }: { readonly at: TalksLocation }) {
 function Row(props: {
   readonly icon: ReactNode;
   readonly title: string;
+  readonly meta?: string | undefined;
   readonly time: string;
   readonly testId: string;
   readonly onOpen: () => void;
+  readonly footer?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
@@ -63,6 +60,9 @@ function Row(props: {
             <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium text-foreground">
               {props.title}
             </span>
+            {props.meta ? (
+              <span className="shrink-0 text-xs text-muted-foreground">{props.meta}</span>
+            ) : null}
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               {props.time}
             </span>
@@ -70,6 +70,7 @@ function Row(props: {
           {props.children}
         </span>
       </button>
+      {props.footer ? <div className="ps-11.5 pe-2 pb-1.5">{props.footer}</div> : null}
     </li>
   );
 }
@@ -80,11 +81,19 @@ function TalkList(props: {
   readonly onFilter: (filter: Filter) => void;
 }) {
   const { botId, filter } = props;
+  const navigate = useNavigate();
   const query = useBotTalks(botId, true);
   const name = useBotName(botId);
   const show = useBotReviewPanelStore((state) => state.showTalks);
   const talks: readonly BotTalk[] = query.data?.talks ?? [];
   const refused: readonly BotRefusal[] = query.data?.refused ?? [];
+  const placesByTalkId = new Map(talks.map((talk) => [talk.id, talk.place]));
+  const openTeamAccess = () =>
+    void navigate({
+      to: "/bots/$botId/settings",
+      params: { botId },
+      search: { tab: "team" },
+    });
   const filters: readonly (readonly [Filter, string, number])[] = [
     ["all", "All", talks.length],
     ["refused", "Refused", refused.length],
@@ -130,8 +139,9 @@ function TalkList(props: {
               {talks.map((talk) => (
                 <Row
                   key={talk.id}
-                  icon={<SendIcon className="size-3.5" />}
+                  icon={<PlaceIcon place={talk.place} talkId={talk.id} className="size-3.5" />}
                   title={talk.title}
+                  meta={talkPlaceName(talk.place, talk.id)}
                   time={talkTime(talk.last.at, true)}
                   testId={`talk-row-${talk.id}`}
                   onOpen={() => show({ botId, talkId: talk.id, seq: null })}
@@ -147,23 +157,44 @@ function TalkList(props: {
           <p className={NOTE}>Nothing refused.</p>
         ) : (
           <ul className="flex flex-col">
-            {refused.map((item) => (
-              <Row
-                key={item.seq}
-                icon={<BanIcon className="size-3.5" />}
-                title={item.who ?? item.title}
-                time={talkTime(item.at, true)}
-                testId={`refused-${item.seq}`}
-                onOpen={() => show({ botId, talkId: item.talk_id, seq: item.ask_seq ?? item.seq })}
-              >
-                <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed break-words text-foreground">
-                  {item.text}
-                </span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {refusedWords(item.what)}
-                </span>
-              </Row>
-            ))}
+            {refused.map((item) => {
+              const place = item.place ?? placesByTalkId.get(item.talk_id);
+              const where = talkTitleWithPlace(item.title, place, item.talk_id);
+              return (
+                <Row
+                  key={item.seq}
+                  icon={<BanIcon className="size-3.5" />}
+                  title={item.who ?? item.title}
+                  meta={talkPlaceName(place, item.talk_id)}
+                  time={talkTime(item.at, true)}
+                  testId={`refused-${item.seq}`}
+                  onOpen={() =>
+                    show({ botId, talkId: item.talk_id, seq: item.ask_seq ?? item.seq })
+                  }
+                  footer={
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                      <span>{refusedWords(item.what)}</span>
+                      <TextAction
+                        className="text-foreground"
+                        onClick={openTeamAccess}
+                        data-testid={`refused-access-${item.seq}`}
+                      >
+                        Change access
+                      </TextAction>
+                    </div>
+                  }
+                >
+                  <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed break-words text-foreground">
+                    {item.text}
+                  </span>
+                  {item.who ? (
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                      {where}
+                    </span>
+                  ) : null}
+                </Row>
+              );
+            })}
           </ul>
         )}
       </div>
@@ -272,6 +303,15 @@ function TalkPage(props: {
     if (last !== undefined && seq === null) end.current?.scrollIntoView({ block: "end" });
   }, [last, seq]);
 
+  const subtitle = talk
+    ? [
+        talkPlaceName(talk.place, talk.id),
+        talk.direct ? "Direct messages" : talk.people.join(", "),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="talk-page">
       <div className="flex h-10 shrink-0 items-center px-3">
@@ -291,10 +331,8 @@ function TalkPage(props: {
                 {talk.title}
               </h3>
               <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                <SendIcon className="size-3 shrink-0" />
-                <span className="truncate">
-                  {talk.direct ? "Direct messages" : talk.people.join(", ")}
-                </span>
+                <PlaceIcon place={talk.place} talkId={talk.id} className="size-3 shrink-0" />
+                <span className="truncate">{subtitle}</span>
               </p>
             </header>
           ) : query.isPending ? null : (

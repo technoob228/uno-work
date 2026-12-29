@@ -211,7 +211,7 @@ export function MessageItem(props: {
     >
       {face}
       {message.cards?.length ? (
-        <OriginLink botId={props.botId} taskId={message.task_ids?.[0]} />
+        <OriginLink botId={props.botId} taskIds={message.task_ids} />
       ) : null}
       {words || message.private ? (
         <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }} data-thread-find-text>

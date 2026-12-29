@@ -1,18 +1,87 @@
 /**
- * Words of the bot's talks with others.
+ * Words and place formatting for the bot's talks with others.
  *
  * @module components/uno2/talks/talks.logic
  */
+export type KnownTalkPlace = "telegram" | "doinc" | "call" | "slack" | "other";
+
+const PLACE_NAMES: Readonly<Record<Exclude<KnownTalkPlace, "other">, string>> = {
+  telegram: "Telegram",
+  doinc: "DOINC",
+  call: "Call",
+  slack: "Slack",
+};
+
+/** Resolves the channel kind from `place` (preferred) or a talk/account id prefix. */
+export function talkPlaceKind(
+  place?: string | null,
+  id?: string | null,
+): KnownTalkPlace {
+  const raw = (place ?? "").trim().toLowerCase();
+  if (raw === "telegram" || raw === "tg") return "telegram";
+  if (raw === "doinc") return "doinc";
+  if (raw === "call" || raw === "calls") return "call";
+  if (raw === "slack") return "slack";
+
+  const prefix = (id ?? "").trim().toLowerCase().split(/[:.]/, 1)[0] ?? "";
+  if (prefix === "telegram" || prefix === "tg") return "telegram";
+  if (prefix === "doinc") return "doinc";
+  if (prefix === "call" || prefix === "calls") return "call";
+  if (prefix === "slack") return "slack";
+  return "other";
+}
+
+/** Human-readable place name: `Telegram`, `DOINC`, `Call`, `Slack`, or capitalized custom place. */
+export function talkPlaceName(place?: string | null, id?: string | null): string {
+  const kind = talkPlaceKind(place, id);
+  if (kind !== "other") return PLACE_NAMES[kind];
+  const raw = (place ?? "").trim();
+  if (!raw) return "Chat";
+  return raw[0]!.toUpperCase() + raw.slice(1);
+}
+
+/** Phrase following a person's name: `in Telegram`, `in DOINC`, `in a call`. */
+export function talkInPlace(place?: string | null, id?: string | null): string {
+  const kind = talkPlaceKind(place, id);
+  if (kind === "call") return "in a call";
+  return `in ${talkPlaceName(place, id)}`;
+}
+
+/** Adds the channel name (`#product-dev · DOINC`) unless the title already says it. */
+export function talkTitleWithPlace(
+  title: string,
+  place?: string | null,
+  id?: string | null,
+): string {
+  const label = talkPlaceName(place, id);
+  const cleanTitle = title.trim();
+  if (!cleanTitle) return label;
+  if (cleanTitle.toLowerCase().includes(label.toLowerCase())) return cleanTitle;
+  return `${cleanTitle} · ${label}`;
+}
+
 const NAMES: Readonly<Record<string, string>> = {
   gmail: "Gmail",
+  mail: "Mail",
   github: "GitHub",
   linear: "Linear",
   notion: "Notion",
   slack: "Slack",
+  doinc: "DOINC",
+  microsoft: "Microsoft",
+  infra: "Infrastructure",
   google_drive: "Google Drive",
+  "google-drive": "Google Drive",
   gdrive: "Google Drive",
+  files: "Files",
   calendar: "Calendar",
   google_calendar: "Calendar",
+  "google-calendar": "Calendar",
+  memory: "Memory",
+  chats: "Your chats",
+  keys: "Your keys",
+  schedule: "Schedules",
+  settings: "Settings",
 };
 
 /** `gmail:work`, `mcp:linear`, `computer:mac_1`, `project:site`: what it is for the person. */

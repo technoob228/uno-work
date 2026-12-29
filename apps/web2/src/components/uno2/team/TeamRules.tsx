@@ -4,7 +4,18 @@
  *
  * @module components/uno2/team/TeamRules
  */
-import { CableIcon, CloudIcon, LaptopIcon } from "lucide-react";
+import {
+  CableIcon,
+  CalendarIcon,
+  CloudIcon,
+  FileTextIcon,
+  GitPullRequestIcon,
+  HardDriveIcon,
+  HashIcon,
+  LaptopIcon,
+  MailIcon,
+  SquareCheckBigIcon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useSettings } from "../../../hooks/useSettings";
@@ -21,17 +32,21 @@ import {
   useSaveBot,
 } from "../BotSettingsChoices";
 import { computerAllowed } from "../botProfile.logic";
+import { PlaceIcon } from "../talks/PlaceIcon";
 import { useBotTalks } from "../talks/useBotTalks";
 import { SegmentedTabs } from "../unifiedSettingsLayout";
 import { Uno2IconTile, Uno2Row, Uno2Section } from "../uno2Layout";
 import {
   NO_TEAM,
+  parseTeamPersonId,
   RULE_WORDS,
   type RuleKind,
   ruleHint,
   ruleOf,
   RULES_OF,
   teamPeople,
+  teamPersonDescription,
+  teamServiceIconKind,
   withPerson,
   withRule,
 } from "./team.logic";
@@ -41,6 +56,27 @@ const SIDES = [
   { id: "team", label: "When the team asks" },
 ] as const;
 
+function ServiceIcon({ keyName, provider }: { readonly keyName: string; readonly provider: string }) {
+  switch (teamServiceIconKind(keyName, provider)) {
+    case "github":
+      return <GitPullRequestIcon />;
+    case "linear":
+      return <SquareCheckBigIcon />;
+    case "calendar":
+      return <CalendarIcon />;
+    case "mail":
+      return <MailIcon />;
+    case "drive":
+      return <HardDriveIcon />;
+    case "notion":
+      return <FileTextIcon />;
+    case "slack":
+      return <HashIcon />;
+    default:
+      return <CableIcon />;
+  }
+}
+
 /** `children`: what the bot may do for its owner. `team`: the person came for the other side. */
 export function WhoAsks(props: {
   readonly bot: BotProfile;
@@ -49,11 +85,12 @@ export function WhoAsks(props: {
 }) {
   const { bot } = props;
   const known = useBotTalks(bot.id, false).data?.team?.known;
+  const available = known !== undefined || bot.team !== undefined;
   const [side, setSide] = useState<"me" | "team">(props.team ? "team" : "me");
   useEffect(() => {
     if (props.team) setSide("team");
   }, [props.team]);
-  if (!known) return props.children;
+  if (!available) return props.children;
   return (
     <>
       <SegmentedTabs
@@ -63,7 +100,7 @@ export function WhoAsks(props: {
         onChange={setSide}
         tabs={SIDES}
       />
-      {side === "team" ? <TeamRules bot={bot} known={known} /> : props.children}
+      {side === "team" ? <TeamRules bot={bot} known={known ?? []} /> : props.children}
     </>
   );
 }
@@ -152,26 +189,34 @@ function TeamRules(props: {
       <Uno2Section label="Who is the team" testId="bot-team-people">
         {people.length === 0 ? (
           <Empty>
-            Nobody else has written to {bot.name} yet. Add it to a group in Telegram: whoever writes
-            to it there shows up here.
+            Nobody else has written to {bot.name} yet. Add it to a Telegram group or a DOINC
+            channel: whoever writes to it there shows up here.
           </Empty>
         ) : (
-          people.map((person) => (
-            <Uno2Row
-              key={person.id}
-              testId={`team-person-${person.id}`}
-              title={person.name}
-              description={`${person.where || "Private chat"} · Telegram ${person.id.slice("telegram:".length)}`}
-              trailing={
-                <Switch
-                  checked={person.on}
-                  disabled={pending}
-                  onCheckedChange={(on) => set(withPerson(team, person, on))}
-                  aria-label={`${person.name} is in the team`}
-                />
-              }
-            />
-          ))
+          people.map((person) => {
+            const parsed = parseTeamPersonId(person.id);
+            return (
+              <Uno2Row
+                key={person.id}
+                testId={`team-person-${person.id}`}
+                leading={
+                  <Uno2IconTile>
+                    <PlaceIcon place={parsed.place} />
+                  </Uno2IconTile>
+                }
+                title={person.name}
+                description={teamPersonDescription(person)}
+                trailing={
+                  <Switch
+                    checked={person.on}
+                    disabled={pending}
+                    onCheckedChange={(on) => set(withPerson(team, person, on))}
+                    aria-label={`${person.name} is in the team`}
+                  />
+                }
+              />
+            );
+          })
         )}
       </Uno2Section>
 
@@ -198,7 +243,7 @@ function TeamRules(props: {
               team={team}
               ruleKey={choice.key}
               kind="connector"
-              icon={<CableIcon />}
+              icon={<ServiceIcon keyName={choice.key} provider={choice.provider} />}
               title={choice.label}
               account={choice.account || choice.displayLabel || null}
               disabled={pending}
