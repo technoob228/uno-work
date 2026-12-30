@@ -65,7 +65,7 @@ function setup(
     return { content: [{ type: "text", text: `${tool} done` }], structuredContent: { pid: 10 } };
   };
   const tools = screenTools({
-    fail: (message) => new UnoWorkToolError(message),
+    fail: (message) => new UnoWorkToolError({ message }),
     ownPids: new Set([OWN_PID]),
     platform: options.platform ?? "darwin",
     openPermission: (permission) => opened.push(permission),
