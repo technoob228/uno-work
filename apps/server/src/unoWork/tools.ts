@@ -158,6 +158,8 @@ import type { ConsoleReply, ConsoleRequest } from "./consoleClient.ts";
 import type { SparkReply, SparkRequest } from "./sparkClient.ts";
 import { sparkTools } from "./sparkTools.ts";
 import { htmlRenderTools } from "./htmlTools.ts";
+import { sharedScreenDriver } from "../screenControl/sharedScreenDriver.ts";
+import { screenTools } from "../screenControl/screenTools.ts";
 import {
   confirmSitePeople,
   describePeopleArgs,
@@ -5433,6 +5435,13 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
   // A page in the chat instead of only text (htmlTools.ts)
   ...htmlRenderTools({ resolvePath: resolveUserPath, fail: toolError }),
   ...personCardTools({ resolvePath: resolveUserPath, fail: toolError }),
+  // App windows on this computer's screen (screenControl/)
+  ...screenTools({
+    fail: toolError,
+    driver: sharedScreenDriver,
+    // The daemon and the app it was started by: Uno Work's own windows.
+    ownPids: new Set([process.pid, process.ppid]),
+  }),
   // The letter Fix Work leaves for the person to send (fixWork/).
   supportDraftTool(toolError),
   // Spark: one JS/Python file answers HTTPS, no server, free (sparkTools.ts)
@@ -6117,6 +6126,8 @@ const WORKER_TOOLS: ReadonlySet<string> = new Set([
   "drive_save",
   "my_computer_run",
   "my_computer_write_file",
+  "screen_open_app",
+  "screen_act",
 ]);
 
 /** Reading a page is fine for a quick look; acting on it is a chat's job. */

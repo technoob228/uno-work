@@ -404,6 +404,26 @@ const UNO_WORK_TOOL_LABELS: Readonly<Record<string, ToolLabels>> = {
     (c) => countOf(c, "computers", "connected computers", ["name"]),
     "Couldn't look at your computers",
   ],
+  screen_windows: [
+    "Looking at the open windows…",
+    "Looked at the open windows",
+    "Couldn't look at the open windows",
+  ],
+  screen_open_app: [
+    "Opening an app…",
+    (c) => named("Opened", text(c.args, "app"), "Opened an app"),
+    "Couldn't open the app",
+  ],
+  screen_look: [
+    "Looking at the screen…",
+    "Looked at the screen",
+    "Couldn't look at the screen",
+  ],
+  screen_act: [
+    "Using an app on the screen…",
+    "Used an app on the screen",
+    "Couldn't use the app on the screen",
+  ],
   my_computer_run: [
     "Running a command on your computer…",
     "Ran a command on your computer",
