@@ -1316,12 +1316,12 @@ const make = Effect.gen(function* () {
         }
         switch (event.type) {
           case "session.exited":
-            // The session a chat just left says goodbye late: the one it moved
-            // to is alive.
+            // Replaced session (microthread reset, switch, prewarm) or late exit of a left one.
             return (
-              event.providerInstanceId === undefined ||
-              thread.session?.providerInstanceId === undefined ||
-              event.providerInstanceId === thread.session.providerInstanceId
+              event.payload.replaced !== true &&
+              (event.providerInstanceId === undefined ||
+                thread.session?.providerInstanceId === undefined ||
+                event.providerInstanceId === thread.session.providerInstanceId)
             );
           case "session.started":
           case "thread.started":

@@ -70,12 +70,14 @@ export interface BotStreamMessage {
 export function shouldStartFreshBotMicrothread(input: {
   readonly isBotConversation: boolean;
   readonly hasActiveSession: boolean;
+  readonly hasTurnInFlight?: boolean;
   readonly priorAssistantReplyCount: number;
   readonly env?: NodeJS.ProcessEnv;
 }): boolean {
   if (!input.isBotConversation) return false;
   if (!botMicrothreadEnabled(input.env)) return false;
   if (!input.hasActiveSession) return false;
+  if (input.hasTurnInFlight === true) return false;
   return input.priorAssistantReplyCount > 0;
 }
 

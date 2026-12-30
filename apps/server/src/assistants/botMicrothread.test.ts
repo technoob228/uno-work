@@ -137,6 +137,15 @@ describe("botMicrothread", () => {
 
     expect(
       shouldStartFreshBotMicrothread({
+        isBotConversation: true,
+        hasActiveSession: true,
+        hasTurnInFlight: true,
+        priorAssistantReplyCount: 1,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldStartFreshBotMicrothread({
         isBotConversation: false,
         hasActiveSession: true,
         priorAssistantReplyCount: 5,

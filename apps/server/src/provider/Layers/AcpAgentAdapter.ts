@@ -538,10 +538,12 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           ...(yield* makeEventStamp()),
           provider: PROVIDER,
           threadId: ctx.threadId,
-          payload:
-            exitKind === "graceful" || failure === undefined
+          payload: {
+            ...(exitKind === "graceful" || failure === undefined
               ? { exitKind: "graceful" }
-              : { exitKind, reason: failure },
+              : { exitKind, reason: failure }),
+            ...(ctx.replaced ? { replaced: true } : {}),
+          },
         });
       });
 

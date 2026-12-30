@@ -60,6 +60,7 @@ import {
   HarnessSandboxPolicy,
   type HarnessSandboxDecision,
 } from "../../provider/Services/HarnessSandboxPolicy.ts";
+import { decidePendingReply } from "../../manager/connectorReplies.ts";
 
 const asProjectId = (value: string): ProjectId => ProjectId.make(value);
 const asApprovalRequestId = (value: string): ApprovalRequestId => ApprovalRequestId.make(value);
@@ -1751,6 +1752,139 @@ describe("ProviderCommandReactor", () => {
         await Effect.runPromise(harness.reactor.prewarmSession!(ThreadId.make("thread-1"))),
       ).toBe("skipped");
       expect(harness.startSession).not.toHaveBeenCalled();
+    });
+
+    const recordAssistantReply = (
+      harness: Awaited<ReturnType<typeof createHarness>>,
+      index: number,
+    ) => {
+      const now = new Date().toISOString();
+      const messageId = asMessageId(`assistant-reply-${index}`);
+      return Effect.runPromise(
+        harness.engine
+          .dispatch({
+            type: "thread.message.assistant.delta",
+            commandId: CommandId.make(`cmd-assistant-reply-delta-${index}`),
+            threadId: ThreadId.make("thread-1"),
+            messageId,
+            delta: `reply ${index}`,
+            createdAt: now,
+          })
+          .pipe(
+            Effect.andThen(
+              harness.engine.dispatch({
+                type: "thread.message.assistant.complete",
+                commandId: CommandId.make(`cmd-assistant-reply-complete-${index}`),
+                threadId: ThreadId.make("thread-1"),
+                messageId,
+                createdAt: now,
+              }),
+            ),
+          ),
+      );
+    };
+
+    it("keeps the bot chat in starting during a microthread reset so Telegram does not treat it as cut off", async () => {
+      const harness = await createHarness({ threadModelSelection: hermesSelection("uno") });
+      await markAssistantChat(harness);
+      await Effect.runPromise(harness.engine.dispatch(turn(1)));
+      await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+      await recordAssistantReply(harness, 1);
+
+      let releaseStart = () => {};
+      const booting = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      harness.startSession.mockImplementationOnce((rawThreadId: unknown, input: unknown) =>
+        Effect.promise(() => booting).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              const now = new Date().toISOString();
+              const session: ProviderSession = {
+                threadId: ThreadId.make(String(rawThreadId)),
+                provider: ProviderDriverKind.make("hermes"),
+                providerInstanceId: ProviderInstanceId.make("hermes"),
+                status: "ready",
+                runtimeMode: "approval-required",
+                model:
+                  typeof input === "object" &&
+                  input !== null &&
+                  "modelSelection" in input &&
+                  typeof (input as { modelSelection?: { model?: unknown } }).modelSelection
+                    ?.model === "string"
+                    ? (input as { modelSelection: { model: string } }).modelSelection.model
+                    : "~x-ai/grok-latest",
+                createdAt: now,
+                updatedAt: now,
+              };
+              harness.runtimeSessions.push(session);
+              return session;
+            }),
+          ),
+        ),
+      );
+
+      const secondTurn = turn(2);
+      await Effect.runPromise(harness.engine.dispatch(secondTurn));
+      await waitFor(() => harness.stopSession.mock.calls.length === 1);
+      await waitFor(() => harness.startSession.mock.calls.length === 2);
+
+      expect(harness.stopSession.mock.calls[0]?.[0]).toEqual({
+        threadId: ThreadId.make("thread-1"),
+        replaced: true,
+      });
+
+      const threadWhileBooting = (await harness.readModel()).threads.find(
+        (entry) => entry.id === "thread-1",
+      );
+      expect(threadWhileBooting?.session?.status).toBe("starting");
+
+      const verdict = decidePendingReply({
+        userMessageId: secondTurn.message.messageId,
+        requestedAt: secondTurn.createdAt,
+        knownTurnId: null,
+        claimedTurnIds: new Set(),
+        messages: threadWhileBooting?.messages ?? [],
+        turns: [],
+        session: threadWhileBooting?.session
+          ? {
+              status: threadWhileBooting.session.status,
+              activeTurnId: threadWhileBooting.session.activeTurnId,
+              updatedAt: threadWhileBooting.session.updatedAt,
+              lastError: threadWhileBooting.session.lastError,
+            }
+          : null,
+        activities: [],
+        nowMs: Date.now() + 2_000,
+      });
+      expect(verdict.kind).toBe("wait");
+
+      releaseStart();
+      await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+      const threadAfterBoot = (await harness.readModel()).threads.find(
+        (entry) => entry.id === "thread-1",
+      );
+      expect(threadAfterBoot?.session?.status).toBe("ready");
+    });
+
+    it("does not reset the bot microthread while a turn is already in flight", async () => {
+      const harness = await createHarness({ threadModelSelection: hermesSelection("uno") });
+      await markAssistantChat(harness);
+      await Effect.runPromise(harness.engine.dispatch(turn(1)));
+      await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+      await recordAssistantReply(harness, 1);
+
+      harness.sendTurn.mockImplementationOnce(() => Effect.never);
+      await Effect.runPromise(harness.engine.dispatch(turn(2)));
+      await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+      expect(harness.stopSession).toHaveBeenCalledTimes(1);
+      expect(harness.startSession).toHaveBeenCalledTimes(2);
+
+      // A follow-up arrives while turn 2 is still in flight: never kill the live session.
+      await Effect.runPromise(harness.engine.dispatch(turn(3)));
+      await waitFor(() => harness.sendTurn.mock.calls.length === 3);
+      expect(harness.stopSession).toHaveBeenCalledTimes(1);
+      expect(harness.startSession).toHaveBeenCalledTimes(2);
     });
 
     const seedTitle = (harness: Awaited<ReturnType<typeof createHarness>>, threadId: string) =>

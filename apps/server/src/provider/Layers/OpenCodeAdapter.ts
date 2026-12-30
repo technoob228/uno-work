@@ -2884,7 +2884,7 @@ export function makeOpenCodeAdapter(
     });
 
     const stopSession: OpenCodeAdapterShape["stopSession"] = Effect.fn("stopSession")(
-      function* (threadId) {
+      function* (threadId, replaced = false) {
         const context = sessions.get(threadId);
         if (!context) {
           throw new ProviderAdapterSessionNotFoundError({
@@ -2904,6 +2904,7 @@ export function makeOpenCodeAdapter(
             reason: "Session stopped.",
             recoverable: false,
             exitKind: "graceful",
+            ...(replaced ? { replaced: true } : {}),
           },
         });
       },

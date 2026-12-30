@@ -615,7 +615,10 @@ export function makeHermesAdapter(
           ...(yield* makeEventStamp()),
           provider: PROVIDER,
           threadId: ctx.threadId,
-          payload: { exitKind: "graceful" },
+          payload: {
+            exitKind: "graceful",
+            ...(ctx.replaced ? { replaced: true } : {}),
+          },
         });
       });
 

@@ -1269,7 +1269,9 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           "provider.thread_id": input.threadId,
         });
         if (routed.isActive) {
-          yield* routed.adapter.stopSession(routed.threadId);
+          yield* input.replaced === true
+            ? routed.adapter.stopSession(routed.threadId, true)
+            : routed.adapter.stopSession(routed.threadId);
         }
         sandboxSignatures.delete(input.threadId);
         forgetSessionActivity(input.threadId);

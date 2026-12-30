@@ -28,10 +28,10 @@ rl.on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (method === "initialize") send({ id, result: { userAgent: "fake", codexHome: "/tmp", platformFamily: "unix", platformOs: "linux" } });
   // Answers with the history even when asked not to: an older CLI does.
-  if (method === "thread/resume") send({ id, result: { cwd: "/tmp", model: "gpt-6.1-sol", thread } });
+  if (method === "thread/resume") send({ id, result: { cwd: "/tmp", model: "gpt-6.3-astra", serviceTier: "priority", thread } });
   if (method === "thread/read") send({ id, result: { thread } });
   if (method === "turn/start") {
-    send({ id, result: { turn: turn("t2", "inProgress") } });
+    send({ id, result: { turn: turn("t2", "inProgress", { items: [history[1]] }) } });
     send({ method: "turn/started", params: { threadId: "chat", turn: turn("t2", "inProgress") } });
     send({ method: "turn/started", params: { threadId: "helper", turn: turn("h1", "inProgress") } });
     send({ method: "error", params: { threadId: "helper", turnId: "h1", willRetry: false, error: { message: "Helper hit a limit", codexErrorInfo: null, additionalDetails: null } } });

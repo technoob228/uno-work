@@ -87,6 +87,13 @@ import {
 import { type ChatLaneContext, makeChatLanes } from "../chatLanes.ts";
 import { forgetUnsent, markCutOff, markHanding } from "../unsentMessages.ts";
 import { buildProviderContextMessages } from "../providerContextMessages.ts";
+import {
+  mapProviderSessionStatusToOrchestrationStatus,
+  messageIsItsOwnTitle,
+  providerErrorLabel,
+  providerErrorLabelFromInstanceHint,
+  toNonEmptyProviderInput,
+} from "../providerCommandHelpers.ts";
 import { makeSessionStartSlots } from "../sessionStartSlots.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
@@ -152,11 +159,6 @@ interface HeldTurnStartRetry {
 
 type ReactorWorkItem = ProviderIntentEvent | SessionPrewarmRequest | HeldTurnStartRetry;
 
-function toNonEmptyProviderInput(value: string | undefined): string | undefined {
-  const normalized = value?.trim();
-  return normalized && normalized.length > 0 ? normalized : undefined;
-}
-
 /** The Uno chat (the pinned assistant, a dispatcher): its history carries launch facts. */
 const isUnoDispatcherThread = (thread: OrchestrationThread): boolean =>
   thread.projectId === ASSISTANT_PROJECT_ID && isAssistantConversation(thread);
@@ -167,24 +169,6 @@ const homeRelative = (folder: string): string => {
     ? `~${folder.slice(home.length)}`
     : folder;
 };
-
-function mapProviderSessionStatusToOrchestrationStatus(
-  status: "connecting" | "ready" | "running" | "error" | "closed",
-): OrchestrationSession["status"] {
-  switch (status) {
-    case "connecting":
-      return "starting";
-    case "running":
-      return "running";
-    case "error":
-      return "error";
-    case "closed":
-      return "stopped";
-    case "ready":
-    default:
-      return "ready";
-  }
-}
 
 const turnStartKeyForEvent = (event: ProviderIntentEvent): string =>
   event.commandId !== null ? `command:${event.commandId}` : `event:${event.eventId}`;
@@ -199,36 +183,7 @@ const SESSION_PREWARM_TIMEOUT = Duration.seconds(90);
 const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
 const DEFAULT_THREAD_TITLE = "New thread";
 
-export function providerErrorLabel(value: string | undefined): string {
-  const normalized = value?.trim();
-  return normalized && normalized.length > 0 ? normalized : "unknown";
-}
-
-export function providerErrorLabelFromInstanceHint(input: {
-  readonly instanceId?: string | undefined;
-  readonly modelSelectionInstanceId?: string | undefined;
-  readonly sessionProvider?: string | undefined;
-}): string {
-  return providerErrorLabel(
-    input.instanceId ?? input.modelSelectionInstanceId ?? input.sessionProvider,
-  );
-}
-
-/**
- * A first message that already reads as a title — one short line, nothing
- * attached ("Hi", "Fix login", "Привет") — stays the title as typed: the title
- * model only made it worse ("Hi" → "Greeting with no coding request", P12,
- * 28.10) and cost a model call.
- */
-export function messageIsItsOwnTitle(
-  text: string,
-  attachments: ReadonlyArray<unknown> | undefined,
-): boolean {
-  if (attachments !== undefined && attachments.length > 0) return false;
-  const trimmed = text.trim();
-  if (trimmed.length === 0 || trimmed.length > 30 || /[\r\n]/.test(trimmed)) return false;
-  return trimmed.split(/\s+/).length <= 3;
-}
+export { messageIsItsOwnTitle, providerErrorLabel, providerErrorLabelFromInstanceHint };
 
 function canReplaceThreadTitle(currentTitle: string, titleSeed?: string): boolean {
   const trimmedCurrentTitle = currentTitle.trim();
@@ -563,6 +518,32 @@ const make = Effect.gen(function* () {
         .listSessions()
         .pipe(Effect.map((sessions) => sessions.find((session) => session.threadId === threadId)));
 
+    // Closing the old agent and starting the new one takes seconds: the chat
+    // reads as starting, not as stopped or idle (23.12, 30.12). If it fails,
+    // restore status (or "stopped" if closed); when stopping, leave cut off.
+    const showSessionStatus = (
+      session: OrchestrationSession,
+      status: OrchestrationSession["status"],
+    ) => {
+      const now = new Date().toISOString();
+      return setThreadSession({
+        threadId,
+        session: { ...session, status, updatedAt: now },
+        createdAt: now,
+      });
+    };
+    let replacedSessionMarkedStarting = false;
+    const stopActiveForReplacement = Effect.gen(function* () {
+      const s = thread.session;
+      if (!replacedSessionMarkedStarting && s && s.status !== "running" && s.status !== "starting") {
+        replacedSessionMarkedStarting = true;
+        yield* showSessionStatus(s, "starting");
+      }
+      yield* providerService.stopSession({ threadId, replaced: true });
+      sessionStartSelections.delete(threadId);
+      activeSession = undefined;
+    });
+
     let activeSession = yield* resolveActiveSession(threadId);
     // A message that waited behind a dead agent brings up the next one itself:
     // this message joins it there. A start of its own would end that agent.
@@ -577,7 +558,9 @@ const make = Effect.gen(function* () {
     if (
       shouldStartFreshBotMicrothread({
         isBotConversation: isAssistantChat,
-        hasActiveSession: activeSession !== undefined || turnsInFlight.has(String(threadId)),
+        hasActiveSession: activeSession !== undefined,
+        hasTurnInFlight:
+          turnsInFlight.has(String(threadId)) || (thread.session?.activeTurnId ?? null) !== null,
         priorAssistantReplyCount,
       })
     ) {
@@ -585,9 +568,7 @@ const make = Effect.gen(function* () {
         threadId,
         priorAssistantReplyCount,
       });
-      yield* providerService.stopSession({ threadId });
-      sessionStartSelections.delete(threadId);
-      activeSession = undefined;
+      yield* stopActiveForReplacement;
     }
     if (
       isAssistantChat &&
@@ -595,16 +576,12 @@ const make = Effect.gen(function* () {
       activeSession !== undefined &&
       activeSession.providerInstanceId !== requestedModelSelection.instanceId
     ) {
-      // The chat ran on another harness before it moved to Hermes: that
-      // session ends here. Hermes starts fresh and carries the visible
-      // history + NOTES.md over (hermesHandoff.ts).
+      // Previous harness ends here; Hermes carries visible history + NOTES.md.
       yield* Effect.logInfo("assistant chat: stopping the previous harness session for Hermes", {
         threadId,
         previousInstanceId: activeSession.providerInstanceId,
       });
-      yield* providerService.stopSession({ threadId });
-      sessionStartSelections.delete(threadId);
-      activeSession = undefined;
+      yield* stopActiveForReplacement;
     }
     const activeThreadSession = held && activeSession ? thread.session : null;
     if (
@@ -704,9 +681,7 @@ const make = Effect.gen(function* () {
           leftInstanceId,
           desiredInstanceId,
         });
-        yield* providerService.stopSession({ threadId });
-        sessionStartSelections.delete(threadId);
-        activeSession = undefined;
+        yield* stopActiveForReplacement;
       }
     }
     const project = yield* resolveProject(thread.projectId);
@@ -736,24 +711,15 @@ const make = Effect.gen(function* () {
           ),
         );
 
-    // Closing the old agent and starting the new one takes seconds: the chat
-    // reads as starting, not as idle (23.12). If it fails, as it was; when the
-    // server stops in the middle, the next one sees a chat it cut off.
     const readsAsStarting = <A, E, R>(start: Effect.Effect<A, E, R>) => {
       const session = thread.session;
       if (!session || session.status === "running" || session.status === "starting") return start;
-      const show = (status: OrchestrationSession["status"]) => {
-        const now = new Date().toISOString();
-        return setThreadSession({
-          threadId,
-          session: { ...session, status, updatedAt: now },
-          createdAt: now,
-        });
-      };
-      return show("starting").pipe(
+      return showSessionStatus(session, "starting").pipe(
         Effect.andThen(start),
         Effect.onError(() =>
-          isDaemonStopping() ? Effect.void : show(session.status).pipe(Effect.ignore),
+          isDaemonStopping()
+            ? Effect.void
+            : showSessionStatus(session, session.status).pipe(Effect.ignore),
         ),
       );
     };
@@ -857,7 +823,13 @@ const make = Effect.gen(function* () {
       return restartedSession.threadId;
     }
 
-    const startedSession = yield* startProviderSession(undefined);
+    const startedSession = yield* startProviderSession(undefined).pipe(
+      Effect.onError(() =>
+        !replacedSessionMarkedStarting || isDaemonStopping() || !thread.session
+          ? Effect.void
+          : showSessionStatus(thread.session, "stopped").pipe(Effect.ignore),
+      ),
+    );
     yield* bindSessionToThread(startedSession);
     return startedSession.threadId;
   });
@@ -1589,7 +1561,7 @@ const make = Effect.gen(function* () {
       yield* Effect.logInfo("assistant chat: restarting the idle harness session ahead of use", {
         threadId: thread.id,
       });
-      yield* providerService.stopSession({ threadId: thread.id });
+      yield* providerService.stopSession({ threadId: thread.id, replaced: true });
       sessionStartSelections.delete(thread.id);
     }
     const startedAt = Date.now();
