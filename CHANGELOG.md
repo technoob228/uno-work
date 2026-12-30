@@ -8,6 +8,10 @@
 
 ---
 
+## v0.0.258 — 2026-12-30
+
+- **Agents can use the apps on your Mac.** Ask in any chat: the agent opens an app, sees its window, clicks and types in the background, without taking your mouse. The first time, macOS asks you to allow Uno Work in Accessibility and Screen Recording. Uno Work's own windows and password apps stay closed to agents. In Ask mode each action waits for your Allow.
+
 ## v0.0.232 — 2026-12-23
 
 - **Lighter on your computer.** A very long chat opens with its newest part instead of its whole history: one with 61 000 records sent 126 MB to the window, now about 12 MB. Pages, questions and approvals stay, however old they are; the transcript and assistant reports still read everything.
