@@ -1190,43 +1190,110 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         tasks: found.tasks,
       };
     },
-    async listProjectChats(botId) {
+    async getProjectChats(botId) {
       const rec = bots.get(botId);
-      if (!rec) return [];
+      if (!rec) {
+        return {
+          bot_id: botId,
+          projects: [],
+          synced_at: "2026-12-10T14:00:00Z",
+          stale: false,
+          chats: [],
+          computers: [],
+          counts: { total: 0, running: 0, waiting_user: 0, done: 0, error: 0 },
+        };
+      }
       const projects = new Set(rec.profile.projects.map((p) => p.toLowerCase()));
       const allDemoChats: readonly BotProjectChat[] = [
         {
+          id: "mac-1:demo-thread-checkout",
           thread_id: "demo-thread-checkout",
           project: "bakery",
           title: "Mobile checkout spacing & receipt PDF",
+          computer_id: "mac-1",
+          computer_name: "Mac",
+          is_own_computer: true,
           computer: "Mac",
           computer_kind: "mac",
+          app: "Uno Work",
           status: "running",
           updated_at: "2026-12-10T13:57:00Z",
+          last_assistant_snippet: "Testing responsive payment button on iPhone viewport",
           last_summary: "Testing responsive payment button on iPhone viewport",
+          source: "daemon_sync",
         },
         {
+          id: "395:demo-thread-preorders",
           thread_id: "demo-thread-preorders",
           project: "shop-site",
           title: "Holiday pre-orders banner & stock guard",
+          computer_id: "395",
+          computer_name: "Cloud · studio",
+          is_own_computer: false,
           computer: "Cloud · studio",
           computer_kind: "cloud",
-          status: "idle",
+          app: "Claude Code",
+          status: "done",
           updated_at: "2026-12-10T13:30:00Z",
+          ended_note: "Verified sold-out toggle on staging preview",
           last_summary: "Verified sold-out toggle on staging preview",
+          source: "cloud_scan",
         },
         {
+          id: "mac-1:demo-thread-menu",
           thread_id: "demo-thread-menu",
           project: "menu",
           title: "Winter bread photography & allergen tags",
+          computer_id: "mac-1",
+          computer_name: "Mac",
+          is_own_computer: true,
           computer: "Mac",
           computer_kind: "mac",
+          app: "Uno Work",
           status: "done",
           updated_at: "2026-12-10T12:15:00Z",
+          ended_note: "Compressed 12 loaf photos to WebP under 90 KB each",
           last_summary: "Compressed 12 loaf photos to WebP under 90 KB each",
+          source: "daemon_sync",
         },
       ];
-      return allDemoChats.filter((chat) => projects.has(chat.project.toLowerCase()));
+      const chats = allDemoChats.filter((chat) => projects.has(chat.project.toLowerCase()));
+      return {
+        bot_id: botId,
+        projects: [...rec.profile.projects],
+        synced_at: "2026-12-10T14:00:00Z",
+        stale: false,
+        chats,
+        computers: [
+          {
+            computer_id: "mac-1",
+            computer_name: "Mac",
+            is_own_computer: true,
+            state: "ok",
+            synced_at: "2026-12-10T14:00:00Z",
+            chats_count: chats.filter((c) => c.is_own_computer).length,
+          },
+        ],
+        counts: {
+          total: chats.length,
+          running: chats.filter((c) => c.status === "running").length,
+          waiting_user: chats.filter((c) => c.status === "waiting_user" || c.status === "waiting")
+            .length,
+          done: chats.filter((c) => c.status === "done" || c.status === "idle").length,
+          error: chats.filter((c) => c.status === "error").length,
+        },
+      };
+    },
+    async listProjectChats(botId) {
+      return (await this.getProjectChats!(botId)).chats;
+    },
+    async syncProjectChats(input) {
+      return {
+        ok: true,
+        computer_id: input.computer_id,
+        synced_count: input.chats.length,
+        synced_at: "2026-12-10T14:00:00Z",
+      };
     },
     async getSharedBoard(params) {
       const allBots = [...bots.values()].map((rec) => rec.profile);

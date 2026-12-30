@@ -21,7 +21,7 @@ import type { DeliverableItem } from "../../../uno2/proactive/proactiveContract"
 import type { TaskAppGroup } from "../../../uno2/taskApp.logic";
 import { needRows, rowsInSight, streamSummary, workStreams } from "../../../uno2/taskBoard.logic";
 import type { TaskArtifact } from "../../../uno2/taskWork.logic";
-import type { BotProjectChat, BotTask } from "../../../uno2/types";
+import type { BotProjectChat, BotProjectChatComputerStatus, BotTask } from "../../../uno2/types";
 import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "../TaskRows";
 import { StatusDot, TextAction } from "../uno2Layout";
 import type { ScheduleEntry, TaskAppData } from "../useTaskApp";
@@ -190,6 +190,10 @@ export function TaskList(props: {
   readonly deliverables?: readonly DeliverableItem[];
   /** Automatic Mac & cloud project chats linked to the bot's projects. */
   readonly projectChats?: readonly BotProjectChat[];
+  readonly projectChatComputers?: readonly BotProjectChatComputerStatus[];
+  readonly projectChatsStale?: boolean;
+  readonly projectChatsRefreshing?: boolean;
+  readonly onRefreshProjectChats?: (() => void) | undefined;
   readonly onFilter: (filter: TaskFilter) => void;
   readonly onOpenTask: (task: TaskLocation) => void;
   readonly onOpenArtifact: (task: BotTask, artifact: TaskArtifact) => void;
@@ -228,12 +232,18 @@ export function TaskList(props: {
   const done = filter === "active" ? [] : sections.done;
   const deliverables = props.deliverables ?? [];
   const projectChats = props.projectChats ?? [];
+  const projectChatComputers = props.projectChatComputers ?? [];
+  const hasUnreachedChatComputer = projectChatComputers.some(
+    (comp) => comp.state === "offline" || comp.state === "timeout",
+  );
   const counts = {
     active: sections.now.length,
     all: sections.now.length + sections.later.length + sections.done.length,
     done: sections.done.length,
   };
-  const hasAuxiliary = !onlyDone && (deliverables.length > 0 || projectChats.length > 0);
+  const hasAuxiliary =
+    !onlyDone &&
+    (deliverables.length > 0 || projectChats.length > 0 || hasUnreachedChatComputer);
   const empty =
     done.length === 0 &&
     !hasAuxiliary &&
@@ -387,8 +397,14 @@ export function TaskList(props: {
             />
           ) : null}
 
-          {!onlyDone && projectChats.length > 0 ? (
-            <ProjectChatsSection chats={projectChats} />
+          {!onlyDone && (projectChats.length > 0 || hasUnreachedChatComputer) ? (
+            <ProjectChatsSection
+              chats={projectChats}
+              computers={projectChatComputers}
+              stale={props.projectChatsStale}
+              isRefreshing={props.projectChatsRefreshing}
+              onRefresh={props.onRefreshProjectChats}
+            />
           ) : null}
 
           {empty ? (

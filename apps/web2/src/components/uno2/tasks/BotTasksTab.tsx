@@ -284,6 +284,10 @@ export function BotTasksTab(props: {
           canOpenTalks={effectiveScope === "bot"}
           deliverables={deliverables.items}
           projectChats={projectChats.chats}
+          projectChatComputers={projectChats.computers}
+          projectChatsStale={projectChats.stale}
+          projectChatsRefreshing={projectChats.isRefreshing}
+          onRefreshProjectChats={() => void projectChats.refresh()}
           onFilter={(next) => chooseTaskFilter(botId, next)}
           onOpenTask={showTask}
           onOpenArtifact={(task, artifact) => openArtifact?.(task, artifact)}

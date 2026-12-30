@@ -37,6 +37,12 @@ import { createDemoFluidBotsStore } from "./fluidBotsDemo";
 import { LedChats } from "./ledChats";
 import { withLedChats } from "./ledChatsClient";
 import { type OwnStorageKind, ownStorage } from "./ownStorage";
+import {
+  emptyProjectChatsResponse,
+  normalizeProjectChat,
+  normalizeProjectChatComputerStatus,
+  normalizeProjectChatsResponse,
+} from "./projectChats.logic";
 import { samplesAllowed, samplesOnly } from "./sampleData";
 import { answersInWords } from "./questionNumber";
 import type {
@@ -49,6 +55,8 @@ import type {
   BotMemoryResponse,
   BotProfile,
   BotProjectChat,
+  BotProjectChatComputerStatus,
+  BotProjectChatsResponse,
   BotSchedule,
   BotStreamResponse,
   BotTask,
@@ -61,6 +69,8 @@ import type {
   MemoryFact,
   OnboardingApplyJournal,
   OnboardingJournalRecord,
+  ProjectChatSyncInput,
+  ProjectChatSyncResponse,
   RecordBotMessageItem,
   RecordBotMessagesResponse,
   RunBotScheduleResponse,
@@ -995,28 +1005,53 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       );
       return Array.isArray(data?.bursts) ? data.bursts : [];
     },
-    async listProjectChats(botId) {
+    async getProjectChats(botId, params): Promise<BotProjectChatsResponse> {
+      const search = new URLSearchParams();
+      if (params?.refresh) search.set("refresh", "1");
+      if (params?.project) search.set("project", params.project);
+      if (params?.includeDone === false) search.set("include_done", "0");
+      if (params?.limit !== undefined) search.set("limit", String(params.limit));
+      const qs = search.toString();
       try {
         const data = await requestJson<unknown>(
-          `${bot(botId)}/project-chats`,
+          `${bot(botId)}/project-chats${qs ? `?${qs}` : ""}`,
           { method: "GET" },
-          async () => ({ project_chats: (await demo.listProjectChats?.(botId)) ?? [] }),
+          async () =>
+            demo.getProjectChats
+              ? demo.getProjectChats(botId, params)
+              : { chats: (await demo.listProjectChats?.(botId)) ?? [] },
         );
-        if (Array.isArray(data)) return data as readonly BotProjectChat[];
-        if (data && typeof data === "object") {
-          const obj = data as {
-            readonly project_chats?: readonly BotProjectChat[];
-            readonly chats?: readonly BotProjectChat[];
-          };
-          if (Array.isArray(obj.project_chats)) return obj.project_chats;
-          if (Array.isArray(obj.chats)) return obj.chats;
-        }
-        return [];
+        return normalizeProjectChatsResponse(botId, data);
       } catch (error) {
         if (isFluidBotsAuthRequiredError(error)) throw error;
-        // Older bot services don't expose `/project-chats` yet: fall back quietly.
-        return [];
+        // Older bot services don't expose `/project-chats` yet (404/405): fall back quietly.
+        // Transient 5xx / network errors rethrow so React Query keeps the last good snapshot.
+        const msg = error instanceof Error ? error.message : "";
+        const isNotSupported =
+          /\bHTTP 40[45]\b/.test(msg) ||
+          (isFluidBotsConnectingError(error) && error.status === 404);
+        if (isNotSupported) return emptyProjectChatsResponse(botId);
+        throw error;
       }
+    },
+    async listProjectChats(botId) {
+      const res = await this.getProjectChats!(botId);
+      return res.chats;
+    },
+    async syncProjectChats(input: ProjectChatSyncInput): Promise<ProjectChatSyncResponse> {
+      return requestJson<ProjectChatSyncResponse>(
+        "/v1/project-chats/sync",
+        { method: "POST", body: JSON.stringify(input) },
+        async () =>
+          demo.syncProjectChats
+            ? demo.syncProjectChats(input)
+            : {
+                ok: true,
+                computer_id: input.computer_id,
+                synced_count: input.chats.length,
+                synced_at: new Date().toISOString(),
+              },
+      );
     },
     getBurst(botId, burstId) {
       return requestJson<BotBurstDetailResponse>(
@@ -1028,17 +1063,38 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         },
       );
     },
-    getSharedBoard(params) {
+    async getSharedBoard(params) {
       const search = new URLSearchParams();
       if (params?.status === "all") search.set("status", "all");
       if (params?.limit !== undefined) search.set("limit", String(params.limit));
       if (params?.hours !== undefined) search.set("hours", String(params.hours));
+      if (params?.include_project_chats) search.set("include_project_chats", "1");
+      if (params?.refresh_project_chats) search.set("refresh_project_chats", "1");
+      if (params?.bot_id) search.set("bot_id", params.bot_id);
       const qs = search.toString();
-      return requestJson<AccountSharedBoard>(
+      const raw = await requestJson<AccountSharedBoard>(
         `/v1/board${qs ? `?${qs}` : ""}`,
         { method: "GET" },
         () => demo.getSharedBoard!(params),
       );
+      if (!raw || typeof raw !== "object") return raw;
+      const normalizedChats = Array.isArray(raw.project_chats)
+        ? raw.project_chats
+            .map(normalizeProjectChat)
+            .filter((item): item is BotProjectChat => item !== null)
+        : undefined;
+      const normalizedComputers = Array.isArray(raw.project_chats_computers)
+        ? raw.project_chats_computers
+            .map(normalizeProjectChatComputerStatus)
+            .filter((item): item is BotProjectChatComputerStatus => item !== null)
+        : undefined;
+      return {
+        ...raw,
+        ...(normalizedChats !== undefined ? { project_chats: normalizedChats } : {}),
+        ...(normalizedComputers !== undefined
+          ? { project_chats_computers: normalizedComputers }
+          : {}),
+      };
     },
     getTask(botId, taskId) {
       return requestJson<BotTaskDetailResponse>(

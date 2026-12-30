@@ -61,7 +61,7 @@ export function useAccountSharedBoard(options: { readonly enabled?: boolean } = 
       const client = getSharedFluidBotsClient();
       if (typeof client.getSharedBoard !== "function") return null;
       try {
-        const res = await client.getSharedBoard();
+        const res = await client.getSharedBoard({ include_project_chats: true });
         return isValidSharedBoard(res) ? res : null;
       } catch (error) {
         if (isFluidBotsAuthRequiredError(error)) throw error;

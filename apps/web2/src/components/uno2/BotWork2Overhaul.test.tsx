@@ -424,8 +424,27 @@ describe("Uno Work 2.0 Bot UX Overhaul (Focus / Review / Results / Project chats
     expect(merged[1]?.environment_id).toBe(envId);
     expect(merged[1]?.last_summary).toContain("ReadyReviewCard");
 
-    const html = renderQuery(<ProjectChatsSection chats={merged} />);
+    const html = renderQuery(
+      <ProjectChatsSection
+        chats={merged}
+        computers={[
+          {
+            computer_id: "10",
+            computer_name: "Mikhails-MacBook-Air",
+            is_own_computer: true,
+            state: "offline",
+            chats_count: 1,
+            note: "asleep or offline",
+          },
+        ]}
+        stale
+        onRefresh={() => undefined}
+      />,
+    );
     expect(html).toContain('data-testid="tasks-project-chats"');
+    expect(html).toContain('data-testid="project-chats-refresh"');
+    expect(html).toContain('data-testid="project-chats-computer-notes"');
+    expect(html).toContain("Mikhails-MacBook-Air is offline");
     expect(html).toContain("Deploy checkout fix");
     expect(html).toContain("Polish Bot Review UX");
     expect(html).toContain("MacBook Pro");

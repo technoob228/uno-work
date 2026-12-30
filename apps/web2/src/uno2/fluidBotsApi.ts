@@ -16,6 +16,7 @@ import type {
   BotMemoryResponse,
   BotProfile,
   BotProjectChat,
+  BotProjectChatsResponse,
   BotSchedule,
   BotStreamResponse,
   BotTalkPage,
@@ -36,6 +37,8 @@ import type {
   MemoryFact,
   OnboardingApplyJournal,
   OnboardingJournalRecord,
+  ProjectChatSyncInput,
+  ProjectChatSyncResponse,
   RecordBotMessageItem,
   RecordBotMessagesResponse,
   RunBotScheduleResponse,
@@ -107,11 +110,26 @@ export interface FluidBotsClient {
   readonly listBursts?: (botId: string) => Promise<readonly BotBurst[]>;
   readonly getBurst?: (botId: string, burstId: string) => Promise<BotBurstDetailResponse>;
   /** Live & recent project chats (Mac & cloud) automatically linked to this bot's projects. */
+  readonly getProjectChats?: (
+    botId: string,
+    params?: {
+      readonly refresh?: boolean;
+      readonly project?: string;
+      readonly includeDone?: boolean;
+      readonly limit?: number;
+    },
+  ) => Promise<BotProjectChatsResponse>;
+  /** Convenience flat list alias backed by `getProjectChats`. */
   readonly listProjectChats?: (botId: string) => Promise<readonly BotProjectChat[]>;
+  /** Push a local computer's read-only project chats snapshot (`POST /v1/project-chats/sync`). */
+  readonly syncProjectChats?: (input: ProjectChatSyncInput) => Promise<ProjectChatSyncResponse>;
   readonly getSharedBoard?: (params?: {
     readonly status?: "all";
     readonly limit?: number;
     readonly hours?: number;
+    readonly include_project_chats?: boolean;
+    readonly refresh_project_chats?: boolean;
+    readonly bot_id?: string;
   }) => Promise<AccountSharedBoard>;
   readonly getTask: (botId: string, taskId: string) => Promise<BotTaskDetailResponse>;
   readonly getTaskTrace: (botId: string, taskId: string) => Promise<TaskTraceResponse>;

@@ -712,16 +712,110 @@ export interface SharedBoardBurstEntry {
   readonly updated_at: string;
 }
 
+export type BotProjectChatStatus =
+  | "running"
+  | "waiting_user"
+  | "waiting"
+  | "idle"
+  | "done"
+  | "error"
+  | (string & {});
+
+export type BotProjectChatApp = "Uno Work" | "Claude Code" | "Codex" | (string & {});
+
+export type BotProjectChatSource =
+  | "cloud_scan"
+  | "mac_look"
+  | "daemon_sync"
+  | "attached_thread"
+  | (string & {});
+
 export interface BotProjectChat {
+  readonly id?: string | undefined;
   readonly thread_id: string;
   readonly project: string;
   readonly title: string;
+  readonly status: BotProjectChatStatus;
+  readonly app?: BotProjectChatApp | undefined;
+  readonly computer_id?: string | undefined;
+  readonly computer_name?: string | undefined;
+  readonly is_own_computer?: boolean | undefined;
+  /** Display name of the computer (mirrors `computer_name` for backward compatibility). */
   readonly computer: string;
   readonly computer_kind?: "mac" | "cloud" | "other" | undefined;
   readonly environment_id?: string | undefined;
-  readonly status: "running" | "waiting" | "idle" | "done" | "error" | (string & {});
   readonly updated_at: string;
+  readonly started_at?: string | undefined;
+  readonly last_human_ask?: string | undefined;
+  readonly last_assistant_snippet?: string | undefined;
+  readonly ended_note?: string | undefined;
+  /** Derived preview line (or legacy `last_summary` from older servers). */
   readonly last_summary?: string | undefined;
+  readonly source?: BotProjectChatSource | undefined;
+  readonly attached_task_id?: string | undefined;
+  readonly attached_bot_id?: string | undefined;
+}
+
+export interface BotProjectChatComputerStatus {
+  readonly computer_id: string;
+  readonly computer_name: string;
+  readonly is_own_computer: boolean;
+  readonly state: "ok" | "offline" | "closed" | "timeout" | "error" | (string & {});
+  readonly synced_at?: string | undefined;
+  readonly chats_count: number;
+  readonly note?: string | undefined;
+}
+
+export interface BotProjectChatCounts {
+  readonly total: number;
+  readonly running: number;
+  readonly waiting_user: number;
+  readonly done: number;
+  readonly error: number;
+}
+
+export interface BotProjectChatsResponse {
+  readonly bot_id: string;
+  readonly projects: readonly string[];
+  readonly synced_at: string;
+  readonly stale: boolean;
+  readonly chats: readonly BotProjectChat[];
+  readonly computers: readonly BotProjectChatComputerStatus[];
+  readonly counts: BotProjectChatCounts;
+}
+
+export interface ProjectChatSyncItemInput {
+  readonly thread_id: string;
+  readonly project?: string | undefined;
+  readonly cwd?: string | undefined;
+  readonly project_title?: string | undefined;
+  readonly title: string;
+  readonly status?: "running" | "waiting_user" | "done" | "error" | undefined;
+  readonly app?: "Uno Work" | "Claude Code" | "Codex" | undefined;
+  readonly updated_at?: string | undefined;
+  readonly started_at?: string | undefined;
+  readonly last_human_ask?: string | undefined;
+  readonly last_assistant_snippet?: string | undefined;
+  readonly ended_note?: string | undefined;
+  readonly is_helper?: boolean | undefined;
+  readonly deleted?: boolean | undefined;
+}
+
+export interface ProjectChatSyncInput {
+  readonly computer_id: string;
+  readonly computer_name?: string | undefined;
+  readonly is_own_computer?: boolean | undefined;
+  readonly box_id?: number | undefined;
+  /** Full snapshot replacement for this computer (default true). */
+  readonly replace?: boolean | undefined;
+  readonly chats: readonly ProjectChatSyncItemInput[];
+}
+
+export interface ProjectChatSyncResponse {
+  readonly ok: boolean;
+  readonly computer_id: string;
+  readonly synced_count: number;
+  readonly synced_at: string;
 }
 
 export interface AccountSharedBoard {
@@ -733,6 +827,8 @@ export interface AccountSharedBoard {
   readonly bursts: readonly SharedBoardBurstEntry[];
   /** Live or recent Mac & cloud chats linked to the bots' projects, when sent by the service. */
   readonly project_chats?: readonly BotProjectChat[];
+  readonly project_chats_computers?: readonly BotProjectChatComputerStatus[];
+  readonly project_chats_synced_at?: string;
 }
 
 // ── What a task needs, who works on it, what came out ───────────────────────

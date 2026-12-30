@@ -39,6 +39,7 @@ import { useComputersLifecycleOn } from "../computersLifecycle/flag";
 import { AccountComputersSync } from "../accountComputers/AccountComputersSync";
 import { CloudAutoUpdateSync } from "../selfUpdate/CloudAutoUpdateSync";
 import { ComputersLifecycleSync } from "../computersLifecycle/useComputers";
+import { MacProjectChatsSync } from "../uno2/MacProjectChatsSync";
 import { ImportProgress } from "../components/localComputer/ImportScreens";
 import { NewProjectDialog } from "../components/newProject/NewProjectDialog";
 import { ProjectUploadsPanel } from "../components/newProject/ProjectUploadsPanel";
@@ -389,6 +390,7 @@ function RootRouteScreens() {
         <NewProjectDialog />
         <ConnectComputerDialog />
         <AccountComputersSync />
+        <MacProjectChatsSync />
         <CloudAutoUpdateSync />
         <ComputersLifecycleSync />
         {lifecycleOn ? (

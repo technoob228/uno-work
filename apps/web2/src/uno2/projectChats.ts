@@ -4,8 +4,8 @@
  * projects — zero manual thread dragging required.
  *
  * Combines three sources gracefully:
- *   1. `GET /v1/bots/{id}/project-chats` (when supported by the bot service)
- *   2. `board.project_chats` on `AccountSharedBoard` (when sent by `/v1/board`)
+ *   1. `GET /v1/bots/{id}/project-chats` (Track 2 exact contract, with `?refresh=1`)
+ *   2. `board.project_chats` / `board.project_chats_computers` on `AccountSharedBoard`
  *   3. Connected Mac & cloud threads already live in Uno Work's store matched
  *      against `bot.projects` and `bot.workspace_paths`
  *
@@ -15,80 +15,60 @@
  * @module uno2/projectChats
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
 
+import { accountTransport } from "../account/unoAccount";
 import { useSidebarEnvironmentLabelResolver } from "../components/sidebar/useSidebarMachineIdentities";
+import { usePrimaryEnvironmentId } from "../environments/primary";
 import { type EnvironmentState, useStore } from "../store";
-import type { Project, SidebarThreadSummary } from "../types";
+import type { SidebarThreadSummary } from "../types";
 import { getSharedFluidBotsClient, isFluidBotsAuthRequiredError } from "./fluidBotsClient";
+import {
+  botProjectTokens,
+  emptyProjectChatsResponse,
+  hasWildcardProjectBot,
+  inferComputerKind,
+  mergeProjectChatComputers,
+  mergeProjectChats,
+  pathBasename,
+  projectMatchesBotTokens,
+} from "./projectChats.logic";
 import { useAccountSharedBoard } from "./sharedBoardApi";
-import type { BotProfile, BotProjectChat } from "./types";
+import type {
+  BotProfile,
+  BotProjectChat,
+  BotProjectChatComputerStatus,
+  BotProjectChatsResponse,
+} from "./types";
 import { uno2QueryKeys } from "./useUno2Data";
 
+export {
+  botProjectTokens,
+  buildLocalMacSyncPayload,
+  computeProjectChatCounts,
+  emptyProjectChatsResponse,
+  hasWildcardProjectBot,
+  inferComputerKind,
+  isLocalCwdAllowedForBotSync,
+  isOwnComputerAllowedForBot,
+  mergeProjectChatComputers,
+  mergeProjectChats,
+  normalizeProjectChat,
+  normalizeProjectChatComputerStatus,
+  normalizeProjectChatsResponse,
+  projectFromCwd,
+  projectMatchesBotTokens,
+  sanitizeProjectChatSnippet,
+} from "./projectChats.logic";
+
 const EMPTY_CHATS: readonly BotProjectChat[] = [];
-
-function normalizeSlug(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/^~\/|^\//, "")
-    .replace(/\/+$/, "")
-    .replace(/[^a-z0-9а-яё]+/gi, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-function pathBasename(raw: string): string {
-  const clean = raw.trim().replace(/[\\/]+$/, "");
-  const parts = clean.split(/[\\/]/).filter(Boolean);
-  return parts.at(-1) ?? clean;
-}
-
-/** Set of normalized project names/slugs a bot watches. */
-export function botProjectTokens(bots: readonly BotProfile[]): ReadonlySet<string> {
-  const tokens = new Set<string>();
-  for (const bot of bots) {
-    for (const slug of bot.projects) {
-      const n = normalizeSlug(slug);
-      if (n) tokens.add(n);
-    }
-    for (const [slug, path] of Object.entries(bot.workspace_paths ?? {})) {
-      const nSlug = normalizeSlug(slug);
-      if (nSlug) tokens.add(nSlug);
-      const nBase = normalizeSlug(pathBasename(path));
-      if (nBase) tokens.add(nBase);
-    }
-  }
-  return tokens;
-}
-
-/** Matches a Uno Work store project against the bot's project tokens. */
-export function projectMatchesBotTokens(
-  project: Pick<Project, "name" | "cwd">,
-  tokens: ReadonlySet<string>,
-): boolean {
-  if (tokens.size === 0) return false;
-  const byName = normalizeSlug(project.name);
-  if (byName && tokens.has(byName)) return true;
-  const byCwd = normalizeSlug(pathBasename(project.cwd));
-  if (byCwd && tokens.has(byCwd)) return true;
-  return false;
-}
-
-export function inferComputerKind(
-  computerName: string,
-  explicit?: BotProjectChat["computer_kind"],
-): "mac" | "cloud" | "other" {
-  if (explicit === "mac" || explicit === "cloud" || explicit === "other") return explicit;
-  const lower = computerName.trim().toLowerCase();
-  if (/\b(?:mac|macbook|imac|local|studio|air)\b/.test(lower)) return "mac";
-  if (/\b(?:cloud|uno-|box-|vps|vm|ninja|ephemeral|spark)\b/.test(lower)) return "cloud";
-  return "other";
-}
+const EMPTY_COMPUTERS: readonly BotProjectChatComputerStatus[] = [];
+const EMPTY_RESPONSES: readonly BotProjectChatsResponse[] = [];
 
 function threadSummaryStatus(summary: SidebarThreadSummary): BotProjectChat["status"] {
   if (summary.hasPendingApprovals || summary.hasPendingUserInput || summary.personCalledAt) {
-    return "waiting";
+    return "waiting_user";
   }
   const sessionStatus = summary.session?.status;
   if (sessionStatus === "running" || sessionStatus === "connecting") return "running";
@@ -111,25 +91,37 @@ export function extractStoreProjectChats(input: {
   readonly bots: readonly BotProfile[];
   readonly environmentStateById: Readonly<Record<string, EnvironmentState>>;
   readonly resolveEnvironmentLabel: (envId: EnvironmentId) => string | null;
+  readonly localDesktopEnvironmentId?: EnvironmentId | null | undefined;
 }): readonly BotProjectChat[] {
   const tokens = botProjectTokens(input.bots);
-  if (tokens.size === 0) return EMPTY_CHATS;
+  const wildcard = hasWildcardProjectBot(input.bots);
+  if (tokens.size === 0 && !wildcard) return EMPTY_CHATS;
   const out: BotProjectChat[] = [];
   for (const [envId, envState] of Object.entries(input.environmentStateById)) {
-    const computerName = input.resolveEnvironmentLabel(envId as EnvironmentId)?.trim() || "Cloud";
-    const computerKind = inferComputerKind(computerName);
+    const isOwnEnv =
+      input.localDesktopEnvironmentId !== undefined &&
+      input.localDesktopEnvironmentId !== null &&
+      envId === input.localDesktopEnvironmentId;
+    const computerName =
+      input.resolveEnvironmentLabel(envId as EnvironmentId)?.trim() ||
+      (isOwnEnv ? "Mac" : "Cloud");
+    const computerKind = inferComputerKind(computerName, undefined, isOwnEnv ? true : undefined);
+    const isOwnComputer = isOwnEnv ? true : computerKind === "mac";
     for (const threadId of envState.threadIds) {
       const summary = envState.sidebarThreadSummaryById[threadId];
       const shell = envState.threadShellById[threadId];
       if (!summary && !shell) continue;
       const archivedAt = summary?.archivedAt ?? shell?.archivedAt;
       if (archivedAt) continue;
-      // Skip internal assistant threads — those belong to the assistant itself, not project chats.
+      // Skip internal assistant threads and "Keep other agents out" threads.
       const assistantRole = summary?.assistantRole ?? shell?.assistantRole;
-      if (assistantRole === "chat") continue;
+      if (assistantRole === "chat" || assistantRole === "spawned") continue;
+      if (summary?.spawnKind === "subagent") continue;
+      if (shell?.agentsClosedAt) continue;
       const projectId = summary?.projectId ?? shell?.projectId;
       const project = projectId ? envState.projectById[projectId] : undefined;
-      if (!project || !projectMatchesBotTokens(project, tokens)) continue;
+      if (!project) continue;
+      if (!wildcard && !projectMatchesBotTokens(project, tokens)) continue;
       const title = (summary?.title ?? shell?.title ?? "").trim() || "Untitled chat";
       const updatedAt =
         summary?.updatedAt ??
@@ -149,71 +141,69 @@ export function extractStoreProjectChats(input: {
         project: project.name || pathBasename(project.cwd),
         title,
         computer: computerName,
+        computer_name: computerName,
+        is_own_computer: isOwnComputer,
         computer_kind: computerKind,
         environment_id: envId,
+        app: "Uno Work",
         status,
         updated_at: updatedAt,
-        ...(lastSummary ? { last_summary: lastSummary } : {}),
+        ...(lastSummary ? { last_summary: lastSummary, ended_note: lastSummary } : {}),
       });
     }
   }
   return out;
 }
 
-const STATUS_PRIORITY: Readonly<Record<string, number>> = {
-  waiting: 0,
-  running: 1,
-  error: 2,
-  idle: 3,
-  done: 4,
-};
-
-function updatedMs(iso: string): number {
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : 0;
-}
-
-/** Deduplicate and order project chats: waiting/running first, then newest activity. */
-export function mergeProjectChats(
-  sources: readonly (readonly BotProjectChat[])[],
-  projectFilter?: ReadonlySet<string>,
-): readonly BotProjectChat[] {
-  const byId = new Map<string, BotProjectChat>();
-  for (const list of sources) {
-    for (const chat of list) {
-      if (!chat.thread_id) continue;
-      if (projectFilter && projectFilter.size > 0) {
-        const token = normalizeSlug(chat.project);
-        if (token && !projectFilter.has(token)) continue;
+async function fetchScopedProjectChats(
+  scopedBots: readonly BotProfile[],
+  options?: {
+    readonly refresh?: boolean;
+    readonly previousByBotId?: ReadonlyMap<string, BotProjectChatsResponse>;
+  },
+): Promise<readonly BotProjectChatsResponse[]> {
+  const client = getSharedFluidBotsClient();
+  const settled = await Promise.allSettled(
+    scopedBots.map(async (bot): Promise<BotProjectChatsResponse> => {
+      if (typeof client.getProjectChats === "function") {
+        return await client.getProjectChats(
+          bot.id,
+          options?.refresh ? { refresh: true } : undefined,
+        );
       }
-      const existing = byId.get(chat.thread_id);
-      if (!existing) {
-        byId.set(chat.thread_id, {
-          ...chat,
-          computer_kind: inferComputerKind(chat.computer, chat.computer_kind),
-        });
-        continue;
+      if (typeof client.listProjectChats === "function") {
+        const chats = await client.listProjectChats(bot.id);
+        return {
+          ...emptyProjectChatsResponse(bot.id),
+          projects: [...bot.projects],
+          chats,
+        };
       }
-      // Prefer the entry with an environment_id (clickable) or newer timestamp, preserving summary.
-      const keepNew = updatedMs(chat.updated_at) > updatedMs(existing.updated_at);
-      byId.set(chat.thread_id, {
-        ...(keepNew ? existing : chat),
-        ...(keepNew ? chat : existing),
-        environment_id: existing.environment_id ?? chat.environment_id,
-        last_summary: (keepNew ? chat.last_summary : existing.last_summary) ?? existing.last_summary ?? chat.last_summary,
-        computer_kind: inferComputerKind(
-          (keepNew ? chat.computer : existing.computer) || existing.computer,
-          chat.computer_kind ?? existing.computer_kind,
-        ),
-      });
+      return emptyProjectChatsResponse(bot.id);
+    }),
+  );
+  let anySucceeded = false;
+  let firstError: unknown = null;
+  const out: BotProjectChatsResponse[] = [];
+  for (let i = 0; i < settled.length; i += 1) {
+    const res = settled[i]!;
+    const bot = scopedBots[i]!;
+    if (res.status === "fulfilled") {
+      anySucceeded = true;
+      out.push(res.value);
+    } else {
+      if (isFluidBotsAuthRequiredError(res.reason)) throw res.reason;
+      if (firstError === null) firstError = res.reason;
+      const prev = options?.previousByBotId?.get(bot.id);
+      if (prev) {
+        out.push({ ...prev, stale: true });
+      }
     }
   }
-  return [...byId.values()].toSorted((a, b) => {
-    const pa = STATUS_PRIORITY[a.status] ?? 3;
-    const pb = STATUS_PRIORITY[b.status] ?? 3;
-    if (pa !== pb) return pa - pb;
-    return updatedMs(b.updated_at) - updatedMs(a.updated_at) || a.thread_id.localeCompare(b.thread_id);
-  });
+  if (!anySucceeded && firstError !== null) {
+    throw firstError;
+  }
+  return out;
 }
 
 export function useBotProjectChats(input: {
@@ -221,8 +211,19 @@ export function useBotProjectChats(input: {
   readonly activeBotId: string | null;
   readonly scope: "bot" | "all";
   readonly enabled?: boolean;
-}): { readonly chats: readonly BotProjectChat[]; readonly isLoading: boolean } {
+}): {
+  readonly chats: readonly BotProjectChat[];
+  readonly computers: readonly BotProjectChatComputerStatus[];
+  readonly stale: boolean;
+  readonly syncedAt: string;
+  readonly isLoading: boolean;
+  readonly isRefreshing: boolean;
+  readonly refresh: () => Promise<void>;
+} {
   const enabled = input.enabled ?? true;
+  const queryClient = useQueryClient();
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
   const scopedBots = useMemo(
     () =>
       input.scope === "all"
@@ -230,27 +231,27 @@ export function useBotProjectChats(input: {
         : input.bots.filter((bot) => bot.id === input.activeBotId),
     [input.activeBotId, input.bots, input.scope],
   );
-  const queryBotId = input.scope === "bot" ? input.activeBotId : input.bots[0]?.id ?? null;
+  const queryBotId = input.scope === "bot" ? input.activeBotId : (input.bots[0]?.id ?? null);
+  const queryKey = useMemo(
+    () =>
+      [
+        ...uno2QueryKeys.botProjectChats(input.scope === "all" ? "__all__" : (queryBotId ?? "")),
+        scopedBots.map((b) => b.id).join(","),
+      ] as const,
+    [input.scope, queryBotId, scopedBots],
+  );
 
   const endpointQuery = useQuery({
-    queryKey: [
-      ...uno2QueryKeys.botProjectChats(input.scope === "all" ? "__all__" : (queryBotId ?? "")),
-      scopedBots.map((b) => b.id).join(","),
-    ],
-    queryFn: async (): Promise<readonly BotProjectChat[]> => {
-      const client = getSharedFluidBotsClient();
-      if (typeof client.listProjectChats !== "function") return EMPTY_CHATS;
-      const results = await Promise.all(
-        scopedBots.map(async (bot) => {
-          try {
-            return await client.listProjectChats!(bot.id);
-          } catch (error) {
-            if (isFluidBotsAuthRequiredError(error)) throw error;
-            return EMPTY_CHATS;
-          }
-        }),
+    queryKey,
+    queryFn: () => {
+      const previous = queryClient.getQueryData<readonly BotProjectChatsResponse[]>(queryKey);
+      const previousByBotId = previous
+        ? new Map(previous.map((res) => [res.bot_id, res] as const))
+        : undefined;
+      return fetchScopedProjectChats(
+        scopedBots,
+        previousByBotId ? { previousByBotId } : undefined,
       );
-      return results.flat();
     },
     enabled: enabled && scopedBots.length > 0,
     staleTime: 15_000,
@@ -260,20 +261,98 @@ export function useBotProjectChats(input: {
   const { board } = useAccountSharedBoard({ enabled: enabled && scopedBots.length > 0 });
   const environmentStateById = useStore((state) => state.environmentStateById);
   const resolveEnvironmentLabel = useSidebarEnvironmentLabelResolver();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const localDesktopEnvironmentId =
+    accountTransport() === "desktop" ? primaryEnvironmentId : null;
+
+  const responses = endpointQuery.data ?? EMPTY_RESPONSES;
 
   const chats = useMemo(() => {
     const tokens = botProjectTokens(scopedBots);
+    const wildcard = hasWildcardProjectBot(scopedBots);
     const storeChats = extractStoreProjectChats({
       bots: scopedBots,
       environmentStateById,
       resolveEnvironmentLabel,
+      localDesktopEnvironmentId,
     });
+    const endpointChats = responses.flatMap((res) => res.chats);
     const boardChats = Array.isArray(board.project_chats) ? board.project_chats : EMPTY_CHATS;
     return mergeProjectChats(
-      [endpointQuery.data ?? EMPTY_CHATS, boardChats, storeChats],
-      tokens.size > 0 ? tokens : undefined,
+      [endpointChats, boardChats, storeChats],
+      !wildcard && tokens.size > 0 ? tokens : undefined,
     );
-  }, [board.project_chats, endpointQuery.data, environmentStateById, resolveEnvironmentLabel, scopedBots]);
+  }, [
+    board.project_chats,
+    environmentStateById,
+    localDesktopEnvironmentId,
+    resolveEnvironmentLabel,
+    responses,
+    scopedBots,
+  ]);
 
-  return { chats, isLoading: endpointQuery.isLoading && chats.length === 0 };
+  const computers = useMemo(() => {
+    const endpointComputers = responses.flatMap((res) => res.computers);
+    const boardComputers = Array.isArray(board.project_chats_computers)
+      ? board.project_chats_computers
+      : EMPTY_COMPUTERS;
+    return mergeProjectChatComputers([endpointComputers, boardComputers]);
+  }, [board.project_chats_computers, responses]);
+
+  const stale = useMemo(
+    () => endpointQuery.isError || responses.some((res) => res.stale),
+    [endpointQuery.isError, responses],
+  );
+  const syncedAt = useMemo(() => {
+    let latest = board.project_chats_synced_at ?? "";
+    for (const res of responses) {
+      if (res.synced_at && (!latest || Date.parse(res.synced_at) > Date.parse(latest))) {
+        latest = res.synced_at;
+      }
+    }
+    return latest;
+  }, [board.project_chats_synced_at, responses]);
+
+  const refresh = useCallback(async () => {
+    if (scopedBots.length === 0 || isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      const previous = queryClient.getQueryData<readonly BotProjectChatsResponse[]>(queryKey);
+      const previousByBotId = previous
+        ? new Map(previous.map((res) => [res.bot_id, res] as const))
+        : undefined;
+      const fresh = await fetchScopedProjectChats(scopedBots, {
+        refresh: true,
+        ...(previousByBotId ? { previousByBotId } : {}),
+      });
+      queryClient.setQueryData(queryKey, fresh);
+      const client = getSharedFluidBotsClient();
+      if (typeof client.getSharedBoard === "function") {
+        void client
+          .getSharedBoard({ include_project_chats: true, refresh_project_chats: true })
+          .then((boardFresh) => {
+            if (boardFresh) queryClient.setQueryData(uno2QueryKeys.sharedBoard, boardFresh);
+          })
+          .catch(() => {
+            void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard });
+          });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard });
+      }
+    } catch {
+      // Keep the previously cached chats visible on transient failure.
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [isRefreshing, queryClient, queryKey, scopedBots]);
+
+  return {
+    chats,
+    computers,
+    stale,
+    syncedAt,
+    isLoading: endpointQuery.isLoading && chats.length === 0,
+    isRefreshing,
+    refresh,
+  };
 }
