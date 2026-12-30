@@ -2637,7 +2637,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
   const stopSessionInternal = Effect.fn("stopSessionInternal")(function* (
     context: ClaudeSessionContext,
-    options?: { readonly emitExitEvent?: boolean },
+    options?: { readonly emitExitEvent?: boolean; readonly replaced?: boolean },
   ) {
     if (context.stopped) return;
 
@@ -2708,6 +2708,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         payload: {
           reason: "Session stopped",
           exitKind: "graceful",
+          ...(options?.replaced ? { replaced: true } : {}),
         },
         providerRefs: {},
       });
@@ -3661,10 +3662,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   });
 
   const stopSession: ClaudeAdapterShape["stopSession"] = Effect.fn("stopSession")(
-    function* (threadId) {
+    function* (threadId, replaced) {
       const context = yield* requireSession(threadId);
       yield* stopSessionInternal(context, {
         emitExitEvent: true,
+        ...(replaced === true ? { replaced: true } : {}),
       });
     },
   );

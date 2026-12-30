@@ -106,6 +106,7 @@ interface CodexAdapterSessionContext {
   readonly scope: Scope.Closeable;
   readonly runtime: CodexSessionRuntimeShape;
   readonly eventFiber: Fiber.Fiber<void, never>;
+  readonly replacement: { replaced: boolean };
   stopped: boolean;
 }
 
@@ -1429,6 +1430,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         const existing = sessions.get(input.threadId);
         if (existing && !existing.stopped) {
+          existing.replacement.replaced = true;
           yield* Effect.suspend(() => stopSessionInternal(existing));
         }
 
@@ -1524,6 +1526,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         // Only while it starts: why it didn't is on stderr, not in the error.
         let startStderr: string | null = "";
+        const replacement = { replaced: false };
+        // The goodbye of a session that already said why it ended.
         let endedByItself = false;
         const eventFiber = yield* Stream.runForEach(
           runtime.events,
@@ -1545,7 +1549,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               // The goodbye of a session that already said why it ended.
               if (event.method === "session/closed" && endedByItself) return;
-              yield* Queue.offerAll(runtimeEventQueue, runtimeEvents);
+              const eventsToQueue =
+                event.method === "session/closed" && replacement.replaced
+                  ? runtimeEvents.map((runtimeEvent) =>
+                      runtimeEvent.type === "session.exited"
+                        ? {
+                            ...runtimeEvent,
+                            payload: { ...runtimeEvent.payload, replaced: true },
+                          }
+                        : runtimeEvent,
+                    )
+                  : runtimeEvents;
+              yield* Queue.offerAll(runtimeEventQueue, eventsToQueue);
               if (event.method === "session/exited") {
                 // Codex ended by itself: a dead session kept here would take the
                 // next message, and nobody would answer it. In the adapter's
@@ -1605,6 +1620,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           scope: sessionScope,
           runtime,
           eventFiber,
+          replacement,
           stopped: false,
         });
         sessionScopeTransferred = true;
@@ -1785,12 +1801,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     yield* Fiber.interrupt(session.eventFiber).pipe(Effect.ignore);
   });
 
-  const stopSession: CodexAdapterShape["stopSession"] = (threadId) =>
+  const stopSession: CodexAdapterShape["stopSession"] = (threadId, replaced = false) =>
     Effect.gen(function* () {
       const session = sessions.get(threadId);
       if (!session) {
         return;
       }
+      session.replacement.replaced = replaced;
       yield* stopSessionInternal(session);
     });
 

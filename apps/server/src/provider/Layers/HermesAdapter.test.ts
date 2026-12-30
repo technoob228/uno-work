@@ -112,6 +112,32 @@ hermesAdapterTestLayer("HermesAdapterLive", (it) => {
     }),
   );
 
+  it.effect("marks session.exited as replaced when stopped for replacement", () =>
+    Effect.gen(function* () {
+      const adapter = yield* HermesAdapter;
+      const threadId = ThreadId.make("hermes-replaced-stop");
+
+      const exitFiber = yield* Stream.filter(
+        adapter.streamEvents,
+        (event) => event.type === "session.exited" && event.threadId === threadId,
+      ).pipe(Stream.take(1), Stream.runCollect, Effect.forkChild);
+
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("hermes"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        modelSelection: { instanceId: ProviderInstanceId.make("hermes"), model: "uno/smart" },
+      });
+      yield* adapter.stopSession(threadId, true);
+
+      const [exited] = Array.from(yield* Fiber.join(exitFiber));
+      if (exited?.type !== "session.exited") throw new Error("expected session.exited");
+      assert.strictEqual(exited.payload.exitKind, "graceful");
+      assert.strictEqual(exited.payload.replaced, true);
+    }),
+  );
+
   // The assistant prewarm starts the session under Effect.timeout (a race: the
   // start runs in a fiber that ends as soon as it returns). The reply listener
   // must outlive that fiber, or every answer of the session is dropped.

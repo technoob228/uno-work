@@ -544,6 +544,11 @@ const CodexOpenedThread = Schema.Struct({
 type CodexOpenedThread = typeof CodexOpenedThread.Type;
 const decodeCodexOpenedThread = Schema.decodeUnknownEffect(CodexOpenedThread);
 
+const CodexStartedTurn = Schema.Struct({
+  turn: Schema.Struct({ id: Schema.String }),
+});
+const decodeCodexStartedTurn = Schema.decodeUnknownEffect(CodexStartedTurn);
+
 const CodexThreadHistory = Schema.Struct({
   thread: Schema.Struct({
     id: Schema.String,
@@ -1548,9 +1553,7 @@ export const makeCodexSessionRuntime = (
             ...(options.computerWorkspace === true ? { computerWorkspace: true } : {}),
           });
           const rawResponse = yield* client.raw.request("turn/start", params);
-          const response = yield* Schema.decodeUnknownEffect(EffectCodexSchema.V2TurnStartResponse)(
-            rawResponse,
-          ).pipe(
+          const response = yield* decodeCodexStartedTurn(rawResponse).pipe(
             Effect.mapError((error) =>
               toProtocolParseError("Invalid turn/start response payload", error),
             ),

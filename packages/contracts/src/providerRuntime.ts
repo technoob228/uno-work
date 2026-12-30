@@ -283,6 +283,7 @@ const SessionExitedPayload = Schema.Struct({
   reason: Schema.optional(TrimmedNonEmptyStringSchema),
   recoverable: Schema.optional(Schema.Boolean),
   exitKind: Schema.optional(RuntimeSessionExitKind),
+  replaced: Schema.optional(Schema.Boolean),
 });
 export type SessionExitedPayload = typeof SessionExitedPayload.Type;
 

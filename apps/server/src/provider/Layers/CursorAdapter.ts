@@ -477,7 +477,10 @@ export function makeCursorAdapter(
           ...(yield* makeEventStamp()),
           provider: PROVIDER,
           threadId: ctx.threadId,
-          payload: { exitKind: "graceful" },
+          payload: {
+            exitKind: "graceful",
+            ...(ctx.replaced ? { replaced: true } : {}),
+          },
         });
       });
 
@@ -1175,11 +1178,12 @@ export function makeCursorAdapter(
         return { threadId, turns: ctx.turns };
       });
 
-    const stopSession: CursorAdapterShape["stopSession"] = (threadId) =>
+    const stopSession: CursorAdapterShape["stopSession"] = (threadId, replaced = false) =>
       withThreadLock(
         threadId,
         Effect.gen(function* () {
           const ctx = yield* requireSession(threadId);
+          ctx.replaced = replaced;
           yield* stopSessionInternal(ctx);
         }),
       );

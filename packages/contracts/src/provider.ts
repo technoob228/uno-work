@@ -116,6 +116,8 @@ export const ProviderStopSessionInput = Schema.Struct({
   threadId: ThreadId,
   /** The session's history is no use any more: the next one starts empty. */
   forgetResume: Schema.optional(Schema.Boolean),
+  /** Stopping only to make room for the next session on the same chat. */
+  replaced: Schema.optional(Schema.Boolean),
 });
 export type ProviderStopSessionInput = typeof ProviderStopSessionInput.Type;
 
