@@ -74,8 +74,9 @@ export function decodeGeneratedImage(body: unknown): GeneratedImage | null {
   if (typeof first?.b64_json === "string" && first.b64_json.length > 0) {
     base64 = first.b64_json;
   } else if (typeof first?.url === "string") {
-    const match = /^data:image\/[a-z0-9.+-]+;base64,(.+)$/is.exec(first.url);
-    base64 = match?.[1] ?? null;
+    // Only the header goes through the regex: a big payload overflows its stack.
+    const header = /^data:image\/[a-z0-9.+-]+;base64,/i.exec(first.url)?.[0];
+    base64 = header ? first.url.slice(header.length) || null : null;
   }
   if (base64 === null) return null;
   const bytes = new Uint8Array(Buffer.from(base64, "base64"));

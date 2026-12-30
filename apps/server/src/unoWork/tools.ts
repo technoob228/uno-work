@@ -4090,11 +4090,12 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           Effect.map((result) => {
             const data = (result as { data?: { dataUrl?: unknown } } | null)?.data;
             const dataUrl = typeof data?.dataUrl === "string" ? data.dataUrl : null;
-            const match = dataUrl ? /^data:(image\/[a-z]+);base64,(.*)$/s.exec(dataUrl) : null;
-            if (!match) return result;
+            // Only the header goes through the regex: a big payload overflows its stack.
+            const match = dataUrl ? /^data:(image\/[a-z]+);base64,/.exec(dataUrl) : null;
+            if (!dataUrl || !match) return result;
             const { dataUrl: _omit, ...meta } = data as Record<string, unknown>;
             return new McpContent([
-              { type: "image", mimeType: match[1], data: match[2] },
+              { type: "image", mimeType: match[1], data: dataUrl.slice(match[0].length) },
               {
                 type: "text",
                 text: JSON.stringify({ ...(result as object), data: meta }),

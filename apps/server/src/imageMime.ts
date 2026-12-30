@@ -32,10 +32,17 @@ export const SAFE_IMAGE_FILE_EXTENSIONS = new Set([
 export function parseBase64DataUrl(
   dataUrl: string,
 ): { readonly mimeType: string; readonly base64: string } | null {
-  const match = /^data:([^,]+),([a-z0-9+/=\r\n ]+)$/i.exec(dataUrl.trim());
-  if (!match) return null;
+  // No regex over the whole payload: V8 stops optimizing regexes in a
+  // long-running process, and a greedy group then overflows its stack on a
+  // picture of ~3 MB ("Maximum call stack size exceeded").
+  const trimmed = dataUrl.trim();
+  const comma = trimmed.indexOf(",");
+  if (comma < 0 || trimmed.slice(0, 5).toLowerCase() !== "data:") return null;
+  const payload = trimmed.slice(comma + 1);
+  if (/[^a-z0-9+/=\r\n ]/i.test(payload)) return null;
 
-  const headerParts = (match[1] ?? "")
+  const headerParts = trimmed
+    .slice(5, comma)
     .split(";")
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
@@ -48,7 +55,7 @@ export function parseBase64DataUrl(
   }
 
   const mimeType = headerParts[0]?.toLowerCase();
-  const base64 = match[2]?.replace(/\s+/g, "");
+  const base64 = payload.replace(/\s+/g, "");
   if (!mimeType || !base64) return null;
 
   return { mimeType, base64 };

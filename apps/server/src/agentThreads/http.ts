@@ -25,6 +25,7 @@ import { authorizeLocalBridgeRequest, BrowserBridge } from "../browserBridge.ts"
 import { ServerConfig } from "../config.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { newChatRuntimeMode } from "../orchestration/projectThreadModes.ts";
 import { ManagerCapabilityTokenRepository } from "../persistence/Services/ManagerCapabilityTokens.ts";
 import { ProviderRegistry } from "../provider/Services/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -93,6 +94,7 @@ const makeRequestContext = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       ),
     getProviders: providerRegistry.getProviders,
+    newChatRuntimeMode: (projectId) => newChatRuntimeMode(serverSettings.getSettings, projectId),
     getHarnessUnoCredits: serverSettings.getSettings.pipe(
       Effect.map((settings) => settings.harnessUnoCredits),
       Effect.orElseSucceed(() => ({})),
