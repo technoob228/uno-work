@@ -535,7 +535,12 @@ const make = Effect.gen(function* () {
     let replacedSessionMarkedStarting = false;
     const stopActiveForReplacement = Effect.gen(function* () {
       const s = thread.session;
-      if (!replacedSessionMarkedStarting && s && s.status !== "running" && s.status !== "starting") {
+      if (
+        !replacedSessionMarkedStarting &&
+        s &&
+        s.status !== "running" &&
+        s.status !== "starting"
+      ) {
         replacedSessionMarkedStarting = true;
         yield* showSessionStatus(s, "starting");
       }

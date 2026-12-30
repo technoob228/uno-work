@@ -3662,11 +3662,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   });
 
   const stopSession: ClaudeAdapterShape["stopSession"] = Effect.fn("stopSession")(
-    function* (threadId, replaced = false) {
+    function* (threadId, replaced) {
       const context = yield* requireSession(threadId);
       yield* stopSessionInternal(context, {
         emitExitEvent: true,
-        replaced,
+        ...(replaced === true ? { replaced: true } : {}),
       });
     },
   );
