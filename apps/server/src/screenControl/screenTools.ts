@@ -45,6 +45,8 @@ export interface ScreenToolKit {
   /** Shows the person the switch of a missing permission. */
   readonly openPermission?: (permission: ScreenPermission) => unknown;
   readonly platform?: NodeJS.Platform;
+  /** The chat saw letters: what goes out of it asks from now on. */
+  readonly noteLetterRead?: (deps: UnoWorkToolDeps) => Effect.Effect<void, UnoWorkToolError>;
 }
 
 export type ScreenPermission = "accessibility" | "screen_recording";
@@ -60,6 +62,27 @@ const PRIVATE_APPS =
   /^(uno ?work\b.*|passwords|keychain access|1password.*|bitwarden|dashlane|lastpass|keepass.*|securityagent|пароли|связка ключей)$/i;
 
 export const isPrivateApp = (name: string): boolean => PRIVATE_APPS.test(name.trim());
+
+const PRIVATE_BUNDLES =
+  /^com\.unotools\.|^com\.apple\.(passwords|keychainaccess)|1password|onepassword|bitwarden|dashlane|lastpass|keepass/i;
+
+const BROWSERS =
+  /^(safari|google chrome|chromium|arc|firefox|microsoft edge|brave browser|opera|vivaldi|helium|dia|orion|yandex|яндекс)/i;
+
+/** Uno Work open in a browser holds the same Allow buttons. */
+const isPrivateWindow = (window: ScreenWindow): boolean =>
+  isPrivateApp(window.app) || (BROWSERS.test(window.app) && /\buno work\b/i.test(window.title));
+
+const LETTER_APPS =
+  /^(mail|почта|microsoft outlook|spark|airmail|superhuman|thunderbird|messages|сообщения|telegram|whatsapp|signal|slack|discord|viber|messenger)/i;
+
+/** A window with other people's words in it. */
+export const showsLetters = (window: Pick<ScreenWindow, "app" | "title">): boolean =>
+  LETTER_APPS.test(window.app) ||
+  (BROWSERS.test(window.app) &&
+    /gmail|outlook|inbox|входящие|proton ?mail|telegram|whatsapp|slack|messenger/i.test(
+      window.title,
+    ));
 
 const PRIVATE_REFUSAL =
   "That window is off limits: Uno Work's own windows and password apps are the person's only. Ask them to do that step.";
@@ -242,12 +265,16 @@ export function driverStep(step: Record<string, unknown>): Record<string, unknow
 const stepsOf = (args: Record<string, unknown>): ReadonlyArray<Record<string, unknown>> =>
   Array.isArray(args.steps) ? (args.steps as ReadonlyArray<Record<string, unknown>>) : [];
 
-/** "click “Save”, type text, press return" for the approval card: what, never the typed text. */
+/** `click “Save”, type “Hello”, press “return”` for the approval card. */
 export function stepsLine(steps: ReadonlyArray<Record<string, unknown>>): string {
   const words = steps.slice(0, 8).map((step) => {
     const kind = (str(step, "do") ?? "").replaceAll("_", " ");
-    const on = str(step, "name") ?? str(step, "keys");
-    return on ? `${kind} “${on.slice(0, 60)}”` : kind === "type" ? "type text" : kind;
+    const on = str(step, "name");
+    const what = str(step, "text") ?? str(step, "keys");
+    const quoted = (value: string) => `“${value.length > 120 ? `${value.slice(0, 120)}…` : value}”`;
+    return [kind, what && quoted(what), on && `${what ? "in " : ""}${quoted(on)}`]
+      .filter(Boolean)
+      .join(" ");
   });
   return `${words.join(", ")}${steps.length > 8 ? ` and ${steps.length - 8} more` : ""}`;
 }
@@ -394,7 +421,13 @@ export function screenTools(kit: ScreenToolKit): ReadonlyArray<UnoWorkTool> {
           kit.fail("There is no such window now. Call screen_windows for the current ones."),
         );
       }
-      if (isPrivateApp(window.app)) return yield* Effect.fail(kit.fail(PRIVATE_REFUSAL));
+      if (isPrivateWindow(window)) return yield* Effect.fail(kit.fail(PRIVATE_REFUSAL));
+      const app = str(args, "app");
+      if (app !== undefined && app.trim().toLowerCase() !== window.app.trim().toLowerCase()) {
+        return yield* Effect.fail(
+          kit.fail(`That window belongs to ${window.app}, not ${app}. Name the app it belongs to.`),
+        );
+      }
       return window;
     });
 
@@ -426,7 +459,7 @@ export function screenTools(kit: ScreenToolKit): ReadonlyArray<UnoWorkTool> {
         Effect.gen(function* () {
           const app = str(args, "app");
           const found = (yield* windows(deps, app ? { app } : {})).filter(
-            (window) => !kit.ownPids.has(window.pid) && !isPrivateApp(window.app),
+            (window) => !kit.ownPids.has(window.pid) && !isPrivateWindow(window),
           );
           return {
             windows: found.slice(0, LIST_LIMIT).map(({ z: _order, ...window }) => window),
@@ -456,12 +489,14 @@ export function screenTools(kit: ScreenToolKit): ReadonlyArray<UnoWorkTool> {
       },
       level: "command",
       approvalTitle: (args) => `Open ${str(args, "app") ?? "an app"}`,
+      approvalDetail: (args) =>
+        Array.isArray(args.open) && args.open.length > 0 ? args.open.join("\n") : undefined,
       prepare: permitted,
       run: (deps, args) =>
         Effect.gen(function* () {
           const app = (str(args, "app") ?? "").trim();
           const file = path.basename(app, ".app");
-          if (isPrivateApp(file) || /unowork|keychainaccess|\.passwords$/i.test(app)) {
+          if (isPrivateApp(file) || PRIVATE_BUNDLES.test(app)) {
             return yield* Effect.fail(kit.fail(PRIVATE_REFUSAL));
           }
           const isBundleId = /^[a-z0-9-]+(\.[a-z0-9-]+){2,}$/i.test(app);
@@ -474,9 +509,9 @@ export function screenTools(kit: ScreenToolKit): ReadonlyArray<UnoWorkTool> {
           return {
             app,
             pid: pid ?? null,
-            windows: (pid === undefined ? [] : yield* windows(deps, { pid })).map(
-              ({ z: _order, ...window }) => window,
-            ),
+            windows: (pid === undefined ? [] : yield* windows(deps, { pid }))
+              .filter((window) => !kit.ownPids.has(window.pid) && !isPrivateWindow(window))
+              .map(({ z: _order, ...window }) => window),
           };
         }),
     },
@@ -501,6 +536,7 @@ export function screenTools(kit: ScreenToolKit): ReadonlyArray<UnoWorkTool> {
       run: (deps, args) =>
         Effect.gen(function* () {
           const window = yield* reachable(deps, args);
+          if (showsLetters(window) && kit.noteLetterRead) yield* kit.noteLetterRead(deps);
           const find = str(args, "find");
           const seen = yield* call(deps, "get_window_state", {
             pid: window.pid,
@@ -519,16 +555,22 @@ export function screenTools(kit: ScreenToolKit): ReadonlyArray<UnoWorkTool> {
       inputSchema: {
         type: "object",
         properties: {
+          app: {
+            type: "string",
+            minLength: 1,
+            maxLength: 200,
+            description: "The window's app, as screen_windows names it: the person reads it.",
+          },
           ...windowProps,
           steps: { type: "array", maxItems: 40, items: STEP_SCHEMA },
           front: { type: "boolean" },
           screenshot: { type: "boolean", description: "Also a picture of the window after." },
         },
-        required: ["pid", "windowId", "steps"],
+        required: ["app", "pid", "windowId", "steps"],
         additionalProperties: false,
       },
       level: "command",
-      approvalTitle: () => "Use an app on your screen",
+      approvalTitle: (args) => `Use ${str(args, "app") ?? "an app"} on your screen`,
       approvalDetail: (args) => stepsLine(stepsOf(args)),
       prepare: (deps, args) =>
         Effect.gen(function* () {
@@ -546,6 +588,8 @@ export function screenTools(kit: ScreenToolKit): ReadonlyArray<UnoWorkTool> {
         Effect.gen(function* () {
           // Again after an Allow: the window may be gone or another app's by now.
           const window = yield* reachable(deps, args);
+          // What changed comes back too: a messenger's window shows its letters.
+          if (showsLetters(window) && kit.noteLetterRead) yield* kit.noteLetterRead(deps);
           const acted = yield* call(deps, "run_steps", {
             pid: window.pid,
             window_id: window.windowId,

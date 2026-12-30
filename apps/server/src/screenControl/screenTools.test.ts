@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
 
 import { runUnoWorkTool, UnoWorkToolError, type UnoWorkToolDeps } from "../unoWork/tools.ts";
+import { letterAsks } from "../unoWork/policy.ts";
 import type { ScreenDriverResult } from "./ScreenDriver.ts";
 import {
   driverStep,
@@ -35,6 +36,15 @@ const WINDOWS = [
     is_on_screen: true,
     z_index: 9,
   },
+  {
+    pid: 14,
+    window_id: 6,
+    app_name: "Google Chrome",
+    title: "Uno Work - Google Chrome",
+    is_on_screen: true,
+    z_index: 8,
+  },
+  { pid: 15, window_id: 7, app_name: "Mail", title: "", is_on_screen: true, z_index: 0 },
   { pid: 13, window_id: 5, app_name: "Helper", title: "", is_on_screen: false, z_index: 0 },
 ];
 
@@ -50,6 +60,7 @@ function setup(
   const opened: Array<ScreenPermission> = [];
   const asked: Array<string | undefined> = [];
   let stops = 0;
+  let letters = 0;
   const reply = (tool: string, args: Record<string, unknown>): Partial<ScreenDriverResult> => {
     if (tool === "check_permissions") {
       return {
@@ -69,6 +80,10 @@ function setup(
     fail: (message) => new UnoWorkToolError({ message }),
     ownPids: new Set([OWN_PID]),
     platform: options.platform ?? "darwin",
+    noteLetterRead: () =>
+      Effect.sync(() => {
+        letters += 1;
+      }),
     openPermission: (permission) => opened.push(permission),
     driver: () => ({
       stop: () => {
@@ -100,10 +115,23 @@ function setup(
       ? { ok: true as const, value: result.success }
       : { ok: false as const, message: result.failure.message };
   };
-  return { run, calls, opened, asked, stops: () => stops, did: () => calls.map((c) => c.tool) };
+  return {
+    run,
+    calls,
+    opened,
+    asked,
+    stops: () => stops,
+    letters: () => letters,
+    did: () => calls.map((c) => c.tool),
+  };
 }
 
-const CLICK = { pid: 10, windowId: 1, steps: [{ do: "click", role: "button", name: "7" }] };
+const CLICK = {
+  app: "Calculator",
+  pid: 10,
+  windowId: 1,
+  steps: [{ do: "click", role: "button", name: "7" }],
+};
 
 describe("screen tools", () => {
   it("lists windows front first, without Uno Work, password apps and helpers", async () => {
@@ -111,7 +139,7 @@ describe("screen tools", () => {
     const result = await run("screen_windows");
     expect(result).toMatchObject({
       ok: true,
-      value: { windows: [{ app: "Notes" }, { app: "Calculator" }] },
+      value: { windows: [{ app: "Notes" }, { app: "Calculator" }, { app: "Mail" }] },
     });
   });
 
@@ -143,6 +171,13 @@ describe("screen tools", () => {
       expect((await run("screen_act", { ...CLICK, ...target })).ok).toBe(false);
     }
     expect((await run("screen_open_app", { app: "Passwords" })).ok).toBe(false);
+    for (const app of ["com.unotools.work", "com.1password.1password", "com.bitwarden.desktop"]) {
+      expect((await run("screen_open_app", { app })).ok, app).toBe(false);
+    }
+    // Uno Work in a browser has the same Allow buttons.
+    expect(await run("screen_look", { pid: 14, windowId: 6 })).toMatchObject({
+      message: expect.stringContaining("off limits"),
+    });
     expect((await run("screen_open_app", { app: "/Applications/Uno Work.app" })).ok).toBe(false);
     expect(did()).not.toContain("run_steps");
     expect(did()).not.toContain("get_window_state");
@@ -163,15 +198,14 @@ describe("screen tools", () => {
     expect(second.opened).toEqual(["screen_recording"]);
   });
 
-  it("in Ask mode the person allows it first and reads the steps, not the typed text", async () => {
+  it("in Ask mode the person allows it first and reads the app and the steps", async () => {
     const { run, asked, did } = setup({ runtimeMode: "approval-required" });
     await run("screen_act", {
       ...CLICK,
-      steps: [...CLICK.steps, { do: "type", text: "hunter2" }],
+      steps: [...CLICK.steps, { do: "type", text: "hello", name: "Note" }],
     });
     expect(asked).toHaveLength(1);
-    expect(asked[0]).toContain("click “7”, type text");
-    expect(asked[0]).not.toContain("hunter2");
+    expect(asked[0]).toContain("click “7”, type “hello” in “Note”");
     expect(did()).not.toContain("run_steps");
     await run("screen_look", { pid: 10, windowId: 1 });
     expect(asked).toHaveLength(2);
@@ -189,6 +223,25 @@ describe("screen tools", () => {
     expect([...held.calls, ...linux.calls]).toEqual([]);
     expect(hiddenScreenTools("linux")).toEqual(SCREEN_TOOL_NAMES);
     expect(hiddenScreenTools("darwin")).toEqual([]);
+  });
+
+  it("the app named on the card is the window's", async () => {
+    const { run, did } = setup();
+    expect(await run("screen_act", { ...CLICK, app: "Notes" })).toMatchObject({
+      message: expect.stringContaining("belongs to Calculator"),
+    });
+    expect(did()).not.toContain("run_steps");
+  });
+
+  it("a mail window marks the chat; after a letter, acting on the screen asks", async () => {
+    const { run, letters } = setup();
+    await run("screen_look", { pid: 10, windowId: 1 });
+    expect(letters()).toBe(0);
+    await run("screen_look", { pid: 15, windowId: 7 });
+    expect(letters()).toBe(1);
+    expect(letterAsks("screen_act", {})).toBe(true);
+    expect(letterAsks("screen_open_app", {})).toBe(true);
+    expect(letterAsks("screen_look", {})).toBe(false);
   });
 
   it("a bad step is explained before anyone is asked", async () => {

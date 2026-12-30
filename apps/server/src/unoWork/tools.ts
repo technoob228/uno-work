@@ -5441,6 +5441,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     driver: sharedScreenDriver,
     // The daemon and the app it was started by: Uno Work's own windows.
     ownPids: new Set([process.pid, process.ppid]),
+    noteLetterRead: (deps) => noteLetterRead(deps),
   }),
   // The letter Fix Work leaves for the person to send (fixWork/).
   supportDraftTool(toolError),

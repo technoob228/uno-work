@@ -165,6 +165,10 @@ export function letterAsks(tool: string, args: Readonly<Record<string, unknown>>
       return true;
     case "chat_create":
       return namesAnotherComputer(args["computerId"]);
+    // A mail program or a messenger is one click away there.
+    case "screen_open_app":
+    case "screen_act":
+      return true;
     case "automation_create":
       if (args["runIn"] === "new_chat") return true;
       break;

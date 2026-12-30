@@ -139,7 +139,11 @@ class Connection {
           this.notify("notifications/cancelled", { requestId: id, reason });
           reject(new ScreenDriverError(reason));
         };
-        timer = setTimeout(() => giveUp("The screen didn't answer in time."), timeoutMs);
+        timer = setTimeout(() => {
+          giveUp("The screen didn't answer in time.");
+          // Stuck: the next call gets a fresh one.
+          this.kill();
+        }, timeoutMs);
         abort = () => giveUp("Stopped.");
         signal?.addEventListener("abort", abort, { once: true });
         this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
