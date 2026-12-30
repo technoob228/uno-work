@@ -43,7 +43,7 @@ export interface ScreenToolKit {
   /** Processes whose windows are Uno Work itself. */
   readonly ownPids: ReadonlySet<number>;
   /** Shows the person the switch of a missing permission. */
-  readonly openPermission?: (permission: ScreenPermission) => void;
+  readonly openPermission?: (permission: ScreenPermission) => unknown;
   readonly platform?: NodeJS.Platform;
 }
 
@@ -259,24 +259,52 @@ const PERMISSION_PANES: Readonly<Record<ScreenPermission, { pane: string; name: 
   screen_recording: { pane: "Privacy_ScreenCapture", name: "Screen & System Audio Recording" },
 };
 
+/** macOS's own names of the two permissions, for `tccutil`. */
+const TCC_SERVICES: Readonly<Record<ScreenPermission, string>> = {
+  accessibility: "Accessibility",
+  screen_recording: "ScreenCapture",
+};
+
+const forgotten = new Set<ScreenPermission>();
+
+/**
+ * The `tccutil` call that drops an answer macOS keeps for another copy of Uno
+ * Work: an old build with the same id leaves its switch on in the pane while
+ * the app in use is refused (Misha 30.12), and pressing it changes nothing.
+ * Once per run of the daemon: a switch the person has just turned on, which
+ * macOS applies only after a restart, must not be dropped again.
+ */
+export function forgetStaleAnswer(
+  permission: ScreenPermission,
+  bundleId: string | undefined,
+  done: Set<ScreenPermission> = forgotten,
+): ReadonlyArray<string> | null {
+  if (!bundleId || !/^com\.unotools\.work(\.[a-z0-9-]+)*$/i.test(bundleId)) return null;
+  if (done.has(permission)) return null;
+  done.add(permission);
+  return ["reset", TCC_SERVICES[permission], bundleId];
+}
+
+const runQuietly = (file: string, args: ReadonlyArray<string>) =>
+  new Promise<void>((resolve) => {
+    execFile(file, [...args], { timeout: 10_000 }, () => resolve());
+  });
+
 /**
  * Asks macOS to list Uno Work in the pane (the call makes the system prompt),
  * then opens the pane itself. A child of the daemon speaks for Uno Work.
  */
-export function openMacPermission(permission: ScreenPermission): void {
+export async function openMacPermission(permission: ScreenPermission): Promise<void> {
   const ask =
     permission === "accessibility"
       ? 'ObjC.import("ApplicationServices"); $.AXIsProcessTrustedWithOptions($.NSDictionary.dictionaryWithObjectForKey($.NSNumber.numberWithBool(true), $("AXTrustedCheckOptionPrompt")))'
       : 'ObjC.import("CoreGraphics"); $.CGRequestScreenCaptureAccess()';
-  execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", ask], { timeout: 10_000 }, () => {
-    execFile(
-      "/usr/bin/open",
-      [
-        `x-apple.systempreferences:com.apple.preference.security?${PERMISSION_PANES[permission].pane}`,
-      ],
-      () => undefined,
-    );
-  });
+  const stale = forgetStaleAnswer(permission, process.env.__CFBundleIdentifier);
+  if (stale) await runQuietly("/usr/bin/tccutil", stale);
+  await runQuietly("/usr/bin/osascript", ["-l", "JavaScript", "-e", ask]);
+  await runQuietly("/usr/bin/open", [
+    `x-apple.systempreferences:com.apple.preference.security?${PERMISSION_PANES[permission].pane}`,
+  ]);
 }
 
 export const permissionMessage = (missing: ScreenPermission) =>
@@ -284,7 +312,7 @@ export const permissionMessage = (missing: ScreenPermission) =>
     missing === "accessibility" ? "use other apps" : "see the screen"
   } yet. The right page of System Settings is open on their Mac now (Privacy & Security → ${
     PERMISSION_PANES[missing].name
-  }). Tell the person in one line to turn on Uno Work there and write to you, then end your turn; after that, call the tool again. It is asked once. If Uno Work is already on there, they turn it off and on again.`;
+  }). Tell the person in one line to turn on Uno Work there and write to you, then end your turn; after that, call the tool again. It is asked once. Still refused though it is on: they quit Uno Work and open it again.`;
 
 // ── The tools ──────────────────────────────────────────────────────────
 
@@ -345,7 +373,7 @@ export function screenTools(kit: ScreenToolKit): ReadonlyArray<UnoWorkTool> {
             : null;
       if (missing === null) return;
       kit.driver(deps).stop();
-      openPermission(missing);
+      void openPermission(missing);
       return yield* Effect.fail(kit.fail(permissionMessage(missing)));
     });
 

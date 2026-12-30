@@ -5,6 +5,7 @@ import { runUnoWorkTool, UnoWorkToolError, type UnoWorkToolDeps } from "../unoWo
 import type { ScreenDriverResult } from "./ScreenDriver.ts";
 import {
   driverStep,
+  forgetStaleAnswer,
   hiddenScreenTools,
   isPrivateApp,
   readWindows,
@@ -228,4 +229,17 @@ it("reads windows and names", () => {
   expect(stepsLine(Array.from({ length: 10 }, () => ({ do: "click", name: "A" })))).toContain(
     "and 2 more",
   );
+});
+
+it("drops an old copy's permission once, and only Uno Work's own", () => {
+  const done = new Set<ScreenPermission>();
+  expect(forgetStaleAnswer("accessibility", "com.unotools.work", done)).toEqual([
+    "reset",
+    "Accessibility",
+    "com.unotools.work",
+  ]);
+  expect(forgetStaleAnswer("accessibility", "com.unotools.work", done)).toBeNull();
+  expect(forgetStaleAnswer("screen_recording", "com.apple.Terminal", done)).toBeNull();
+  expect(forgetStaleAnswer("screen_recording", undefined, done)).toBeNull();
+  expect(done.has("screen_recording")).toBe(false);
 });
