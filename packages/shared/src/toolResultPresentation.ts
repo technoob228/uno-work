@@ -414,11 +414,7 @@ const UNO_WORK_TOOL_LABELS: Readonly<Record<string, ToolLabels>> = {
     (c) => named("Opened", text(c.args, "app"), "Opened an app"),
     "Couldn't open the app",
   ],
-  screen_look: [
-    "Looking at the screen…",
-    "Looked at the screen",
-    "Couldn't look at the screen",
-  ],
+  screen_look: ["Looking at the screen…", "Looked at the screen", "Couldn't look at the screen"],
   screen_act: [
     "Using an app on the screen…",
     "Used an app on the screen",

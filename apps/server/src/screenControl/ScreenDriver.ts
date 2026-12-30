@@ -117,7 +117,8 @@ class Connection {
   }
 
   notify(method: string, params: Record<string, unknown> = {}) {
-    if (this.alive) this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
+    if (this.alive)
+      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
   }
 
   async request(
@@ -167,8 +168,9 @@ export function makeScreenDriver(input: {
   let running = 0;
 
   const start = async () => {
-    const executable = await (input.executable ??
-      (() => ensureScreenDriver({ root: path.join(input.root, "driver") })))();
+    const executable = await (
+      input.executable ?? (() => ensureScreenDriver({ root: path.join(input.root, "driver") }))
+    )();
     const child = spawn(executable, ["mcp", "--direct", "--embedded"], {
       env: screenDriverEnvironment(process.env, path.join(input.root, "home")) as NodeJS.ProcessEnv,
       stdio: ["pipe", "pipe", "pipe"],

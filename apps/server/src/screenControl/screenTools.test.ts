@@ -16,10 +16,24 @@ import {
 
 const OWN_PID = 7;
 const WINDOWS = [
-  { pid: 10, window_id: 1, app_name: "Calculator", title: "Calculator", is_on_screen: true, z_index: 1 },
+  {
+    pid: 10,
+    window_id: 1,
+    app_name: "Calculator",
+    title: "Calculator",
+    is_on_screen: true,
+    z_index: 1,
+  },
   { pid: 11, window_id: 2, app_name: "Notes", title: "Shopping", is_on_screen: true, z_index: 5 },
   { pid: 12, window_id: 3, app_name: "1Password", title: "Vault", is_on_screen: true, z_index: 3 },
-  { pid: OWN_PID, window_id: 4, app_name: "Electron", title: "Uno", is_on_screen: true, z_index: 9 },
+  {
+    pid: OWN_PID,
+    window_id: 4,
+    app_name: "Electron",
+    title: "Uno",
+    is_on_screen: true,
+    z_index: 9,
+  },
   { pid: 13, window_id: 5, app_name: "Helper", title: "", is_on_screen: false, z_index: 0 },
 ];
 
