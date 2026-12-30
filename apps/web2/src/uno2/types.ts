@@ -712,6 +712,18 @@ export interface SharedBoardBurstEntry {
   readonly updated_at: string;
 }
 
+export interface BotProjectChat {
+  readonly thread_id: string;
+  readonly project: string;
+  readonly title: string;
+  readonly computer: string;
+  readonly computer_kind?: "mac" | "cloud" | "other" | undefined;
+  readonly environment_id?: string | undefined;
+  readonly status: "running" | "waiting" | "idle" | "done" | "error" | (string & {});
+  readonly updated_at: string;
+  readonly last_summary?: string | undefined;
+}
+
 export interface AccountSharedBoard {
   readonly updated_at: string;
   readonly bots_count: number;
@@ -719,6 +731,8 @@ export interface AccountSharedBoard {
   readonly waiting_review_count: number;
   readonly tasks: readonly SharedBoardTaskEntry[];
   readonly bursts: readonly SharedBoardBurstEntry[];
+  /** Live or recent Mac & cloud chats linked to the bots' projects, when sent by the service. */
+  readonly project_chats?: readonly BotProjectChat[];
 }
 
 // ── What a task needs, who works on it, what came out ───────────────────────

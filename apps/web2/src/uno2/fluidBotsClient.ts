@@ -48,6 +48,7 @@ import type {
   BotInboxResponse,
   BotMemoryResponse,
   BotProfile,
+  BotProjectChat,
   BotSchedule,
   BotStreamResponse,
   BotTask,
@@ -993,6 +994,29 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         async () => ({ bursts: (await demo.listBursts?.(botId)) ?? [] }),
       );
       return Array.isArray(data?.bursts) ? data.bursts : [];
+    },
+    async listProjectChats(botId) {
+      try {
+        const data = await requestJson<unknown>(
+          `${bot(botId)}/project-chats`,
+          { method: "GET" },
+          async () => ({ project_chats: (await demo.listProjectChats?.(botId)) ?? [] }),
+        );
+        if (Array.isArray(data)) return data as readonly BotProjectChat[];
+        if (data && typeof data === "object") {
+          const obj = data as {
+            readonly project_chats?: readonly BotProjectChat[];
+            readonly chats?: readonly BotProjectChat[];
+          };
+          if (Array.isArray(obj.project_chats)) return obj.project_chats;
+          if (Array.isArray(obj.chats)) return obj.chats;
+        }
+        return [];
+      } catch (error) {
+        if (isFluidBotsAuthRequiredError(error)) throw error;
+        // Older bot services don't expose `/project-chats` yet: fall back quietly.
+        return [];
+      }
     },
     getBurst(botId, burstId) {
       return requestJson<BotBurstDetailResponse>(

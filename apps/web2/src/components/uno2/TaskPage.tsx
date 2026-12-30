@@ -70,7 +70,7 @@ import { draftKey } from "./tasks/tasksTabStore";
 import { useOpenArtifact } from "./tasks/useOpenArtifact";
 import { cardContext } from "./tasks/usePanelContext";
 import { TaskResultView } from "./TaskResultView";
-import { MoreMenuTrigger, QuietButton, TextAction } from "./uno2Layout";
+import { MoreMenuTrigger, PrimaryButton, QuietButton, TextAction } from "./uno2Layout";
 import { useTaskPageActions } from "./useTaskApp";
 
 const PROOF_REQUEST =
@@ -433,6 +433,8 @@ export function TaskPage(props: {
   const openArtifact = useOpenArtifact();
   // Without the panel there are no tabs: the thing opens in the place of the page.
   const [viewing, setViewing] = useState<{ task: BotTask; artifact: TaskArtifact } | null>(null);
+  const [notQuiteOpen, setNotQuiteOpen] = useState(false);
+  const [notQuiteNote, setNotQuiteNote] = useState("");
   const place = useMemo(() => ({ botId: bot.id, taskId: task.id }), [bot.id, task.id]);
   const full = useFullTask(place, task, parts.length === 0);
   const tasks = useBotTasks(bot.id).data ?? NO_TASKS;
@@ -542,20 +544,86 @@ export function TaskPage(props: {
               <Outcome group={group} asks={needs.length > 0} onOpen={open} />
 
               {canAccept(group) ? (
-                <div>
-                  <QuietButton
-                    disabled={actions.busy}
-                    title="Moves the task to Done"
-                    onClick={() =>
-                      void actions.close().then((closed) => {
-                        if (closed) props.onBack();
-                      })
-                    }
-                    data-testid="task-accept"
-                  >
-                    <CheckIcon />
-                    Looks good
-                  </QuietButton>
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <PrimaryButton
+                      disabled={actions.busy}
+                      title="Moves the task to Done"
+                      onClick={() =>
+                        void actions.close().then((closed) => {
+                          if (closed) props.onBack();
+                        })
+                      }
+                      data-testid="task-accept"
+                    >
+                      <CheckIcon />
+                      Accept
+                    </PrimaryButton>
+                    <QuietButton
+                      disabled={actions.busy}
+                      aria-expanded={notQuiteOpen}
+                      onClick={() => setNotQuiteOpen((prev) => !prev)}
+                      data-testid="task-not-quite"
+                    >
+                      Not quite
+                    </QuietButton>
+                  </div>
+                  {notQuiteOpen ? (
+                    <div
+                      className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3"
+                      data-testid="task-not-quite-box"
+                    >
+                      <textarea
+                        rows={2}
+                        value={notQuiteNote}
+                        onChange={(event) => setNotQuiteNote(event.target.value)}
+                        placeholder="Say what to change, or re-do from scratch…"
+                        data-testid="task-not-quite-input"
+                        className="w-full resize-none rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <PrimaryButton
+                          disabled={actions.busy || notQuiteNote.trim().length === 0}
+                          onClick={() => {
+                            const note = notQuiteNote.trim();
+                            if (!note) return;
+                            void actions.tell(note).then((sent) => {
+                              if (sent === "sent") {
+                                setNotQuiteNote("");
+                                setNotQuiteOpen(false);
+                              }
+                            });
+                          }}
+                          data-testid="task-fix-this"
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          Fix this
+                        </PrimaryButton>
+                        <QuietButton
+                          disabled={actions.busy}
+                          onClick={() =>
+                            void actions.retry().then((ok) => {
+                              if (ok) {
+                                setNotQuiteNote("");
+                                setNotQuiteOpen(false);
+                              }
+                            })
+                          }
+                          data-testid="task-redo"
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          <RotateCwIcon />
+                          Re-do
+                        </QuietButton>
+                        <TextAction
+                          onClick={() => setNotQuiteOpen(false)}
+                          className="ms-auto px-1.5 py-1 text-xs"
+                        >
+                          Cancel
+                        </TextAction>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 

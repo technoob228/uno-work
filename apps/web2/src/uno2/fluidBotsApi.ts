@@ -15,6 +15,7 @@ import type {
   BotInboxResponse,
   BotMemoryResponse,
   BotProfile,
+  BotProjectChat,
   BotSchedule,
   BotStreamResponse,
   BotTalkPage,
@@ -105,6 +106,8 @@ export interface FluidBotsClient {
   readonly carry?: (botId: string, body: object) => Promise<CarryAnswer | null>;
   readonly listBursts?: (botId: string) => Promise<readonly BotBurst[]>;
   readonly getBurst?: (botId: string, burstId: string) => Promise<BotBurstDetailResponse>;
+  /** Live & recent project chats (Mac & cloud) automatically linked to this bot's projects. */
+  readonly listProjectChats?: (botId: string) => Promise<readonly BotProjectChat[]>;
   readonly getSharedBoard?: (params?: {
     readonly status?: "all";
     readonly limit?: number;

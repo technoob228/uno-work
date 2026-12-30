@@ -5,11 +5,12 @@
  *
  * @module components/uno2/tasks/NeedBlock
  */
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, MessageSquareIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, MessageSquareIcon } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { allowsAction, showsOfQuestion } from "../../../uno2/actionShown";
+import { useBotReviewPanelStore } from "../../../uno2/botReviewPanelStore";
 import { knownAs, singleGroup, type TaskAppGroup } from "../../../uno2/taskApp.logic";
 import type { NeedRow } from "../../../uno2/taskBoard.logic";
 import { questionOfOptions } from "../../../uno2/questionNumber";
@@ -29,8 +30,9 @@ function PressStep(props: {
   readonly botId: string;
   readonly need: Need;
   readonly step: Extract<NeedStep, { type: "press" }>;
+  readonly primary: boolean;
 }) {
-  const { step } = props;
+  const { step, primary } = props;
   const { pressed, press } = useNeedPress(props.botId, props.need.id, step.cardId);
   if (pressed !== null) {
     return (
@@ -40,11 +42,12 @@ function PressStep(props: {
       </QuietButton>
     );
   }
+  const ConfirmBtn = primary ? PrimaryButton : QuietButton;
   return (
     <>
-      <PrimaryButton onClick={() => press(step.value)} data-testid="need-press">
+      <ConfirmBtn onClick={() => press(step.value)} data-testid="need-press">
         {step.label}
-      </PrimaryButton>
+      </ConfirmBtn>
       {step.decline ? (
         <QuietButton onClick={() => press(step.decline!.value)} data-testid="need-decline">
           {step.decline.label}
@@ -210,6 +213,12 @@ export function NeedBlock(props: {
   readonly answeredBelow?: boolean;
   /** Several bots around: whose it is. */
   readonly showBot?: boolean;
+  /** Solid primary CTA only on the single top card so the queue stays calm. */
+  readonly isFirstPrimary?: boolean;
+  /** Whether clicking a team origin opens Talks in this panel. */
+  readonly canOpenTalks?: boolean;
+  /** Quiet "Later" escape hatch so non-urgent questions can be deferred without deleting. */
+  readonly onSkip?: ((group: TaskAppGroup) => void) | undefined;
   readonly onOpenTask: (taskId: string) => void;
 }) {
   const { bot, need, tasks } = props.row;
@@ -219,6 +228,8 @@ export function NeedBlock(props: {
   const detail = shows ? need.allows?.about : need.detail;
   const choice = step.type === "answer" && step.options.length > 0;
   const { group, task } = tasks[0]!;
+  const origin = task.origin ?? group.task.origin;
+  const primary = props.isFirstPrimary ?? true;
   // Words begun before are in sight again with their box; the cursor goes there only when asked.
   const [ownWords, setOwnWords] = useState<"none" | "open" | "asked">(() =>
     draftOf(useTasksTabStore.getState(), draftKey.task(bot.id, task.id)).text ? "open" : "none",
@@ -229,6 +240,7 @@ export function NeedBlock(props: {
   const part = inCard && group.parts.length > 0 && tasks.length === 1;
   const box = props.answeredBelow ? "none" : choice ? ownWords : "open";
   const offerWords = choice && !props.answeredBelow && ownWords === "none";
+  const canSkip = !inCard && Boolean(props.onSkip);
   return (
     <div
       className="flex min-w-0 items-start gap-2.5 px-3.5 py-3"
@@ -238,6 +250,38 @@ export function NeedBlock(props: {
       {props.showBot ? <BotMonogram name={bot.name} bot={bot} className="mt-px" /> : null}
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="min-w-0">
+          {!inCard && (props.showBot || origin) ? (
+            <div className="mb-1 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+              {props.showBot ? (
+                <span className="truncate font-medium text-foreground/80">{bot.name}</span>
+              ) : null}
+              {props.showBot ? <span aria-hidden>·</span> : null}
+              {origin ? (
+                props.canOpenTalks ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      useBotReviewPanelStore.getState().showTalks({
+                        botId: bot.id,
+                        talkId: origin.talk_id,
+                        seq: origin.seq,
+                      })
+                    }
+                    data-testid={`need-origin-talk-${task.id}`}
+                    // ui-primitives-ok: inline team origin link to Talks
+                    className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 truncate text-2xs text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <span className="truncate">from {origin.who}</span>
+                    <ArrowUpRightIcon className="size-3 shrink-0" />
+                  </button>
+                ) : (
+                  <span className="truncate">from {origin.who}</span>
+                )
+              ) : (
+                <span className="truncate">from you</span>
+              )}
+            </div>
+          ) : null}
           <p className="text-[0.8125rem] leading-snug font-medium break-words text-foreground">
             {need.text}
           </p>
@@ -254,7 +298,7 @@ export function NeedBlock(props: {
         {step.type === "none" ? null : (
           <div className="flex flex-wrap items-center gap-2">
             {step.type === "press" ? (
-              <PressStep botId={bot.id} need={need} step={step} />
+              <PressStep botId={bot.id} need={need} step={step} primary={primary} />
             ) : step.type === "show" ? (
               <ShowStep botId={bot.id} step={step} />
             ) : (
@@ -267,18 +311,31 @@ export function NeedBlock(props: {
             {tasks.length - 1} more {tasks.length === 2 ? "task goes" : "tasks go"} on with it.
           </p>
         ) : null}
-        {!inCard || part || offerWords ? (
-          <div className="flex min-w-0 items-start justify-between gap-3">
+        {!inCard || part || offerWords || canSkip ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             {!inCard || part ? <WaitingTasks tasks={tasks} onOpenTask={props.onOpenTask} /> : null}
-            {offerWords ? (
-              <TextAction
-                onClick={() => setOwnWords("asked")}
-                data-testid="need-own-words"
-                className="font-normal"
-              >
-                Answer in words
-              </TextAction>
-            ) : null}
+            <div className="ms-auto flex items-center gap-3">
+              {offerWords ? (
+                <TextAction
+                  onClick={() => setOwnWords("asked")}
+                  data-testid="need-own-words"
+                  className="font-normal"
+                >
+                  Answer in words
+                </TextAction>
+              ) : null}
+              {canSkip ? (
+                <TextAction
+                  onClick={() => props.onSkip?.(group)}
+                  data-testid={`need-skip-${task.id}`}
+                  title="Move to Later without deleting"
+                  className="font-normal"
+                >
+                  <ClockIcon />
+                  Later
+                </TextAction>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>

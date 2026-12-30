@@ -1,6 +1,7 @@
 /**
- * What the Tasks tab of a bot's panel shows: the list, or one task's card. The
- * Ready shelf is beside the list while the `proactivity` flag is on.
+ * What the Tasks tab of a bot's panel shows: the unified calm Review list
+ * (for this bot or across all bots), the always-on Results deliverables shelf,
+ * or one task's detail card.
  *
  * @module components/uno2/tasks/BotTasksTab
  */
@@ -8,16 +9,17 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { cn } from "../../../lib/utils";
 import {
   type BotReviewPanelTab,
+  type BotReviewScope,
   type TaskLocation,
   useBotReviewPanelStore,
 } from "../../../uno2/botReviewPanelStore";
-import { useDeliverablesShelf } from "../../../uno2/proactive/useProactive";
-import { findTaskGroup, singleGroup } from "../../../uno2/taskApp.logic";
+import { useBotProjectChats } from "../../../uno2/projectChats";
+import { findTaskGroup, needCount, singleGroup } from "../../../uno2/taskApp.logic";
 import { needRows } from "../../../uno2/taskBoard.logic";
+import { useBotDeliverables, useOpenDeliverable } from "../../../uno2/useBotDeliverables";
 import { DeliverablesShelfPanel } from "../DeliverablesShelfPanel";
 import { TaskPage } from "../TaskPage";
 import { TextAction } from "../uno2Layout";
@@ -29,33 +31,117 @@ import { chooseTaskFilter, useTaskFilter } from "./taskFilter";
 import { TaskList } from "./TaskList";
 import { useOpenArtifact } from "./useOpenArtifact";
 
-function ShelfSwitch(props: {
+/** Single compact 32px header row: Scope (`This bot` / `All bots`) on left, View (`Review` / `Results`) on right. */
+function BotTasksBar(props: {
+  readonly scope: BotReviewScope;
+  readonly botName: string;
+  readonly hasMultipleBots: boolean;
+  readonly otherBotsAttention: number;
   readonly tab: BotReviewPanelTab;
-  readonly count: number;
-  readonly onChange: (tab: BotReviewPanelTab) => void;
+  readonly resultsCount: number;
+  readonly resultsNewCount: number;
+  readonly onChangeScope: (scope: BotReviewScope) => void;
+  readonly onChangeTab: (tab: BotReviewPanelTab) => void;
 }) {
-  const button = (id: BotReviewPanelTab, label: string) => (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={props.tab === id}
-      data-testid={`right-panel-tab-${id}`}
-      onClick={() => props.onChange(id)}
-      // ui-primitives-ok: a two-way switch over the list
-      className={cn(
-        "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
-        props.tab === id
-          ? "bg-muted font-medium text-foreground"
-          : "text-muted-foreground hover:text-foreground",
-      )}
-    >
-      {label}
-    </button>
-  );
+  const pill = (active: boolean) =>
+    cn(
+      "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+      active
+        ? "bg-muted font-medium text-foreground"
+        : "text-muted-foreground hover:text-foreground",
+    );
+
   return (
-    <div className="flex shrink-0 items-center gap-1 px-3 pt-2.5" role="tablist" aria-label="Tasks">
-      {button("review", "In work")}
-      {button("deliverables", props.count > 0 ? `Ready ${props.count}` : "Ready")}
+    <div
+      className="mx-auto flex w-full max-w-2xl shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2"
+      data-testid="bot-tasks-bar"
+    >
+      {props.hasMultipleBots ? (
+        <div
+          className="flex min-w-0 items-center gap-0.5"
+          role="radiogroup"
+          aria-label="Bot scope"
+          data-testid="tasks-scope-switch"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={props.scope === "bot"}
+            data-testid="tasks-scope-bot"
+            onClick={() => props.onChangeScope("bot")}
+            // ui-primitives-ok: calm segmented scope switch
+            className={cn(pill(props.scope === "bot"), "max-w-28 truncate")}
+          >
+            <span className="truncate">{props.botName}</span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={props.scope === "all"}
+            data-testid="tasks-scope-all"
+            onClick={() => props.onChangeScope("all")}
+            // ui-primitives-ok: calm segmented scope switch
+            className={pill(props.scope === "all")}
+          >
+            All bots
+            {props.scope === "bot" && props.otherBotsAttention > 0 ? (
+              <span
+                className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning/20 px-1 text-2xs font-medium text-foreground tabular-nums"
+                data-testid="tasks-scope-other-badge"
+              >
+                {props.otherBotsAttention}
+              </span>
+            ) : null}
+          </button>
+        </div>
+      ) : (
+        <span className="truncate px-1 text-xs font-medium text-muted-foreground">
+          {props.botName}
+        </span>
+      )}
+
+      <div
+        className="flex shrink-0 items-center gap-0.5"
+        role="tablist"
+        aria-label="Tasks view"
+        data-testid="tasks-view-switch"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={props.tab === "review"}
+          data-testid="right-panel-tab-review"
+          onClick={() => props.onChangeTab("review")}
+          // ui-primitives-ok: two-way view switch
+          className={pill(props.tab === "review")}
+        >
+          Review
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={props.tab === "deliverables"}
+          data-testid="right-panel-tab-deliverables"
+          onClick={() => props.onChangeTab("deliverables")}
+          // ui-primitives-ok: two-way view switch
+          className={pill(props.tab === "deliverables")}
+        >
+          Results
+          {props.resultsCount > 0 ? (
+            <span
+              className={cn(
+                "text-2xs tabular-nums",
+                props.resultsNewCount > 0
+                  ? "font-medium text-primary"
+                  : "font-normal text-muted-foreground",
+              )}
+              data-testid="tasks-results-count"
+            >
+              {props.resultsCount}
+            </span>
+          ) : null}
+        </button>
+      </div>
     </div>
   );
 }
@@ -77,14 +163,35 @@ export function BotTasksTab(props: {
   const showTask = useBotReviewPanelStore((state) => state.showTask);
   const shelfTab = useBotReviewPanelStore((state) => state.tab);
   const setShelfTab = useBotReviewPanelStore((state) => state.setTab);
+  const scope = useBotReviewPanelStore((state) => state.scope);
+  const setScope = useBotReviewPanelStore((state) => state.setScope);
   const openArtifact = useOpenArtifact();
   const park = useParkTask();
   const filter = useTaskFilter(botId);
-  const proactivity = useFeatureFlag("proactivity");
-  const shelf = useDeliverablesShelf({ reviewed: false, limit: 50 }, { enabled: proactivity });
+
+  const effectiveScope: BotReviewScope = data.bots.length > 1 ? scope : "bot";
+  const scopedData = effectiveScope === "all" ? data : tasksOfBot(data, botId);
+  const activeBotName = data.bots.find((bot) => bot.id === botId)?.name ?? "This bot";
+  const otherBotsNow = data.sections.now.filter(({ bot }) => bot.id !== botId);
+  const otherBotsAttention =
+    needCount(otherBotsNow) +
+    otherBotsNow.filter(({ outcome }) => outcome.state === "ready").length;
+
+  const deliverables = useBotDeliverables({
+    bots: data.bots,
+    tasksByBot: data.tasksByBot,
+    botId: effectiveScope === "all" ? null : botId,
+  });
+  const openDeliverable = useOpenDeliverable({ currentBotId: botId });
+  const projectChats = useBotProjectChats({
+    bots: data.bots,
+    activeBotId: botId,
+    scope: effectiveScope,
+  });
+
   /** The part of a parallel job the person went into: its row has the id of one of the parts too. */
   const [partId, setPartId] = useState<string | null>(null);
-  if (!card && partId !== null) setPartId(null);
+  const activePartId = card ? partId : null;
 
   const talks = useBotReviewPanelStore((state) => state.talks);
   if (talks?.botId === botId) return <TalksTab at={talks} />;
@@ -94,7 +201,7 @@ export function BotTasksTab(props: {
   if (card && found) {
     // A part of a parallel job opens as its own card; Back leads to the job.
     const part =
-      card.taskId === partId ? found.parts.find(({ id }) => id === card.taskId) : undefined;
+      card.taskId === activePartId ? found.parts.find(({ id }) => id === card.taskId) : undefined;
     const group = part ? singleGroup(found.bot, part) : found;
     const elsewhere = group.bot.id !== botId;
     return (
@@ -149,25 +256,42 @@ export function BotTasksTab(props: {
     );
   }
 
-  const ready = proactivity && shelfTab === "deliverables";
+  const ready = shelfTab === "deliverables";
   return (
     <>
-      {proactivity ? (
-        <ShelfSwitch
-          tab={ready ? "deliverables" : "review"}
-          count={shelf.data?.unreviewed_count ?? 0}
-          onChange={setShelfTab}
-        />
-      ) : null}
+      <BotTasksBar
+        scope={effectiveScope}
+        botName={activeBotName}
+        hasMultipleBots={data.bots.length > 1}
+        otherBotsAttention={otherBotsAttention}
+        tab={ready ? "deliverables" : "review"}
+        resultsCount={deliverables.items.length}
+        resultsNewCount={deliverables.unreviewedCount}
+        onChangeScope={setScope}
+        onChangeTab={setShelfTab}
+      />
       {ready ? (
-        <DeliverablesShelfPanel onCloseOverlay={() => undefined} />
+        <DeliverablesShelfPanel
+          filterBotId={effectiveScope === "all" ? null : botId}
+          currentBotId={botId}
+          onCloseOverlay={() => undefined}
+        />
       ) : (
         <TaskList
-          data={tasksOfBot(data, botId)}
+          data={scopedData}
           filter={filter}
+          showBot={effectiveScope === "all"}
+          canOpenTalks={effectiveScope === "bot"}
+          deliverables={deliverables.items}
+          projectChats={projectChats.chats}
           onFilter={(next) => chooseTaskFilter(botId, next)}
           onOpenTask={showTask}
           onOpenArtifact={(task, artifact) => openArtifact?.(task, artifact)}
+          onParkTask={(group, parked) => void park(group, parked)}
+          onOpenDeliverable={(item) => {
+            if (!openDeliverable(item)) setShelfTab("deliverables");
+          }}
+          onViewAllDeliverables={() => setShelfTab("deliverables")}
           onOpenSchedule={(entry) =>
             void navigate({
               to: "/bots/$botId/settings",

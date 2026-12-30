@@ -7,6 +7,7 @@
  */
 import { cn } from "../../../lib/utils";
 import type { TaskLocation } from "../../../uno2/botReviewPanelStore";
+import type { TaskAppGroup } from "../../../uno2/taskApp.logic";
 import { firstOf, type NeedRow } from "../../../uno2/taskBoard.logic";
 import { MoreRows, useFirstRows } from "./MoreRows";
 import { NeedBlock } from "./NeedBlock";
@@ -24,6 +25,10 @@ export function NeedList(props: {
   readonly answeredBelow?: NeedRow | undefined;
   /** Several bots around: whose it is. */
   readonly showBot?: boolean;
+  /** Whether a team origin link can open Talks in this panel. */
+  readonly canOpenTalks?: boolean;
+  /** Defer a non-urgent need to Later without deleting it. */
+  readonly onSkip?: ((group: TaskAppGroup) => void) | undefined;
   readonly onOpenTask: (task: TaskLocation) => void;
 }) {
   const inCard = props.place === "card";
@@ -49,13 +54,16 @@ export function NeedList(props: {
             : "border-border bg-card [&>*+*]:border-border/70",
         )}
       >
-        {seen.map((row) => (
+        {seen.map((row, index) => (
           <li key={row.key} className="min-w-0">
             <NeedBlock
               row={row}
               place={props.place}
               answeredBelow={row === props.answeredBelow}
               showBot={props.showBot ?? false}
+              isFirstPrimary={index === 0}
+              canOpenTalks={props.canOpenTalks ?? false}
+              onSkip={props.onSkip}
               onOpenTask={(taskId) => props.onOpenTask({ botId: row.bot.id, taskId })}
             />
           </li>

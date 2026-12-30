@@ -15,7 +15,6 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
 import { sortSchedulesForTasks } from "../../uno2/botSchedules.logic";
 import {
@@ -23,13 +22,13 @@ import {
   type TaskLocation,
   useBotReviewPanelStore,
 } from "../../uno2/botReviewPanelStore";
-import { useDeliverablesShelf } from "../../uno2/proactive/useProactive";
 import {
   findTaskGroup,
+  focusHeaderPillState,
   singleGroup,
   type TaskAppGroup,
-  taskPillLabel,
 } from "../../uno2/taskApp.logic";
+import { useBotDeliverables } from "../../uno2/useBotDeliverables";
 import { DeliverablesShelfPanel } from "./DeliverablesShelfPanel";
 import { TaskPage } from "./TaskPage";
 import { LaterWordsRow, ScheduledTaskRow, TaskRow, TaskSection } from "./TaskRows";
@@ -42,23 +41,27 @@ import {
   useTaskApp,
 } from "./useTaskApp";
 
-/** The way into Tasks from the bot's header; nothing while nothing is going on. */
+/** Quiet header status pill across bots (`N working · M needs you · K ready`); disappears when quiet. */
 export function BotReviewPill(props: {
   readonly now: readonly TaskAppGroup[];
+  readonly extraReadyCount?: number;
   readonly reviewOpen: boolean;
   readonly onToggle: () => void;
 }) {
-  const label = taskPillLabel(props.now);
-  if (!label) return null;
-  const forYou = props.now.some(({ outcome }) => outcome.state !== "working");
+  const pill = focusHeaderPillState(
+    props.now,
+    props.extraReadyCount ? { extraReadyCount: props.extraReadyCount } : undefined,
+  );
+  if (!pill.label) return null;
   return (
     <button
       type="button"
       onClick={props.onToggle}
       aria-pressed={props.reviewOpen}
       data-testid="bot-review-pill"
-      title={props.reviewOpen ? "Back" : "Tasks of this bot"}
-      // ui-primitives-ok: a status pill in the header
+      data-tone={pill.tone}
+      title={props.reviewOpen ? "Return to workspace" : "Open Review queue across all bots"}
+      // ui-primitives-ok: quiet status pill in the Focus header
       className={cn(
         "no-drag ml-auto inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
         props.reviewOpen
@@ -66,8 +69,8 @@ export function BotReviewPill(props: {
           : "border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
-      <StatusDot tone={forYou ? "attention" : "ok"} />
-      <span className="truncate">{label}</span>
+      <StatusDot tone={pill.tone === "attention" ? "attention" : "ok"} />
+      <span className="truncate">{pill.label}</span>
     </button>
   );
 }
@@ -230,8 +233,10 @@ export function BotSharedBoardPanel(props: {
   const activeTab = useBotReviewPanelStore((s) => s.tab);
   const setTab = useBotReviewPanelStore((s) => s.setTab);
   const park = useParkTask();
-  const proactivity = useFeatureFlag("proactivity");
-  const shelf = useDeliverablesShelf({ reviewed: false, limit: 50 }, { enabled: proactivity });
+  const deliverablesData = useBotDeliverables({
+    bots: data.bots,
+    tasksByBot: data.tasksByBot,
+  });
 
   const found = location ? findTaskGroup(data.groups, location.botId, location.taskId, data) : null;
   // A part of a parallel job opens as its own page; Back leads to the job.
@@ -273,7 +278,7 @@ export function BotSharedBoardPanel(props: {
     );
   }
 
-  const deliverables = proactivity && activeTab === "deliverables";
+  const deliverables = activeTab === "deliverables";
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-background"
@@ -281,14 +286,13 @@ export function BotSharedBoardPanel(props: {
     >
       <TaskPanelHeader
         activeTab={deliverables ? "deliverables" : "review"}
-        {...(proactivity
-          ? { deliverablesCount: shelf.data?.unreviewed_count ?? 0, onChangeTab: setTab }
-          : {})}
+        deliverablesCount={deliverablesData.unreviewedCount}
+        onChangeTab={setTab}
         returnLabel={props.returnLabel}
         onClose={props.onClose}
       />
       {deliverables ? (
-        <DeliverablesShelfPanel onCloseOverlay={props.onClose} />
+        <DeliverablesShelfPanel currentBotId={botId} onCloseOverlay={props.onClose} />
       ) : (
         <>
           {location && !data.loading ? (

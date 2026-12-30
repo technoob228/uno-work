@@ -35,16 +35,11 @@ import {
   type DeliverableKind,
   filterDeliverables,
 } from "../../uno2/proactive/proactiveContract";
-import {
-  useDeliverablesShelf,
-  useMarkDeliverableReviewed,
-} from "../../uno2/proactive/useProactive";
+import { useBotDeliverables, useOpenDeliverable } from "../../uno2/useBotDeliverables";
 import type { BotProfile } from "../../uno2/types";
-import { useFluidBots } from "../../uno2/useUno2Data";
 import { shortAgo } from "../computer/home/homeModel";
-import { makeAppFile, useOptionalPreviewPane } from "../preview/PreviewPaneContext";
 import { BotMonogram, QuietButton, TextAction } from "./uno2Layout";
-import { absoluteUrl, openExternal } from "./usePanelOpener";
+import { useTaskApp } from "./useTaskApp";
 
 const KIND_ORDER: readonly (DeliverableKind | "all")[] = [
   "all",
@@ -396,44 +391,34 @@ export function DeliverablesShelfViewBody(props: {
   );
 }
 
-/** Connected Ready shelf mounted inside the right panel alongside Review. */
-export function DeliverablesShelfPanel(props: { readonly onCloseOverlay: () => void }) {
+/** Connected Results / Deliverables shelf mounted inside the right panel alongside Review. */
+export function DeliverablesShelfPanel(props: {
+  readonly onCloseOverlay: () => void;
+  /** Optional bot filter (null/undefined = all bots). */
+  readonly filterBotId?: string | null | undefined;
+  /** Currently open bot chat so same-bot docs open in place without navigation jumps. */
+  readonly currentBotId?: string | null | undefined;
+}) {
   const navigate = useNavigate();
-  const pane = useOptionalPreviewPane();
-  const { data: bots } = useFluidBots();
+  const data = useTaskApp(true, props.filterBotId ?? null);
   const [activeKind, setActiveKind] = useState<DeliverableKind | "all">("all");
   const [onlyUnreviewed, setOnlyUnreviewed] = useState(false);
 
-  const shelfQuery = useDeliverablesShelf({});
-  const markReviewed = useMarkDeliverableReviewed();
+  const shelf = useBotDeliverables({
+    bots: data.bots,
+    tasksByBot: data.tasksByBot,
+    botId: props.filterBotId ?? null,
+  });
+  const openDeliverable = useOpenDeliverable({
+    currentBotId: props.currentBotId,
+    onCloseOverlay: props.onCloseOverlay,
+  });
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [readingItem, setReadingItem] = useState<DeliverableItem | null>(null);
 
   const handleOpenItem = (item: DeliverableItem) => {
-    if (item.doc_id) {
-      props.onCloseOverlay();
-      void navigate({
-        to: "/bots/$botId",
-        params: { botId: item.bot_id },
-        search: { doc: item.doc_id },
-      });
-      return;
-    }
-    if (item.url) {
-      if (pane && !item.url.startsWith("/v1/")) {
-        pane.openAppTab(
-          makeAppFile({ url: absoluteUrl(item.url), name: decodeDeliverableText(item.title) }),
-        );
-        props.onCloseOverlay();
-        return;
-      }
-      if (/^https?:\/\//i.test(item.url)) {
-        openExternal(item.url);
-        return;
-      }
-    }
-    // Deliverables without a doc_id or external/app URL (e.g. weekly reports)
-    // open cleanly in the inline reader instead of collapsing the panel to nothing.
+    if (openDeliverable(item)) return;
+    // Deliverables without a doc_id or openable URL open cleanly in the inline reader.
     setReadingItem(item);
   };
 
@@ -446,18 +431,16 @@ export function DeliverablesShelfPanel(props: { readonly onCloseOverlay: () => v
   const handleToggleReviewed = (item: DeliverableItem) => {
     if (markingId) return;
     setMarkingId(item.id);
-    void markReviewed
-      .mutateAsync({ id: item.id, reviewed: !item.reviewed })
-      .finally(() => setMarkingId(null));
+    void shelf.toggleReviewed(item).finally(() => setMarkingId(null));
   };
 
   return (
     <DeliverablesShelfViewBody
-      items={shelfQuery.data?.items ?? []}
-      bots={bots ?? []}
+      items={shelf.items}
+      bots={data.bots}
       activeKind={activeKind}
       onlyUnreviewed={onlyUnreviewed}
-      isLoading={shelfQuery.isLoading}
+      isLoading={shelf.isLoading}
       markingId={markingId}
       readingItem={readingItem}
       onCloseReader={() => setReadingItem(null)}

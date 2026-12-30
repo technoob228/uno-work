@@ -109,6 +109,7 @@ import {
   useFluidBotsAccessKey,
   writeLastBotId,
 } from "../../uno2/useUno2Data";
+import { useBotDeliverables } from "../../uno2/useBotDeliverables";
 import { refreshWorkspaceUI } from "../../uno2/workspaceUiStore";
 import { chatDockStatus, type ChatDockMode } from "../chat/chatDock.logic";
 import { ThreadFindBar } from "../chat/ThreadFindBar";
@@ -146,7 +147,7 @@ import { MessageItem } from "./BotMessageItem";
 import { BotSketchStage } from "./BotSketchStage";
 import { BotProjectsContext } from "./botProjectsContext";
 import { botRows, endsWithoutWords, rowGap } from "./botRows.logic";
-import { BotSharedBoardPanel } from "./BotSharedBoardPanel";
+import { BotSharedBoardPanel, BotReviewPill } from "./BotSharedBoardPanel";
 import { BotStreamRows, ROW_GAP } from "./BotStreamRows";
 import { BotTaskLine, useTaskLine } from "./BotTaskLine";
 import type { UnsentActions } from "./BotUserMessage";
@@ -1327,7 +1328,14 @@ export function FluidBotView(props: {
   }, [liveReply?.replyId, liveReply?.token]);
 
   const ready = Boolean(activeBot) && !authRequired;
-  const { sections: taskSections } = tasksOfBot(useTaskApp(ready), botId ?? null);
+  const allTaskData = useTaskApp(ready);
+  const allDeliverables = useBotDeliverables({
+    bots: allTaskData.bots,
+    tasksByBot: allTaskData.tasksByBot,
+    enabled: ready,
+  });
+  const { sections: taskSections } = tasksOfBot(allTaskData, botId ?? null);
+  const reviewScope = useBotReviewPanelStore((state) => state.scope);
   // What was said here and became no task is kept in Later.
   useCaptureLater(ready ? botId : null, streamQuery.data?.messages);
   // Tasks come back on the card they were left on: then it is on screen, not the list.
@@ -1351,6 +1359,15 @@ export function FluidBotView(props: {
     if (!reviewOpen) return openTaskList();
     closeReview();
     if (panel.available && openedPaneWithReview) panel.setOpen(false);
+  };
+  /** Header pill opens/closes the all-bots Review queue without losing scroll, draft or active artifact. */
+  const toggleAllBotsReview = () => {
+    if (reviewOpen && reviewScope === "all") {
+      closeReview();
+      if (panel.available && openedPaneWithReview) panel.setOpen(false);
+      return;
+    }
+    showInPanel((options) => openReview({ ...options, scope: "all" }));
   };
 
   // If review/deliverables overlay was requested before entering this bot view
@@ -1570,6 +1587,12 @@ export function FluidBotView(props: {
                 </div>
               )}
               <BotShortcutHint botId={activeBot.id} />
+              <BotReviewPill
+                now={allTaskData.sections.now}
+                extraReadyCount={allDeliverables.unreviewedCount}
+                reviewOpen={reviewOpen && reviewScope === "all"}
+                onToggle={toggleAllBotsReview}
+              />
             </div>
           ) : (
             <h1 className="text-sm font-semibold">Bots</h1>

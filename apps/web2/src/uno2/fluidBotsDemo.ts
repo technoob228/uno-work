@@ -27,6 +27,7 @@ import type {
   BotMessage,
   BotPanelAction,
   BotProfile,
+  BotProjectChat,
   BotSchedule,
   BotTask,
   MemoryFact,
@@ -1188,6 +1189,44 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         },
         tasks: found.tasks,
       };
+    },
+    async listProjectChats(botId) {
+      const rec = bots.get(botId);
+      if (!rec) return [];
+      const projects = new Set(rec.profile.projects.map((p) => p.toLowerCase()));
+      const allDemoChats: readonly BotProjectChat[] = [
+        {
+          thread_id: "demo-thread-checkout",
+          project: "bakery",
+          title: "Mobile checkout spacing & receipt PDF",
+          computer: "Mac",
+          computer_kind: "mac",
+          status: "running",
+          updated_at: "2026-12-10T13:57:00Z",
+          last_summary: "Testing responsive payment button on iPhone viewport",
+        },
+        {
+          thread_id: "demo-thread-preorders",
+          project: "shop-site",
+          title: "Holiday pre-orders banner & stock guard",
+          computer: "Cloud · studio",
+          computer_kind: "cloud",
+          status: "idle",
+          updated_at: "2026-12-10T13:30:00Z",
+          last_summary: "Verified sold-out toggle on staging preview",
+        },
+        {
+          thread_id: "demo-thread-menu",
+          project: "menu",
+          title: "Winter bread photography & allergen tags",
+          computer: "Mac",
+          computer_kind: "mac",
+          status: "done",
+          updated_at: "2026-12-10T12:15:00Z",
+          last_summary: "Compressed 12 loaf photos to WebP under 90 KB each",
+        },
+      ];
+      return allDemoChats.filter((chat) => projects.has(chat.project.toLowerCase()));
     },
     async getSharedBoard(params) {
       const allBots = [...bots.values()].map((rec) => rec.profile);

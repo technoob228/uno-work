@@ -758,6 +758,46 @@ export function taskPillLabel(now: readonly TaskAppGroup[]): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
+export interface FocusHeaderPillState {
+  readonly working: number;
+  readonly paused: number;
+  readonly needsYou: number;
+  readonly ready: number;
+  readonly label: string | null;
+  readonly tone: "attention" | "ok" | "off";
+}
+
+/**
+ * Quiet all-bots status pill in the Focus header (`N working · M needs you · K ready`).
+ * Surfaces all three calm counts together without hiding ready deliverables when a
+ * question is waiting, and disappears cleanly when everything is quiet.
+ */
+export function focusHeaderPillState(
+  now: readonly TaskAppGroup[],
+  options?: { readonly extraReadyCount?: number },
+): FocusHeaderPillState {
+  const paused = now.filter((group) => groupPause(group) !== null).length;
+  const working = now.filter((group) => group.outcome.state === "working").length - paused;
+  const needsYou = needCount(now);
+  const readyTasks = now.filter(
+    (group) => group.outcome.state === "ready" || group.outcome.state === "failed",
+  ).length;
+  const ready = Math.max(readyTasks, options?.extraReadyCount ?? 0);
+  const parts = [
+    working > 0 ? `${working} working` : paused > 0 ? `${paused} paused` : null,
+    needsYou > 0 ? `${needsYou} ${needsYou === 1 ? "needs" : "need"} you` : null,
+    ready > 0 ? `${ready} ready` : null,
+  ].filter(Boolean);
+  return {
+    working,
+    paused,
+    needsYou,
+    ready,
+    label: parts.length > 0 ? parts.join(" · ") : null,
+    tone: needsYou > 0 ? "attention" : working > 0 || ready > 0 ? "ok" : "off",
+  };
+}
+
 export function linkLabel(url: string): string {
   try {
     const parsed = new URL(url, "https://uno.place");
