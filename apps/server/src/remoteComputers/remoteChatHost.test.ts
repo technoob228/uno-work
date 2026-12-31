@@ -425,8 +425,12 @@ describe("a chat started from another computer goes on", () => {
       stillWorking: true,
     });
     expect(own["byPerson"]).toBeUndefined();
+    expect(own["taken"]).toBe(false);
+    set({ agentsClosedAt: T0 } as never);
+    expect(await status()).toMatchObject({ taken: true });
+    set({ agentsClosedAt: null } as never);
     messages = [...messages, person];
-    expect(await status()).toMatchObject({ byPerson: true });
+    expect(await status()).toMatchObject({ byPerson: true, taken: true });
     // It never started there: said at once, with the reason.
     settled = {
       verdict: { settled: true, status: "error", turn: null, error: "Sign in", notStarted: true },

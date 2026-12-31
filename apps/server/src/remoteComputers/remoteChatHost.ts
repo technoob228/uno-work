@@ -524,6 +524,12 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
           ...(newestAsk !== undefined && isPersonsMessage(newestAsk, entry)
             ? { byPerson: true }
             : {}),
+          // Such a chat is never an agent's by itself (`isOpenToBot`): what the person did there says it.
+          taken:
+            isClosedToAgents(shell.value) ||
+            (shell.value.handler ?? null) !== null ||
+            Option.isNone(detail) ||
+            detail.value.messages.some((message) => isPersonsMessage(message, entry)),
         } satisfies ManagerRemoteChatStatus,
       };
     }).pipe(

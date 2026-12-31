@@ -1283,6 +1283,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                 started: readStartedChats({
                   state,
                   threadId: shell.id,
+                  lastTurnAt: shell.latestTurn?.requestedAt,
                   nowMs,
                   shellOf,
                   endedAtLimit,

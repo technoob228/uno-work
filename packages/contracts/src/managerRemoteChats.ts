@@ -93,5 +93,10 @@ export const ManagerRemoteChatStatus = Schema.Struct({
   stillWorking: Schema.optional(Schema.Boolean),
   /** The newest message there is the person's, not the starter's. */
   byPerson: Schema.optional(Schema.Boolean),
+  /**
+   * The person there wrote in it, closed it to agents or gave it to somebody
+   * else: nobody's bot is told of it by name. Absent from older daemons.
+   */
+  taken: Schema.optional(Schema.Boolean),
 });
 export type ManagerRemoteChatStatus = typeof ManagerRemoteChatStatus.Type;

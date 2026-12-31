@@ -48,7 +48,7 @@ import type { ServerSettingsShape } from "../serverSettings.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
 import { accountWideKeyFor } from "../workspaceRegistry/unoComputer.ts";
 import { botQuestionKey, LIMIT_KEY, openBotRequests } from "./botEventKeys.ts";
-import type { StartedChats } from "./startedChats.ts";
+import { LAST_WORDS_SETTLE_MS, type StartedChats } from "./startedChats.ts";
 import type { SettledProbe } from "./threadSettlement.ts";
 
 /** After so many tries in a row the chat asks the person itself; the bot is told on, once a minute. */
@@ -62,8 +62,6 @@ const ATTEMPTS_CAP = 512;
 const LIFECYCLE_MAX_ATTEMPTS = 3;
 /** A chat stopped by its plan's limit learns when it goes on a moment later (PlanResumeService). */
 const LIMIT_SETTLE_MS = 8_000;
-/** A turn is over a moment before its last words are written down: the bot is told with them. */
-const LAST_WORDS_SETTLE_MS = 1_500;
 /** After Stop the person often writes at once: then the chat is theirs, and there is nothing to tell. */
 const STOP_SETTLE_MS = 3_000;
 /** A chat somebody stopped, as the bot hears it: without a step count, so it does not send the chat on. */

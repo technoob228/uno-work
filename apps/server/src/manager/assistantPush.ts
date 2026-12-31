@@ -130,6 +130,8 @@ export interface PushWatch {
   readonly chat?: true | undefined;
   /** `chat`: the first outcome told (ISO); the watch goes on for what follows by itself. */
   readonly toldAt?: string | undefined;
+  /** `chat`: when its starter was told that it failed, if that is what was told last. */
+  readonly failureToldAt?: string | undefined;
   /** `chat`: when the watched chat last wrote to its starter itself. */
   readonly wroteAt?: string | undefined;
   /**

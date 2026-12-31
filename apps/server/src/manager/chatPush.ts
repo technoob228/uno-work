@@ -79,6 +79,7 @@ export const settleChatWatch = (
         ? {
             ...entry,
             toldAt: entry.toldAt ?? toldAt,
+            failureToldAt: result.notice.outcome === "failed" ? toldAt : undefined,
             ...(working ? { toldWorking: true as const } : {}),
           }
         : entry,
