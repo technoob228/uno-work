@@ -122,7 +122,10 @@ export interface RemoteComputersServiceShape {
   readonly outgoing: Effect.Effect<ReadonlyArray<OutgoingRemoteChat>>;
   readonly noteStatus: (
     threadId: string,
-    status: Pick<ManagerRemoteChatStatus, "state" | "lastMessage" | "error" | "title">,
+    status: Pick<
+      ManagerRemoteChatStatus,
+      "state" | "lastMessage" | "error" | "title" | "taken" | "byPerson"
+    >,
   ) => Effect.Effect<void>;
   /**
    * One owner request to another computer's daemon (an assistant moving
@@ -390,6 +393,7 @@ export const makeRemoteComputersService = (options?: {
           ...(record["notStarted"] === true ? { notStarted: true } : {}),
           ...(record["stillWorking"] === true ? { stillWorking: true } : {}),
           ...(record["byPerson"] === true ? { byPerson: true } : {}),
+          ...(typeof record["taken"] === "boolean" ? { taken: record["taken"] } : {}),
         } satisfies ManagerRemoteChatStatus;
       });
 
@@ -449,6 +453,8 @@ export const makeRemoteComputersService = (options?: {
               : clipMiddle(status.lastMessage, REMOTE_CHAT_LEDGER_MESSAGE_CHARS),
           error: status.error ? clipMiddle(status.error, REMOTE_CHAT_LEDGER_MESSAGE_CHARS) : null,
           ...(status.title.length > 0 ? { title: status.title } : {}),
+          // An older Uno Work there only says who wrote last.
+          taken: status.taken ?? status.byPerson === true,
           checkedAt: new Date().toISOString(),
         }),
       ).pipe(Effect.ignoreCause({ log: true }));

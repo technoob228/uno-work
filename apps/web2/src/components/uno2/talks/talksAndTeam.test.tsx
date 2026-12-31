@@ -42,8 +42,8 @@ describe("Talks & DOINC rendering", () => {
       <TalksTab at={{ botId: "scout", talkId: null, seq: null }} />,
     );
     expect(html).toContain('data-testid="talks-list"');
-    expect(html).toContain('data-testid="talk-row-doinc:product-dev"');
-    expect(html).toContain("#product-dev");
+    expect(html).toContain('data-testid="talk-row-doinc:orders-desk"');
+    expect(html).toContain("#orders-desk");
     expect(html).toContain("DOINC");
     expect(html).toContain('data-testid="talk-row-tg:-1001"');
     expect(html).toContain("Telegram");
@@ -54,19 +54,19 @@ describe("Talks & DOINC rendering", () => {
 
   it("renders a single DOINC talk page with place subtitle and refusal access action", async () => {
     const { queryClient } = await makeClient();
-    const page = demoTalkPage("scout", "doinc:product-dev");
-    queryClient.setQueryData([...uno2QueryKeys.botTalks("scout"), "doinc:product-dev", 13], {
+    const page = demoTalkPage("scout", "doinc:orders-desk");
+    queryClient.setQueryData([...uno2QueryKeys.botTalks("scout"), "doinc:orders-desk", 13], {
       pages: [page],
       pageParams: [null],
     });
 
     const html = render(
       queryClient,
-      <TalksTab at={{ botId: "scout", talkId: "doinc:product-dev", seq: 13 }} />,
+      <TalksTab at={{ botId: "scout", talkId: "doinc:orders-desk", seq: 13 }} />,
     );
     expect(html).toContain('data-testid="talk-page"');
-    expect(html).toContain("#product-dev");
-    expect(html).toContain("DOINC · Alex, Sam");
+    expect(html).toContain("#orders-desk");
+    expect(html).toContain("DOINC · Ines, Kim");
     expect(html).toContain('data-testid="talk-line-13"');
     expect(html).toContain('data-focused="true"');
     expect(html).toContain("Your computer is closed to others");
@@ -92,11 +92,11 @@ describe("Talks & DOINC rendering", () => {
 
   it("renders task origin words and card for DOINC, Telegram, and calls", () => {
     const doincOrigin: BotTaskOrigin = {
-      talk_id: "doinc:product-dev",
+      talk_id: "doinc:orders-desk",
       seq: 11,
-      who: "Alex",
+      who: "Ines",
       place: "doinc",
-      title: "#product-dev",
+      title: "#orders-desk",
       text: "Can you check why staging checkout failed?",
       at: "2026-12-28T14:05:00.000Z",
     };
@@ -108,7 +108,7 @@ describe("Talks & DOINC rendering", () => {
       who: "Nora",
     };
     const wordsHtml = renderToStaticMarkup(<OriginWords origin={doincOrigin} />);
-    expect(wordsHtml).toContain("Alex in DOINC");
+    expect(wordsHtml).toContain("Ines in DOINC");
 
     const callHtml = renderToStaticMarkup(<OriginWords origin={callOrigin} />);
     expect(callHtml).toContain("Nora in a call");
@@ -117,7 +117,7 @@ describe("Talks & DOINC rendering", () => {
       <OriginCard botId="scout" origin={doincOrigin} here />,
     );
     expect(cardHtml).toContain("Started by a message");
-    expect(cardHtml).toContain("#product-dev · DOINC");
+    expect(cardHtml).toContain("#orders-desk · DOINC");
     expect(cardHtml).toContain("Can you check why staging checkout failed?");
   });
 });
@@ -143,7 +143,7 @@ describe("Team rules & Connections DOINC support", () => {
       ...base,
       connectors: ["github", "mcp:linear", "google-calendar", "gmail"],
       team: {
-        people: [{ id: "doinc:a1b2c3d4e5f67890abcdef1234567890", name: "Alex" }],
+        people: [{ id: "doinc:a1b2c3d4e5f67890abcdef1234567890", name: "Ines" }],
         projects: ["site"],
         rules: { github: "full", "mcp:linear": "read" },
       },
@@ -164,7 +164,7 @@ describe("Team rules & Connections DOINC support", () => {
     expect(html).toContain("When I ask");
     expect(html).toContain("When the team asks");
     expect(html).toContain('data-testid="bot-team-rules"');
-    expect(html).toContain("#product-dev · DOINC a1b2c3d4…");
+    expect(html).toContain("#orders-desk · DOINC a1b2c3d4…");
     expect(html).toContain("Bakery team · Telegram 1001");
     expect(html).not.toContain("Telegram e5f67890");
     expect(html).toContain('data-testid="team-rule-github"');
@@ -173,6 +173,22 @@ describe("Team rules & Connections DOINC support", () => {
     expect(html).toContain('data-testid="team-rule-google-calendar"');
     expect(html).toContain(">Google Calendar<");
     expect(html).toContain('data-testid="team-rule-gmail"');
+  });
+
+  it("names DOINC to a bot with no team yet only when the bot is in it", async () => {
+    const { bots, queryClient } = await makeClient();
+    const { team: _team, ...scout } = bots.find((b) => b.id === "scout")!;
+    const demo = demoTalks("scout");
+    const page = (place: string) => {
+      queryClient.setQueryData(uno2QueryKeys.botTalks("scout"), {
+        ...demo,
+        talks: demo.talks.filter((talk) => talk.id.startsWith(place)),
+        team: { ...demo.team, known: [] },
+      });
+      return render(queryClient, <WhoAsks bot={scout} team>{null}</WhoAsks>).replaceAll("<!-- -->", "");
+    };
+    expect(page("tg")).toContain("Add it to a Telegram group: whoever writes to it there");
+    expect(page("doinc")).toContain("Add it to a Telegram group or a DOINC channel: whoever writes");
   });
 
   it("shows DOINC connection alongside Telegram when DOINC talks exist, and hides it otherwise", async () => {
@@ -187,7 +203,7 @@ describe("Team rules & Connections DOINC support", () => {
     const withDoinc = render(queryClient, <BotConnectionsSection bot={scout} />);
     expect(withDoinc).toContain('data-testid="bot-settings-doinc"');
     expect(withDoinc).toContain("Connected to DOINC");
-    expect(withDoinc).toContain("#product-dev");
+    expect(withDoinc).toContain("#orders-desk");
     expect(withDoinc).toContain("When the team asks");
   });
 });

@@ -77,7 +77,13 @@ export const COMPUTERS_RETRY_MAX_MS = 10 * 60_000;
 const COMPUTERS_TIMEOUT = "30 seconds";
 /** A chat's status line is written into the ledger again when it says something new. */
 const statusSignature = (status: ManagerRemoteChatStatus) =>
-  JSON.stringify([status.state, status.title, status.lastMessage, status.turnId ?? null]);
+  JSON.stringify([
+    status.state,
+    status.title,
+    status.lastMessage,
+    status.turnId ?? null,
+    status.taken ?? status.byPerson === true,
+  ]);
 
 /** The "turn" of the notice about a computer that is no longer in the account. */
 const COMPUTER_GONE = "computer-gone";

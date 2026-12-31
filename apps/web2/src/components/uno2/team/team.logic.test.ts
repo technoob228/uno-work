@@ -48,10 +48,10 @@ describe("what is open to the team", () => {
 
 describe("who is the team", () => {
   const nora = { id: "telegram:1", name: "Nora", where: "Bakery team" };
-  const alex = {
+  const ines = {
     id: "doinc:a1b2c3d4e5f67890abcdef1234567890",
-    name: "Alex",
-    where: "#product-dev",
+    name: "Ines",
+    where: "#orders-desk",
   };
   it("goes by the account and keeps the name the owner has agreed to", () => {
     const team = withPerson(NO_TEAM, nora, true);
@@ -60,12 +60,12 @@ describe("who is the team", () => {
       teamPeople(team, [
         { ...nora, name: "The owner" },
         { id: "telegram:2", name: "Nora", where: "" },
-        alex,
+        ines,
       ]),
     ).toEqual([
       { id: "telegram:1", name: "Nora", where: "Bakery team", on: true },
       { id: "telegram:2", name: "Nora", where: "", on: false },
-      { ...alex, on: false },
+      { ...ines, on: false },
     ]);
     expect(withPerson(team, nora, false).people).toEqual([]);
   });
@@ -75,13 +75,13 @@ describe("who is the team", () => {
       placeName: "Telegram",
       handle: "1001",
     });
-    expect(parseTeamPersonId(alex.id)).toEqual({
+    expect(parseTeamPersonId(ines.id)).toEqual({
       place: "doinc",
       placeName: "DOINC",
       handle: "a1b2c3d4…",
     });
     expect(teamPersonDescription(nora)).toBe("Bakery team · Telegram 1");
-    expect(teamPersonDescription(alex)).toBe("#product-dev · DOINC a1b2c3d4…");
-    expect(teamPersonDescription({ id: "doinc:sam", where: "" })).toBe("Private chat · DOINC sam");
+    expect(teamPersonDescription(ines)).toBe("#orders-desk · DOINC a1b2c3d4…");
+    expect(teamPersonDescription({ id: "doinc:kim", where: "" })).toBe("Private chat · DOINC kim");
   });
 });

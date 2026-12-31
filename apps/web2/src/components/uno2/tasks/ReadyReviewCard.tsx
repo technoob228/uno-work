@@ -1,7 +1,7 @@
 /**
  * Calm "Ready to review" Action Card for the unified Review queue.
  *
- * Follows Misha's §5.2 spec + Apple-grade craft:
+ * Follows §5.2 of the spec:
  * - One-line summary + owner/team origin (`from you` or clickable `from Anna ↗` → Talks)
  * - Clickable artifact chips opening reports/docs/sites/images directly in the right panel
  * - `Accept` (solid primary ONLY on the single top actionable card, quiet on all others)

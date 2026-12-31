@@ -310,6 +310,8 @@ const OUTWARD_TOOLS: Readonly<Record<string, AsksFirstCategory>> = {
   github_pr_comment: "connected-apps",
   my_computer_run: "my-computer",
   my_computer_write_file: "my-computer",
+  screen_open_app: "my-computer",
+  screen_act: "my-computer",
 };
 
 /**

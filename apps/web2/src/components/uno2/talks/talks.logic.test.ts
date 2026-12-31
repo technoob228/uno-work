@@ -23,8 +23,8 @@ describe("words of the talks", () => {
     expect(refusedWords(undefined)).toBe("This is closed to others");
   });
   it("identifies Telegram, DOINC, calls, Slack, and custom places cleanly", () => {
-    expect(talkPlaceKind("doinc", "doinc:product-dev")).toBe("doinc");
-    expect(talkPlaceKind(undefined, "doinc:product-dev")).toBe("doinc");
+    expect(talkPlaceKind("doinc", "doinc:orders-desk")).toBe("doinc");
+    expect(talkPlaceKind(undefined, "doinc:orders-desk")).toBe("doinc");
     expect(talkPlaceKind("telegram", "tg:-1001")).toBe("telegram");
     expect(talkPlaceKind(undefined, "tg:-1001")).toBe("telegram");
     expect(talkPlaceKind("call", "call:1")).toBe("call");
@@ -42,8 +42,8 @@ describe("words of the talks", () => {
     expect(talkInPlace("call")).toBe("in a call");
     expect(talkInPlace("slack")).toBe("in Slack");
 
-    expect(talkTitleWithPlace("#product-dev", "doinc")).toBe("#product-dev · DOINC");
-    expect(talkTitleWithPlace("DOINC · #product-dev", "doinc")).toBe("DOINC · #product-dev");
+    expect(talkTitleWithPlace("#orders-desk", "doinc")).toBe("#orders-desk · DOINC");
+    expect(talkTitleWithPlace("DOINC · #orders-desk", "doinc")).toBe("DOINC · #orders-desk");
     expect(talkTitleWithPlace("Bakery team", "telegram")).toBe("Bakery team · Telegram");
   });
   it("tells the day only when it isn't today", () => {

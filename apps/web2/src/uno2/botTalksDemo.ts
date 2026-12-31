@@ -13,13 +13,13 @@ type Seed = Pick<BotTalk, "id" | "place" | "title" | "people" | "direct"> & {
 const TALKS: Readonly<Record<string, readonly Seed[]>> = {
   scout: [
     {
-      id: "doinc:product-dev",
+      id: "doinc:orders-desk",
       place: "doinc",
-      title: "#product-dev",
-      people: ["Alex", "Sam"],
+      title: "#orders-desk",
+      people: ["Ines", "Kim"],
       direct: false,
       lines: [
-        { seq: 11, who: "Alex", text: "Can you check why staging checkout failed?", at: ago(48) },
+        { seq: 11, who: "Ines", text: "Can you check why staging checkout failed?", at: ago(48) },
         {
           seq: 12,
           who: null,
@@ -28,7 +28,7 @@ const TALKS: Readonly<Record<string, readonly Seed[]>> = {
         },
         {
           seq: 13,
-          who: "Sam",
+          who: "Kim",
           text: "Pull the draft contract from the owner's Mac too.",
           at: ago(32),
         },
@@ -80,10 +80,10 @@ const TALKS: Readonly<Record<string, readonly Seed[]>> = {
       id: "call:weekly-1",
       place: "call",
       title: "Weekly standup",
-      people: ["Nora", "Alex"],
+      people: ["Nora", "Ines"],
       direct: false,
       lines: [
-        { seq: 21, who: "Nora", text: "Remind Alex about the launch notes tomorrow.", at: ago(2900) },
+        { seq: 21, who: "Nora", text: "Remind Ines about the launch notes tomorrow.", at: ago(2900) },
         { seq: 22, who: null, text: "I'll send a reminder tomorrow morning.", at: ago(2900) },
       ],
     },
@@ -106,8 +106,8 @@ export function demoTalks(botId: string): BotTalksResponse {
     team: {
       known: talks.length
         ? [
-            { id: "doinc:a1b2c3d4e5f67890abcdef1234567890", name: "Alex", where: "#product-dev" },
-            { id: "doinc:9876543210fedcba9876543210fedcba", name: "Sam", where: "#product-dev" },
+            { id: "doinc:a1b2c3d4e5f67890abcdef1234567890", name: "Ines", where: "#orders-desk" },
+            { id: "doinc:9876543210fedcba9876543210fedcba", name: "Kim", where: "#orders-desk" },
             { id: "telegram:1001", name: "Nora", where: "Bakery team" },
             { id: "telegram:1002", name: "Tom", where: "Bakery team" },
             { id: "telegram:77", name: "Lena", where: "" },

@@ -77,6 +77,8 @@ export interface OutgoingRemoteChat {
   readonly lastMessage: string | null;
   /** Why it failed there. */
   readonly error?: string | null | undefined;
+  /** The person there has it for themselves (`ManagerRemoteChatStatus.taken`). */
+  readonly taken?: boolean | undefined;
   /** When the status was last read (null: never). */
   readonly checkedAt: string | null;
 }
@@ -121,7 +123,7 @@ export function updateOutgoingRemoteChat(
   stateDir: string,
   threadId: string,
   patch: Partial<
-    Pick<OutgoingRemoteChat, "state" | "lastMessage" | "error" | "checkedAt" | "title">
+    Pick<OutgoingRemoteChat, "state" | "lastMessage" | "error" | "taken" | "checkedAt" | "title">
   >,
 ) {
   return updateStoreJson<Ledger<OutgoingRemoteChat>>(outgoingFile(stateDir), {}, (current) => {

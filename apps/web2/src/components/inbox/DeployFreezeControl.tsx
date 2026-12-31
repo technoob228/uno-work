@@ -1,5 +1,5 @@
 /**
- * Single global «Закрыть выкатки» button for ops-gate approvers (Misha 28.12):
+ * Single global «Закрыть выкатки» button for ops-gate approvers:
  * zero per-deploy nag cards — only one calm control that freezes all cloud
  * deploys in 1 click (with quick inline confirmation) via
  * `POST /api/v1/ops-gate/inbox/freeze`.

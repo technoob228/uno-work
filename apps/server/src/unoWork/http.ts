@@ -100,6 +100,7 @@ import { TeamCollab } from "../team/TeamCollab.ts";
 import { TEAM_TOOL_NAMES } from "../team/teamTools.ts";
 import { CommandGuardPolicy } from "../provider/Services/CommandGuardPolicy.ts";
 import { hiddenMyComputerTools, MY_COMPUTER_TOOL_NAMES } from "../myComputer/myComputerTools.ts";
+import { hiddenScreenTools } from "../screenControl/screenTools.ts";
 import { WORKSPACE_TOOL_NAMES, type ComputerWaitMark } from "../myComputer/workspaceTools.ts";
 import {
   makeComputerWorkspaceReader,
@@ -1219,6 +1220,7 @@ export const unoWorkMcpRouteLayer = HttpRouter.add(
             ([computersShown, inDevMode, teamOn]): ReadonlySet<string> =>
               new Set([
                 ...hiddenMyComputerTools(computersShown),
+                ...hiddenScreenTools(process.platform),
                 ...(teamOn ? [] : TEAM_TOOL_NAMES),
                 ...(inDevMode ? [] : DEV_MODE_TOOL_NAMES),
                 // Listed only to a chat whose project is on the person's

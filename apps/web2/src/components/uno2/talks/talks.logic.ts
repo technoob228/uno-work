@@ -47,7 +47,7 @@ export function talkInPlace(place?: string | null, id?: string | null): string {
   return `in ${talkPlaceName(place, id)}`;
 }
 
-/** Adds the channel name (`#product-dev · DOINC`) unless the title already says it. */
+/** Adds the channel name (`#orders-desk · DOINC`) unless the title already says it. */
 export function talkTitleWithPlace(
   title: string,
   place?: string | null,

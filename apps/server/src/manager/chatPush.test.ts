@@ -141,6 +141,7 @@ describe("one outcome, told once", () => {
     })!;
     expect(failed.endsWatch).toBe(false);
     const state = settleChatWatch(watching(local), local, failed, { nowMs: ms(3), silent: false });
+    expect(state.watches[0]?.failureToldAt).toBe(at(3));
     const later = noticeFromProbe({
       watch: state.watches[0]!,
       probe: settled("completed", "turn-2", 60),
