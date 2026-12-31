@@ -175,6 +175,22 @@ describe("Team rules & Connections DOINC support", () => {
     expect(html).toContain('data-testid="team-rule-gmail"');
   });
 
+  it("names DOINC to a bot with no team yet only when the bot is in it", async () => {
+    const { bots, queryClient } = await makeClient();
+    const { team: _team, ...scout } = bots.find((b) => b.id === "scout")!;
+    const demo = demoTalks("scout");
+    const page = (place: string) => {
+      queryClient.setQueryData(uno2QueryKeys.botTalks("scout"), {
+        ...demo,
+        talks: demo.talks.filter((talk) => talk.id.startsWith(place)),
+        team: { ...demo.team, known: [] },
+      });
+      return render(queryClient, <WhoAsks bot={scout} team>{null}</WhoAsks>).replaceAll("<!-- -->", "");
+    };
+    expect(page("tg")).toContain("Add it to a Telegram group: whoever writes to it there");
+    expect(page("doinc")).toContain("Add it to a Telegram group or a DOINC channel: whoever writes");
+  });
+
   it("shows DOINC connection alongside Telegram when DOINC talks exist, and hides it otherwise", async () => {
     const { bots, queryClient } = await makeClient();
     const scout = bots.find((b) => b.id === "scout")!;

@@ -33,6 +33,7 @@ import {
 } from "../BotSettingsChoices";
 import { computerAllowed } from "../botProfile.logic";
 import { PlaceIcon } from "../talks/PlaceIcon";
+import { talkPlaceKind } from "../talks/talks.logic";
 import { useBotTalks } from "../talks/useBotTalks";
 import { SegmentedTabs } from "../unifiedSettingsLayout";
 import { Uno2IconTile, Uno2Row, Uno2Section } from "../uno2Layout";
@@ -85,7 +86,8 @@ export function WhoAsks(props: {
   readonly children: ReactNode;
 }) {
   const { bot } = props;
-  const known = useBotTalks(bot.id, false).data?.team?.known;
+  const talks = useBotTalks(bot.id, false).data;
+  const known = talks?.team?.known;
   const available = known !== undefined || bot.team !== undefined;
   const [side, setSide] = useState<"me" | "team">(props.team ? "team" : "me");
   useEffect(() => {
@@ -101,7 +103,15 @@ export function WhoAsks(props: {
         onChange={setSide}
         tabs={SIDES}
       />
-      {side === "team" ? <TeamRules bot={bot} known={known ?? []} /> : props.children}
+      {side === "team" ? (
+        <TeamRules
+          bot={bot}
+          known={known ?? []}
+          inDoinc={(talks?.talks ?? []).some(
+            (talk) => talkPlaceKind(talk.place, talk.id) === "doinc",
+          )}
+        />
+      ) : props.children}
     </>
   );
 }
@@ -163,6 +173,8 @@ const Empty = ({ children }: { readonly children: ReactNode }) => (
 function TeamRules(props: {
   readonly bot: BotProfile;
   readonly known: readonly BotKnownPerson[];
+  /** The bot is there already: only then is that messenger named. */
+  readonly inDoinc: boolean;
 }) {
   const { bot } = props;
   const team = bot.team ?? NO_TEAM;
@@ -190,8 +202,8 @@ function TeamRules(props: {
       <Uno2Section label="Who is the team" testId="bot-team-people">
         {people.length === 0 ? (
           <Empty>
-            Nobody else has written to {bot.name} yet. Add it to a Telegram group or a DOINC
-            channel: whoever writes to it there shows up here.
+            Nobody else has written to {bot.name} yet. Add it to a Telegram group
+            {props.inDoinc ? " or a DOINC channel" : ""}: whoever writes to it there shows up here.
           </Empty>
         ) : (
           people.map((person) => {
