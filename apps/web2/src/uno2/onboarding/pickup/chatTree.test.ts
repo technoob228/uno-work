@@ -223,6 +223,17 @@ describe("a chat that works in passes", () => {
     ).toEqual(["lead: working > a working, done done, b working"]);
   });
 
+  it("one closed to agents keeps nobody at work", () => {
+    const under = (over: Over) =>
+      told(computer("Cloud", [chat("lead"), chat("a", by("lead", { ...between, ...over }))]));
+    expect(under({})).toEqual(["lead: working > a working"]);
+    expect(under({ agents_closed: true })).toEqual([]);
+    // Handed to it: that is its work.
+    expect(under({ handler_kind: "chat", handler_id: "lead" })).toEqual([
+      "lead: working > a working",
+    ]);
+  });
+
   it("the one above has been silent for days: each stands for itself, with what it started", () => {
     const cloud = (over: Over = {}) =>
       told(

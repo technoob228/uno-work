@@ -71,7 +71,9 @@ const isAtWork = ({ alive }: Node): boolean =>
   !alive.between &&
   (alive.reason === "working" || alive.reason === "allow" || alive.reason === "answer");
 
-const goesOn = (node: Node): boolean => isAtWork(node) || node.thread.passes === true;
+/** What was put away works for nobody here, in passes or not. */
+const goesOn = (node: Node): boolean =>
+  isAtWork(node) || (node.thread.passes === true && !leadsNobody(node.thread));
 
 /** Chats that are nowhere in the answer are left alone. */
 export function chatTree(
