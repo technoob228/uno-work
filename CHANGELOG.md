@@ -8,6 +8,12 @@
 
 ---
 
+## v0.0.259 — 2027-01-01
+
+- **Big pictures send.** Pictures over 3 MB no longer fail with an error when Uno Work has been running for a long time.
+- **Helper chats stop asking for Allow.** When a chat with full access starts another chat, in another project or on another computer, the new chat follows your setting for new chats. If you chose full access, it works without asking for Allow on every command. Update Uno Work on the computer where the new chat runs.
+- **Pages in the panel stay fresh.** An HTML page left open in the right panel shows its latest version instead of "Not found".
+
 ## v0.0.258 — 2026-12-30
 
 - **Agents can use the apps on your Mac.** Ask in any chat: the agent opens an app, sees its window, clicks and types in the background, without taking your mouse. The first time, macOS asks you to allow Uno Work in Accessibility and Screen Recording. Uno Work's own windows and password apps stay closed to agents. In Ask mode each action waits for your Allow.
